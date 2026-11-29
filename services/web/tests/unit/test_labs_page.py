@@ -94,7 +94,7 @@ class FakePortfolioClient:
         # Saved labs (LF-1) are test_saved_labs_pages.py's; none here.
         return []
 
-    async def backtest(self, *, assets, period, benchmark):
+    async def backtest(self, *, assets, period, benchmark, rebalance="none"):
         self.calls.append(("backtest", tuple(assets), period))
         self.benchmarks.append(benchmark)
         if self.backtest_error:

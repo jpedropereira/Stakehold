@@ -38,6 +38,19 @@ The rules, as agreed for the labs chunk (docs/roadmap-archive/labs.md):
   and held from there. Buying the newcomer with fresh money beside the drifted holdings was the
   alternative; it would need a time-weighted return to stay a percentage, whereas rebalancing
   keeps the mix's return a plain ratio of values.
+- **Rebalancing (LF-2).** Beside buy and hold (`Rebalance.NONE`, the default), the mix can be
+  split again by its target weights monthly, quarterly or yearly. It happens at the close of the
+  last trading day, on the union calendar, of each calendar month, quarter (Mar/Jun/Sep/Dec) or
+  year, strictly inside (start, end): `rebalance_dates`. An asset that didn't trade that day
+  takes its carried-forward value, as everywhere else. Between those dates the mix is held, so
+  each split is one more segment of the entry plan, beside Max's joins. A join on a rebalance
+  date is one split. The schedule follows the calendar, not the period's start. Every N months
+  from each period's own start was the alternative; it was rejected because the same mix would
+  then rebalance on different days in different columns. Dividends need no rule of their own:
+  simple_return already reinvests them in the paying asset, and a rebalance spreads that value
+  like any other. Holding them as cash until the next rebalance was rejected: the calculator
+  isn't given dividend amounts, and it would change the buy-and-hold figures too. Each asset's
+  own row is unaffected.
 - **Gaps.** A NULL simple_return after an asset's first day is a gap: data-store either judged
   that day implausible or couldn't anchor it to a prior close. It is bridged as a flat day and
   counted in the period's `gaps`, so a caller can say so. A read-only check of data-store's dev
@@ -73,6 +86,15 @@ _ONE = Decimal("1")
 NO_FX_RATE = "no FX rate"
 # Labs words a missing FX series as it always has; eur_returns' own reasons mapped to it.
 _UNAVAILABLE_REASONS = {NO_HISTORY: NO_HISTORY, NO_FX_SERIES: NO_FX_RATE}
+
+
+class Rebalance(StrEnum):
+    """How often the mix is split again by its target weights (LF-2). NONE is buy and hold."""
+
+    NONE = "none"
+    MONTHLY = "monthly"
+    QUARTERLY = "quarterly"
+    YEARLY = "yearly"
 
 
 class Period(StrEnum):
@@ -190,11 +212,17 @@ class AssetSeries:
         return sum(1 for day in self.gap_dates if start < day <= end)
 
 
-def compute_backtest(assets: Sequence[AssetInput], *, growth_period: Period) -> BacktestResult:
+def compute_backtest(
+    assets: Sequence[AssetInput],
+    *,
+    growth_period: Period,
+    rebalance: Rebalance = Rebalance.NONE,
+) -> BacktestResult:
     """Every period's return for each available asset and for the mix, plus the daily growth
-    series for `growth_period`. Raises ValueError for a mix that can't be backtested at all (no
-    assets, a duplicate ticker, a weight that isn't positive) -- the endpoint validates these
-    first, so reaching here with one is a caller bug."""
+    series for `growth_period`, with the mix rebalanced as `rebalance` says. Raises ValueError
+    for a mix that can't be backtested at all (no assets, a duplicate ticker, a weight that
+    isn't positive) -- the endpoint validates these first, so reaching here with one is a
+    caller bug."""
     _validate(assets)
 
     series: list[AssetSeries] = []
@@ -224,11 +252,12 @@ def compute_backtest(assets: Sequence[AssetInput], *, growth_period: Period) -> 
         asset_rows.append(Row(ticker=s.ticker, weight=weights[s.ticker], periods=periods))
 
     mix_periods = {
-        period: _mix_period(series, weights, period, starts[period], end) for period in Period
+        period: _mix_period(series, weights, period, starts[period], end, rebalance)
+        for period in Period
     }
     mix = Row(ticker=None, weight=_ONE, periods=mix_periods)
 
-    growth = _growth_series(series, weights, growth_period, starts[growth_period], end)
+    growth = _growth_series(series, weights, growth_period, starts[growth_period], end, rebalance)
     return BacktestResult(
         end_date=end, mix=mix, assets=asset_rows, unavailable=unavailable, growth=growth
     )
@@ -277,6 +306,35 @@ def growth_line(asset: AssetInput, dates: Sequence[date]) -> list[Decimal] | Non
     return [_quantize(s.growth(day, dates[0]) - _ONE) for day in dates]
 
 
+def rebalance_dates(
+    days: Sequence[date], start: date, end: date, rebalance: Rebalance
+) -> list[date]:
+    """The days the mix is split again: the last of `days` (ascending, the union calendar) in
+    each calendar month, quarter or year, strictly inside (start, end). The start is where the
+    mix is bought and the end is its last figure, so a split on either would change nothing.
+    Public for labs/risk.py, so the risk table's mix rebalances on the same days. Takes
+    portfolio's spelling too ("monthly"), and refuses anything else with a ValueError."""
+    rebalance = Rebalance(rebalance)
+    if rebalance is Rebalance.NONE:
+        return []
+    inside = [day for day in days if start < day <= end]
+    return [
+        day
+        for day, following in zip(inside, inside[1:])
+        if _boundary(day, rebalance) != _boundary(following, rebalance)
+    ]
+
+
+def _boundary(day: date, rebalance: Rebalance) -> tuple[int, int]:
+    if rebalance is Rebalance.MONTHLY:
+        return day.year, day.month
+    if rebalance is Rebalance.QUARTERLY:
+        return day.year, (day.month - 1) // 3
+    if rebalance is Rebalance.YEARLY:
+        return day.year, 0
+    raise ValueError(f"no calendar boundary for {rebalance!r}")
+
+
 def _period_start(period: Period, end: date, series: list[AssetSeries]) -> date:
     """The mix's start. For Max, that is the earliest first day; each asset's own Max starts on
     its own first day (_asset_start)."""
@@ -322,12 +380,20 @@ def _left_out(series: list[AssetSeries], members: list[AssetSeries]) -> list[str
 _Segment = tuple[date, list[AssetSeries]]
 
 
-def _entry_plan(members: list[AssetSeries], period: Period, start: date) -> list[_Segment]:
-    """Buy and hold from `start`, plus, for Max, a rebalance on each later first day."""
-    if period is not Period.MAX:
-        return [(start, members)]
-    entries = sorted({s.first for s in members})
-    return [(entry, [s for s in members if s.first <= entry]) for entry in entries]
+def _entry_plan(
+    members: list[AssetSeries], period: Period, start: date, rebalances: list[date]
+) -> list[_Segment]:
+    """Bought on `start`, split again on each rebalance date, and, for Max, on each later first
+    day. A join on a rebalance date is one split."""
+    entries = {start, *rebalances}
+    if period is Period.MAX:
+        entries |= {s.first for s in members}
+    return [(entry, [s for s in members if s.first <= entry]) for entry in sorted(entries)]
+
+
+def _trading_days(series: list[AssetSeries], start: date, end: date) -> list[date]:
+    """The union calendar inside (start, end]: every day any available asset traded."""
+    return sorted({day for s in series for day in s.dates if start < day <= end})
 
 
 def _segment_value(segment: _Segment, weights: dict[str, Decimal], day: date) -> Decimal:
@@ -371,6 +437,7 @@ def _mix_period(
     period: Period,
     start: date,
     end: date,
+    rebalance: Rebalance,
 ) -> PeriodReturn:
     members = _members(series, period, start, end)
     left_out = _left_out(series, members)
@@ -378,7 +445,8 @@ def _mix_period(
         return PeriodReturn(
             start=start, end=end, covered=False, return_pct=None, gaps=0, left_out=left_out
         )
-    value = _MixCurve(_entry_plan(members, period, start), weights).value(end)
+    rebalances = rebalance_dates(_trading_days(series, start, end), start, end, rebalance)
+    value = _MixCurve(_entry_plan(members, period, start, rebalances), weights).value(end)
     gaps = sum(s.gaps_between(max(start, s.first), end) for s in members)
     return PeriodReturn(
         start=start,
@@ -396,10 +464,11 @@ def _growth_series(
     period: Period,
     start: date,
     end: date,
+    rebalance: Rebalance,
 ) -> GrowthSeries:
     members = _members(series, period, start, end)
     left_out = _left_out(series, members)
-    trading_days = sorted({day for s in series for day in s.dates if start < day <= end})
+    trading_days = _trading_days(series, start, end)
     dates = [start, *trading_days]
 
     assets: dict[str, list[Decimal | None] | None] = {s.ticker: None for s in series}
@@ -411,7 +480,8 @@ def _growth_series(
 
     mix = None
     if members:
-        curve = _MixCurve(_entry_plan(members, period, start), weights)
+        rebalances = rebalance_dates(trading_days, start, end, rebalance)
+        curve = _MixCurve(_entry_plan(members, period, start, rebalances), weights)
         mix = [_quantize(curve.value(day) - _ONE) for day in dates]
     return GrowthSeries(period=period, dates=dates, mix=mix, assets=assets, left_out=left_out)
 

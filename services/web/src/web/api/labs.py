@@ -27,6 +27,13 @@ against, VWCE.DE by default (benchmark_param.py has the rule). Its form, in the 
 re-sends the rest of the query as hidden inputs, so it changes nothing else; every other link
 and form on the page keeps it, as they keep the period and the risk window.
 
+`?rebalance=` (LF-2) is how often the backtest splits the mix again by its weights: none (buy
+and hold, the default, and in place of anything else), monthly, quarterly or yearly. It changes
+the table, the chart and the risk section together, so its switch is plain links that reload
+the page at the returns, with no section swap. Every other link and form keeps it, as they keep
+the period. It isn't saved with a lab; a save carries it back to the page, as it does the
+period.
+
 The period and window switches swap their own region in place (UX-10): an htmx request aimed
 at #labs-growth or #labs-risk-compare gets that region alone, from labs_swap.html, plus
 out-of-band copies of whatever else carries the choice in its query. The route does the same
@@ -80,8 +87,10 @@ from web.labs_view import (
 )
 from web.portfolio_client.base import (
     BACKTEST_PERIODS,
+    BACKTEST_REBALANCES,
     BACKTEST_RISK_WINDOWS,
     DEFAULT_BENCHMARK,
+    DEFAULT_REBALANCE,
     Backtest,
     BacktestRisk,
     PortfolioClient,
@@ -89,6 +98,7 @@ from web.portfolio_client.base import (
 )
 from web.portfolio_client.errors import InvalidPortfolioRequest, PortfolioClientError
 from web.saved_labs_view import (
+    VIEW_KEYS,
     back_query,
     matching_lab,
     mix_summary,
@@ -105,12 +115,12 @@ router = APIRouter()
 
 _UNAVAILABLE = "Can't reach the portfolio service right now, so it can't be shown."
 _SAVED_LABS_UNAVAILABLE = "Can't load your saved labs right now."
-# The view choices a save carries back to this page, when the query has them.
-_VIEW_KEYS = ("period", "risk_window", "benchmark")
 _DEFAULT_PERIOD = "1Y"
 _DEFAULT_RISK_WINDOW = "1Y"
 # The regions a switch swaps (UX-10), each its links' #anchor.
 _GROWTH, _COMPARE = "labs-growth", "labs-risk-compare"
+# Where a rebalancing link lands: the returns table, the first thing it changes.
+_RETURNS = "labs-returns-title"
 
 
 async def _load_mix(portfolio_client: PortfolioClient, user_id: str) -> DefaultMix | None:
@@ -180,6 +190,25 @@ def _chosen_risk_window(requested: str | None) -> str:
         return requested or _DEFAULT_RISK_WINDOW
     logger.info("labs: unknown risk window %r, showing %s.", requested, _DEFAULT_RISK_WINDOW)
     return _DEFAULT_RISK_WINDOW
+
+
+def _chosen_rebalance(requested: str | None) -> str:
+    """`requested` if it is a rebalancing, exactly as portfolio spells it; otherwise none."""
+    if requested in BACKTEST_REBALANCES:
+        return requested
+    if requested:
+        logger.info("labs: unknown rebalancing %r, showing %s.", requested, DEFAULT_REBALANCE)
+    return DEFAULT_REBALANCE
+
+
+def _rebalance_links(request: Request) -> dict[str, str]:
+    """Each rebalancing's URL: this page's query string with only `rebalance` changed, back at
+    the returns table. Always a reload: the choice changes every section."""
+    kept = [(k, v) for k, v in view_params(request.query_params.multi_items()) if k != "rebalance"]
+    return {
+        r: "/labs?" + urlencode(kept + [("rebalance", r)]) + f"#{_RETURNS}"
+        for r in BACKTEST_REBALANCES
+    }
 
 
 def _risk_window_links(request: Request) -> dict[str, str]:
@@ -256,11 +285,12 @@ async def _run_backtest(
     assets: tuple[tuple[str, Decimal], ...],
     period: str,
     benchmark: str,
+    rebalance: str,
 ) -> tuple[Backtest | None, str | None]:
     """The backtest and None, or None and the message to show in its place."""
     try:
         result = await portfolio_client.backtest(
-            assets=list(assets), period=period, benchmark=benchmark
+            assets=list(assets), period=period, benchmark=benchmark, rebalance=rebalance
         )
     except InvalidPortfolioRequest as exc:
         # portfolio rejected the mix; its message is written to be shown.
@@ -271,9 +301,10 @@ async def _run_backtest(
         return None, _UNAVAILABLE
     included = sum(1 for s in result.statuses if s.status == "included")
     logger.info(
-        "labs: backtest to %s with %s growth, %d included, %d left out.",
+        "labs: backtest to %s with %s growth, rebalancing %s, %d included, %d left out.",
         result.end_date,
         period,
+        rebalance,
         included,
         len(result.statuses) - included,
     )
@@ -301,6 +332,7 @@ async def labs(
     period: str | None = None,
     risk_window: str | None = None,
     benchmark: str | None = None,
+    rebalance: str | None = None,
 ):
     form = parse_mix(request.query_params.multi_items())
     if form is not None and form.remove is not None:
@@ -314,6 +346,8 @@ async def labs(
             query += "&" + urlencode([("risk_window", risk_window)])
         if benchmark is not None:
             query += "&" + urlencode([("benchmark", benchmark)])
+        if rebalance is not None:
+            query += "&" + urlencode([("rebalance", rebalance)])
         return _redirect(request, response, f"/labs?{query}")
 
     # The header's logout and theme forms need the token, as on every other page.
@@ -322,6 +356,7 @@ async def labs(
     target = swap_target(request, (_GROWTH, _COMPARE))
     period = _chosen_period(period)
     risk_window = _chosen_risk_window(risk_window)
+    rebalance = _chosen_rebalance(rebalance)
     benchmark, benchmark_error = chosen_benchmark(benchmark)
     if benchmark_error:
         logger.info("labs: benchmark field over the length limit, measuring against %s.", benchmark)
@@ -381,7 +416,9 @@ async def labs(
 
     backtest, backtest_error = None, None
     if to_send:
-        backtest, backtest_error = await _run_backtest(portfolio_client, to_send, period, benchmark)
+        backtest, backtest_error = await _run_backtest(
+            portfolio_client, to_send, period, benchmark, rebalance
+        )
     risk = None if backtest is None else backtest.risk
     if risk is not None:
         _log_risk(risk)
@@ -418,6 +455,8 @@ async def labs(
             "periods": BACKTEST_PERIODS,
             "period": period,
             "period_links": _period_links(request),
+            "rebalance": rebalance,
+            "rebalance_links": _rebalance_links(request),
             "growth": (
                 None
                 if backtest is None or backtest.growth is None
@@ -444,7 +483,7 @@ async def labs(
             "lab_status": lab_status,
             "can_save": can_save,
             "save_kept": [
-                (k, request.query_params[k]) for k in _VIEW_KEYS if request.query_params.get(k)
+                (k, request.query_params[k]) for k in VIEW_KEYS if request.query_params.get(k)
             ],
             "benchmark": benchmark,
             "benchmark_error": benchmark_error,

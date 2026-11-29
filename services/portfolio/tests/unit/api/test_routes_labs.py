@@ -15,7 +15,7 @@ from portfolio.datastore_client.base import (
     RiskFreeSeries,
     TickerInfo,
 )
-from portfolio.labs.calculator import Period
+from portfolio.labs.calculator import Period, Rebalance
 
 
 def _body(assets=None, period="1Y"):
@@ -32,6 +32,7 @@ def _empty_result(statuses):
         "growth": None,
         "statuses": statuses,
         "risk": None,
+        "rebalance": "none",
     }
 
 
@@ -57,6 +58,24 @@ def test_backtest_parses_the_mix_and_returns_the_jobs_result(monkeypatch, client
     assert calls[0]["assets"] == [("IWDA.AS", Decimal("60")), ("AAPL", Decimal("40"))]
     assert calls[0]["period"] is Period.Y1
     assert calls[0]["benchmark"] == "VWCE.DE"  # the default (RK-13)
+    assert calls[0]["rebalance"] is Rebalance.NONE  # buy and hold, the default (LF-2)
+
+
+@pytest.mark.parametrize("value", ["none", "monthly", "quarterly", "yearly"])
+def test_backtest_passes_the_rebalancing_through_and_echoes_it(monkeypatch, client, value):
+    calls = []
+
+    def fake_get_backtest(**kwargs):
+        calls.append(kwargs)
+        return {**_empty_result([]), "rebalance": kwargs["rebalance"]}
+
+    monkeypatch.setattr(jobs, "get_backtest", fake_get_backtest)
+
+    response = client.post("/labs/backtest", json={**_body(), "rebalance": value})
+
+    assert response.status_code == 200
+    assert calls[0]["rebalance"] is Rebalance(value)
+    assert response.json()["rebalance"] == value
 
 
 def test_backtest_passes_a_named_benchmark_through(monkeypatch, client):
@@ -91,6 +110,7 @@ def test_backtest_passes_a_named_benchmark_through(monkeypatch, client):
         pytest.param({"assets": [{"ticker": "A", "weight": "1"}]}, id="missing period"),
         pytest.param({**_body(), "benchmark": ""}, id="empty benchmark"),
         pytest.param({**_body(), "benchmark": "B" * 21}, id="21-char benchmark"),
+        pytest.param({**_body(), "rebalance": "weekly"}, id="unknown rebalancing"),
     ],
 )
 def test_backtest_rejects_an_invalid_mix_with_422(monkeypatch, client, body):

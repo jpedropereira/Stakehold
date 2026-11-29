@@ -518,16 +518,17 @@ constituents' currency is 67.8% USD against 5.6% USD by trading currency.
 
 ### Labs backtest
 
-How a mix of assets, bought at its weights and held, would have done over 1M, 3M, 6M, 1Y, 2Y,
-5Y and Max, in EUR (LB-4). The request is
+How a mix of assets, bought at its weights and held or rebalanced, would have done over 1M, 3M,
+6M, 1Y, 2Y, 5Y and Max, in EUR (LB-4). The request is
 
     {"assets": [{"ticker", "weight"}, ...], "period": "1M" | ... | "Max",
-     "benchmark": "VWCE.DE"}
+     "benchmark": "VWCE.DE", "rebalance": "none" | "monthly" | "quarterly" | "yearly"}
 
 and the response is
 
     {"end_date", "mix": Row | null, "assets": [Row, ...], "growth": Growth | null,
-     "statuses": [{"ticker", "status", "reason"}, ...], "risk": Risk | null}
+     "statuses": [{"ticker", "status", "reason"}, ...], "risk": Risk | null,
+     "rebalance": "none" | ...}
 
 where a `Row` is `{ticker, weight, periods: {"1M": {start, end, covered, return_pct, gaps,
 left_out}, ..., "Max": ...}}` and `Growth` is `{period, dates, mix, assets: {ticker: [...]},
@@ -543,12 +544,18 @@ and its rules are in `labs/calculator.py`'s docstring.
   mix's is the earliest one. A later asset joins the mix on its first day, when the mix is split
   again by the target weights. Its Max growth line is null on the dates before that day, so
   every line still has one value per date.
+- **`rebalance` (LF-2)** is buy and hold (`"none"`) by default, and echoed in the response.
+  Otherwise the mix is split again by its target weights at the close of the last trading day
+  (any asset's) of each calendar month, quarter or year strictly inside each period. It changes
+  the mix's periods, its growth line, the risk section's mix and its `label` ("rebalanced
+  monthly"), and nothing on an asset's row. Dividends are already in each asset's return, so a
+  rebalance spreads them with the rest of the value.
 - The job logs one line per asset the mix left out, with the periods: "the mix leaves out BRK-B
   for 3M, 6M, 1Y, 2Y, 5Y: not enough history."
 
 **The risk section (RK-8)** is null exactly when no asset is included. Otherwise it is
 
-    {label: "buy & hold (drifting)", end_date, common_start, limited_by: [ticker],
+    {label: "buy & hold (drifting)" | "rebalanced monthly" | ..., end_date, common_start, limited_by: [ticker],
      risk_free: {available, reason, first_date},
      benchmark: {ticker, available, reason, first_date, growth, growth_reason},
      mix: {ticker: null, windows: {"1Y": Window, "3Y", "5Y", "10Y", "Max"}},
@@ -570,7 +577,8 @@ estimates, not ledger amounts. The rules, argued in `labs/risk.py`'s docstring:
 - **Inside a covered window, a figure greys on its own**: `value` null and `reason` set, below its
   minimum ("insufficient history (have 170, need 200)") or when undefined ("no drawdown in
   window"). Never 0.
-- **The mix is bought on each window's start and drifts.** A day on which any asset's return is
+- **The mix is bought on each window's start and drifts**, or is rebalanced on the same days as
+  the period table's mix when `rebalance` says so. A day on which any asset's return is
   NULL is a gap in its figures (`n_gaps`), while Labs' period table and growth line still bridge
   it as a flat day.
 - **Volatility, downside deviation, Sharpe and Sortino are weekly** (`frequency: "weekly"`, q =

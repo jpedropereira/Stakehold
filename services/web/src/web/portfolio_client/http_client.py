@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 import httpx
 from web.portfolio_client.base import (
+    DEFAULT_REBALANCE,
     Account,
     AccountDeleteResult,
     AccountRenameResult,
@@ -603,7 +604,12 @@ class HttpPortfolioClient:
         return _portfolio_returns(_json_body(response))
 
     async def backtest(
-        self, *, assets: list[tuple[str, Decimal]], period: str, benchmark: str
+        self,
+        *,
+        assets: list[tuple[str, Decimal]],
+        period: str,
+        benchmark: str,
+        rebalance: str = DEFAULT_REBALANCE,
     ) -> Backtest:
         response = await self._request(
             "POST",
@@ -614,6 +620,7 @@ class HttpPortfolioClient:
                 ],
                 "period": period,
                 "benchmark": benchmark,
+                "rebalance": rebalance,
             },
         )
         if response.status_code == 422:

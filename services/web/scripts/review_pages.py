@@ -153,6 +153,8 @@ PAGES = [
     ),
     # The longest period, and an asset's line shown beside the mix's (LB-8).
     Page("labs-max", "/labs?period=Max", "user"),
+    # LF-2: the rebalancing switch on Monthly, the intro and the risk label naming it.
+    Page("labs-rebalanced", "/labs?rebalance=monthly", "user"),
     # AAPL doesn't cover 5Y, so the mix's figure and line leave it out, and say so (LB-10).
     Page("labs-left-out", "/labs?period=5Y", "user"),
     Page("labs-asset-line", "/labs", "user", click='.labs-series input[data-series="AAPL"]'),

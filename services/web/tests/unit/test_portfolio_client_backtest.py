@@ -104,9 +104,28 @@ async def test_backtest_posts_the_mix_with_the_secret():
             ],
             "period": "1M",
             "benchmark": "VWCE.DE",
+            # Buy and hold unless the caller says otherwise (LF-2).
+            "rebalance": "none",
         },
         "secret": INTERNAL_SECRET,
     }
+
+
+async def test_backtest_sends_the_rebalancing():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["json"] = httpx.Response(200, content=request.content).json()
+        return httpx.Response(200, json=_body())
+
+    await _client(handler).backtest(
+        assets=[("VWCE.DE", Decimal("1"))],
+        period="1M",
+        benchmark="VWCE.DE",
+        rebalance="quarterly",
+    )
+
+    assert captured["json"]["rebalance"] == "quarterly"
 
 
 async def test_backtest_parses_a_full_response():

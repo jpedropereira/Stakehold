@@ -102,7 +102,7 @@ class FakePortfolioClient:
         # Saved labs (LF-1) are test_saved_labs_pages.py's; none here.
         return []
 
-    async def backtest(self, *, assets, period, benchmark):
+    async def backtest(self, *, assets, period, benchmark, rebalance="none"):
         self.backtest_calls.append((tuple(assets), period))
         self.benchmarks.append(benchmark)
         if self.backtest_error:
@@ -481,6 +481,51 @@ def test_an_edited_mix_rides_along_in_the_switches(client):
     windows = _group(swap, "labs-risk-windows")
     assert all("ticker=IWDA.AS" in _attr(o, "href") for o in _options(windows))
     assert fake.backtest_calls[-1] == ((("IWDA.AS", Decimal("1")),), "5Y")
+
+
+@pytest.mark.parametrize("target", ["labs-growth", "labs-risk-compare"])
+def test_a_swap_keeps_the_rebalancing_switch_in_step(client, target):
+    """LF-2's switch is a plain reload, never a swap, but its links carry the period and the
+    window: left stale, a click after a swap would undo it."""
+    test_client, fake = client
+    _with_risk(fake)
+
+    swap = _get(test_client, "?period=5Y&risk_window=3Y&rebalance=monthly", target=target).text
+
+    switch = _group(swap, "labs-rebalance")
+    assert 'hx-swap-oob="true"' in _open_tag(swap, "labs-rebalance")
+    hrefs = [_attr(o, "href") for o in _options(switch)]
+    assert hrefs and all("period=5Y" in h and "risk_window=3Y" in h for h in hrefs)
+    assert all(_attr(o, "hx-get") is None for o in _options(switch))
+    assert _current(switch) == ["Monthly"]
+
+
+@pytest.mark.parametrize("target", ["labs-growth", "labs-risk-compare"])
+def test_a_swap_keeps_the_save_forms_view_in_step(client, target):
+    """LF-1's save form carries the view back to the page after a save, so a swap sends its
+    hidden inputs too, or a save would bring back the period or window from before it."""
+    test_client, fake = client
+    _with_risk(fake)
+
+    swap = _get(test_client, "?period=5Y&risk_window=3Y&rebalance=yearly", target=target).text
+
+    assert 'hx-swap-oob="true"' in _open_tag(swap, "labs-save-kept")
+    assert _kept(swap, "labs-save-kept") == {
+        "period": "5Y",
+        "risk_window": "3Y",
+        "rebalance": "yearly",
+    }
+
+
+def test_the_save_forms_view_is_in_its_own_wrapper_on_the_page(client):
+    test_client, fake = client
+    _with_risk(fake)
+
+    page = _get(test_client, "?period=5Y").text
+
+    save = re.search(r'<form method="post" action="/labs/saved".*?</form>', page, re.S).group(0)
+    assert _kept(save, "labs-save-kept") == {"period": "5Y"}
+    assert "hx-swap-oob" not in page
 
 
 def test_a_failed_backtest_shows_its_notice_inside_the_region(client):

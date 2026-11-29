@@ -14,7 +14,7 @@ import pytest
 from portfolio.benchmark.base import Benchmark, BenchmarkUnavailable, build_benchmark
 from portfolio.datastore_client.base import FxPoint, PricePoint, TickerInfo
 from portfolio.eur_returns.fetch import Fetched
-from portfolio.labs.calculator import AssetInput, Period, compute_backtest
+from portfolio.labs.calculator import AssetInput, Period, Rebalance, compute_backtest
 from portfolio.labs.risk import (
     LABEL,
     BenchmarkStatus,
@@ -22,6 +22,7 @@ from portfolio.labs.risk import (
     RiskFreeMissing,
     RiskFreeStatus,
     compute_backtest_risk,
+    label_for,
     risk_free_span,
 )
 from portfolio.risk.ex_ante import constant_weight_series
@@ -94,9 +95,16 @@ def _benchmark(asset: AssetInput, ticker="BM") -> Benchmark:
     return build_benchmark(ticker, Fetched(info, list(asset.prices), asset.fx))
 
 
-def _run(assets, growth_period=Period.MAX, risk_free=RISK_FREE, benchmark=NOT_TRACKED):
-    backtest = compute_backtest(assets, growth_period=growth_period)
-    return backtest, compute_backtest_risk(assets, risk_free, backtest.growth, benchmark)
+def _run(
+    assets,
+    growth_period=Period.MAX,
+    risk_free=RISK_FREE,
+    benchmark=NOT_TRACKED,
+    rebalance=Rebalance.NONE,
+):
+    backtest = compute_backtest(assets, growth_period=growth_period, rebalance=rebalance)
+    risk = compute_backtest_risk(assets, risk_free, backtest.growth, benchmark, rebalance)
+    return backtest, risk
 
 
 def _row(risk, ticker):
@@ -148,6 +156,80 @@ def test_the_mix_and_assets_match_labs_period_returns():
             assert _row(risk, row.ticker).windows[window].cumulative_return.value == (
                 pytest.approx(float(row.periods[period].return_pct), abs=1e-8)
             )
+
+
+# --- rebalancing (LF-2) ---
+
+
+def test_a_rebalanced_mix_is_split_again_at_each_month_end():
+    # Labs' own hand-computed case: A doubles in January, B gains 50% in February. Split 50/50
+    # again at Jan 30's close (1.5 -> 0.75 / 0.75), the mix ends at 0.75 + 1.125 = 1.875.
+    jan2, jan30 = date(2026, 1, 2), date(2026, 1, 30)
+    feb2, feb27 = date(2026, 2, 2), date(2026, 2, 27)
+    a = _asset("A", "0.5", [(jan2, None), (jan30, "1.0"), (feb2, "0"), (feb27, "0")])
+    b = _asset("B", "0.5", [(jan2, None), (jan30, "0"), (feb2, "0"), (feb27, "0.5")])
+
+    _, monthly = _run([a, b], rebalance=Rebalance.MONTHLY)
+    _, held = _run([a, b])
+
+    assert monthly.mix.windows[StandardWindow.MAX].cumulative_return.value == pytest.approx(0.875)
+    assert held.mix.windows[StandardWindow.MAX].cumulative_return.value == pytest.approx(0.75)
+    # The drawdown follows Labs' rebalanced growth line, which never falls here.
+    assert monthly.drawdown.values == pytest.approx([0.0, 0.0, 0.0, 0.0])
+
+
+@pytest.mark.parametrize("rebalance", [Rebalance.MONTHLY, Rebalance.QUARTERLY, Rebalance.YEARLY])
+def test_a_rebalanced_mix_matches_labs_period_returns(rebalance):
+    end = date(2026, 6, 30)
+    a = _long("A", "0.7", date(2020, 1, 2), end)
+    b = _long("B", "0.3", date(2020, 1, 2), end, offset=3, fx=True)
+
+    backtest, risk = _run([a, b], rebalance=rebalance)
+
+    for period, window in ((Period.Y1, StandardWindow.Y1), (Period.Y5, StandardWindow.Y5)):
+        assert risk.mix.windows[window].cumulative_return.value == pytest.approx(
+            float(backtest.mix.periods[period].return_pct), abs=1e-8
+        )
+
+
+def test_the_weekly_series_rebalances_on_the_daily_series_days():
+    """The weekly figures buy the mix on the Friday on or before the window's start (R3), but
+    rebalance on the same days as the daily ones. 1Y to Wednesday 2025-12-31 starts on Tuesday
+    2024-12-31, which is a year-end: no year-end is strictly inside the window, so yearly is
+    buy and hold. Bought on Friday 2024-12-27, the year-end would otherwise be inside the weekly
+    series' days and split the mix there."""
+    end = date(2025, 12, 31)
+    a = _long("A", "0.5", date(2023, 1, 2), end)
+    b = _long("B", "0.5", date(2023, 1, 2), end, offset=4)
+
+    _, yearly = _run([a, b], rebalance=Rebalance.YEARLY)
+    _, held = _run([a, b])
+
+    rebalanced, drifting = (
+        yearly.mix.windows[StandardWindow.Y1],
+        held.mix.windows[StandardWindow.Y1],
+    )
+    assert rebalanced.start == date(2024, 12, 31)
+    assert rebalanced.volatility.window_start == date(2024, 12, 27)
+    for name in ("volatility", "downside_deviation", "sharpe", "sortino", "cumulative_return"):
+        assert getattr(rebalanced, name).value == pytest.approx(
+            getattr(drifting, name).value, rel=1e-12
+        ), name
+
+
+@pytest.mark.parametrize(
+    "rebalance, label",
+    [
+        (Rebalance.NONE, "buy & hold (drifting)"),
+        (Rebalance.MONTHLY, "rebalanced monthly"),
+        (Rebalance.QUARTERLY, "rebalanced quarterly"),
+        (Rebalance.YEARLY, "rebalanced yearly"),
+    ],
+)
+def test_the_risk_label_names_the_rebalancing(rebalance, label):
+    _, risk = _run([_long("A", "1", date(2025, 1, 2), date(2026, 6, 30))], rebalance=rebalance)
+
+    assert risk.label == label_for(rebalance) == label
 
 
 # --- gaps (R5) ---

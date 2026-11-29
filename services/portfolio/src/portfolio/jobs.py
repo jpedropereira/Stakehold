@@ -26,7 +26,7 @@ from portfolio.db.connection import cross_user_connection, user_connection
 from portfolio.db.roles import ensure_cross_user_role, grant_cross_user_reads
 from portfolio.holdings import flows as holdings_flows
 from portfolio.labs import flows as labs_flows
-from portfolio.labs.calculator import BacktestResult, Period
+from portfolio.labs.calculator import BacktestResult, Period, Rebalance
 from portfolio.run_result import build_run_result
 from portfolio.settings import Settings, SettingsError, load_settings
 from portfolio.ticker_mapping.repository import TickerMappingRow
@@ -1507,19 +1507,27 @@ def get_backtest(
     assets: list[tuple[str, Decimal]],
     period: Period,
     benchmark: str = DEFAULT_BENCHMARK,
+    rebalance: Rebalance = Rebalance.NONE,
     settings: Settings | None = None,
 ) -> dict:
-    """A Labs backtest of `assets` (ticker, weight) pairs: every period's return for the mix and
-    each asset, the growth series for `period`, and a status for every asset (see
+    """A Labs backtest of `assets` (ticker, weight) pairs, the mix rebalanced as `rebalance`
+    says: every period's return for the mix and each asset, the growth series for `period`,
+    the rebalancing echoed back, and a status for every asset (see
     labs/flows.run_backtest). Read-only and per request: nothing is stored, and no user data is
     read, so there is no database connection and no user_id."""
     configure_logging()
     settings = settings or load_settings()
     datastore_client = _require_datastore_client(settings, command="a backtest")
     logger.info(
-        "backtest: %d asset(s), growth series for %s, against %s.", len(assets), period, benchmark
+        "backtest: %d asset(s), %s, growth series for %s, against %s.",
+        len(assets),
+        "buy and hold" if rebalance == Rebalance.NONE else f"rebalanced {rebalance}",
+        period,
+        benchmark,
     )
-    outcome = labs_flows.run_backtest(datastore_client, assets, period, benchmark=benchmark)
+    outcome = labs_flows.run_backtest(
+        datastore_client, assets, period, benchmark=benchmark, rebalance=rebalance
+    )
 
     _log_mix_left_out(outcome.result)
     included = sum(1 for s in outcome.statuses if s.status == labs_flows.INCLUDED)
@@ -1539,7 +1547,12 @@ def get_backtest(
     result = asdict(outcome.result)
     del result["unavailable"]  # `statuses` covers every asset left out, with its reason
     risk = None if outcome.risk is None else _sorted_flags(asdict(outcome.risk))
-    return {**result, "statuses": [asdict(s) for s in outcome.statuses], "risk": risk}
+    return {
+        **result,
+        "statuses": [asdict(s) for s in outcome.statuses],
+        "risk": risk,
+        "rebalance": rebalance,
+    }
 
 
 def _sorted_flags(value):

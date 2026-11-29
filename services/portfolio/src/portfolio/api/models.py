@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from portfolio.benchmark.base import DEFAULT_BENCHMARK
-from portfolio.labs.calculator import Period
+from portfolio.labs.calculator import Period, Rebalance
 from portfolio.risk.windows import StandardWindow
 from portfolio.transactions.base import TRANSACTION_TYPES
 from pydantic import BaseModel, Field, PlainSerializer, field_validator, model_validator
@@ -430,6 +430,8 @@ class BacktestRequest(BaseModel):
     period: Period
     # What the risk table's relative figures and the benchmark line measure against (RK-13).
     benchmark: BenchmarkTicker = DEFAULT_BENCHMARK
+    # How often the mix is split again by its weights (LF-2). Buy and hold by default.
+    rebalance: Rebalance = Rebalance.NONE
 
     @model_validator(mode="after")
     def _no_duplicate_tickers(self):
@@ -588,6 +590,7 @@ class BacktestResponse(BaseModel):
     growth: GrowthSeriesResponse | None
     statuses: list[AssetStatusResponse]  # every requested asset, in request order
     risk: BacktestRiskResponse | None = None  # null exactly when no asset could be included
+    rebalance: Rebalance = Rebalance.NONE  # what the mix was computed with, as requested
 
 
 # --- ex-post risk (RK-11) ---

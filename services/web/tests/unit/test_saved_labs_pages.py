@@ -68,7 +68,7 @@ class FakePortfolioClient:
     async def list_holdings(self, *, user_id):
         return self.holdings
 
-    async def backtest(self, *, assets, period, benchmark):
+    async def backtest(self, *, assets, period, benchmark, rebalance="none"):
         raise PortfolioUnavailable("not under test")
 
     async def list_saved_labs(self, *, user_id):
@@ -337,6 +337,25 @@ def test_save_sends_the_mix_and_redirects_to_it_with_the_view(client):
             "assets": [("IWDA.AS", Decimal("60")), ("AAPL", Decimal("40"))],
             "replace": False,
         }
+    ]
+
+
+def test_save_redirects_with_every_view_choice(client):
+    # LF-2's rebalancing is a view choice like the period: not saved with the lab, but kept.
+    test_client, _ = client
+
+    response = _save(
+        test_client, "Core", period="5Y", risk_window="3Y", benchmark="IWDA.AS", rebalance="yearly"
+    )
+
+    _, params = _query(response.headers["location"])
+    assert params == [
+        *MIX,
+        ("period", "5Y"),
+        ("risk_window", "3Y"),
+        ("benchmark", "IWDA.AS"),
+        ("rebalance", "yearly"),
+        ("saved", "1"),
     ]
 
 

@@ -651,6 +651,7 @@ def backtest(body: BacktestRequest, settings: Settings = Depends(get_settings)) 
         assets=[(asset.ticker, asset.weight) for asset in body.assets],
         period=body.period,
         benchmark=body.benchmark,
+        rebalance=body.rebalance,
         settings=settings,
     )
 

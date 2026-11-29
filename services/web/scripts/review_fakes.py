@@ -606,7 +606,7 @@ def fakes():
                 ),
             )
 
-        async def backtest(self, *, assets, period, benchmark):
+        async def backtest(self, *, assets, period, benchmark, rebalance="none"):
             """The review holdings' mix (VWCE.DE and AAPL; NEWCO.DE has no price, so the page
             leaves it out). AAPL's history starts in November 2021: too short for 5Y, so the
             mix's 5Y figure and line are VWCE.DE's alone and name AAPL as left out, and its Max
