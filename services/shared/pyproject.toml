@@ -1,11 +1,13 @@
 [project]
 name = "shared"
 version = "0.1.0"
-description = "Cross-service infrastructure (Postgres connection/schema-apply, log setup) reused by every service instead of duplicated"
+description = "Cross-service infrastructure (Postgres connection/schema-apply, log setup, delegated-token verification) reused by every service instead of duplicated"
 requires-python = ">=3.14"
 dependencies = [
     "psycopg[binary]>=3.3",
     "psycopg-pool>=3.2",
+    "pyjwt[crypto]>=2.10",
+    "httpx>=0.27",
 ]
 
 [build-system]

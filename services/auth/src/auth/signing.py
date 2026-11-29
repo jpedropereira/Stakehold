@@ -12,8 +12,7 @@ from dataclasses import dataclass
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-ALGORITHM = "EdDSA"
+from shared.delegated_token import ALGORITHM
 
 
 class SigningKeyError(Exception):

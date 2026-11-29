@@ -10,9 +10,10 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import pytest
 from auth.delegation import mint
-from auth.signing import load_signing_key
+from auth.signing import load_signing_key, public_jwks
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from shared.delegated_token import DelegatedTokenVerifier, JwksCache, TokenRejected
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 USER_ID = uuid.UUID("01900000-0000-7000-8000-000000000001")
@@ -135,3 +136,29 @@ def test_repr_does_not_reveal_the_token(key):
     minted = mint(key, user_id=USER_ID, now=NOW, ttl_seconds=TTL)
 
     assert minted.token not in repr(minted)
+
+
+# The minter and the shared verifier, end to end: what auth mints and publishes is what agent and
+# portfolio accept. Lives here because auth depends on shared, never the reverse.
+
+
+def _verifier(key, audience):
+    return DelegatedTokenVerifier(JwksCache(lambda: public_jwks(key)), audience=audience)
+
+
+@pytest.mark.parametrize("audience", ["agent", "portfolio"])
+def test_minted_token_passes_the_shared_verifier(key, audience):
+    # The shared verifier checks expiry against the wall clock, so mint at the real time.
+    minted = mint(key, user_id=USER_ID, now=datetime.now(UTC), ttl_seconds=TTL)
+
+    verified = _verifier(key, audience).verify(minted.token)
+
+    assert verified.user_id == USER_ID
+    assert verified.jti == minted.jti
+
+
+def test_minted_token_is_refused_by_the_shared_verifier_for_another_audience(key):
+    minted = mint(key, user_id=USER_ID, now=datetime.now(UTC), ttl_seconds=TTL)
+
+    with pytest.raises(TokenRejected):
+        _verifier(key, "data-store").verify(minted.token)

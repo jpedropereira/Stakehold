@@ -4,9 +4,9 @@
 
 Cross-service infrastructure, and nothing else: a thin Postgres connection/transaction/schema-apply
 helper and log setup, factored out after `auth` and `data-store` each ended up with a byte-for-byte
-copy of the same code. Not a service — no entry point, no CLI, no schema, no domain logic. Every
-other workspace member (`data-store`, `auth`, and `portfolio` once it needs a database) depends on
-this; it depends on nothing workspace-internal.
+copy of the same code, typed env readers, and the verifier for `auth`'s delegated tokens, which
+two services need. Not a service — no entry point, no CLI, no schema, no domain logic. Every
+other workspace member depends on this; it depends on nothing workspace-internal.
 
 ## What it owns
 
@@ -32,6 +32,40 @@ this; it depends on nothing workspace-internal.
   back-to-default handling matters specifically because it's what keeps an interpolated-empty
   compose variable (e.g. `WEB_COOKIE_SECURE=` with nothing after the `=`) from silently reading
   as `False` and stripping a cookie's `Secure` flag in production.
+
+- `delegated_token/` — `DelegatedTokenVerifier`, `JwksCache`, `http_fetcher`, the typed
+  rejections, and the claim constants (`ISSUER`, `AUDIENCE`, `SCOPE`, `AUTHORIZED_PARTY`,
+  `ALGORITHM`). It verifies the short-lived token `auth` mints for a chat request
+  ([agent doc](../../agent/docs/architecture.md#identity-and-authorization-the-delegated-token))
+  and returns its `sub` as the user's UUID.
+  - **Here, not in each verifier.** `agent` and `portfolio` both verify the token. Two copies of
+    security-critical checks would drift the way `apply_schema` did (see "Why extracted now").
+  - **The claim constants live here too**, and `auth.delegation` imports them. `auth` can't be
+    the owner, because the verifiers can't depend on `auth`, so `shared` is the one place both
+    sides can read. `auth`'s unit suite also mints a token and runs it through this verifier, which
+    catches drift in anything the constants don't cover.
+  - **Its own JWKS cache, not PyJWT's `PyJWKClient`.** The fetch and the clock are injected, so
+    the refetch rules are unit-tested without patching library internals, and the fetch uses httpx
+    with an explicit 2 s timeout and no redirects. PyJWT still does the signature and claim checks
+    (`jwt.decode` with `PyJWK`), which is the part worth not writing ourselves.
+  - **Refetch rules.** The cache refetches after `ttl` (300 s, matching the JWKS endpoint's
+    `max-age`) and once on an unknown `kid`, which is how a rotated key shows up. Refetches are
+    spaced by a 30 s cooldown counted from the last attempt, so made-up `kid`s or an `auth`
+    outage can't turn every request into a call to `auth`. A failed refresh keeps the keys
+    already held. Sharp edge: a key rotated within 30 s of the last fetch is refused until the
+    cooldown ends. That's acceptable while `auth` has no rotation (see its "Known limitation").
+  - **`alg` is checked before any key lookup.** Only `EdDSA` is accepted, so `none` and HMAC
+    key-confusion tokens are refused without a JWKS fetch.
+  - **`JwksUnavailable` is not a `TokenRejected`.** Callers answer every rejection with 401 and
+    an unreachable `auth` with 503. One base class for both would tell a caller with a good token
+    that it's bad.
+  - **Sync, not async.** Verification is CPU-only. An async route takes it as a sync `Depends`,
+    which FastAPI runs in its threadpool, so a rare refetch doesn't block the event loop. A lock
+    guards the cache for that reason.
+  - **`leeway` is 10 s** on `exp` and `iat`. The containers share one host clock, so skew is small.
+  - **The token is never logged** and never put in an exception message. A rejection logs its
+    reason and the `jti`, and only when the `jti` looks like one `auth` mints, since an unverified
+    payload is attacker-controlled.
 
 ## What it deliberately does not own
 
@@ -67,6 +101,9 @@ its own database would have made it three.
   write-path repository call still wraps its statements in one, same as `data_store`'s).
 - `auth.settings` and `web.settings` — `int_env`/`bool_env` (`web.settings` also uses
   `float_env`).
+- `auth.delegation` and `auth.signing` — the claim constants from `delegated_token`.
+  `DelegatedTokenVerifier` has no runtime consumer yet. `agent` (on its API) and `portfolio`
+  (on its read routes) will use it, each with its own name as `audience`.
 
 ## Deployment
 
