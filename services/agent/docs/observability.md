@@ -42,12 +42,12 @@ logging to stderr isn't a transport, and logging in the runner means the eval ha
 same lines as the API for free.
 
 ```text
-INFO    agent.runtime: run_started run=<uuid> conversation=<uuid> user=<uuid> persona=pedro model=anthropic:<model> route=/portfolio preload=1
-INFO    agent.runtime: tool_call run=<uuid> step=0 tool=get_holdings preloaded=true status=ok ms=212 result_chars=3104
-INFO    agent.runtime: model_call run=<uuid> step=1 attempt=1 model=anthropic:<model> status=ok in=412 out=388 cache_r=5120 cache_w=0 cost_usd=0.004210 ms=6230 stop=tool_use
-INFO    agent.runtime: tool_call run=<uuid> step=1 tool=get_performance preloaded=false status=ok ms=180 result_chars=922
-INFO    agent.runtime: model_call run=<uuid> step=2 attempt=1 model=anthropic:<model> status=ok in=1310 out=640 cache_r=5120 cache_w=0 cost_usd=0.007905 ms=9811 stop=end_turn
-INFO    agent.runtime: run_finished run=<uuid> outcome=answered steps=2 calls=2 tools=2 in=1722 out=1028 cache_r=10240 cache_w=0 cost_usd=0.012115 ms=16490
+INFO    agent.runtime: run_started run=<id> conversation=<uuid> user=<uuid> persona=pedro model=anthropic:<model> route=/portfolio preload=1
+INFO    agent.runtime: tool_call run=<id> step=0 tool=get_holdings preloaded=true status=ok ms=212 result_chars=3104
+INFO    agent.runtime: model_call run=<id> step=1 attempt=1 model=anthropic:<model> status=ok in=412 out=388 cache_r=5120 cache_w=0 cost_usd=0.004210 ms=6230 stop=tool_use
+INFO    agent.runtime: tool_call run=<id> step=1 tool=get_performance preloaded=false status=ok ms=180 result_chars=922
+INFO    agent.runtime: model_call run=<id> step=2 attempt=1 model=anthropic:<model> status=ok in=1310 out=640 cache_r=5120 cache_w=0 cost_usd=0.007905 ms=9811 stop=end_turn
+INFO    agent.runtime: run_finished run=<id> outcome=answered steps=2 calls=2 tools=2 in=1722 out=1028 cache_r=10240 cache_w=0 cost_usd=0.012115 ms=16490
 ```
 
 | Line | When | Fields |
@@ -209,7 +209,7 @@ and isn't tied to Phoenix: any OTLP backend reads the same spans. Phoenix keeps 
 | `gen_ai.tool.call.id` | tool | the provider's tool call id; absent for a preloaded tool | `tool.id` |
 | `gen_ai.tool.type` | tool | `function` | kept as is |
 | `error.type` | any | our typed failure reason, when the span failed | kept; status shown as `ERROR` |
-| `stakehold.run.id` | run | run UUID | kept as is |
+| `stakehold.run.id` | run | run id (`runs.id`) | kept as is |
 | `stakehold.step` | chat, tool | step number; 0 for preloads | kept as is |
 | `stakehold.catalogue_model_id` | run, chat | e.g. `anthropic:<model>` | kept as is |
 | `stakehold.cost_usd` | chat | our cost across attempts, as a decimal string | kept as is |
@@ -479,7 +479,8 @@ This is what the schema must be able to hold, not DDL. PD-6 designs the tables w
 - `status`: `running`, `completed`, `failed`;
 - `outcome`, the typed value from `run_finished` (including `budget_exceeded:<which>`);
 - `started_at`, `finished_at`;
-- persona, catalogue model id, prompt hash (already listed);
+- catalogue model id, prompt hash (already listed); persona is on the conversation, which is
+  pinned to it (see [`schema.md`](schema.md));
 - no token or cost totals.
 
 **No `spans` table.** Spans live in Phoenix, under its own `phoenix` schema, which its migrations

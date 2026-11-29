@@ -778,9 +778,9 @@ fourth Postgres instance. Conversation content is sensitive, but it isn't creden
 `auth-postgres`'s isolation exists specifically for credentials. A per-service role already
 fences `agent`'s tables from `portfolio`'s and vice versa.
 
-**Conceptual entities only. The DDL is not designed here** and waits for explicit sign-off per
-[`.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md), recorded in
-`docs/schema.md` when it exists.
+**Conceptual entities only.** The tables are in [`schema.md`](schema.md), signed off in PD-6 per
+[`.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md). All five tables are
+under row-level security, as in `portfolio`.
 
 - **Conversation:** owner `user_id` (a trusted plain UUID, no cross-database FK, as in
   `portfolio`), persona, title, and created/updated times.
@@ -807,7 +807,8 @@ fences `agent`'s tables from `portfolio`'s and vice versa.
   past spend. A run's totals and a per-user daily budget are SUMs over these rows. See
   `.claude/rules/consumption.md` in this service. The fields the schema must hold, and why, are in
   [`observability.md`](observability.md) ("Fields PD-6's schema must hold").
-- **Consent:** per user, the policy, when it was set, and the text version shown.
+- **Consent:** per user, an append-only log of choices: the policy, when it was set, and the text
+  version shown. Each run references the row in force when it ran.
 
 **Async database access.** `shared` provides only a sync pool today (`shared.db.pool`). A sync
 call inside an `async def` route blocks the event loop, which is the failure `auth`'s doc warns
