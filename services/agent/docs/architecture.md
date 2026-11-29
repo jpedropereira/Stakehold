@@ -195,10 +195,13 @@ open part; PD-7 fixed them as above.
   and an internal `GET /.well-known/jwks.json`. This was the "signed identity assertions" upgrade
   that `auth/docs/architecture.md` listed under "Open questions"; Pedro was the trigger that
   question was waiting for.
-- **`portfolio`:** a verifying dependency on its read routes. It takes `user_id` from `sub` and
-  rejects a request whose `user_id` parameter disagrees. During the transition it accepts either
-  the internal secret (`web`, unchanged) or a valid delegated token (`agent`). Whether `web` later
-  moves to delegated tokens too is an open question below.
+- **`portfolio`** (done, PD-10): a verifying dependency on the read routes Pedro's tools call. It
+  takes `user_id` from `sub` (agent may omit the parameter) and answers 403 to a `user_id` that
+  disagrees. It accepts either the internal secret (`web`, unchanged) or a valid delegated token
+  (`agent`), never both, and write routes refuse tokens. An unset `PORTFOLIO_AUTH_JWKS_URL`
+  answers tokens with 503. See
+  [`portfolio`'s architecture doc](../../portfolio/docs/architecture.md#inbound-authentication).
+  Whether `web` later moves to delegated tokens too is an open question below.
 - **`shared`** (done, PD-8): `shared.delegated_token`, the JWKS fetch-and-cache and verification
   helper. Both `agent` and `portfolio` use it, so it lives in `services/shared` rather than in two
   copies. `agent` builds a `DelegatedTokenVerifier` with `audience="agent"` and answers a

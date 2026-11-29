@@ -69,7 +69,7 @@ Dependencies point one way, downward. Nothing in a lower layer imports from a hi
 flowchart TD
     subgraph entry["Entry points"]
         CLI["cli.py<br/><i>argparse, one handler per command</i>"]
-        API["api/<br/><i>FastAPI, built at task 9</i>"]
+        API["api/<br/><i>FastAPI, built at task 9;<br/>internal secret or delegated token (PD-10)</i>"]
     end
 
     subgraph orch["Orchestration"]
@@ -111,6 +111,7 @@ flowchart TD
     SH[["shared<br/><i>workspace package: db.connection, logging_config</i>"]]
     PG[("app-postgres<br/><i>shared, separate from data-store's</i>")]
     DSAPI(["data-store read API<br/><i>built (task 3)</i>"])
+    AUJWKS(["auth JWKS<br/><i>delegated-token keys (PD-10)</i>"])
 
     CLI --> JOBS
     API --> JOBS
@@ -178,6 +179,7 @@ flowchart TD
     SH --> PG
     DB --> PG
     DSC -->|HTTP| DSAPI
+    API -->|"HTTP, cached (shared.delegated_token)"| AUJWKS
 ```
 
 **Opening a connection, wrapping a transaction, and applying a schema file come from
@@ -447,7 +449,8 @@ identity — not column-level DDL, which needs its own sign-off pass.
   referencing the id `auth` issues at signup — the same non-owning reference shape used for
   `canonical_ticker` into `data-store`'s world, except there's no local row backing it at all.
   Nothing here enforces the UUID is real; it's trusted input, the same way a `canonical_ticker` is
-  trusted without a foreign key. Authentication — credentials, sessions, login — is out of scope for
+  trusted without a foreign key. Over HTTP it's trusted only from `web`'s internal secret; with a
+  delegated token it comes from the token (see "Inbound authentication"). Authentication — credentials, sessions, login — is out of scope for
   this document and belongs to `auth`.
 - **Broker** — identified by a short, free-text key an account's `--broker` names (not validated
   against a fixed list — see the "Extension points" section). A key with an installed parser is
@@ -518,6 +521,48 @@ prerequisite on the data-store read API**: the flow table (command, endpoint, ca
 writes), the rebuild-after-write and ticker-mapping follow-on rules, manual entry, cash-ledger
 imports, the HTTP error-mapping contract, and what portfolio reads from data-store.
 
+## Inbound authentication
+
+**Two callers, two credentials** (`api/security.py`, PD-10):
+
+| Caller | Credential | Routes | Where `user_id` comes from |
+|---|---|---|---|
+| `web` | `X-Internal-Secret` (`PORTFOLIO_INTERNAL_SECRET`) | all | the request, as sent: `web` decides it from a validated session |
+| `agent` | `Authorization: Bearer <delegated token>` | Pedro's reads only (`routes.delegated_read_router`) | the token's `sub`, only |
+
+`agent` must not hold the internal secret: it runs model output, and with the secret any path by
+which that output reached a `user_id` would read another user's data
+([agent's architecture doc](../../agent/docs/architecture.md#identity-and-authorization-the-delegated-token)).
+The token is minted per chat request by `auth` for one user, and portfolio checks it offline
+with `shared.delegated_token` against `auth`'s JWKS, with `audience="portfolio"`.
+
+**The read set is the 7 routes Pedro's tools call**: `GET /holdings`, `GET /returns/portfolio`,
+`GET /returns/portfolio/twr`, `GET /risk/ex-post`, and the mix routes `POST /risk/ex-ante`,
+`POST /risk/look-through`, `POST /labs/backtest`. The holdings-mix route (PD-30) joins it when it's
+built. The mix routes take no `user_id`, so the token there only authenticates the caller. Every
+other route, writes included, stays on the secret-only `router`, because agent has no write path
+into portfolio at any stage. The set is a router rather than a per-route flag so it's one list
+`test_delegated_tokens.py` pins: widening it shows up as a test change.
+
+Why these choices:
+- **`user_id` is optional with a token, and a different one is a 403.** The token already names
+  the user, so agent's client needn't send it. Ignoring a mismatched `user_id` would hide a caller
+  bug or an injected id, so the request is refused and logged at WARNING (both ids, never the
+  token). `web` still has to send `user_id` (422, as before).
+- **Both credentials at once is a 401.** Neither caller sends both. With no precedence rule
+  there's nothing to get wrong.
+- **401 for a bad token, 503 when the keys can't be checked.** `JwksUnavailable` (auth down) says
+  nothing about the token, and a 401 would tell agent a good token is bad. A 401 carries
+  `WWW-Authenticate: Bearer`.
+- **An unset `PORTFOLIO_AUTH_JWKS_URL` degrades instead of failing startup**, unlike
+  `PORTFOLIO_INTERNAL_SECRET`. `create_app()` logs a WARNING and every token gets 503, while `web`'s
+  path is untouched. A deployment that hasn't wired auth in yet keeps serving the pages. The keys
+  are fetched on the first token, not at startup, so portfolio doesn't need auth up to start.
+
+**Known sharp edge:** the secret path is still caller-agnostic, as `flows.md`'s "HTTP API"
+limitations say. Whether `web` also moves to delegated tokens is an open question in agent's
+architecture doc.
+
 ## User isolation
 
 **Two fences keep one user's data from another's, and the second one is the database's.**
@@ -577,7 +622,7 @@ of its own:
 
 | File | Committed? | Why |
 |---|---|---|
-| `.env` (`PORTFOLIO_DATABASE_URL`, `PORTFOLIO_CROSS_USER_DATABASE_URL`, `APP_POSTGRES_ADMIN_DATABASE_URL`, `DATASTORE_API_URL`, `INTERNAL_API_SECRET`, `PORTFOLIO_INTERNAL_SECRET`, `PORTFOLIO_API_HOST`, `PORTFOLIO_API_PORT`) | no — gitignored | Credentials, per-environment. **Not** the bare `DATABASE_URL`: data-store already owns that name, and both suites can run in one pytest process where a shared name would collide — the same reasoning behind `AUTH_DATABASE_URL`. `PORTFOLIO_DATABASE_URL` names the *service*, not the instance, so a future service sharing `app-postgres` gets its own name and its own role. `PORTFOLIO_CROSS_USER_DATABASE_URL` (TA-6) points at the read-only role that bypasses row-level security. It is optional at `load_settings()`, and `db/connection.cross_user_connection` checks it itself, so per-user commands work without it (see "User isolation"). `APP_POSTGRES_ADMIN_DATABASE_URL` is the one exception — it names the *instance*, because the admin role it points at is the shared container's own bootstrap role, not any one service's; see the role/schema paragraph above. **`INTERNAL_API_SECRET` is likewise deliberately unprefixed** (built at task 14), matching data-store's own env var name exactly — it's the one shared credential both sides of an internal *outbound* call (to data-store) must agree on, not a portfolio-owned setting. **`PORTFOLIO_INTERNAL_SECRET` (built at task 9) is a separate, prefixed credential for the *inbound* direction** — what `web` sends as `X-Internal-Secret` when calling portfolio's own HTTP API, matching `AUTH_INTERNAL_SECRET`'s convention. Keeping the inbound and outbound secrets distinct means either can be rotated without touching the other; a deployment could otherwise be tempted to reuse one secret both ways, at the cost of one leak compromising both edges. `PORTFOLIO_API_HOST`/`PORTFOLIO_API_PORT` default to `0.0.0.0`/`8002` (web is 8000, auth 8001, data-store's read API 8082). All four API-related settings are optional at `load_settings()` — the CLI must keep working with no API ever run; `create_app()` checks `PORTFOLIO_INTERNAL_SECRET` itself at startup, data-store's own pattern, and `import-cashflow`/`rebuild-returns` check `DATASTORE_API_URL`/`INTERNAL_API_SECRET` themselves. |
+| `.env` (`PORTFOLIO_DATABASE_URL`, `PORTFOLIO_CROSS_USER_DATABASE_URL`, `APP_POSTGRES_ADMIN_DATABASE_URL`, `DATASTORE_API_URL`, `INTERNAL_API_SECRET`, `PORTFOLIO_INTERNAL_SECRET`, `PORTFOLIO_API_HOST`, `PORTFOLIO_API_PORT`, `PORTFOLIO_AUTH_JWKS_URL`) | no — gitignored | Credentials, per-environment. **Not** the bare `DATABASE_URL`: data-store already owns that name, and both suites can run in one pytest process where a shared name would collide — the same reasoning behind `AUTH_DATABASE_URL`. `PORTFOLIO_DATABASE_URL` names the *service*, not the instance, so a future service sharing `app-postgres` gets its own name and its own role. `PORTFOLIO_CROSS_USER_DATABASE_URL` (TA-6) points at the read-only role that bypasses row-level security. It is optional at `load_settings()`, and `db/connection.cross_user_connection` checks it itself, so per-user commands work without it (see "User isolation"). `APP_POSTGRES_ADMIN_DATABASE_URL` is the one exception — it names the *instance*, because the admin role it points at is the shared container's own bootstrap role, not any one service's; see the role/schema paragraph above. **`INTERNAL_API_SECRET` is likewise deliberately unprefixed** (built at task 14), matching data-store's own env var name exactly — it's the one shared credential both sides of an internal *outbound* call (to data-store) must agree on, not a portfolio-owned setting. **`PORTFOLIO_INTERNAL_SECRET` (built at task 9) is a separate, prefixed credential for the *inbound* direction** — what `web` sends as `X-Internal-Secret` when calling portfolio's own HTTP API, matching `AUTH_INTERNAL_SECRET`'s convention. Keeping the inbound and outbound secrets distinct means either can be rotated without touching the other; a deployment could otherwise be tempted to reuse one secret both ways, at the cost of one leak compromising both edges. `PORTFOLIO_API_HOST`/`PORTFOLIO_API_PORT` default to `0.0.0.0`/`8002` (web is 8000, auth 8001, data-store's read API 8082). All four API-related settings are optional at `load_settings()` — the CLI must keep working with no API ever run; `create_app()` checks `PORTFOLIO_INTERNAL_SECRET` itself at startup, data-store's own pattern, and `import-cashflow`/`rebuild-returns` check `DATASTORE_API_URL`/`INTERNAL_API_SECRET` themselves. `PORTFOLIO_AUTH_JWKS_URL` (PD-10) is `auth`'s JWKS endpoint for the delegated tokens `agent` sends. It's optional too, and unset it disables only the token path (see "Inbound authentication"). |
 | `.env.example` | yes | Template, matching data-store's convention |
 
 `PORTFOLIO_RETURNS_REFRESH_SECONDS` (default `21600`) isn't a `settings.py` setting: only the

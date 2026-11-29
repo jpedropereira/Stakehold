@@ -33,6 +33,10 @@ class Settings:
     # datastore_api_url is: most commands act for one user and never need it, so
     # db/connection.cross_user_connection checks it itself.
     cross_user_database_url: str | None = None
+    # auth's JWKS endpoint, for verifying the delegated tokens agent sends on the read routes
+    # (api/security.py). Optional: without it web's internal-secret path works as before and a
+    # token is answered 503, so a deployment that hasn't wired auth in yet still serves web.
+    auth_jwks_url: str | None = None
 
 
 def load_settings() -> Settings:
@@ -66,4 +70,5 @@ def load_settings() -> Settings:
         # 8002: web is 8000, auth is 8001, data-store's read API is 8082.
         api_port=int_env("PORTFOLIO_API_PORT", 8002),
         cross_user_database_url=os.environ.get("PORTFOLIO_CROSS_USER_DATABASE_URL") or None,
+        auth_jwks_url=os.environ.get("PORTFOLIO_AUTH_JWKS_URL") or None,
     )

@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 import pytest
@@ -168,3 +169,27 @@ def test_a_correct_internal_secret_is_accepted(monkeypatch):
     )
 
     assert response.status_code == 200
+
+
+def test_create_app_starts_without_a_jwks_url_and_says_tokens_are_off(caplog):
+    """web's path must keep working on a deployment that hasn't configured auth's keys yet."""
+    with caplog.at_level(logging.WARNING):
+        app = create_app(_settings(auth_jwks_url=None))
+
+    assert app.state.token_verifier is None
+    assert "PORTFOLIO_AUTH_JWKS_URL" in caplog.text
+
+
+def test_create_app_builds_a_portfolio_audience_verifier_from_the_jwks_url(monkeypatch):
+    built = {}
+
+    class _Verifier:
+        def __init__(self, jwks, *, audience):
+            built["audience"] = audience
+
+    monkeypatch.setattr("portfolio.api.app.DelegatedTokenVerifier", _Verifier)
+
+    app = create_app(_settings(auth_jwks_url="http://auth-api:8001/.well-known/jwks.json"))
+
+    assert isinstance(app.state.token_verifier, _Verifier)
+    assert built == {"audience": "portfolio"}
