@@ -59,6 +59,19 @@ def delete_account(conn, *, user_id: UUID, account_id: int) -> int:
         return cur.rowcount
 
 
+def rename_account(conn, *, user_id: UUID, account_id: int, new_label: str) -> int:
+    """Set one account's label. Returns the row count changed (0 or 1). Transactions and
+    snapshots reference the account by id, so nothing else changes. A label another of the
+    user's accounts already has fails on the (user_id, account_label) unique index. Scoped by
+    user_id as well as id, like delete_account. Does not commit."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE accounts SET account_label = %s WHERE id = %s AND user_id = %s",
+            (new_label, account_id, user_id),
+        )
+        return cur.rowcount
+
+
 def list_by_user(conn, user_id: UUID) -> list[Account]:
     with conn.cursor() as cur:
         cur.execute(

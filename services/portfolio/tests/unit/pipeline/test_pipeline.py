@@ -19,6 +19,7 @@ from portfolio.errors import (
     BrokerFileError,
     BrokerParserNotFound,
     BrokerPluginError,
+    InvalidAccountLabel,
     InvalidBroker,
     InvalidTickerMapping,
     InvalidTransaction,
@@ -81,6 +82,31 @@ def test_add_account_strips_surrounding_whitespace_before_storing_the_broker(rep
     account = pipeline.list_accounts(conn, user_id=user_id)[0]
 
     assert account.broker == "acme"
+
+
+@pytest.mark.parametrize("label", ["", "   ", "x" * 101])
+def test_add_account_rejects_a_label_that_is_blank_or_longer_than_the_column(repos, conn, label):
+    with pytest.raises(InvalidAccountLabel):
+        pipeline.add_account(conn, user_id=uuid.uuid4(), broker="acme", account_label=label)
+
+    assert conn.commits == 0
+
+
+def test_add_account_accepts_a_label_exactly_as_long_as_the_column(repos, conn):
+    created = pipeline.add_account(
+        conn, user_id=uuid.uuid4(), broker="acme", account_label="x" * 100
+    )
+
+    assert created == 1
+
+
+def test_add_account_strips_surrounding_whitespace_before_storing_the_label(repos, conn):
+    user_id = uuid.uuid4()
+    pipeline.add_account(conn, user_id=user_id, broker="acme", account_label="  main  ")
+
+    account = pipeline.list_accounts(conn, user_id=user_id)[0]
+
+    assert account.account_label == "main"
 
 
 def test_add_account_is_unaffected_by_a_broker_plugin_discovery_error(repos, conn, monkeypatch):

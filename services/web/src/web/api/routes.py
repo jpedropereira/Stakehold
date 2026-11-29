@@ -185,6 +185,7 @@ _ERROR_LEADS = {
     "transaction_delete.html": "Couldn't delete.",
     "transaction_edit.html": "Couldn't save.",
     "account_delete.html": "Couldn't delete.",
+    "account_rename.html": "Couldn't rename.",
     "labs_save.html": "Couldn't save the lab.",
     "labs_saved_delete.html": "Couldn't delete.",
 }
@@ -905,6 +906,8 @@ async def accounts_page(
             # Set by deletion.py's redirect: 1 if it deleted the account, 0 if it was gone.
             "deleted": _query_int(request, "deleted"),
             "deleted_transactions": _query_int(request, "transactions") or 0,
+            # Set by account_rename.py's redirect: 1 renamed, same (label unchanged), 0 gone.
+            "renamed": request.query_params.get("renamed"),
         },
     )
 

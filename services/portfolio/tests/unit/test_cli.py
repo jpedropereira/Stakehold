@@ -1662,6 +1662,42 @@ def test_edit_transaction_requires_the_ref(capsys):
         )
 
 
+# --- account rename ---
+
+
+def test_account_rename_dispatches_and_reports_the_count(monkeypatch, capsys):
+    captured = {}
+
+    def fake_run(**kw):
+        captured.update(kw)
+        return {"status": "ok", "rows_saved": 1, "accounts_renamed": 1}
+
+    monkeypatch.setattr(cli.jobs, "run_rename_account", fake_run)
+    user_id = uuid.uuid4()
+
+    exit_code = cli.main(
+        ["account", "rename", "--user", str(user_id), "--label", "old", "--new-label", "new"]
+    )
+
+    assert exit_code == 0
+    assert captured == {"user_id": user_id, "account_label": "old", "new_account_label": "new"}
+    assert capsys.readouterr().out == "1 account(s) renamed\n"
+
+
+def test_account_rename_reports_a_taken_label_and_exits_nonzero(monkeypatch, capsys):
+    def boom(**kw):
+        raise cli.PortfolioError("another account of this user already has the label 'new'")
+
+    monkeypatch.setattr(cli.jobs, "run_rename_account", boom)
+
+    exit_code = cli.main(
+        ["account", "rename", "--user", str(uuid.uuid4()), "--label", "old", "--new-label", "new"]
+    )
+
+    assert exit_code == 1
+    assert "already has the label 'new'" in capsys.readouterr().err
+
+
 # --- account delete ---
 
 

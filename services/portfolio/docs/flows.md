@@ -13,6 +13,7 @@ this file; references to sections that stayed in `architecture.md` name it.
 |---|---|---|---|---|---|
 | Account setup | `account add --user <id> --broker <key> --label <label>` | `POST /accounts` | rare, manual | — | `accounts` |
 | Account listing | `account list --user <id>` | `GET /accounts` | manual, on demand | `accounts`, scoped by `user_id` | — (read-only report) |
+| Account rename | `account rename --user <id> --label <old> --new-label <new>` | `PATCH /accounts` (JSON body) | manual, by the account's owner | `accounts`, scoped by `user_id` | `accounts`: the one row's `account_label` (404 if the label didn't resolve, 409 if the new one is taken, 422 if it's blank or too long) |
 | Account delete | `account delete --user <id> --label <label>` | `DELETE /accounts?user_id=&account_label=` | manual, by the account's owner | `accounts`, scoped by `user_id` | `return_snapshots`, `position_snapshots`, `transactions` and `accounts`: every row of the account, in one transaction (404 if the label didn't resolve) |
 | Broker-plugin discovery | `broker list` | `GET /brokers` | manual, on demand | `BROKER_PARSERS`, `CASHFLOW_PARSERS` (in-memory) | — (read-only report: each broker and its import kinds) |
 | Ticker mapping: set | `ticker-mapping set --kind ISIN\|SYMBOL --identifier <id> [--broker <b>] --ticker <t> --user <admin id>` | `PUT /ticker-mappings` | manual, by an admin, as unmapped instruments surface | data-store's `GET /tickers/{ticker}` (the ticker must exist), then `transactions` joined to `accounts` (every account, across users, using the instrument) | `ticker_mappings` (upsert), then `position_snapshots` for each affected account |
@@ -175,6 +176,9 @@ account. **Known edge:** a write to the same account that commits while the dele
 import, or the rebuild that follows one) makes the delete fail with a foreign-key violation and
 roll back whole, with nothing removed. Retrying the delete succeeds. Locking the account row first
 would serialize the two instead, which isn't worth it for something a single user does by hand.
+
+`run_rename_account` rebuilds nothing either, and needs nothing rebuilt: every derived row
+references the account by id, so the rename changes only the label it is looked up by.
 
 **Why:** `GET /positions` reads only `position_snapshots`, and before this nothing but an explicit
 `rebuild-positions` ever wrote it — so a transaction entered through the web UI was durably saved,

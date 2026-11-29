@@ -1041,6 +1041,51 @@ async def test_update_transaction_malformed_response_is_unavailable():
         await _update(client)
 
 
+# --- renaming an account ---
+
+
+async def test_rename_account_sends_both_labels_and_parses_the_result():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["path"] = request.url.path
+        captured["json"] = json.loads(request.content)
+        captured["headers"] = request.headers
+        return httpx.Response(200, json={"status": "ok", "accounts_renamed": 1})
+
+    result = await _client(handler).rename_account(
+        user_id=USER_ID, account_label="my isa", new_account_label="long-term"
+    )
+
+    assert (captured["method"], captured["path"]) == ("PATCH", "/accounts")
+    assert captured["json"] == {
+        "user_id": USER_ID,
+        "account_label": "my isa",
+        "new_account_label": "long-term",
+    }
+    assert captured["headers"]["x-internal-secret"] == INTERNAL_SECRET
+    assert (result.status, result.accounts_renamed) == ("ok", 1)
+
+
+@pytest.mark.parametrize(
+    "status_code, error",
+    [(404, AccountNotFound), (409, AccountLabelConflict), (422, InvalidPortfolioRequest)],
+)
+async def test_rename_account_maps_refusals_to_their_errors(status_code, error):
+    client = _client(lambda request: httpx.Response(status_code, json={"detail": "refused"}))
+
+    with pytest.raises(error):
+        await client.rename_account(user_id=USER_ID, account_label="a", new_account_label="b")
+
+
+async def test_rename_account_malformed_response_is_unavailable():
+    client = _client(lambda request: httpx.Response(200, json={"status": "ok"}))
+
+    with pytest.raises(PortfolioUnavailable):
+        await client.rename_account(user_id=USER_ID, account_label="a", new_account_label="b")
+
+
 # --- deleting an account ---
 
 

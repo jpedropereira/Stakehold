@@ -15,6 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from uuid import UUID
 
+import psycopg.errors
 from portfolio.accounts import repository as accounts_repository
 from portfolio.accounts.repository import Account
 from portfolio.broker_import.base import BrokerParser, CashflowParser
@@ -28,6 +29,7 @@ from portfolio.errors import (
     AccountNotFound,
     BrokerParserNotFound,
     BrokerPluginError,
+    InvalidAccountLabel,
     InvalidBroker,
     InvalidTickerMapping,
     InvalidTransaction,
@@ -154,6 +156,21 @@ def _resolve_import_context(
 
 
 _MAX_BROKER_LENGTH = 50  # must match accounts.broker's VARCHAR(50) in db/schema.sql
+_MAX_ACCOUNT_LABEL_LENGTH = 100  # must match accounts.account_label's VARCHAR(100)
+
+
+def _normalise_account_label(account_label: str) -> str:
+    """The label an add or a rename stores: stripped of surrounding whitespace, so a stray space
+    can't make two labels that read the same differ. Raises InvalidAccountLabel if that leaves
+    it blank, or longer than the column can hold (which would otherwise fail in the database)."""
+    account_label = account_label.strip()
+    if not account_label:
+        raise InvalidAccountLabel("account label must not be blank")
+    if len(account_label) > _MAX_ACCOUNT_LABEL_LENGTH:
+        raise InvalidAccountLabel(
+            f"account label must be at most {_MAX_ACCOUNT_LABEL_LENGTH} characters"
+        )
+    return account_label
 
 
 def add_account(conn, *, user_id: UUID, broker: str, account_label: str) -> int:
@@ -162,7 +179,8 @@ def add_account(conn, *, user_id: UUID, broker: str, account_label: str) -> int:
     label, not checked against BROKER_PARSERS -- account creation (and therefore manual
     transaction entry) must work with zero broker-parser plugins installed; only
     import_transactions needs a registered parser, and checks for one itself. Raises
-    InvalidBroker for a blank/whitespace-only broker or one longer than the column can hold, or
+    InvalidBroker for a blank/whitespace-only broker or one longer than the column can hold,
+    InvalidAccountLabel for the same faults in the label (see _normalise_account_label), or
     AccountLabelConflict if the label is already taken by this user under a *different* broker --
     silently swallowing that disagreement would be exactly the silent-success the logging rule
     forbids. Stored with surrounding whitespace stripped, so incidental whitespace (a stray
@@ -174,6 +192,7 @@ def add_account(conn, *, user_id: UUID, broker: str, account_label: str) -> int:
         raise InvalidBroker("broker must not be blank")
     if len(broker) > _MAX_BROKER_LENGTH:
         raise InvalidBroker(f"broker must be at most {_MAX_BROKER_LENGTH} characters: {broker!r}")
+    account_label = _normalise_account_label(account_label)
 
     with transaction(conn):
         account_id = accounts_repository.insert_account(
@@ -199,6 +218,38 @@ def add_account(conn, *, user_id: UUID, broker: str, account_label: str) -> int:
                 f"{existing.broker!r}, not {broker!r}"
             )
         return 0
+
+
+def rename_account(conn, *, user_id: UUID, account_label: str, new_account_label: str) -> int:
+    """Give this user's account a new label. Returns 1 if renamed, 0 if the new label is the one
+    it already has -- reported upstream as nothing_to_do. Transactions and snapshots reference
+    the account by id, so they follow the rename with nothing rebuilt.
+
+    Raises InvalidAccountLabel for a label add_account would refuse, AccountNotFound if
+    account_label doesn't resolve for this user, and AccountLabelConflict if another of this
+    user's accounts has the new label, whatever its broker: unlike an add, a rename onto a taken
+    label can't be a no-op. A label taken by a concurrent request between the check and the
+    UPDATE is refused by the unique index and reported the same way; an account deleted
+    concurrently is AccountNotFound."""
+    new_account_label = _normalise_account_label(new_account_label)
+    account = _resolve_account(conn, user_id=user_id, account_label=account_label)
+    if new_account_label == account.account_label:
+        return 0
+    conflict = AccountLabelConflict(
+        f"another account of this user already has the label {new_account_label!r}"
+    )
+    if accounts_repository.get_by_label(conn, user_id=user_id, account_label=new_account_label):
+        raise conflict
+    try:
+        with transaction(conn):
+            renamed = accounts_repository.rename_account(
+                conn, user_id=user_id, account_id=account.id, new_label=new_account_label
+            )
+            if not renamed:
+                raise AccountNotFound(f"no account {account_label!r} for this user")
+    except psycopg.errors.UniqueViolation:
+        raise conflict from None
+    return 1
 
 
 def list_user_ids(conn) -> list[UUID]:

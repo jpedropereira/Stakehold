@@ -6,6 +6,7 @@ import httpx
 from web.portfolio_client.base import (
     Account,
     AccountDeleteResult,
+    AccountRenameResult,
     AccountWriteResult,
     Backtest,
     Broker,
@@ -178,6 +179,13 @@ def _transaction_write_result(body: dict) -> TransactionWriteResult:
             positions_rebuild=_opt_status(body, "positions_rebuild"),
             returns_rebuild=_opt_status(body, "returns_rebuild"),
         )
+    except (KeyError, TypeError) as exc:
+        raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
+
+
+def _account_rename_result(body: dict) -> AccountRenameResult:
+    try:
+        return AccountRenameResult(status=body["status"], accounts_renamed=body["accounts_renamed"])
     except (KeyError, TypeError) as exc:
         raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
 
@@ -789,6 +797,22 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         return _ticker_mapping_write_result(_json_body(response))
+
+    async def rename_account(
+        self, *, user_id: str, account_label: str, new_account_label: str
+    ) -> AccountRenameResult:
+        response = await self._request(
+            "PATCH",
+            "/accounts",
+            json={
+                "user_id": user_id,
+                "account_label": account_label,
+                "new_account_label": new_account_label,
+            },
+        )
+        if response.status_code != 200:
+            _raise_for_status(response)
+        return _account_rename_result(_json_body(response))
 
     async def delete_account(self, *, user_id: str, account_label: str) -> AccountDeleteResult:
         response = await self._request(

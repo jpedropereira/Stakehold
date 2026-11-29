@@ -58,7 +58,21 @@ formats, docs links) ever needs to live in the database rather than in code.
 or validated against `auth` (see open items). `ON CONFLICT (user_id, account_label) DO NOTHING`:
 re-running with the same broker is a safe no-op; re-running with a *different* broker for a label
 already taken is rejected rather than silently ignored, since the two calls disagree about a fact
-that can't both be true.
+that can't both be true. The label is stored stripped of surrounding whitespace, and a label that
+is blank after stripping, or longer than the column's 100 characters, is refused with
+`InvalidAccountLabel` (422) before it reaches the database. Before TA-2 neither was checked: a
+blank label was stored, and a too-long one failed in Postgres as a 500.
+
+**Renaming**: `account rename --user <id> --label <old> --new-label <new>` (`PATCH /accounts`)
+is one `UPDATE accounts SET account_label` on the row, scoped by `user_id` like the delete. Nothing
+else changes, because `transactions`, `position_snapshots` and `return_snapshots` reference
+`accounts.id`, never the label; that is what the surrogate key is for. The new label gets the same
+checks as one given to `account add`. Renaming onto a label another of the user's accounts has is
+refused with `AccountLabelConflict` (409), whatever that account's broker: unlike an add, a rename
+onto a taken label has no no-op reading. The unique index on `(user_id, account_label)` is the
+backstop if a concurrent request takes the label between the check and the `UPDATE`, and its
+violation is reported as the same 409. Renaming to the label the account already has is
+`nothing_to_do`. The old label is free to use again afterwards. No DDL changed for this.
 
 **Deleting**: `account delete --user <id> --label <label>` (`DELETE /accounts`) removes the
 account with everything recorded in it: its `return_snapshots`, `position_snapshots` and

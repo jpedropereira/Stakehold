@@ -330,6 +330,17 @@ class AccountWriteResponse(BaseModel):
     accounts_created: int
 
 
+class AccountRenameRequest(BaseModel):
+    user_id: UUID
+    account_label: str
+    new_account_label: str
+
+
+class AccountRenameResponse(BaseModel):
+    status: str
+    accounts_renamed: int
+
+
 class AccountDeleteResponse(BaseModel):
     status: str
     accounts_deleted: int
