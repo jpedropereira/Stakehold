@@ -21,8 +21,8 @@ references a user only by the UUID `auth` issues at signup, as a trusted plain c
 - **Argon2id** via `argon2-cffi` for password hashing, not bcrypt.
 - **PyJWT** (`pyjwt[crypto]`, on `cryptography`) for signing delegated tokens. It is the most
   widely used Python JWT library, signs EdDSA from an `Ed25519PrivateKey`, and exports a public
-  JWK, so it covers both halves of "Delegated tokens" below; the shared verifier (PD-8) can use
-  the same library. `joserfc` would also do, but it offered nothing extra here.
+  JWK, so it covers both halves of "Delegated tokens" below; the shared verifier
+  (`shared.delegated_token`) uses the same library. `joserfc` would also do, but it offered nothing extra here.
 - **Sync route handlers, not `async def`.** psycopg is used synchronously here (a
   `psycopg_pool.ConnectionPool`, not the async pool variant), so routes are plain `def`s — FastAPI
   runs those in its threadpool, which keeps a blocking DB call from stalling the event loop without
@@ -130,9 +130,11 @@ and `service.issue_delegated_token`.
 
 - **Claims**: `iss=auth`, `sub=<user_id>`, `aud=[agent, portfolio]`, `azp=agent`,
   `scope=portfolio:read`, `iat`, `exp`, `jti`; header `alg=EdDSA`, `kid`, `typ=JWT`. `iss` and
-  `iat` go beyond the agent doc's table because the shared verifier (PD-8) checks `iss`. The
-  issuer, audiences and scope are constants in `delegation.py`, not settings: every verifier has
-  to agree on them, so an override could only break verification.
+  `iat` go beyond the agent doc's table because the shared verifier checks `iss`. The
+  issuer, audiences, scope and algorithm are constants, not settings: every verifier has to agree
+  on them, so an override could only break verification. They live in `shared.delegated_token`,
+  next to the verifier ([shared doc](../../shared/docs/architecture.md)), and `delegation.py` and
+  `signing.py` import them. A unit test mints a token here and runs it through that verifier.
 - **EdDSA (Ed25519), not HMAC.** With a shared HMAC key every verifier could mint tokens too, so
   a compromised `agent` could forge one for any user. Only `auth` holds the private key.
 - **`kid` is the RFC 7638 thumbprint of the public key**, computed rather than configured, so it
@@ -159,7 +161,7 @@ and `service.issue_delegated_token`.
   shared image anchor (see "Deployment").
 - **Known limitation: no key rotation.** The JWKS publishes the one current key. Replacing it
   invalidates tokens already issued (for at most one TTL) and needs every verifier's cache to
-  refetch, which PD-8 does on an unknown `kid`. Rotating without that gap means publishing the
+  refetch, which `shared.delegated_token` does on an unknown `kid` (within a 30 s cooldown). Rotating without that gap means publishing the
   old and new keys together for one TTL, i.e. a list of verification-only keys in settings. Not
   built: there's one operator and no rotation schedule yet. **Trigger**: the first planned
   rotation, or a suspected key leak.

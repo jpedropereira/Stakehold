@@ -199,8 +199,10 @@ open part; PD-7 fixed them as above.
   rejects a request whose `user_id` parameter disagrees. During the transition it accepts either
   the internal secret (`web`, unchanged) or a valid delegated token (`agent`). Whether `web` later
   moves to delegated tokens too is an open question below.
-- **`shared`:** the JWKS fetch-and-cache and verification helper is used by at least two services
-  (`agent`, `portfolio`), so it belongs in `services/shared` rather than in two copies.
+- **`shared`** (done, PD-8): `shared.delegated_token`, the JWKS fetch-and-cache and verification
+  helper. Both `agent` and `portfolio` use it, so it lives in `services/shared` rather than in two
+  copies. `agent` builds a `DelegatedTokenVerifier` with `audience="agent"` and answers a
+  `TokenRejected` with 401 and `JwksUnavailable` with 503.
 - **`web`:** mints the token per chat request and forwards it.
 - **`portfolio`, for slice 2's tools:** a user-scoped read route that returns the holdings mix
   (its assets, plus the holdings left out and why). This moves `web`'s `build_default_mix` rule into

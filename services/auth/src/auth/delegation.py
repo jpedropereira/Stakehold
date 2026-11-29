@@ -2,7 +2,7 @@
 
 Pure: the clock and the key are passed in. The claim set is agent/docs/architecture.md's
 "Identity and authorization: the delegated token", plus `iss` and `iat`, which the shared
-verifier (PD-8) checks.
+verifier (`shared.delegated_token`) checks.
 """
 
 import uuid
@@ -10,14 +10,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 import jwt
-from auth.signing import ALGORITHM, SigningKey
+from auth.signing import SigningKey
 
-# Constants, not configuration: every verifier must agree on them, so a per-deployment override
-# could only ever break verification.
-ISSUER = "auth"
-AUDIENCE = ("agent", "portfolio")
-AUTHORIZED_PARTY = "agent"
-SCOPE = "portfolio:read"
+# The claim contract lives in shared, next to the verifier that checks it, so the two can't drift.
+from shared.delegated_token import ALGORITHM, AUDIENCE, AUTHORIZED_PARTY, ISSUER, SCOPE
 
 
 @dataclass(frozen=True)
