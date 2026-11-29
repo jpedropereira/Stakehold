@@ -5,8 +5,9 @@
 Cross-service infrastructure, and nothing else: a thin Postgres connection/transaction/schema-apply
 helper and log setup, factored out after `auth` and `data-store` each ended up with a byte-for-byte
 copy of the same code, typed env readers, and the verifier for `auth`'s delegated tokens, which
-two services need. Not a service — no entry point, no CLI, no schema, no domain logic. Every
-other workspace member depends on this; it depends on nothing workspace-internal.
+two services need. It also has an async counterpart of the database helper, added new for
+`agent`'s `async def` routes (PD-9). Not a service — no entry point, no CLI, no schema, no domain
+logic. Every other workspace member depends on this; it depends on nothing workspace-internal.
 
 ## What it owns
 
@@ -22,6 +23,25 @@ other workspace member depends on this; it depends on nothing workspace-internal
   one-shot CLI/job entry points (`auth db init`, `data-store` ingestion runs), where a pool's
   standing connections would outlive the process for no benefit; `pool.py` is for the read-many,
   short-lived-connection shape an HTTP service has instead.
+- `db/aio.py` — async `connection_pool`, `transaction`, `apply_schema`, around
+  `psycopg_pool.AsyncConnectionPool` (PD-9). For services whose routes are `async def`, starting
+  with `agent`: a sync database call inside an `async def` route blocks the event loop for every
+  other request, the failure `auth`'s doc warns against. psycopg 3 ships an async driver, so
+  the alternative, offloading each repository call with `to_thread`, would spread thread hops
+  across every call site for no gain.
+  - *Same names in a separate module*, not `async_`-prefixed names. Callers write
+    `from shared.db import aio`, so the `aio.` prefix marks every awaited database call, and the
+    API reads exactly like the sync one.
+  - *No `get_connection`.* One-shot jobs and CLIs stay sync, and request-serving services take
+    connections from the pool. Add one when a real async caller needs it.
+  - `apply_schema` reads its file synchronously: one small local file, read once at startup.
+  - *`transaction` rolls back on cancellation too*, unlike the sync one: it catches
+    `BaseException`, since a cancelled task's `CancelledError` isn't an `Exception`, and shields
+    the rollback from the cancellation. Without that, a cancelled transaction's writes stayed
+    pending, and the next commit on the connection, or the pool's own commit when a
+    `pool.connection()` block exits cleanly, kept them. That's why `shared` depends on `anyio`.
+  - Its integration tests run against `app-postgres-test` (agent's future server) inside a
+    throwaway schema per test, since `shared` has no database of its own.
 - `logging_config.py` — `configure_logging`. Installs the one stderr handler every entry point
   needs so `logger.info` isn't silently dropped (Python's default `lastResort` handler only emits
   WARNING and above), and keeps the "results on stdout, everything else on stderr" convention
@@ -99,6 +119,7 @@ its own database would have made it three.
 - `data_store.jobs` and `auth.jobs` — `get_connection`, `apply_schema`, `configure_logging`.
 - `auth.api` — `connection_pool` (opened/closed in the FastAPI lifespan) and `transaction` (each
   write-path repository call still wraps its statements in one, same as `data_store`'s).
+- `shared.db.aio` — none yet. `agent` is the planned first consumer, for its `async def` routes.
 - `auth.settings` and `web.settings` — `int_env`/`bool_env` (`web.settings` also uses
   `float_env`).
 - `auth.delegation` and `auth.signing` — the claim constants from `delegated_token`.

@@ -812,11 +812,11 @@ under row-level security, as in `portfolio`.
 - **Consent:** per user, an append-only log of choices: the policy, when it was set, and the text
   version shown. Each run references the row in force when it ran.
 
-**Async database access.** `shared` provides only a sync pool today (`shared.db.pool`). A sync
-call inside an `async def` route blocks the event loop, which is the failure `auth`'s doc warns
-against. The recommendation is a small `shared` helper around `psycopg_pool.AsyncConnectionPool`,
-since psycopg 3 ships an async driver. The alternative, offloading each repository call to a
-thread, works but spreads `to_thread` across every call site.
+**Async database access.** A sync call inside an `async def` route blocks the event loop, which
+is the failure `auth`'s doc warns against. So `agent` uses `shared.db.aio` (PD-9), a small helper
+around `psycopg_pool.AsyncConnectionPool` with the same `connection_pool`/`transaction`/
+`apply_schema` API as the sync one. The alternative, offloading each repository call to a thread,
+works but spreads `to_thread` across every call site.
 
 ## Observability
 
