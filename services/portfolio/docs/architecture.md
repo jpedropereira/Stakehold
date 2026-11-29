@@ -21,7 +21,7 @@ A structural change may need any of the eight updated.
 
 Recording every transaction across brokerage accounts — for multiple users, each seeing only their
 own — and deriving positions and returns from that record at any point in time, not just "now."
-Two things go in:
+Three things go in:
 
 - **Transactions** — entered manually, or imported from a broker's export file via an installed
   broker-parser plugin. Every transaction's native-currency amount is stored exactly as the
@@ -32,6 +32,9 @@ Two things go in:
   stored in the `ticker_mappings` table and managed by an admin from `web`'s admin page (see the
   [cross-cutting decision](cross-cutting-decisions.md)). Never inferred, never fuzzy-matched.
   Manual entry doesn't need one: it records a `data-store` ticker directly (`TICKER`).
+- **Saved labs** (LF-1) — a user's Labs mixes, saved under a name to come back to: tickers and
+  the weights typed, nothing derived. Backtesting one stays a read (`POST /labs/backtest`), which
+  takes the mix in the request; a saved lab is only where web keeps it between visits.
 
 Two things are derived, not entered — both **materialized**, not computed live:
 
@@ -70,7 +73,7 @@ flowchart TD
     end
 
     subgraph orch["Orchestration"]
-        JOBS["jobs.py · risk_jobs.py<br/><i>runnable units: config + connection + one flow</i>"]
+        JOBS["jobs.py · risk_jobs.py · saved_lab_jobs.py<br/><i>runnable units: config + connection + one flow</i>"]
         PIPE["pipeline.py<br/><i>the flows; broker-parser/cashflow-parser (entry-point discovered)<br/>and datastore-client registries</i>"]
         HFLOW["holdings/flows.py<br/><i>reads that span a user's accounts (PF-1, PF-5)</i>"]
         LFLOW["labs/flows.py<br/><i>backtest fetches, concurrent (LB-4);<br/>risk-free fetch (RK-8)</i>"]
@@ -78,6 +81,7 @@ flowchart TD
         RFLOW["risk/flows.py<br/><i>ex-post risk: TWR + risk-free fetch (RK-11);<br/>ex-ante risk of a mix (RK-17);<br/>rolling windows on both (RK-24);<br/>regime view on both (RK-28);<br/>candidate what-if (RK-19) and ranking (RK-29)</i>"]
         BFLOW["benchmark/flows.py<br/><i>the request's benchmark: fetch + wording (RK-13)</i>"]
         LTFLOW["look_through/flows.py<br/><i>classify holdings + fund snapshots (RK-22)</i>"]
+        SLFLOW["saved_labs/flows.py<br/><i>save, replace, delete a named mix,<br/>one transaction each (LF-1)</i>"]
     end
 
     subgraph domain["Domain modules"]
@@ -94,11 +98,12 @@ flowchart TD
         RISK["risk/<br/>types · weekly · quality · history<br/>windows · risk_free · var_mask<br/>measures · drawdown · tail · single_series<br/>covariance · listwise · ex_ante<br/>correlation · pairing · relative · ex_post<br/>ex_ante_report · rolling · what_if<br/>ranking · fx_decomposition · regimes<br/><i>pure library (RK-6, RK-7, RK-15, RK-16, RK-11, RK-13, RK-17, RK-24, RK-19, RK-26, RK-29, RK-28);<br/>first caller labs/risk (RK-8)</i>"]
         BENCH["benchmark/<br/>base<br/><i>the benchmark's return series and status (RK-13)</i>"]
         LT["look_through/<br/>calculator · issuer · instruments<br/><i>exposures and concentration of a mix (RK-22)</i>"]
+        SL["saved_labs/<br/>base · repository<br/><i>a user's saved, named mixes (LF-1)</i>"]
     end
 
     subgraph found["Foundation"]
         SET["settings.py"]
-        DB["db/schema.sql"]
+        DB["db/<br/>schema.sql · connection · roles<br/><i>row-level security and the two connection kinds (TA-6)</i>"]
         ERR["errors.py<br/><i>PortfolioError and subclasses</i>"]
         DSC["datastore_client/<br/>base · http_client<br/><i>get_fx_rate built (task 14);<br/>price/FX-series/ticker methods built (task 8);<br/>risk-free series built (RK-4);<br/>ETF funds and holdings (RK-22);<br/>regimes (RK-28)</i>"]
     end
@@ -125,6 +130,10 @@ flowchart TD
     TWR --> RET
     TWR --> EURR
     JOBS --> RFLOW
+    JOBS --> SLFLOW
+    SLFLOW --> SL
+    SLFLOW --> SH
+    SL --> ERR
     RFLOW --> TFLOW
     RFLOW --> RISK
     RFLOW --> DSC
@@ -171,13 +180,13 @@ flowchart TD
     DSC -->|HTTP| DSAPI
 ```
 
-**Portfolio owns no `db/connection.py`.** Opening a connection, wrapping a transaction, and
-applying a schema file are identical in every service here, so they live once in the
-[`shared`](../../shared/docs/architecture.md) workspace package — extracted during the auth build
-when its copy turned out near-identical to data-store's. Portfolio imports
-`shared.db.connection` and `shared.logging_config` rather than growing a third copy; `db/` here
-holds only `schema.sql`, which is genuinely portfolio's own. Repository modules import
-`transaction`; `jobs.py` imports `get_connection` and `apply_schema`.
+**Opening a connection, wrapping a transaction, and applying a schema file come from
+[`shared`](../../shared/docs/architecture.md)**, because they are identical in every service
+here. They were extracted during the auth build, when its copy turned out near-identical to
+data-store's. Repository modules import `transaction`, and `jobs.py` imports `apply_schema`.
+What `db/` adds on top is genuinely portfolio's own: `schema.sql`, plus `connection.py` and
+`roles.py`, which exist only because of row-level security (see "User isolation" below).
+`db/connection.py` wraps `shared`'s `get_connection` rather than copying it.
 
 **`jobs.py` is the seam that matters**, for the same reason as data-store's: each `run_*`/`get_*`
 there is one complete operation — load settings, open a connection, run the flow, close the
@@ -192,6 +201,13 @@ same kind of unit and the same layer, called by `api/routes.py` the same way, an
 `jobs.py`'s data-store client check rather than keeping a copy. The split follows a subject
 (the risk endpoints) rather than a kind of job. Splitting reads from writes was rejected,
 because it would have cut through the rebuild-after-write helpers that the write jobs share.
+
+**The saved-lab jobs are `saved_lab_jobs.py` (LF-1)**, for the same reason: `jobs.py` was at
+60 KB. They call `saved_labs/flows.py`, not `pipeline.py`, because a lab touches none of the
+ledger's tables and nothing is rebuilt after it. Each write's transaction is in `flows.py`, beside
+the domain package, as `holdings/flows.py` keeps its orchestration. *Rejected: `labs/`*, which
+stores nothing and depends on data-store. A saved lab depends on neither, and putting the two
+together would give `labs/` a database dependency it doesn't need.
 
 That result is a plain dict of builtins, built by portfolio's own `run_result.py` — following the
 same two-key `{"status", "rows_saved"}` plus per-flow named-counts contract as
@@ -448,6 +464,11 @@ identity — not column-level DDL, which needs its own sign-off pass.
   PositionSnapshot, ReturnSnapshot) is scoped by Account and therefore transitively by User — there
   is no cross-user query path. **Stated assumption, not confirmed**: one user per account, no
   shared/joint accounts.
+- **SavedLab** (LF-1) — identified by `(user, name)`; owns its assets (ticker, weight %, place).
+  The one entity scoped directly by User rather than through an Account, since a mix isn't held
+  anywhere. Its repository takes a `user_id` on every statement, as `accounts/` does, so the
+  "no cross-user query path" rule still holds, and row-level security backs it at the database
+  (see "User isolation"). See [`schema.md`](schema.md)'s `saved_labs`.
 - **TickerLink** (the mapping) — identified by `(instrument_identifier_kind,
   instrument_identifier)`, e.g. `(ISIN, IE00B4L5Y983)` or `(SYMBOL, IWDA)`; maps to a
   `canonical_ticker` string (a `data-store` `raw_market_data.ticker` spelling, e.g. `IWDA.AS`).
@@ -497,6 +518,58 @@ prerequisite on the data-store read API**: the flow table (command, endpoint, ca
 writes), the rebuild-after-write and ticker-mapping follow-on rules, manual entry, cash-ledger
 imports, the HTTP error-mapping contract, and what portfolio reads from data-store.
 
+## User isolation
+
+**Two fences keep one user's data from another's, and the second one is the database's.**
+1. Repositories scope every read by the caller's accounts (`accounts/repository.list_by_user`,
+   `pipeline._resolve_account`), with `user_id` taken from a validated session (`web`) or a
+   verified delegated token (`agent`).
+2. Postgres row-level security on `accounts`, `transactions`, `position_snapshots`,
+   `return_snapshots`, `saved_labs` and `saved_lab_assets` (TA-6, extended to the saved-labs
+   tables by LF-1; the policies are in [`schema.md`](schema.md)'s "Row-level security"). A query that forgets its user filter still returns only the connection's own
+   user's rows. Fence 1 alone would let that one mistake leak across users, and the risk grows
+   with an LLM-driven caller.
+
+**Every connection is one of two kinds** (`db/connection.py`):
+- `user_connection(settings, user_id)` is the `portfolio` role with the session setting
+  `app.user_id`. Every job that acts for one user opens this one, `saved_lab_jobs.py`'s
+  included.
+- `cross_user_connection(settings)` is a second role (`PORTFOLIO_CROSS_USER_DATABASE_URL`) with
+  `BYPASSRLS`, but `SELECT` on four tables only (`db/roles.py`), not the saved-labs tables,
+  which no cross-user command reads. It serves exactly four
+  enumeration reads, each of which hands the real work to per-user jobs:
+  - `list_user_ids` (`rebuild-returns --all`)
+  - `list_accounts_holding` (`refresh-ready-tickers`)
+  - `list_accounts_using_instrument` (ticker-mapping set/delete)
+  - `list_distinct_instruments_all` (the admin unmapped list)
+
+A plain `get_connection` is left for `db init`, `/health` and the global `ticker_mappings`
+writes and list. With no user set, the policies deny every row, so a job that forgets
+`user_connection` fails visibly rather than leaking.
+
+Why these choices:
+- **A separate role for cross-user reads, not a policy exemption.** An exemption (say
+  `app.cross_user = 'on'`) can be set by any connection of the main role, so it fences nothing
+  at the database. With the role, the main role can never see across users, and the
+  credential that can see across users can't write.
+- **The user is set once per connection, not per transaction.** Many reads run outside
+  `transaction()`, so a `SET LOCAL` at that boundary would miss them.
+- **No `SECURITY DEFINER` functions, no table ownership split from the runtime role.** Both
+  were rejected as more machinery for no safety the separate role doesn't already give.
+
+**Known sharp edges:**
+- **The session-wide setting relies on there being no connection pool.** Today every job opens
+  and closes its own connection (see `api/app.py`). Adding `psycopg_pool` means resetting
+  `app.user_id` on every checkout, or moving to transaction scope. Otherwise one user's setting
+  could reach the next request on that connection.
+- **The `portfolio` role owns its tables, so the policies rely on `FORCE ROW LEVEL SECURITY`.**
+  A table created later without `ENABLE`/`FORCE` and a policy has no RLS at all. The integration
+  test `test_db_init_twice_keeps_row_level_security_in_place` lists the tables that must have it,
+  so a new user-owned table belongs on that list too.
+- **Without `PORTFOLIO_CROSS_USER_DATABASE_URL`, `db init` warns and skips the role.** The four
+  cross-user commands then refuse to run, naming the variable. Ticker-mapping set/delete check
+  for it before writing, so a mapping is never saved with its rebuilds left undone.
+
 ## Configuration
 
 Much smaller than data-store's, since portfolio has no scraping/exchange-resolution reference data
@@ -504,7 +577,7 @@ of its own:
 
 | File | Committed? | Why |
 |---|---|---|
-| `.env` (`PORTFOLIO_DATABASE_URL`, `APP_POSTGRES_ADMIN_DATABASE_URL`, `DATASTORE_API_URL`, `INTERNAL_API_SECRET`, `PORTFOLIO_INTERNAL_SECRET`, `PORTFOLIO_API_HOST`, `PORTFOLIO_API_PORT`) | no — gitignored | Credentials, per-environment. **Not** the bare `DATABASE_URL`: data-store already owns that name, and both suites can run in one pytest process where a shared name would collide — the same reasoning behind `AUTH_DATABASE_URL`. `PORTFOLIO_DATABASE_URL` names the *service*, not the instance, so a future service sharing `app-postgres` gets its own name and its own role. `APP_POSTGRES_ADMIN_DATABASE_URL` is the one exception — it names the *instance*, because the admin role it points at is the shared container's own bootstrap role, not any one service's; see the role/schema paragraph above. **`INTERNAL_API_SECRET` is likewise deliberately unprefixed** (built at task 14), matching data-store's own env var name exactly — it's the one shared credential both sides of an internal *outbound* call (to data-store) must agree on, not a portfolio-owned setting. **`PORTFOLIO_INTERNAL_SECRET` (built at task 9) is a separate, prefixed credential for the *inbound* direction** — what `web` sends as `X-Internal-Secret` when calling portfolio's own HTTP API, matching `AUTH_INTERNAL_SECRET`'s convention. Keeping the inbound and outbound secrets distinct means either can be rotated without touching the other; a deployment could otherwise be tempted to reuse one secret both ways, at the cost of one leak compromising both edges. `PORTFOLIO_API_HOST`/`PORTFOLIO_API_PORT` default to `0.0.0.0`/`8002` (web is 8000, auth 8001, data-store's read API 8082). All four API-related settings are optional at `load_settings()` — the CLI must keep working with no API ever run; `create_app()` checks `PORTFOLIO_INTERNAL_SECRET` itself at startup, data-store's own pattern, and `import-cashflow`/`rebuild-returns` check `DATASTORE_API_URL`/`INTERNAL_API_SECRET` themselves. |
+| `.env` (`PORTFOLIO_DATABASE_URL`, `PORTFOLIO_CROSS_USER_DATABASE_URL`, `APP_POSTGRES_ADMIN_DATABASE_URL`, `DATASTORE_API_URL`, `INTERNAL_API_SECRET`, `PORTFOLIO_INTERNAL_SECRET`, `PORTFOLIO_API_HOST`, `PORTFOLIO_API_PORT`) | no — gitignored | Credentials, per-environment. **Not** the bare `DATABASE_URL`: data-store already owns that name, and both suites can run in one pytest process where a shared name would collide — the same reasoning behind `AUTH_DATABASE_URL`. `PORTFOLIO_DATABASE_URL` names the *service*, not the instance, so a future service sharing `app-postgres` gets its own name and its own role. `PORTFOLIO_CROSS_USER_DATABASE_URL` (TA-6) points at the read-only role that bypasses row-level security. It is optional at `load_settings()`, and `db/connection.cross_user_connection` checks it itself, so per-user commands work without it (see "User isolation"). `APP_POSTGRES_ADMIN_DATABASE_URL` is the one exception — it names the *instance*, because the admin role it points at is the shared container's own bootstrap role, not any one service's; see the role/schema paragraph above. **`INTERNAL_API_SECRET` is likewise deliberately unprefixed** (built at task 14), matching data-store's own env var name exactly — it's the one shared credential both sides of an internal *outbound* call (to data-store) must agree on, not a portfolio-owned setting. **`PORTFOLIO_INTERNAL_SECRET` (built at task 9) is a separate, prefixed credential for the *inbound* direction** — what `web` sends as `X-Internal-Secret` when calling portfolio's own HTTP API, matching `AUTH_INTERNAL_SECRET`'s convention. Keeping the inbound and outbound secrets distinct means either can be rotated without touching the other; a deployment could otherwise be tempted to reuse one secret both ways, at the cost of one leak compromising both edges. `PORTFOLIO_API_HOST`/`PORTFOLIO_API_PORT` default to `0.0.0.0`/`8002` (web is 8000, auth 8001, data-store's read API 8082). All four API-related settings are optional at `load_settings()` — the CLI must keep working with no API ever run; `create_app()` checks `PORTFOLIO_INTERNAL_SECRET` itself at startup, data-store's own pattern, and `import-cashflow`/`rebuild-returns` check `DATASTORE_API_URL`/`INTERNAL_API_SECRET` themselves. |
 | `.env.example` | yes | Template, matching data-store's convention |
 
 `PORTFOLIO_RETURNS_REFRESH_SECONDS` (default `21600`) isn't a `settings.py` setting: only the
@@ -552,6 +625,7 @@ data-store.
    `returns/calculator.py` next, since it's the one with an external dependency
    (`datastore_client`) deliberately kept out of the pure function itself.
 5. `jobs.py` — how configuration, a connection and a flow become one runnable operation, called by
-   both the CLI and the HTTP API. `risk_jobs.py` holds the risk endpoints' jobs, in the same shape.
+   both the CLI and the HTTP API. `risk_jobs.py` holds the risk endpoints' jobs, in the same shape,
+   and `saved_lab_jobs.py` the saved labs' (LF-1).
 6. `api/routes.py` and `api/app.py` — the HTTP entry point; read after `jobs.py`, since a route is
    argument parsing plus one call into it and nothing else. See [`flows.md`](flows.md)'s "HTTP API".

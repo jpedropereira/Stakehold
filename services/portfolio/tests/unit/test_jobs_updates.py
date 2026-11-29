@@ -42,6 +42,8 @@ def fake_conn(monkeypatch):
     monkeypatch.setattr(jobs, "load_settings", _settings)
     conn = _FakeConnection()
     monkeypatch.setattr(jobs, "get_connection", lambda url: conn)
+    monkeypatch.setattr(jobs, "user_connection", lambda settings, user_id: conn)
+    monkeypatch.setattr(jobs, "cross_user_connection", lambda settings: conn)
     return conn
 
 
@@ -227,6 +229,28 @@ def test_run_rename_account_reports_the_rename_and_rebuilds_nothing(
     assert captured == {"user_id": user_id, "account_label": "old", "new_account_label": "new"}
     assert fake_conn.closed is True
     assert rebuild_calls == []
+
+
+def test_run_rename_account_runs_on_a_connection_scoped_to_the_user(monkeypatch, fake_conn):
+    """Row-level security (TA-6) shows a connection only its user's rows: on a plain connection
+    the UPDATE would match nothing and every rename would read as AccountNotFound."""
+    opened = []
+
+    def scoped(settings, user_id):
+        opened.append(user_id)
+        return fake_conn
+
+    def unscoped(url):
+        raise AssertionError("rename must not use an unscoped connection")
+
+    monkeypatch.setattr(jobs, "user_connection", scoped)
+    monkeypatch.setattr(jobs, "get_connection", unscoped)
+    monkeypatch.setattr(jobs.pipeline, "rename_account", lambda conn, **kw: 1)
+    user_id = uuid.uuid4()
+
+    jobs.run_rename_account(user_id=user_id, account_label="old", new_account_label="new")
+
+    assert opened == [user_id]
 
 
 def test_run_rename_account_to_the_same_label_is_nothing_to_do(monkeypatch, fake_conn, caplog):
