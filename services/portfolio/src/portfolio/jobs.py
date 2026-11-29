@@ -572,6 +572,39 @@ def run_delete_account(
     )
 
 
+def run_rename_account(
+    *, user_id: UUID, account_label: str, new_account_label: str, settings: Settings | None = None
+) -> dict[str, int | str]:
+    """Give one account a new label. Domain errors propagate. Nothing is rebuilt: transactions
+    and snapshots reference the account by id, so they follow the rename as they are."""
+    configure_logging()
+    settings = settings or load_settings()
+    conn = get_connection(settings.database_url)
+    try:
+        logger.info(
+            "account rename: renaming account %r to %r (user %s).",
+            account_label,
+            new_account_label,
+            user_id,
+        )
+        renamed = pipeline.rename_account(
+            conn,
+            user_id=user_id,
+            account_label=account_label,
+            new_account_label=new_account_label,
+        )
+    finally:
+        conn.close()
+
+    if renamed:
+        logger.info("account rename: done, %d account(s) renamed.", renamed)
+    else:
+        logger.info("account rename: done, nothing to do: the label is unchanged.")
+    return build_run_result(
+        units_total=renamed, rows_saved=renamed, failed=0, accounts_renamed=renamed
+    )
+
+
 def run_import_transactions(
     *, user_id: UUID, account_label: str, file_path: Path, settings: Settings | None = None
 ) -> dict[str, int | str]:

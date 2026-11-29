@@ -17,6 +17,13 @@
   {% elif deleted == 0 %}
   {% call banner("warning") %}<strong>Nothing deleted.</strong> That account no longer exists.{% endcall %}
   {% endif %}
+  {% if renamed == "1" %}
+  {% call banner("success") %}<strong>Account renamed.</strong>{% endcall %}
+  {% elif renamed == "same" %}
+  {% call banner("warning") %}<strong>Nothing renamed.</strong> The label is unchanged.{% endcall %}
+  {% elif renamed == "0" %}
+  {% call banner("warning") %}<strong>Nothing renamed.</strong> That account no longer exists.{% endcall %}
+  {% endif %}
   {% if accounts|default([]) %}
   <ul class="account-list">
     {% for account in accounts %}
@@ -28,6 +35,7 @@
         <a class="btn btn-secondary" href="/transactions{{ account_query }}">Transactions</a>
         <a class="btn btn-secondary" href="/transactions/new{{ account_query }}">Add</a>
         <a class="btn btn-secondary" href="/transactions/import{{ account_query }}">Import</a>
+        <a class="btn btn-secondary" href="/accounts/rename{{ account_query }}">Rename<span class="visually-hidden"> {{ account.account_label }}</span></a>
         {# A link to the confirmation page, which is the whole flow without JS; with it,
            confirm_dialog.js opens the dialog below instead. #}
         <a class="btn btn-ghost" href="/accounts/delete{{ account_query }}" data-confirm="delete-account-dialog" data-confirm-summary="{{ account_summary(account.account_label, transaction_counts.get(account.account_label)) }}">Delete<span class="visually-hidden"> {{ account.account_label }}</span></a>

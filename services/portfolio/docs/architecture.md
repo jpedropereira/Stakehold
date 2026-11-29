@@ -442,7 +442,9 @@ identity — not column-level DDL, which needs its own sign-off pass.
   Any broker-side account identifier a plugin's export happens to carry is **not stored at all**
   — no known export format self-identifies its account, so matching is always by the
   caller-supplied `--account`, which leaves a stored broker-side id as display-only data with no
-  reader. See [`schema.md`](schema.md)'s `accounts` section. Every downstream entity (Transaction,
+  reader. See [`schema.md`](schema.md)'s `accounts` section. The label is the user's handle, not
+  the key: every downstream row references the account's surrogate id, which is what lets a rename
+  (TA-2) be one `UPDATE` with nothing rebuilt. Every downstream entity (Transaction,
   PositionSnapshot, ReturnSnapshot) is scoped by Account and therefore transitively by User — there
   is no cross-user query path. **Stated assumption, not confirmed**: one user per account, no
   shared/joint accounts.

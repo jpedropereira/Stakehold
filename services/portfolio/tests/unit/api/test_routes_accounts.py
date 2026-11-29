@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 from portfolio import jobs
-from portfolio.errors import AccountNotFound
+from portfolio.errors import AccountLabelConflict, AccountNotFound, InvalidAccountLabel
 
 
 def test_list_accounts_returns_the_jobs_own_list(monkeypatch, client):
@@ -199,3 +199,52 @@ def test_delete_account_lets_an_unknown_account_reach_the_404_handler(monkeypatc
 
     with pytest.raises(AccountNotFound):
         client.delete("/accounts", params={"user_id": str(uuid.uuid4()), "account_label": "main"})
+
+
+def test_rename_account_passes_both_labels_to_the_job_and_returns_200(monkeypatch, client):
+    captured = {}
+
+    def fake_run(**kw):
+        captured.update(kw)
+        return {"status": "ok", "rows_saved": 1, "accounts_renamed": 1}
+
+    monkeypatch.setattr(jobs, "run_rename_account", fake_run)
+    user_id = uuid.uuid4()
+
+    response = client.patch(
+        "/accounts",
+        json={"user_id": str(user_id), "account_label": "main / old", "new_account_label": "new"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "accounts_renamed": 1}
+    assert captured == {
+        "user_id": user_id,
+        "account_label": "main / old",
+        "new_account_label": "new",
+        "settings": captured["settings"],
+    }
+
+
+@pytest.mark.parametrize("missing", ["user_id", "account_label", "new_account_label"])
+def test_rename_account_requires_the_user_and_both_labels(client, missing):
+    body = {"user_id": str(uuid.uuid4()), "account_label": "old", "new_account_label": "new"}
+    del body[missing]
+
+    assert client.patch("/accounts", json=body).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "error", [AccountNotFound("gone"), AccountLabelConflict("taken"), InvalidAccountLabel("blank")]
+)
+def test_rename_account_lets_domain_errors_reach_the_handlers(monkeypatch, client, error):
+    def boom(**kw):
+        raise error
+
+    monkeypatch.setattr(jobs, "run_rename_account", boom)
+
+    with pytest.raises(type(error)):
+        client.patch(
+            "/accounts",
+            json={"user_id": str(uuid.uuid4()), "account_label": "old", "new_account_label": "x"},
+        )

@@ -29,6 +29,8 @@ from portfolio import jobs, risk_jobs
 from portfolio.api.models import (
     AccountCreateRequest,
     AccountDeleteResponse,
+    AccountRenameRequest,
+    AccountRenameResponse,
     AccountResponse,
     AccountWriteResponse,
     BacktestRequest,
@@ -188,6 +190,20 @@ def create_account(
     )
     response.status_code = _write_status_code(result)
     return result
+
+
+@router.patch("/accounts", response_model=AccountRenameResponse)
+def rename_account(body: AccountRenameRequest, settings: Settings = Depends(get_settings)) -> dict:
+    """Renames the account; its transactions and snapshots follow, since they reference it by id.
+    200 with status nothing_to_do if the label is unchanged. A blank or too-long label is a 422,
+    a label another of the user's accounts has is a 409, and an unknown account, or another
+    user's, is a 404, all via app.py's handlers."""
+    return jobs.run_rename_account(
+        user_id=body.user_id,
+        account_label=body.account_label,
+        new_account_label=body.new_account_label,
+        settings=settings,
+    )
 
 
 @router.delete("/accounts", response_model=AccountDeleteResponse)

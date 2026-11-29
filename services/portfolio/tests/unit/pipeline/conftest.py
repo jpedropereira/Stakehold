@@ -72,6 +72,21 @@ class FakeAccountsRepo:
                 return 1
         return 0
 
+    def rename_account(self, conn, *, user_id, account_id, new_label):
+        for key, account in list(self.by_key.items()):
+            if account.id == account_id and account.user_id == user_id:
+                del self.by_key[key]
+                renamed = Account(
+                    id=account.id,
+                    user_id=account.user_id,
+                    broker=account.broker,
+                    account_label=new_label,
+                    created_at=account.created_at,
+                )
+                self.by_key[(user_id, new_label)] = renamed
+                return 1
+        return 0
+
 
 class FakeTransactionsRepo:
     """Standing in for the real repository's SQL join to `accounts` -- given a reference to the

@@ -420,7 +420,9 @@ Every route `web` serves, with what it requires and which upstream calls it make
   that doesn't resolve and a reference that isn't in it alike, and either way there is nothing of
   the visitor's to delete, so the client maps every 404 on this call to that one error rather than
   guessing from the message. The account delete added `delete_account` (`DELETE /accounts`) and
-  its `AccountDeleteResult`; its 404 is the existing `AccountNotFound`. (A `list_growth` call for
+  its `AccountDeleteResult`; its 404 is the existing `AccountNotFound`. TA-2 added
+  `rename_account` (`PATCH /accounts`) and its `AccountRenameResult`; its 404, 409 and 422 are
+  the existing `AccountNotFound`, `AccountLabelConflict` and `InvalidPortfolioRequest`. (A `list_growth` call for
   `GET /returns/growth` existed until growth since inception was removed.) PF-3 added `list_holdings` (`GET /holdings`) and its
   `Holdings`/`Holding`/`HoldingAccount`/`HoldingsTotals`, which mirror PF-1's response field for
   field. The summing across accounts is `portfolio`'s, so the combined page makes one call
@@ -612,6 +614,12 @@ Every route `web` serves, with what it requires and which upstream calls it make
   `_transaction_page_context` (portfolio has no single-transaction read, so both pages search the
   account's log). It parses the form with `routes.py`'s `_parse_transaction_form`, so an edit is
   checked exactly as a new entry is, with portfolio's own validation the final gate.
+- `api/account_rename.py` (TA-2) — the account rename: `GET`/`POST /accounts/rename`, on its own
+  router for the same reason. A page with one field rather than a dialog: a rename needs no
+  confirmation, and the page works without JS. Every check on the label (blank, too long, taken)
+  is portfolio's, shown on the page with what was typed kept. The redirect back to `/accounts`
+  carries only the outcome (`renamed=1`, `same` or `0`), never the label, for the same reason as
+  the delete's banner.
 - `transaction_counts.py` — `load_transaction_counts`, each account's transaction count for
   an account delete's warning. Its own module, like `ticker_status.py`, so `routes.py` (the
   accounts list) and `api/deletion.py` (the confirmation page) share it without importing each
@@ -633,14 +641,15 @@ Every route `web` serves, with what it requires and which upstream calls it make
 - `templates/`, `static/` — Jinja2 templates (`base.html`, which holds the skip link, the
   top nav and the theme toggle, plus one per page; `partials/_form_errors.html` for the htmx swap
   target; `partials/_banner.html`, the message macro, and `partials/_logo.html`, the two-logo
-  pair (UI-12); `partials/_account_header.html`, included by the four account-scoped pages;
+  pair (UI-12); `partials/_account_header.html`, included by every account-scoped page;
   `partials/_delta.html`, the gain/loss-colored figure macro shared by home and portfolio;
   `partials/_ticker.html` (UX-1), a ticker with its full name in a tooltip;
   `partials/_fold.html` (UX-7), the `<details>` that folds secondary detail;
   `partials/_delete_dialog.html`, the confirmation dialog macro, and
   `partials/_transaction_summary.html` and `partials/_account_summary.html`, the one line
   naming what a delete takes, which a dialog and its confirmation page
-  (`transaction_delete.html`, `account_delete.html`) both show;
+  (`transaction_delete.html`, `account_delete.html`) both show; `account_rename.html`, the
+  rename page;
   `account_not_found.html`, their shared 404; and `error.html`, every other error page) and
   `web.css` and `layout.css` (UX-11, the page grids, split off to keep both under 64KB) plus
   vendored `htmx.min.js`. Same-origin scripts: `htmx-error-swap.js` (also the

@@ -1,7 +1,9 @@
 """jobs.run_update_transaction: the edit runs on its own connection, then the account's positions
 and returns are rebuilt, isolated so a rebuild failure is reported rather than turning a saved
-edit into an error. An edit that changed nothing rebuilds nothing. Kept out of test_jobs.py,
-which is over the 64KB limit, so its small helpers are repeated here rather than shared."""
+edit into an error. An edit that changed nothing rebuilds nothing. jobs.run_rename_account:
+nothing is rebuilt, since everything derived from the account references it by id. Kept out of
+test_jobs.py, which is over the 64KB limit, so its small helpers are repeated here rather than
+shared."""
 
 import logging
 import uuid
@@ -10,7 +12,7 @@ from decimal import Decimal
 
 import pytest
 from portfolio import jobs
-from portfolio.errors import TransactionNotFound
+from portfolio.errors import AccountLabelConflict, TransactionNotFound
 from portfolio.settings import SettingsError
 
 
@@ -202,3 +204,60 @@ def test_run_update_transaction_requires_data_store_settings_for_a_ticker(monkey
 
     with pytest.raises(SettingsError):
         _update(instrument_identifier="IWDA.AS", instrument_identifier_kind="TICKER")
+
+
+# --- run_rename_account ---
+
+
+def test_run_rename_account_reports_the_rename_and_rebuilds_nothing(
+    monkeypatch, fake_conn, rebuild_calls
+):
+    captured = {}
+
+    def fake_rename(conn, **kw):
+        captured.update(kw)
+        return 1
+
+    monkeypatch.setattr(jobs.pipeline, "rename_account", fake_rename)
+    user_id = uuid.uuid4()
+
+    result = jobs.run_rename_account(user_id=user_id, account_label="old", new_account_label="new")
+
+    assert result == {"status": "ok", "rows_saved": 1, "accounts_renamed": 1}
+    assert captured == {"user_id": user_id, "account_label": "old", "new_account_label": "new"}
+    assert fake_conn.closed is True
+    assert rebuild_calls == []
+
+
+def test_run_rename_account_to_the_same_label_is_nothing_to_do(monkeypatch, fake_conn, caplog):
+    monkeypatch.setattr(jobs.pipeline, "rename_account", lambda conn, **kw: 0)
+
+    with caplog.at_level(logging.INFO, logger="portfolio.jobs"):
+        result = jobs.run_rename_account(
+            user_id=uuid.uuid4(), account_label="same", new_account_label="same"
+        )
+
+    assert result == {"status": "nothing_to_do", "rows_saved": 0, "accounts_renamed": 0}
+    assert "account rename: done, nothing to do: the label is unchanged." in caplog.text
+
+
+def test_run_rename_account_logs_what_it_renames_and_the_outcome(monkeypatch, fake_conn, caplog):
+    monkeypatch.setattr(jobs.pipeline, "rename_account", lambda conn, **kw: 1)
+
+    with caplog.at_level(logging.INFO, logger="portfolio.jobs"):
+        jobs.run_rename_account(user_id=uuid.uuid4(), account_label="old", new_account_label="new")
+
+    assert "account rename: renaming account 'old' to 'new'" in caplog.text
+    assert "account rename: done, 1 account(s) renamed." in caplog.text
+
+
+def test_run_rename_account_propagates_a_conflict_and_closes_the_connection(monkeypatch, fake_conn):
+    def boom(conn, **kw):
+        raise AccountLabelConflict("taken")
+
+    monkeypatch.setattr(jobs.pipeline, "rename_account", boom)
+
+    with pytest.raises(AccountLabelConflict):
+        jobs.run_rename_account(user_id=uuid.uuid4(), account_label="old", new_account_label="new")
+
+    assert fake_conn.closed is True

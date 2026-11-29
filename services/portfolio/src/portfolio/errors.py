@@ -50,6 +50,13 @@ class InvalidBroker(PortfolioError):
     status_code = 422
 
 
+class InvalidAccountLabel(PortfolioError):
+    """An account's label, on `account add` or `account rename`, was blank/whitespace-only, or
+    longer than accounts.account_label's column can hold."""
+
+    status_code = 422
+
+
 class AccountNotFound(PortfolioError):
     """`--account <label>` did not resolve to an account owned by the given user.
 
@@ -62,10 +69,11 @@ class AccountNotFound(PortfolioError):
 
 
 class AccountLabelConflict(PortfolioError):
-    """`account add` re-used a label already taken by this user, under a different broker.
+    """`account add` re-used a label already taken by this user, under a different broker, or
+    `account rename` asked for a label another of this user's accounts has (whatever its broker).
 
-    Re-running with the same broker is a safe no-op (nothing_to_do); disagreeing about the
-    broker is not, and must not be swallowed silently.
+    Re-running an add with the same broker is a safe no-op (nothing_to_do); disagreeing about
+    the broker is not, and must not be swallowed silently.
     """
 
     status_code = 409

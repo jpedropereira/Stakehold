@@ -183,6 +183,13 @@ class TransactionWriteResult:
 
 
 @dataclass(frozen=True)
+class AccountRenameResult:
+    # nothing_to_do when the new label was the one the account already had.
+    status: str
+    accounts_renamed: int
+
+
+@dataclass(frozen=True)
 class AccountDeleteResult:
     status: str
     accounts_deleted: int
@@ -990,6 +997,14 @@ class PortfolioClient(Protocol):
         content: bytes,
         content_type: str,
     ) -> TransactionWriteResult: ...
+
+    # Gives the account a new label; its transactions, holdings and returns follow it. Raises
+    # AccountNotFound when the label doesn't resolve for this user, AccountLabelConflict when
+    # another of the user's accounts has the new label, and InvalidPortfolioRequest with
+    # portfolio's message for a blank or too-long label.
+    async def rename_account(
+        self, *, user_id: str, account_label: str, new_account_label: str
+    ) -> AccountRenameResult: ...
 
     # Deletes the account and everything recorded in it. Raises AccountNotFound when the label
     # doesn't resolve for this user.

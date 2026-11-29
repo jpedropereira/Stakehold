@@ -70,6 +70,13 @@ def _account_list(args: argparse.Namespace) -> int:
     return _report(result, "account(s)", count_key="accounts_listed")
 
 
+def _account_rename(args: argparse.Namespace) -> int:
+    result = jobs.run_rename_account(
+        user_id=args.user, account_label=args.label, new_account_label=args.new_label
+    )
+    return _report(result, "account(s) renamed")
+
+
 def _account_delete(args: argparse.Namespace) -> int:
     result = jobs.run_delete_account(user_id=args.user, account_label=args.label)
     print(
@@ -323,6 +330,16 @@ def _build_parser() -> argparse.ArgumentParser:
     list_parser = account_subparsers.add_parser("list", help="List a user's accounts")
     list_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
     list_parser.set_defaults(handler=_account_list)
+
+    rename_parser = account_subparsers.add_parser(
+        "rename", help="Give an account a new label; its transactions follow it"
+    )
+    rename_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
+    rename_parser.add_argument(
+        "--label", required=True, help="The current --label of the account to rename"
+    )
+    rename_parser.add_argument("--new-label", required=True, help="The label to give it")
+    rename_parser.set_defaults(handler=_account_rename)
 
     delete_account_parser = account_subparsers.add_parser(
         "delete", help="Delete an account with all its transactions -- can't be undone"
