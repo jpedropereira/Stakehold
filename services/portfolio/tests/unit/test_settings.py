@@ -152,3 +152,19 @@ def test_cross_user_database_url_loads_from_env(monkeypatch):
         load_settings().cross_user_database_url
         == "postgresql://portfolio_cross_user:pass@localhost/app"
     )
+
+
+def test_auth_jwks_url_defaults_to_none(monkeypatch):
+    """Optional: without it portfolio still serves web over the internal secret, and refuses
+    delegated tokens (api/app.py)."""
+    monkeypatch.setenv("PORTFOLIO_DATABASE_URL", "postgresql://user:pass@localhost/app")
+    monkeypatch.delenv("PORTFOLIO_AUTH_JWKS_URL", raising=False)
+
+    assert load_settings().auth_jwks_url is None
+
+
+def test_auth_jwks_url_loads_from_env(monkeypatch):
+    monkeypatch.setenv("PORTFOLIO_DATABASE_URL", "postgresql://user:pass@localhost/app")
+    monkeypatch.setenv("PORTFOLIO_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
+
+    assert load_settings().auth_jwks_url == "http://auth-api:8001/.well-known/jwks.json"

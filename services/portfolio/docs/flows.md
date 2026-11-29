@@ -493,7 +493,9 @@ path segment.** A label is user-chosen free text up to 100 characters and may co
 no amount of path-segment escaping survives cleanly through a proxy; `user_id` is likewise
 explicit, matching `cli.py`'s `--user` and this document's existing "`user_id` is trusted input"
 stance (see [`architecture.md`](architecture.md)'s "Conceptual entity model") — the shared secret proves a legitimate internal
-caller, not a specific user.
+caller, not a specific user. That holds for the secret only. On the read routes that also take
+`agent`'s delegated token (PD-10), a token's `user_id` comes from its `sub`; see
+[`architecture.md`](architecture.md)'s "Inbound authentication".
 
 **Error mapping moved the `except PortfolioError` out of `jobs.py`, into each entry point.**
 Before this task, every `run_*` job caught `PortfolioError` and collapsed it into a generic
@@ -599,7 +601,8 @@ is reported in that asset's `status`. See [`risk-flows.md`](risk-flows.md)'s "La
   caller" (i.e., `web`), not cryptographically that a specific `user_id` came from a session that
   service actually authenticated — the same accepted gap `auth/docs/architecture.md` documents
   for its own shared-secret model, and the same reasoning behind treating `user_id` as trusted
-  input ([`architecture.md`](architecture.md)'s "Conceptual entity model").
+  input ([`architecture.md`](architecture.md)'s "Conceptual entity model"). The delegated
+  token doesn't have this gap, but only `agent` sends it, and only to the read routes.
 
 ## Cross-service prerequisite: the data-store read API
 

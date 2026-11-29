@@ -4,8 +4,14 @@ cli.py has for every command. Nothing here touches SQL, pipeline.py, or a reposi
 account_label is always a query parameter or a request-body field, never a path segment --
 labels are user-chosen free text up to 100 chars and may contain '/', which no amount of
 path-segment escaping survives cleanly through a proxy. user_id is likewise explicit, matching
-cli.py's --user and docs/architecture.md's "user_id is trusted input" stance -- the internal
-secret proves a legitimate internal caller, not a specific user.
+cli.py's --user.
+
+Two routers, one per credential (api/security.py). `router` takes web's internal secret only,
+and user_id is trusted as sent: the secret proves a legitimate internal caller, not a specific
+user. `delegated_read_router` holds the read routes Pedro's tools use, and also takes agent's
+delegated token. There user_id comes from resolve_user_id, which takes it from the token's `sub`.
+A route moves to it only by a decision recorded in docs/architecture.md's "Inbound
+authentication"; test_delegated_tokens.py pins the set.
 """
 
 import logging
@@ -74,7 +80,12 @@ from portfolio.api.models import (
     WhatIfRequest,
     WhatIfResponse,
 )
-from portfolio.api.security import get_settings, require_internal_secret
+from portfolio.api.security import (
+    authenticate_reader,
+    get_settings,
+    require_internal_secret,
+    resolve_user_id,
+)
 from portfolio.benchmark.base import DEFAULT_BENCHMARK
 from portfolio.risk.what_if import PRO_RATA, Funding
 from portfolio.run_result import STATUS_OK
@@ -86,9 +97,11 @@ logger = logging.getLogger(__name__)
 
 # Unauthenticated on purpose -- a liveness/readiness probe must work before any secret is
 # provisioned, and before a caller could send one. Every other route depends on
-# require_internal_secret via this router.
+# require_internal_secret or authenticate_reader via one of the routers below.
 health_router = APIRouter()
 router = APIRouter(dependencies=[Depends(require_internal_secret)])
+# Never a write route: agent has no write path into portfolio (agent/docs/architecture.md).
+delegated_read_router = APIRouter(dependencies=[Depends(authenticate_reader)])
 
 # Cheap enough to run on every healthcheck tick: to_regclass is a catalogue lookup, not a scan,
 # and returns NULL rather than erroring for a table that doesn't exist. Unqualified table names
@@ -502,9 +515,9 @@ def rebuild_positions(
 # --- holdings ---
 
 
-@router.get("/holdings", response_model=HoldingsResponse)
+@delegated_read_router.get("/holdings", response_model=HoldingsResponse)
 def list_holdings(
-    user_id: UUID = Query(...),
+    user_id: UUID = Depends(resolve_user_id),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     return jobs.get_holdings(user_id=user_id, settings=settings)
@@ -541,9 +554,9 @@ def list_latest_returns(
     return jobs.get_latest_returns(user_id=user_id, account_label=account_label, settings=settings)
 
 
-@router.get("/returns/portfolio", response_model=PortfolioReturnsResponse)
+@delegated_read_router.get("/returns/portfolio", response_model=PortfolioReturnsResponse)
 def list_portfolio_returns(
-    user_id: UUID = Query(...),
+    user_id: UUID = Depends(resolve_user_id),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     settings: Settings = Depends(get_settings),
@@ -551,24 +564,24 @@ def list_portfolio_returns(
     return jobs.get_portfolio_returns(user_id=user_id, start=start, end=end, settings=settings)
 
 
-@router.get("/returns/portfolio/twr", response_model=PortfolioTwrResponse)
+@delegated_read_router.get("/returns/portfolio/twr", response_model=PortfolioTwrResponse)
 def get_portfolio_twr(
-    user_id: UUID = Query(...),
+    user_id: UUID = Depends(resolve_user_id),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     return jobs.get_portfolio_twr(user_id=user_id, settings=settings)
 
 
-@router.get("/risk/ex-post", response_model=ExPostRiskResponse)
+@delegated_read_router.get("/risk/ex-post", response_model=ExPostRiskResponse)
 def get_ex_post_risk(
-    user_id: UUID = Query(...),
+    user_id: UUID = Depends(resolve_user_id),
     benchmark: str = Query(default=DEFAULT_BENCHMARK, min_length=1, max_length=20),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     return risk_jobs.get_ex_post_risk(user_id=user_id, benchmark=benchmark, settings=settings)
 
 
-@router.post("/risk/ex-ante", response_model=ExAnteRiskResponse)
+@delegated_read_router.post("/risk/ex-ante", response_model=ExAnteRiskResponse)
 def get_ex_ante_risk(body: ExAnteRiskRequest, settings: Settings = Depends(get_settings)) -> dict:
     """A POST because the mix is a structured body, as for a backtest: nothing is stored, so it
     answers 200. The mix holds no user data, so there is no user_id; web builds it from the
@@ -618,7 +631,7 @@ def get_ranking(body: RankingRequest, settings: Settings = Depends(get_settings)
     )
 
 
-@router.post("/risk/look-through", response_model=LookThroughResponse)
+@delegated_read_router.post("/risk/look-through", response_model=LookThroughResponse)
 def get_look_through(body: LookThroughRequest, settings: Settings = Depends(get_settings)) -> dict:
     """Concentration by look-through (RK-22). A POST for the same reason as ex-ante: the mix is a
     structured body, nothing is stored, and web builds the mix from the holdings."""
@@ -641,11 +654,11 @@ def rebuild_returns(
 # --- labs ---
 
 
-@router.post("/labs/backtest", response_model=BacktestResponse)
+@delegated_read_router.post("/labs/backtest", response_model=BacktestResponse)
 def backtest(body: BacktestRequest, settings: Settings = Depends(get_settings)) -> dict:
     """A POST because the mix is a structured body, not because anything changes: nothing is
     stored, so it answers 200, never _write_status_code's 201. The mix holds no user data, so
-    there is no user_id; the internal secret is checked like every other route here. An asset
+    there is no user_id; either credential only authenticates the caller. An asset
     data-store can't serve is reported in `statuses`, not as an error status."""
     return jobs.get_backtest(
         assets=[(asset.ticker, asset.weight) for asset in body.assets],

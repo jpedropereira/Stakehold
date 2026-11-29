@@ -13,6 +13,9 @@ services:
       # (8082). Needed for manual TICKER entry, the ticker list, and the returns rebuild every
       # write now chains after its positions rebuild.
       DATASTORE_API_URL: http://data-store-api:8000
+      # auth's JWKS, for the delegated tokens agent sends (PD-10). auth-api's container port, as
+      # web's WEB_AUTH_API_URL override uses. See docs/architecture.md's "Inbound authentication".
+      PORTFOLIO_AUTH_JWKS_URL: http://auth-api:8001/.well-known/jwks.json
 
   # Rebuilds every user's returns on a timer, so the closes data-store's daily_pipeline ingests
   # reach the chart without anyone touching their account. Polls rather than being called by
