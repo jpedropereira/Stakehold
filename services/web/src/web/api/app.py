@@ -26,6 +26,7 @@ from web.api.security_headers import SecurityHeadersMiddleware, apply_security_h
 from web.api.theme import router as theme_router
 from web.api.theme import theme_context
 from web.api.tickers import router as tickers_router
+from web.api.transactions_list import router as transactions_list_router
 from web.auth_client.http_client import HttpAuthClient
 from web.formatting import FILTERS
 from web.portfolio_client.http_client import HttpPortfolioClient
@@ -113,6 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(saved_labs_router)
     app.include_router(risk_router)
     app.include_router(router)
+    app.include_router(transactions_list_router)
     app.include_router(deletion_router)
     app.include_router(editing_router)
     app.include_router(account_rename_router)

@@ -24,6 +24,46 @@
 
 <section class="card card-wide">
   <h1>Transactions</h1>
+  {# The filters (TA-3). Not on an account with no transactions at all, where there is nothing
+     to filter; there the empty state's Add and Import links are the next step. #}
+  {% set errors = filters.errors or {} %}
+  {% if transactions or filters.active or errors or page > 1 %}
+  {% if errors %}
+  {% call banner("error") %}<strong>Couldn't filter the transactions.</strong> Nothing is listed until the filter below is fixed.{% endcall %}
+  {% endif %}
+  <form method="get" action="/transactions" class="transactions-filter" id="transactions-filter">
+    <input type="hidden" name="account" value="{{ account_label }}">
+    <div class="transactions-filter-fields">
+      <div class="field">
+        <label for="transactions-from">From</label>
+        <input type="date" id="transactions-from" name="from" value="{{ filters.values['from'] }}" class="mono"{% if errors['from'] %} aria-invalid="true" aria-describedby="transactions-from-error"{% endif %}>
+      </div>
+      <div class="field">
+        <label for="transactions-to">To</label>
+        <input type="date" id="transactions-to" name="to" value="{{ filters.values['to'] }}" class="mono"{% if errors['to'] %} aria-invalid="true" aria-describedby="transactions-to-error"{% endif %}>
+      </div>
+      <div class="field">
+        <label for="transactions-type">Type</label>
+        <select id="transactions-type" name="type"{% if errors['type'] %} aria-invalid="true" aria-describedby="transactions-type-error"{% endif %}>
+          <option value="">Any type</option>
+          {% for kind in transaction_types %}
+          <option value="{{ kind }}"{% if kind == filters.values['type'] %} selected{% endif %}>{{ kind }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="transactions-ticker">Ticker</label>
+        <input type="text" id="transactions-ticker" name="ticker" value="{{ filters.values['ticker'] }}" autocomplete="off" spellcheck="false" class="mono">
+      </div>
+      <button type="submit" class="btn btn-secondary">Filter</button>
+      <a class="btn btn-ghost" href="{{ clear_url }}">Clear</a>
+    </div>
+    {% if errors['from'] %}<p class="form-row-error" id="transactions-from-error"><strong>From:</strong> {{ errors['from'] }}</p>{% endif %}
+    {% if errors['to'] %}<p class="form-row-error" id="transactions-to-error"><strong>To:</strong> {{ errors['to'] }}</p>{% endif %}
+    {% if errors['type'] %}<p class="form-row-error" id="transactions-type-error"><strong>Type:</strong> {{ errors['type'] }}</p>{% endif %}
+    <p class="field-hint">Dates are inclusive. Ticker matches the instrument exactly as it was recorded: a ticker, an ISIN or a broker symbol.</p>
+  </form>
+  {% endif %}
   {% if transactions %}
   {# Stacks at phone width like the holdings table (account_holdings.html says why the roles). #}
   {# Focusable, so a keyboard can scroll it where nine columns don't fit and it doesn't stack yet. #}
@@ -70,6 +110,19 @@
   </div>
   {% call delete_dialog("delete-transaction-dialog", "/transactions/delete", "Delete this transaction?", csrf_token, ["account", "ref"]) %}<strong>This can't be undone.</strong> Your holdings and returns for this account will be recalculated without it.{% endcall %}
   <script src="{{ asset_url('/static/confirm_dialog.js') }}" defer></script>
+  {% if newer_url or older_url %}
+  {# Newer / Older, with no page count: portfolio is asked for one row more than a page
+     shows, and that row is what says an older page exists (TA-3). #}
+  <nav class="pager" aria-label="Transaction pages">
+    {% if newer_url %}<a class="btn btn-ghost" href="{{ newer_url }}" rel="prev">Newer</a>{% endif %}
+    <span class="pager-page">Page <span class="mono">{{ page }}</span></span>
+    {% if older_url %}<a class="btn btn-ghost" href="{{ older_url }}" rel="next">Older</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% elif transactions is not none and page > 1 %}
+  <p class="entry-empty" id="transactions-past-end">Nothing on this page. <a href="{{ first_page_url }}">Go to the first page</a>.</p>
+  {% elif transactions is not none and filters.active %}
+  <p class="entry-empty" id="transactions-no-match">No transactions match these filters. <a href="{{ clear_url }}">Clear the filters</a> to see them all.</p>
   {% elif transactions is not none %}
   {% set account_query = "?account=" ~ (account_label | urlencode) %}
   <p class="entry-empty" id="transactions-empty">No transactions yet. <a href="/transactions/new{{ account_query }}">Add one</a> or <a href="/transactions/import{{ account_query }}">import a broker file</a>.</p>

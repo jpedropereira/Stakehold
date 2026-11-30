@@ -480,8 +480,10 @@ def fakes():
             )
             return PortfolioReturns(series=series)
 
-        async def list_transactions(self, *, user_id, account_label):
-            return [
+        async def list_transactions(self, *, user_id, account_label, newest_first=False, **_):
+            # Newest first as written; portfolio's default is oldest first. The log asks for
+            # newest first (TA-3) and gets one page: four rows never fill one.
+            rows = [
                 txn(
                     "c0a8f5e2-9b1d-4e7a-8f3c-2d6b9e1a7f40",
                     "BUY",
@@ -504,6 +506,7 @@ def fakes():
                 ),
                 txn("dep-0901", "DEPOSIT", 1, "10000.00"),
             ]
+            return rows if newest_first else rows[::-1]
 
         # LF-1: two saved labs. "Growth tilt" is labs-edited's mix, so that page marks it shown
         # and fills the save field with its name; saving it again asks to replace. Nothing is

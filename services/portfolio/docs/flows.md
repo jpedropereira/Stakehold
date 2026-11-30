@@ -26,7 +26,7 @@ this file; references to sections that stayed in `architecture.md` name it.
 | Manual transaction entry | `add-transaction --user <id> --account <label> --ref <key> --type <type> --datetime <iso8601> --amount <decimal> --currency <ISO4217> [--instrument <id> --instrument-kind ISIN\|SYMBOL\|TICKER] [--quantity <d>] [--price <d>] [--fx-rate <d>] [--fees <d>]` | `POST /transactions` | ad hoc | `accounts`, scoped by `user_id` | `transactions` (idempotent on `(account_id, broker_transaction_ref)`, keyed by the mandatory `--ref`) |
 | Broker file import | `import-transactions --user <id> --file <path> --account <label>` | `POST /transactions/import` (multipart) | manual, on demand | export file, `accounts` scoped by `user_id` | `transactions` (idempotent on `(account_id, broker_transaction_ref)`) |
 | Cash-ledger import | `import-cashflow --user <id> --file <path> --account <label>` | `POST /cashflows/import` (multipart) | manual, on demand | export file, `accounts` scoped by `user_id`, data-store's FX read API (`datastore_client`) for non-EUR rows | `transactions` (idempotent on `(account_id, broker_transaction_ref)`) |
-| Transaction listing | — (CLI has none) | `GET /transactions` | on demand | `transactions`, scoped through the resolved account | — (read-only report) |
+| Transaction listing | — (CLI has none) | `GET /transactions?user_id=&account_label=[&transaction_type=…][&ticker=][&date_from=][&date_to=][&order=asc\|desc][&limit=][&offset=]` | on demand | `transactions`, scoped through the resolved account, filtered, ordered and paged in SQL (TA-3) | — (read-only report) |
 | Transaction edit | `edit-transaction --user <id> --account <label> --ref <key>` plus `add-transaction`'s other options | `PUT /transactions` | manual, by the account's owner | `accounts`, scoped by `user_id`; the row itself; data-store's `GET /tickers/{ticker}` for a changed TICKER instrument | `transactions` (one row rewritten under its key, 404 if none matched, nothing if the edit changed nothing), then `position_snapshots` and `return_snapshots` for that account |
 | Transaction delete | `delete-transaction --user <id> --account <label> --ref <key>` | `DELETE /transactions?user_id=&account_label=&broker_transaction_ref=` | manual, by the account's owner | `accounts`, scoped by `user_id` | `transactions` (one row deleted, 404 if none matched), then `position_snapshots` and `return_snapshots` for that account |
 | Positions rebuild | `rebuild-positions --user <id> [--account <label>]` | `POST /positions/rebuild` | automatically after every transaction write that saves rows (see "Positions and returns follow every transaction write") and, for each affected account, after every ticker-mapping change | `transactions`, `ticker_mappings` | `position_snapshots` |
@@ -594,9 +594,24 @@ is reported in that asset's `status`. See [`risk-flows.md`](risk-flows.md)'s "La
   bottleneck. `/health` pays this cost too, independent of any real traffic: Docker's own
   healthcheck (`docker-compose.yml`, 10s interval) opens and closes a fresh connection every tick
   for the container's whole lifetime — the same fix would absorb this cost as well.
-- **`GET /transactions` is unpaginated and untyped by date range** — it returns an account's
-  entire transaction log every time, the same shape `transactions_repository.list_by_account`
-  already had before this task; a large account's history is not yet a concern this API solves.
+- **`GET /transactions` pages without a count (TA-3).** Every filter and paging parameter is
+  optional, and with none the response is what it always was: the whole log, oldest first, as a
+  bare list. That keeps every existing caller (web's delete, edit, recent list and account
+  counts, and the agent's planned reads) unchanged, which an `{items, total}` envelope would
+  not have. The cost is that a caller can't show "page 3 of 7": web's log asks for one row more
+  than it shows, and that row is what says an older page exists. A total would need a second
+  `COUNT(*)` with the same filters, and a `X-Total-Count` header would hide it from the
+  response model; neither is worth it until a page needs the number. Paging is by `offset`,
+  stable because the order is total (`trade_datetime`, then `broker_transaction_ref`), but a
+  write between two requests shifts the rows under it, so a row can repeat or be skipped across
+  pages. Keyset paging (after a `(trade_datetime, ref)` cursor) is the fix if that ever matters;
+  for a log one person edits by hand it hasn't. `ticker` matches the identifier as recorded,
+  ignoring case: an ISIN-recorded row matches its ISIN, not its ticker, because resolving
+  through `ticker_mappings` is application code (`TickerMappings.resolve`) that SQL filtering
+  and `LIMIT` can't run through. The dates are inclusive whole UTC days, the convention
+  `schema.md` uses for `trade_datetime`. The filters ride the `(account_id, trade_datetime)`
+  index; the identifier and type filters are checked row by row within the account, which is
+  fine at one account's size.
 - **The shared secret is caller-agnostic.** `X-Internal-Secret` proves "a legitimate internal
   caller" (i.e., `web`), not cryptographically that a specific `user_id` came from a session that
   service actually authenticated — the same accepted gap `auth/docs/architecture.md` documents

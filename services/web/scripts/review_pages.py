@@ -88,6 +88,12 @@ PAGES = [
         click="[data-chart-view=market_value_eur]",
     ),
     Page("transactions", "/transactions?account=main", "admin"),
+    # TA-3: a filter that can't be read lists nothing and marks the field.
+    Page(
+        "transactions-filter-error",
+        "/transactions?account=main&from=2026-02-01&to=2026-01-01&type=BUY",
+        "admin",
+    ),
     Page(
         "transactions-delete-dialog",
         "/transactions?account=main",

@@ -102,6 +102,66 @@ def test_a_second_users_account_label_is_not_visible_to_the_first(client):
     assert response.status_code == 404
 
 
+def _add_deposit(client, user_id, *, ref, day, account_label="main"):
+    response = client.post(
+        "/transactions",
+        json={
+            "user_id": str(user_id),
+            "account_label": account_label,
+            "broker_transaction_ref": ref,
+            "transaction_type": "DEPOSIT",
+            "trade_datetime": f"{day}T12:00:00+00:00",
+            "native_amount": "100.00",
+            "native_currency": "EUR",
+        },
+        headers=_headers(),
+    )
+    assert response.status_code == 201
+
+
+def test_transactions_are_filtered_and_paged_newest_first_end_to_end(client):
+    """TA-3's round trip: query parameters reach the SQL, the RLS-scoped connection still
+    serves the read, and a page plus one row tells the caller whether another page follows."""
+    user_id = uuid.uuid4()
+    client.post(
+        "/accounts",
+        json={"user_id": str(user_id), "broker": "acme", "account_label": "main"},
+        headers=_headers(),
+    )
+    for day in ("2026-01-05", "2026-01-10", "2026-01-15", "2026-02-01"):
+        _add_deposit(client, user_id, ref=f"dep-{day}", day=day)
+    assert _add_buy(client, user_id, ref="buy-1", identifier=_ISIN).status_code == 201
+
+    def refs(**params):
+        response = client.get(
+            "/transactions",
+            params={"user_id": str(user_id), "account_label": "main", **params},
+            headers=_headers(),
+        )
+        assert response.status_code == 200
+        return [row["broker_transaction_ref"] for row in response.json()]
+
+    january_deposits = dict(
+        transaction_type="DEPOSIT", date_from="2026-01-01", date_to="2026-01-31", order="desc"
+    )
+    assert refs(**january_deposits, limit=3) == [
+        "dep-2026-01-15",
+        "dep-2026-01-10",
+        "dep-2026-01-05",
+    ]
+    assert refs(**january_deposits, limit=3, offset=2) == ["dep-2026-01-05"]
+    assert refs(ticker=_ISIN.lower()) == ["buy-1"]
+    # No options: the whole log, oldest first, exactly as before TA-3.
+    # buy-1 is 10:00 on 5 January, two hours before that day's deposit.
+    assert refs() == [
+        "buy-1",
+        "dep-2026-01-05",
+        "dep-2026-01-10",
+        "dep-2026-01-15",
+        "dep-2026-02-01",
+    ]
+
+
 def test_add_transaction_then_rebuild_positions_then_read_them_back(client):
     user_id = uuid.uuid4()
     client.post(

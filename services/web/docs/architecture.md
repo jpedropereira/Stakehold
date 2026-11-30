@@ -359,12 +359,21 @@ out of that one. All four count as part of this document under `.claude/rules/ar
     sits next to "Prices as of" and in the no-history empty state. It names no interval because
     the refresh period is `portfolio`'s config (`PORTFOLIO_RETURNS_REFRESH_SECONDS`), not
     `web`'s.
-- **The transactions list (UI-8) is the whole log, reversed in `web`.** `portfolio`'s
-  `GET /transactions` returns an account's log oldest first (its replay order) and takes no
-  paging, filter or sort parameters, so `web` fetches all of it and reverses it to show newest
-  first, rather than adding a parameter to `portfolio` (this UI chunk adds no `portfolio`
-  endpoints). **Known limitation:** a long-lived account renders every transaction it has ever
-  had in one table. The fix, server-side pagination, is listed under Deferred in `tasks.md`.
+- **The transactions list (UI-8) is newest first, filtered and paged by `portfolio` (TA-3).**
+  UI-8 fetched the whole log and reversed it in `web`, because `portfolio`'s
+  `GET /transactions` took no paging, filter or sort parameters, and that chunk added no
+  `portfolio` endpoints. TA-3 added them to `portfolio` (all optional, so every other caller
+  still gets the whole log oldest first) and `api/transactions_list.py` now asks for one page:
+  `order=desc`, 50 rows, plus the date-range, type and ticker filters. Paging is Newer / Older
+  with no page count. `web` asks for 51 rows and shows 50, and the 51st is what says an older
+  page exists, so `portfolio`'s response stays a bare list with no count query behind it. A
+  "page 3 of 7" would need a total, which is a contract change for every caller; nothing on the
+  page needs it yet. The filters and the page are the URL (a GET form, as on Labs and Risk), so
+  a filtered page can be bookmarked or reloaded and needs no JS. A filter `web` can't read lists
+  nothing rather than falling back to the whole log. **Known limitation:** the edit and delete
+  redirects (`deletion.py`, `editing.py`) land on the bare log, without the filters or page the
+  visitor came from. Carrying a return URL through both flows is the fix. Until then, Back or
+  the filter form gets them back.
   A failed call renders a banner and no table, never the "No transactions yet" empty state,
   because an outage must not read as an empty account. The type is a neutral badge (the
   charter's ink tag), never gain/loss colored, because a SELL or a WITHDRAWAL isn't a loss.
@@ -414,7 +423,8 @@ Every route `web` serves, with what it requires and which upstream calls it make
   degraded. Guessing "no imports" would tell the visitor their broker has no importer when it
   may have several. UI-8 added `list_transactions` (`GET /transactions`) and its
   `Transaction` dataclass, mirroring `portfolio`'s `TransactionResponse`. It returns
-  `portfolio`'s order unchanged; the route reverses it. The transaction delete added
+  `portfolio`'s order unchanged. TA-3 gave it optional filter, order and paging arguments,
+  each sent only when set, so a bare call is the same request as before. The transaction delete added
   `delete_transaction` (`DELETE /transactions`), its `TransactionDeleteResult` (the rebuild
   statuses as on `TransactionWriteResult`), and `TransactionNotFound`. `portfolio` 404s an account
   that doesn't resolve and a reference that isn't in it alike, and either way there is nothing of
@@ -614,6 +624,11 @@ Every route `web` serves, with what it requires and which upstream calls it make
 - `static_assets.py` — `make_asset_url`, the content-versioned `/static` and `/brand` URLs
   behind the `asset_url` Jinja global that `app.py` registers (see "Asset URLs are versioned by
   content" above). It needs no upstream client.
+- `api/transactions_list.py` (TA-3) — the transaction log, `GET /transactions`, moved out of
+  `routes.py` when it gained filters and paging, on its own router for the same file-size
+  reason as `api/overview.py`. It reads the filter form (`parse_filters`), asks `portfolio` for
+  one page, and builds the Newer / Older / Clear links. It renders through `routes.py`'s helpers
+  and shares its `_TRANSACTION_TYPES` and outage message with the add form's recent list there.
 - `api/deletion.py` — the deletes: `GET`/`POST /transactions/delete` and
   `GET`/`POST /accounts/delete`, on their own router for the same reason as `api/overview.py`,
   rendering, redirecting and checking CSRF through `routes.py`'s helpers.
