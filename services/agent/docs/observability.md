@@ -1,7 +1,14 @@
 # agent observability and consumption
 
-**Status: agreed design for v1 is pending owner sign-off (PD-5). Nothing here is built.** This
-document decides how every run is made visible and how its consumption is recorded and reported.
+**Status: agreed design for v1 (PD-5). Partly built.** The runner's part is built (PD-11):
+- the log lines in "Log lines";
+- the span tree and its attributes, through the OpenTelemetry API with no content;
+- one `UsageRecord` per attempt, sent to a `UsageRecorder`;
+- the `cost_usd` function.
+
+The SDK setup, the exporter, `record_content`, the Postgres recorder and the usage report aren't
+built yet. This document decides how every run is made visible and how its consumption is
+recorded and reported.
 PD-6 turns section "Fields PD-6's schema must hold" into DDL. PD-11 (runner), PD-13 (Anthropic
 adapter and catalogue), PD-21 (persistence) and PD-23 (traces and the usage report) build the
 rest. When one of them changes a decision here, it changes this document in the same PR, per
@@ -43,17 +50,17 @@ same lines as the API for free.
 
 ```text
 INFO    agent.runtime: run_started run=<id> conversation=<uuid> user=<uuid> persona=pedro model=anthropic:<model> route=/portfolio preload=1
-INFO    agent.runtime: tool_call run=<id> step=0 tool=get_holdings preloaded=true status=ok ms=212 result_chars=3104
+INFO    agent.runtime: tool_call run=<id> step=0 tool=get_holdings preloaded=true status=ok ms=212 result_chars=3104 reused=false
 INFO    agent.runtime: model_call run=<id> step=1 attempt=1 model=anthropic:<model> status=ok in=412 out=388 cache_r=5120 cache_w=0 cost_usd=0.004210 ms=6230 stop=tool_use
-INFO    agent.runtime: tool_call run=<id> step=1 tool=get_performance preloaded=false status=ok ms=180 result_chars=922
+INFO    agent.runtime: tool_call run=<id> step=1 tool=get_performance preloaded=false status=ok ms=180 result_chars=922 reused=false
 INFO    agent.runtime: model_call run=<id> step=2 attempt=1 model=anthropic:<model> status=ok in=1310 out=640 cache_r=5120 cache_w=0 cost_usd=0.007905 ms=9811 stop=end_turn
 INFO    agent.runtime: run_finished run=<id> outcome=answered steps=2 calls=2 tools=2 in=1722 out=1028 cache_r=10240 cache_w=0 cost_usd=0.012115 ms=16490
 ```
 
 | Line | When | Fields |
 |---|---|---|
-| `run_started` | before the first tool or model call | run, conversation, user (an opaque UUID), persona, catalogue model id, page route, number of preloaded tools |
-| `tool_call` | each tool call finishes, preloaded ones included | step, tool name, preloaded, status (`ok`, `error`, `refused`), latency, result size in characters |
+| `run_started` | before the first tool or model call | run, conversation, user (an opaque UUID), persona, catalogue model id, page route (`none` without page context, `other` if it doesn't look like one of `web`'s paths), number of preloaded tools |
+| `tool_call` | each tool call finishes, preloaded ones included | step, tool name (`unknown` for a name the model invented), preloaded, status (`ok`, `error`, `refused`), latency, result size in characters, whether an earlier result was reused, and, when it didn't succeed, `error=<code>` (`tool_error`, `timeout`, `result_too_large`, a refusal reason, or the tool's own code) |
 | `model_call` | each model call attempt finishes, retries included | step, attempt, catalogue model id, status (`ok`, `error`, `aborted`), the four token counts, cost, latency, stop reason |
 | `run_finished` | the run ends, whatever the outcome | outcome, steps, model calls, tool calls, the four token totals, cost, wall time |
 
@@ -67,15 +74,22 @@ distinction applied to a turn.
 
 - `info`: the lines above, when the status is `ok` and the outcome is `answered`.
 - `warning`: something the run survived. A tool that failed or was refused, a model call attempt
-  that failed and was retried, a tripped budget, a consent refusal.
+  that failed and was retried, a tripped budget, a consent refusal, a run the client abandoned
+  (`aborted`).
 - `error`: a run that failed (`provider_unavailable`, `error:<type>`). Use `logger.exception`
   where there's a traceback, but the traceback must not carry content: a provider error message
   can echo part of the request, so adapter exceptions are re-raised as our typed errors with the
   provider's error code and status only.
 
-The persistence side (`api/`) adds one line of its own when it can't record a run or a model
-call: `warning`, with the run id and the error class. That is the one failure that would
-otherwise hide spend.
+A failed recorder write gets a line of its own: `warning`, with the run id and the error class.
+That's the one failure that would otherwise hide spend. The runner logs it for a model call
+(`usage_record_failed run=<id> step=<n> attempt=<n> error=<class>`), and the persistence side
+(`api/`) will log the same for a run row.
+
+**Known limitation: `error:<type>` has no traceback.** The runner logs an unexpected exception's
+class and nothing else, because it can't tell whether the message carries content. That makes a
+bug inside the loop harder to find from logs alone. The intended fix, once the API exists
+(PD-22), is to log the raising frame's module and line number, which carry no content.
 
 **Tests** assert these lines with `caplog`, the way the root rule asks progress output to be
 tested: the start line, one line per call, and a summary whose outcome matches the run.
@@ -341,6 +355,14 @@ that failed. This is a requirement on PD-11's port types and PD-13's adapter:
 - a client disconnect or a tripped budget ends the stream; the attempt is `aborted` with the last
   usage seen.
 
+**As built (PD-11):** the event is `UsageReport(attempt, status, usage, final)`. The attempt's
+own report has `final` set. Before it, an adapter may send non-final reports with the counts so
+far, as Anthropic's `message_start` and `message_delta` give them. When the runner cuts a stream
+off (the wall clock, or the client going away), the adapter can't report any more, so the runner
+records the open attempt itself, with the last non-final counts, or zeros if there were none.
+That's the "last usage seen" above. The full contract is in the architecture doc's "Provider
+abstraction".
+
 Anthropic doesn't document how usage is reported when a stream errors part-way. So for a
 mid-stream failure the recorded count is a lower bound, and the doc for the usage report says so.
 
@@ -467,6 +489,10 @@ message, and a `ToolContext` holding a sentinel token. Capture logs with `caplog
 the in-memory exporter, and assert that no sentinel appears in any log record or any span
 attribute. A second case turns `record_content` on and asserts that the figure and the message
 do appear but the token still doesn't, so the test can't pass by recording nothing.
+
+PD-11 built the first case, with fake tools standing in for `PortfolioClient` (PD-14):
+`test_runner_identity.py`, `test_runner_logging.py` and `test_runner_spans.py`. The second case
+needs `record_content`, so it comes with PD-23.
 
 ## Fields PD-6's schema must hold
 

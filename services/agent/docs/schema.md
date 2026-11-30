@@ -89,7 +89,7 @@ message has one.
 **What isn't stored here:**
 
 - **Preloaded tool results** (v1: the holdings). They're fetched at the start of each turn and
-  aren't part of the history (`architecture.md`, "Holdings are preloaded, not chosen"), so a
+  aren't part of the history (`tools-and-loop.md`, "Holdings are preloaded, not chosen"), so a
   turn's preloaded figures can't be reconstructed from `messages`. See open items.
 - **The system prompt.** `runs.prompt_hash` names it, and the versioned prompt file holds the
   text.

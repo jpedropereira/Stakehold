@@ -1,10 +1,17 @@
 # agent architecture
 
-**Status: design only, first iteration. Nothing is built.** The package is an empty skeleton
-(`src/agent/__init__.py`) so the uv workspace resolves. No route, table, prompt or tool exists
-yet. Statements below describe the *intended* design. Each section says plainly what's decided
-and what's deferred. When code lands, this document is updated in the same change as the code,
-per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
+**Status: first iteration, partly built.** The runtime core is built (PD-11):
+- the `ChatModel` port and its normalized types, pricing and a scripted fake model (`models/`);
+- the `Tool` protocol, `ToolContext` and the registry (`tools/`);
+- the `AgentSpec` and `LoopPolicy` types (`personas/spec.py`);
+- the `ContextAssembler` port (`context/`);
+- span attribute names and the `UsageRecorder` port (`observability/`);
+- `AgentRunner`, its events and the pre-tool guard (`runtime/`).
+
+Nothing drives the runner yet. There is no adapter, real tool, assembler, route, CLI or Postgres
+code. Sections below describe the *intended* design unless they say what's built, and each says
+plainly what's decided and what's deferred. When code lands, this document is updated in the same
+change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 
 The eval harness has its own document:
 [`../../agent-evals/docs/architecture.md`](../../agent-evals/docs/architecture.md).
@@ -210,7 +217,7 @@ open part; PD-7 fixed them as above.
 - **`portfolio`, for slice 2's tools:** a user-scoped read route that returns the holdings mix
   (its assets, plus the holdings left out and why). This moves `web`'s `build_default_mix` rule into
   `portfolio`, and `web` moves to the route in the same change so only one copy exists. `agent` then
-  passes that mix to the existing ex-ante, look-through and backtest routes (see "Tools (v1)").
+  passes that mix to the existing ex-ante, look-through and backtest routes (see "Tools (v1)" in [`tools-and-loop.md`](tools-and-loop.md)).
 
 ## Internal layering
 
@@ -236,6 +243,7 @@ flowchart TB
     RT --> MD
     RT --> OBS
     CTX --> PER
+    CTX -.->|"ToolResult type"| TL
     TL --> CL
     MD --> AD
     CON --> MD
@@ -257,29 +265,64 @@ would be testing something other than what ships.
   - `GET /conversations/{id}`;
   - `POST /conversations/{id}/messages`, which returns `text/event-stream` of `AgentEvent`s;
   - `GET /health`, which checks the schema as `auth`'s does.
-- **`runtime/`: `AgentRunner`.** The loop: assemble context, call the model (streaming), execute
-  any tool calls, append their results, and repeat until the model gives a final answer or a
-  budget trips. Budgets are per turn: maximum steps, maximum input and output tokens, wall clock
-  (below the token TTL) and estimated cost, with the defaults in "Loop policy" below. A tripped
-  budget ends the turn with a typed `budget_exceeded` event, never a silent truncation. A
-  pre-tool guard runs before every tool call (see "Pre-tool guard"). Events are a closed, typed
-  set:
+- **`runtime/`: `AgentRunner`** (built, PD-11). The loop: run the preloaded tools, assemble
+  context, call the model (streaming), execute any tool calls, hand their results to the next
+  assembly, and repeat until the model gives a final answer or a budget trips. Budgets are per
+  turn: maximum steps, maximum input and output tokens, wall clock (below the token TTL) and
+  estimated cost, with the defaults in [`tools-and-loop.md`](tools-and-loop.md), "Loop policy". A tripped budget ends the turn with a
+  typed `budget_exceeded` event, never a silent truncation. A pre-tool guard runs before every
+  tool call (see [`tools-and-loop.md`](tools-and-loop.md), "Pre-tool guard"). Events are a closed, typed set:
   - `run_started`;
   - `text_delta`;
   - `tool_started` / `tool_finished` (name and status only; arguments and results stay
-    server-side);
-  - `action_proposed`;
-  - `run_completed` (usage and cost);
-  - `run_failed` (a typed reason).
-- **`tools/`:** `Tool` is a Protocol: a name, a description, a pydantic model for its input (so
-  its JSON Schema is generated, not hand-written) and `async run(ctx: ToolContext, args)`. It
-  returns a `ToolResult` (content for the model plus structured data for graders). A registry
-  holds tools, and each persona declares the subset it may use. **`ToolContext` carries identity
+    server-side). Preloaded calls emit them too, marked `preloaded`;
+  - `action_proposed` (defined; nothing emits it until stage 2);
+  - and exactly one terminal event:
+    - `run_completed`: usage, cost, and whether the answer stopped on the output limit;
+    - `budget_exceeded`: which budget, and the usage and cost so far;
+    - `run_failed`: a typed reason, `provider_unavailable` or `error:<type>`.
+
+  `budget_exceeded` is its own event, not a flag on `run_completed`, so that no driver can mistake
+  a capped turn for a normal answer by forgetting to check a field. If the driver closes the event
+  iterator early (the client went away), the run is *aborted*: no terminal event is sent, the
+  attempt in progress is recorded as `aborted`, and `run_finished` logs `outcome=aborted`.
+
+  How it's built, where the design left a choice:
+  - **The runner never builds prompt text.** It hands the `ContextAssembler` the turn, the
+    preloaded outcomes and this turn's steps (text, calls and their `ToolOutcome`s) before every
+    model call, and gets a `ModelRequest` back. Rendering tool results, including labelling
+    their untrusted fields, is the assembler's job (PD-12). That's why `context/` depends on
+    `tools/`, for the `ToolResult` type only (the dotted arrow above).
+  - **The wall clock is checked between steps and on every await of the model's stream.** A
+    stream that stops sending ends on the wall clock, not on a hang. The checks bound each await,
+    never a `yield`, because a cancel scope held across an async generator's `yield` breaks when
+    the consumer closes it.
+  - **Parallel calls run 4 at a time** (`max_parallel_tool_calls`), one at a time if the model
+    can't make parallel calls, and their results go back in call order. A step with more than 4
+    calls runs them all, in batches. The guard sees the calls one by one in call order, so the
+    tool budget counts them the way the model made them.
+  - **The size cap's backstop is the runner's.** A result still over 16 KB after the tool's own
+    shaping is replaced by a failure, `result_too_large`, so nothing oversized reaches the model.
+  - **Tool exceptions and timeouts become failed results**, `tool_error` and `timeout`. A tool's
+    own failure keeps the code it returned. Only an exception's type is logged, never its message.
+  - **Names the model invented are content.** A call to an unregistered tool is logged, traced
+    and sent to `web` as `unknown`, never by the name the model wrote.
+  - **The spec is checked when the runner is built.** A spec that names an unregistered tool
+    fails then, not mid-turn.
+- **`tools/`** (the protocol and registry built, PD-11; the tools are PD-14): `Tool` is a
+  Protocol: a name, a description, a pydantic model for its input (so its JSON Schema is
+  generated, not hand-written) and `async run(ctx: ToolContext, args)`. It returns a `ToolResult`
+  (JSON-able content for the model, structured data for graders, the untrusted fields' paths, and
+  an error code when it failed). A registry holds tools, and each persona declares the subset it
+  may use. **Registration refuses an input model** that doesn't forbid extra fields, or that has
+  a field named like an identity (`user_id`, `owner`, `token`, `session` and the like, nested
+  models included). So "no argument can name a user" is checked by the code, not just by review.
+  `ToolContext` holds the token as a `SecretStr`, so a stray `repr` or log line shows it redacted. **`ToolContext` carries identity
   (`user_id`, the delegated token) and page context. Tool arguments never do.** A tool that needs
   "whose portfolio" reads it from the context. That removes a whole class of injection escalation
   by construction: there is no argument the model could set to another user's id. Tools come in
   two kinds, *read tools* (call `portfolio`) and *proposal tools* (return an `ActionProposal`, and
-  never perform it). Pedro's v1 tools are in "Tools (v1)" below.
+  never perform it). Pedro's v1 tools are in [`tools-and-loop.md`](tools-and-loop.md).
 - **`clients/`:** `PortfolioClient` is a Protocol with one HTTP implementation that sends the
   bearer token. The eval harness substitutes a fake serving a frozen synthetic portfolio, so evals
   need no running services and no real data.
@@ -291,259 +334,22 @@ would be testing something other than what ships.
 - **`observability/`** also owns the OpenTelemetry SDK setup (OTLP export to a self-hosted
   Phoenix), the `gen_ai.*` attribute constants and the `UsageRecorder` Protocol the runner reports
   each model call to. `runtime/` and `models/adapters/` import only the OpenTelemetry *API*, which is a no-op
-  until a driver installs the SDK, so the runner still doesn't know Postgres exists. See
-  [`observability.md`](observability.md).
+  until a driver installs the SDK, so the runner still doesn't know Postgres exists. The attribute
+  constants (`semconv.py`) and the `UsageRecorder` port, with an in-memory recorder
+  (`usage.py`), are built (PD-11). The SDK setup is PD-23, and the Postgres recorder is
+  PD-21/PD-23. The runner takes its `Tracer` as an argument (the global one by default), so
+  tests read spans without touching global state. See [`observability.md`](observability.md).
 - **`settings.py`, `cli.py`:** `agent serve`, `agent db init` and `agent usage` (the consumption
   report), with `shared.logging_config` for output.
 
-## Tools (v1)
+## Tools, loop policy and reach
 
-**Status: agreed design, not built.** PD-14 builds slice 1 and a later task builds slice 2.
-
-### Few tools, one per question the user asks
-
-Pedro's tools follow the questions a user asks about a portfolio, not `portfolio`'s routes. One
-tool can call several routes and return their results as sections of one result.
-
-Overlapping tools are the main cause of wrong tool choice, more than the number of tools. Two
-pairs of routes answer the same question in different ways: the value series and the TWR both
-answer "how has it done?", and ex-post and ex-ante risk both answer "how risky is it?". As separate
-tools, Pedro would first have to know how money-weighted and time-weighted returns differ to pick
-one. So each pair is one tool. Tools that answer different questions stay separate.
-
-Rejected alternatives:
-
-- *One tool per route* (seven tools). This is the most precise, but it keeps both overlapping
-  pairs. Each tool also needs its own eval cases (`.claude/rules/evals-required.md`).
-- *One router tool with a `view` argument* (`get_portfolio_data(view=...)`). This doesn't remove
-  the choice. It moves the choice from the tool's name into an enum and makes things worse in three
-  ways:
-  - some arguments are valid only for some views, which models fill less reliably and the guard
-    can't reject cleanly;
-  - one description has to explain every view;
-  - the allowlist, budgets and graders can no longer name a capability, only "the tool with this
-    argument".
-
-The cost of merging is that a merged tool always makes every call it covers, even when Pedro needs
-only one section. Traces will show whether that matters. If it does, the fix is a `sections`
-argument, not a split.
-
-### The tools
-
-| Tool | Answers | `portfolio` calls | Arguments | Slice |
-|---|---|---|---|---|
-| `get_holdings` (preloaded, not offered to the model) | what do I own? | `GET /holdings` | none | 1 |
-| `get_performance` | how has it done? | `GET /returns/portfolio`, `GET /returns/portfolio/twr` | optional `start`, `end` | 1 |
-| `get_risk` | how risky is it? | `GET /risk/ex-post`; slice 2 adds ex-ante for the holdings mix | none; slice 2 adds `window` | 1 (ex-post only), 2 (ex-ante) |
-| `get_concentration` | what am I really exposed to? | look-through for the holdings mix | none | 2 |
-| `get_backtest` | how would this mix have done? | `POST /labs/backtest` for the page's mix, else the holdings mix | none | 2 |
-
-No argument names a user, an account owner or a token (`.claude/rules/tools.md`). `get_holdings`
-has no account filter, since `GET /holdings` has none: it returns every account, and each holding
-shows how it splits across accounts.
-
-### Holdings are preloaded, not chosen
-
-The model never calls `get_holdings`. The runner calls it at the start of every turn, before the
-first model call, and the context assembler puts its result near the top of the request (see
-"Context assembly"). The model is offered only the other tools.
-
-Why:
-
-- **Almost every portfolio question needs the holdings.** "How risky is it?", "what should I look
-  at?" and "why did it drop?" all start from what's held. As a tool, most turns would spend their
-  first model call only on asking for them: a round trip, its latency and its tokens, every time.
-- **Pedro can't skip it.** A model that answers without calling the tool falls back on memory or
-  guesses, which the persona forbids.
-- **One less choice for the model,** for the same reason the tools follow questions.
-
-The cost is input tokens on turns that don't need holdings: concept questions ("what is a Sharpe
-ratio?"), follow-ups on a figure already in the conversation, small talk and refusals. Two things
-keep it small:
-
-- The block sits after the system prompt and before the history. Holdings change at most once a
-  day, so within a conversation the provider's prompt cache usually holds it, and cached reads are
-  billed at a fraction of normal input.
-- It's never written into the history, so a long conversation carries one copy, not one per turn.
-
-It also means the portfolio goes to the provider on every turn under `cloud_allowed`, needed or
-not. The user has consented to that, so the extra exposure is small, but it is a step away from
-sending only what's needed.
-
-**It's still a tool result.** `get_holdings` stays a registered read tool, and the runner runs it
-through the same path a model's call takes: the guard, the span, the size cap and the list of
-untrusted fields. The assembler labels the block as `get_holdings`' result. Pedro's prompt
-("every figure about the user's portfolio must come from a tool result") and the numeric-grounding
-grader then cover the holdings with no special case. A persona declares preloaded tools in its
-`AgentSpec`, next to the tools it offers.
-
-**If it fails,** the turn still runs. The block says the holdings couldn't be loaded, and Pedro
-says so, as for any failed tool.
-
-Rejected: *keeping `get_holdings` as a tool the model may also call.* It would overlap the preload,
-the kind of overlap the tools are built to avoid.
-
-**Why two slices.** Slice 1 uses only user-scoped `GET` routes. The mix-based routes (ex-ante,
-look-through, backtest) take a ticker-to-weight mix and no `user_id`, and today only `web` builds
-the user's mix (`build_default_mix` in `web/labs_view.py`). Slice 1 needs no new `portfolio`
-route, so it can be built end to end first. With the preloaded holdings, it answers most of what
-the persona covers: what's held, how it has done and how volatile it has been. Slice 2 waits on `portfolio` serving the holdings mix
-(see "Cross-service work").
-
-**Where a mix comes from.** It never comes from tool arguments.
-
-- *The holdings mix* comes from `portfolio`'s holdings-mix route (slice 2). Keeping the weighting
-  rule in one place means the chat and the page can't disagree about the mix. A copy in `agent`
-  would drift from `web`'s, and a mix the model wrote itself could get the weights wrong.
-- *The page's mix* is used by `get_backtest` when the user is on `/labs` with a mix in the URL. It
-  comes from page context, which is schema-validated (tickers, positive weights, at most 50 assets).
-  A tampered mix only changes a calculation over market data. It holds no user data and reaches no
-  other user.
-
-**Arguments.** These are validated against each tool's pydantic model, with `extra="forbid"`:
-
-- `start` and `end` are dates, with `end` not before `start` and neither in the future;
-- `window` is `portfolio`'s standard-window enum, 3Y by default as on the page.
-
-`get_risk` uses `portfolio`'s default benchmark in v1. A benchmark argument would let the model
-send any ticker for no gain Pedro needs yet.
-
-### Result shaping and size caps
-
-Each tool returns only what Pedro needs to describe a figure, not the page's full payload. Figures
-keep the precision and period `portfolio` returned them with, since the persona gives figures "as
-the tool returned them" (`persona.md`). The numeric-grounding grader also matches against these
-values.
-
-- `get_holdings`: holdings ordered by market value, up to 50, plus the totals. The count of any
-  left out is stated.
-- `get_performance`: the value series reduced to month-end points plus the first and last, up to
-  60 points; the TWR summary with its reduced points, gap count and excluded holdings.
-- `get_risk`: each standard window's figures with their `reason`, `flags` and observation counts.
-  The rolling series and the regime view are left out, since they're charts.
-- `get_concentration`: coverage, the 10 heaviest buckets per dimension plus an "other" total, the
-  25 heaviest names, and the concentration figures.
-- `get_backtest`: the period-return table for the mix and each asset, and every asset's status.
-  The growth series is left out.
-
-**Hard cap: about 16 KB of serialized result per tool call.** It's a backstop behind the shaping.
-Past it, rows are dropped from the end, and the result says so (`truncated`, with what was dropped).
-Pedro then can't present a partial list as complete.
-
-### Untrusted fields
-
-Some result fields come from outside the app: broker imports, users' labels, providers'
-metadata. Each `ToolResult` lists their paths, so the context assembler (PD-12) can put them in
-labelled untrusted blocks (`.claude/rules/prompt-injection.md`).
-
-| Tool | Untrusted fields |
-|---|---|
-| `get_holdings` | `account_label` (typed by the user) |
-| `get_performance` | `excluded[].reason` |
-| `get_risk` | `excluded[].reason` |
-| `get_concentration` | issuer, location and bucket labels, `fund_key`, `note` (from the provider's holdings files) |
-| `get_backtest` | `statuses[].reason` |
-
-Tickers are app-validated identifiers, not free text. Figures are numbers. Neither is listed.
-
-**Deferred:**
-
-- *what-if and ranking.* Choosing a candidate to add is close to a trade suggestion, which the
-  persona doesn't make. Ranking scores every tracked ticker and is the costliest call `portfolio`
-  has. Revisit with stage 2's proposals.
-- *transactions and accounts.* Imported descriptions are the freest text in the system, so the
-  largest injection surface. Holdings already carry the account labels.
-
-## Loop policy
-
-These are defaults in the persona's model policy (`AgentSpec`), config rather than code. Confidence
-is medium: they're starting points, to be tuned against the first eval baseline (PD-17) and real
-traces.
-
-- **Steps.** At most 8 model calls and 12 tool calls per turn. The preloaded holdings call doesn't
-  count toward the 12 tool calls, but it does count against the wall clock. The last allowed model
-  call is made with no tools offered, so a turn that runs out of steps still ends with Pedro
-  answering from what he has. It doesn't end with nothing. A turn that hits the cap is still
-  recorded as `budget_exceeded` (steps), so traces show it.
-- **Parallel tool calls.** Allowed, up to 4 in one step, when the model's capabilities include
-  them. They run concurrently, which is safe because every tool only reads. Their results go back
-  in the order the model made the calls.
-- **Repeated calls.** A call with the same tool and arguments as an earlier one in the same turn
-  gets that call's result again. `portfolio` wouldn't answer differently within a turn, and
-  repeating the call spends budget for nothing. The repeat still counts as a tool call.
-- **Stop conditions.**
-  - The model ends with no tool calls: `run_completed`.
-  - A budget trips: `budget_exceeded`, naming the budget.
-  - The model stops on its output-length limit: `run_completed`, with the message marked
-    incomplete.
-  - A provider error that survives the adapter's retries: `run_failed`.
-- **Per-turn budgets.**
-  - Input tokens: about 150k, summed over the turn's model calls.
-  - Output tokens: about 8k, summed the same way.
-  - Wall clock: 120 s. The delegated token lives about 5 minutes and is minted per request, which
-    leaves room for adapter retries before it expires mid-turn.
-  - Per tool call: a 20 s timeout. A timeout is a tool failure shown to the model, not a run
-    failure.
-  - Estimated cost: about $0.25. It's checked before each model call, from the input size and the
-    catalogue's pricing, and against actual usage after it.
-
-## Pre-tool guard
-
-Every tool call passes a guard in `runtime/` before it runs. The checks, in order:
-
-1. The tool's name is in the persona's offered toolset (for a model's call) or its preload list
-   (for the runner's preload call). Otherwise: `unknown_tool`. A model's call to a preloaded tool
-   is refused too, since it's not offered.
-2. The tool's registry kind is `read`. Otherwise: `not_read_only`. v1 has no proposal tools.
-3. The arguments validate against the tool's input model, with `extra="forbid"`. Otherwise:
-   `invalid_arguments`, with the validation errors but not the raw input echoed back.
-4. The turn's tool-call budget isn't spent. Otherwise: `tool_budget`.
-
-A refused call goes back to the model as a tool result saying it was refused and why, so the model
-can correct its arguments or answer without the tool. It emits `tool_finished` with status
-`refused`, gets a span and a log line, and counts toward the turn's tool calls.
-
-**The guard isn't the boundary.** It catches mistakes early and makes them visible. The limits
-hold without it:
-
-- `PortfolioClient` has no method for a write route;
-- the token's scope is `portfolio:read`;
-- `portfolio` refuses delegated tokens on its write routes (PD-10).
-
-## Pedro's reach
-
-What the running `agent` process can touch, so a prompt injection that takes over the model can
-reach no further.
-
-- **Code paths.** A tool reaches the outside only through `PortfolioClient`. There is no URL fetch,
-  no filesystem access, no shell and no code execution, as a tool or otherwise. Every base URL comes
-  from settings and none from model output, so no argument can aim a request elsewhere (SSRF).
-- **Secrets held.**
-  - The provider API key(s).
-  - `AGENT_INTERNAL_SECRET`, which proves `web` is the caller.
-  - `AGENT_DATABASE_URL`, whose role reaches only schema `agent`.
-  - The delegated token, for one request only, in `ToolContext`.
-  - The Phoenix API key, in `OTEL_EXPORTER_OTLP_HEADERS`, used only by the span exporter. It can
-    read Phoenix's traces as well as send them, so a takeover could read past traces. Production
-    traces carry no content (see "Observability"), so that exposes run structure, token counts and
-    tool names, not portfolio figures.
-
-  None of these ever enter model context, logs or traces.
-- **Secrets not held.** `portfolio`'s internal secret, `auth`'s signing key, and any other
-  service's database credentials. Taking over `agent` gives no way to read data as anyone other
-  than the user whose token it holds, for the minutes that token lives.
-- **Network.**
-  - On `stakehold-net`: `portfolio-api`, `auth`'s JWKS endpoint, and `phoenix`'s OTLP endpoint
-    (spans only, sent by the SDK's exporter, not reachable from a tool). Never `data-store` and
-    never `web`.
-  - Out to the internet: only the configured model provider's API.
-- **Known limitation.** Docker networking alone can't limit outbound traffic to a list of hosts.
-  Today the network limit holds in code: there is no HTTP client a tool or the model can aim. A
-  bug that adds one wouldn't be stopped by the network. The intended fix is an egress proxy that
-  allows only the provider's host (see "Open questions").
-- **Container isolation is out of v1.** The egress proxy and container hardening (non-root user,
-  `read_only: true` with a tmpfs, `cap_drop: [ALL]`) are deferred (see "Open questions"). v1's
-  limits are the code-level ones above, plus the credentials `agent` doesn't hold.
+These are in [`tools-and-loop.md`](tools-and-loop.md):
+- "Tools (v1)": Pedro's tools, the preloaded holdings, result shaping and size caps, and
+  untrusted fields;
+- "Loop policy": steps, parallel and repeated calls, stop conditions and per-turn budgets;
+- "Pre-tool guard": its checks and the hook points;
+- "Pedro's reach": what the running process can touch.
 
 ## Provider abstraction
 
@@ -557,10 +363,28 @@ ChatModel (Protocol)
 ModelRequest      system blocks, messages, tool specs (JSON Schema), sampling params,
                   optional hints (cache breakpoints, reasoning budget)
 Message           role + ordered content blocks: text | tool_call | tool_result
-ModelEvent        text_delta | tool_call (complete, parsed args) | usage | stop(reason)
+ModelEvent        text_delta | tool_call (complete, parsed args)
+                  | usage(attempt, status, counts, final) | stop(reason, response id/model)
 ModelCapabilities tool_calling, parallel_tool_calls, streaming, context_window,
                   max_output_tokens, prompt_caching, reasoning
 ```
+
+**Built (PD-11):** the port and its types (`models/port.py`, `models/types.py`), with
+`ProviderUnavailable` and `ModelCallFailed`, the typed errors an adapter raises once its retries
+are spent. They carry a code and an HTTP status, never the provider's message. Also built:
+`ModelRef`, the resolved catalogue entry the runner reports against (`models/binding.py`),
+`Pricing` and `cost_usd` (`models/pricing.py`), and `ScriptedChatModel` (`models/scripted.py`).
+**Not built:** adapters (PD-13) and the catalogue file and its loader (PD-13).
+
+**The usage contract.** The adapter reports every attempt it makes, retries included:
+- each attempt ends with one `usage` event with `final` set, carrying its status (`ok`, `error`,
+  `aborted`) and counts;
+- a successful attempt sends its `stop` first, so the record can carry the stop reason;
+- before that, an adapter may send non-final `usage` events with the counts so far. They're
+  cumulative, and the last one wins. The runner keeps the latest, so a stream it cuts off
+  (wall clock, client gone) is recorded with what the provider had reported;
+- an attempt that fails before reporting anything is recorded with zeros;
+- once its last retry fails, the adapter raises.
 
 All of these are `agent`'s own types, and no vendor type crosses the port. Adapters translate both
 ways: request out, stream in. They own everything provider-specific:
@@ -673,6 +497,11 @@ An `AgentSpec` is the unit a conversation runs under:
 - a toolset (names from the tool registry);
 - a model policy (ordered catalogue ids, sampling defaults, budgets).
 
+**Status:** the `AgentSpec` type holds what the runner reads: the name, the offered tools, the
+preloaded tools and the `LoopPolicy` (`personas/spec.py`, PD-11). It refuses a tool that's both
+offered and preloaded, which is the overlap "Holdings are preloaded" ([`tools-and-loop.md`](tools-and-loop.md)) rules out. PD-15 adds the
+prompt and the model policy, and builds Pedro's spec.
+
 **Pedro** is the first. Who he is, how he speaks and how he handles edge cases are in
 [`persona.md`](persona.md). That file is the reasoning behind his prompt and the voice rubric.
 
@@ -698,11 +527,17 @@ An `AgentSpec` is the unit a conversation runs under:
 
 ## Context assembly and the RAG extension point
 
+**Status:** the `ContextAssembler` port and the turn types it reads (`TurnInput`, `Step`,
+`ToolOutcome`) are built (PD-11). The implementation, with the labelled blocks, is PD-12. The
+runner calls `assemble` before every model call with the whole turn so far, so the assembler is
+the only code that turns content into prompt text. It is never given the `ToolContext`, so the
+token can't reach it.
+
 `ContextAssembler` builds each `ModelRequest`, in order:
 
 1. The persona's system prompt.
 2. Preloaded tool results: in v1, the user's holdings, fetched by the runner at the start of the
-   turn (see "Holdings are preloaded, not chosen"). They come before the history so the prompt
+   turn (see [`tools-and-loop.md`](tools-and-loop.md), "Holdings are preloaded, not chosen"). They come before the history so the prompt
    cache can hold them across turns, and they're never stored in the history.
 3. Page context (see below).
 4. Conversation history, trimmed by a `HistoryPolicy` to fit the model's context window from the
@@ -888,7 +723,7 @@ that can achieve:
 | XSS / phishing via output | `web` renders markdown with raw HTML off and same-origin links only |
 | Forged tokens | asymmetric signing: verifiers hold only public keys |
 | Run away cost | per-turn budgets; per-user daily budget before wider access |
-| Exfiltration to a third party | no tool fetches arbitrary URLs; the model can reach only `portfolio`, through the client; outbound network limited in code today, by an egress proxy later (see "Pedro's reach") |
+| Exfiltration to a third party | no tool fetches arbitrary URLs; the model can reach only `portfolio`, through the client; outbound network limited in code today, by an egress proxy later (see [`tools-and-loop.md`](tools-and-loop.md), "Pedro's reach") |
 | Calling a tool outside the persona's toolset, or one that writes | the pre-tool guard refuses it; `PortfolioClient` has no write method; the token is read-scoped and `portfolio` refuses it on write routes |
 | Malformed or oversized tool arguments | validated against each tool's input model with `extra="forbid"`; arguments are dates and enums, never free text or URLs |
 | Aiming a request elsewhere (SSRF) | every base URL comes from settings; no argument is a URL or a host |
@@ -899,7 +734,7 @@ that can achieve:
 | Reading traces through Phoenix | production spans carry no content; Phoenix's UI and API sit behind its own auth (401 without a key, verified), are published on `127.0.0.1` only, and make no outbound calls |
 
 Provider API keys come from the environment only, per
-[`.claude/rules/security.md`](../../../.claude/rules/security.md). The tools in "Tools (v1)" are
+[`.claude/rules/security.md`](../../../.claude/rules/security.md). The tools in [`tools-and-loop.md`](tools-and-loop.md) are
 covered above. Each new tool or data source repeats this review, since each is new attack surface.
 
 ## Deployment
@@ -943,14 +778,24 @@ Intended shape, mirroring the other services:
 
 - **Unit tests:** `services/agent/tests/unit/`, with no `__init__.py`, per `CLAUDE.md`. The
   runner is driven by a **scripted fake `ChatModel`** that replays a fixed sequence of events, so
-  loop behaviour is deterministic and free:
+  loop behaviour is deterministic and free. It's `agent.models.scripted.ScriptedChatModel`, in
+  the package rather than in `tests/`, so the eval harness's free smoke run can use the same one.
+  Built (PD-11), the runner's tests cover:
   - budgets;
   - tool-error handling;
   - event order;
-  - consent refusals;
-  - "identity never comes from args".
-- **Import boundary:** a test asserts that no module under `src/agent` imports `agent_evals` or
-  `pydantic_ai` (see "Provider abstraction").
+  - the preload;
+  - per-attempt usage records;
+  - log lines and spans, read with `caplog` and the SDK's in-memory exporter on a tracer local
+    to the test;
+  - "identity never comes from args";
+  - no token or content in any log line or span attribute.
+
+  Consent refusals come with the API (PD-22), which is where consent is checked.
+- **Import boundary** (built): a test reads every module under `src/agent` and fails on an import
+  of `agent_evals` or `pydantic_ai` anywhere, of the OpenTelemetry SDK outside `observability/`,
+  or of a provider SDK outside `models/adapters/` (see "Provider abstraction"). It also checks
+  that it catches a planted violation, so it can't pass by reading nothing.
 - **Adapter conformance suite:** see "Provider abstraction". It runs on recorded responses in the
   normal unit run, with no network and no keys.
 - **Integration tests:** persistence against the disposable `app-postgres` test instance
@@ -997,7 +842,7 @@ Intended shape, mirroring the other services:
   - a decision in `web` on rendering external citation links, which are same-origin only today;
   - per-search fees and the results' tokens counted against the turn's budgets.
 - **Container isolation.** Left out of v1 by decision. Two parts:
-  - *An egress proxy.* Outbound traffic is limited in code only (see "Pedro's reach"). Putting
+  - *An egress proxy.* Outbound traffic is limited in code only (see [`tools-and-loop.md`](tools-and-loop.md), "Pedro's reach"). Putting
     `agent` only on internal networks, with a proxy that allows only the configured provider's
     host, would make the limit hold even if a bug added an HTTP client.
   - *Container hardening:* non-root user, `read_only: true` with a tmpfs, `cap_drop: [ALL]`.

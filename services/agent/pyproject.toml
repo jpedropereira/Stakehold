@@ -3,7 +3,11 @@ name = "agent"
 version = "0.1.0"
 description = "Conversational agents (Pedro first) that evaluate a user's portfolio on their behalf"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "anyio>=4",
+    "opentelemetry-api>=1.45.2",
+    "pydantic>=2",
+]
 
 [build-system]
 requires = ["hatchling"]
