@@ -1,0 +1,69 @@
+# agent's containers. Its database is app-postgres, which portfolio's compose project starts (one
+# Postgres instance for the application services, not a fourth). These containers reach it over
+# the external stakehold-app-db network, which portfolio's docker-compose.stakehold-net.yml
+# attaches app-postgres to. So before `up` here:
+#
+#   docker network create stakehold-app-db     # once per machine (scripts/stack.sh does it)
+#   docker compose -f services/portfolio/docker-compose.yml \
+#     -f services/portfolio/docker-compose.stakehold-net.yml up -d
+#
+# Compose can't declare a depends_on across projects, so that ordering is the operator's (the same
+# ordering docs/smoke-test.md already uses). A db-init run before app-postgres is up fails with a
+# connection error and api doesn't start, rather than either one hanging.
+#
+# Not published to the host, in this file or the overlay: web is agent's only caller, over
+# stakehold-net (docker-compose.stakehold-net.yml). Check it standalone with the healthcheck
+# (`docker compose ps`) or `docker exec agent-api ...`.
+#
+# db-init and api run the same image with different entry points -- one creates agent's role and
+# schema and exits, the other serves. Anchored here so their build context, image tag and DB
+# wiring can't drift apart, same as portfolio's and auth's compose files.
+x-agent-image: &agent-image
+  build:
+    context: ../..
+    dockerfile: services/agent/Dockerfile
+  image: ${AGENT_API_IMAGE_NAME:-stakehold-agent-api:local}
+  env_file:
+    - .env
+  environment:
+    # Overrides the host-oriented URLs from .env (localhost:APP_POSTGRES_PORT, meant for a CLI run
+    # from the host) with app-postgres's address on stakehold-app-db.
+    APP_POSTGRES_ADMIN_DATABASE_URL: postgresql://${APP_POSTGRES_ADMIN_USER}:${APP_POSTGRES_ADMIN_PASSWORD}@app-postgres:5432/${APP_POSTGRES_DB}
+    AGENT_DATABASE_URL: postgresql://${AGENT_POSTGRES_USER}:${AGENT_POSTGRES_PASSWORD}@app-postgres:5432/${APP_POSTGRES_DB}
+  networks:
+    - default
+    - stakehold-app-db
+
+services:
+  # Creates agent's role and schema (and, from PD-21, applies db/schema.sql) and exits. A one-shot
+  # service rather than an api entrypoint step because the schema step is idempotent but not
+  # concurrency-safe: running it once, before anything serves, keeps it that way even if `api` is
+  # ever scaled past one replica.
+  db-init:
+    <<: *agent-image
+    container_name: agent-db-init
+    restart: "no"
+    command: ["uv", "run", "--frozen", "agent", "db", "init"]
+
+  api:
+    <<: *agent-image
+    container_name: agent-api
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # /health checks agent's schema, not just the process, so an api container talking to an
+      # uninitialised database reports unhealthy instead of silently accepting traffic.
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${AGENT_API_PORT:-8003}/health', timeout=3)\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  stakehold-app-db:
+    external: true

@@ -25,10 +25,15 @@ compose() {
 }
 
 cmd_up() {
-  if ! docker network inspect stakehold-net >/dev/null 2>&1; then
-    echo "Creating stakehold-net network..."
-    docker network create stakehold-net
-  fi
+  # stakehold-net joins the services' APIs. stakehold-app-db joins app-postgres to its tenants
+  # only (portfolio, and agent once PD-27 adds it here), so the other APIs can't reach it.
+  local network
+  for network in stakehold-net stakehold-app-db; do
+    if ! docker network inspect "$network" >/dev/null 2>&1; then
+      echo "Creating ${network} network..."
+      docker network create "$network"
+    fi
+  done
 
   for service in "${SERVICES[@]}"; do
     if [[ ! -f "services/${service}/.env" ]]; then

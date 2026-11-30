@@ -1,9 +1,19 @@
-"""Fakes for driving `AgentRunner`: tools, an assembler, a clock and a span exporter.
+"""Fakes for agent's unit tests.
+
+- For driving `AgentRunner`: tools, an assembler, a clock and a span exporter.
+- For the API (PD-20): a clean environment, a signer standing in for `auth`, and a fake JWKS
+  fetch. The signer repeats the small one in `shared`'s delegated-token tests, since a conftest
+  from another service can't be imported.
 
 Test files can't import from each other (root CLAUDE.md), so everything shared is a fixture.
 """
 
+import base64
+import hashlib
 import json
+import os
+import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -11,7 +21,9 @@ from typing import Any
 from uuid import UUID
 
 import anyio
+import jwt
 import pytest
+from agent import settings as settings_module
 from agent.context.types import TurnInput
 from agent.models.binding import ModelRef
 from agent.models.pricing import Pricing
@@ -29,6 +41,8 @@ from agent.personas.spec import AgentSpec
 from agent.runtime.runner import AgentRunner
 from agent.tools.base import ToolContext, ToolKind, ToolResult
 from agent.tools.registry import ToolRegistry
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -264,3 +278,103 @@ def failing_recorder():
 @pytest.fixture
 def sentinels():
     return {"token": TOKEN, "user_message": USER_MESSAGE, "user_id": USER_ID}
+
+
+# The delegated token's `sub` in the API tests.
+TOKEN_USER_ID = uuid.UUID("01900000-0000-7000-8000-000000000001")
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    # A real services/agent/.env, or a developer's shell, must not leak into these tests.
+    monkeypatch.setattr(settings_module, "load_dotenv", lambda *args, **kwargs: None)
+    for name in list(os.environ):
+        if name.startswith("AGENT_") or name == "APP_POSTGRES_ADMIN_DATABASE_URL":
+            monkeypatch.delenv(name)
+
+
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+class Signer:
+    def __init__(self) -> None:
+        self.private_key = ed25519.Ed25519PrivateKey.generate()
+        raw = self.private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
+        )
+        self.x = _b64url(raw)
+        canonical = json.dumps(
+            {"crv": "Ed25519", "kty": "OKP", "x": self.x}, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
+        self.kid = _b64url(hashlib.sha256(canonical).digest())
+
+    def jwks(self) -> dict:
+        return {
+            "keys": [
+                {
+                    "kty": "OKP",
+                    "crv": "Ed25519",
+                    "x": self.x,
+                    "kid": self.kid,
+                    "alg": "EdDSA",
+                    "use": "sig",
+                }
+            ]
+        }
+
+    def mint(self, **overrides) -> str:
+        now = int(time.time())
+        claims = {
+            "iss": "auth",
+            "sub": str(TOKEN_USER_ID),
+            "aud": ["agent", "portfolio"],
+            "azp": "agent",
+            "scope": "portfolio:read",
+            "iat": now,
+            "exp": now + 300,
+            "jti": uuid.uuid4().hex,
+        }
+        for name, value in overrides.items():
+            if value is None:
+                claims.pop(name, None)
+            else:
+                claims[name] = value
+        return jwt.encode(
+            claims, self.private_key, algorithm="EdDSA", headers={"kid": self.kid, "typ": "JWT"}
+        )
+
+
+class FakeFetch:
+    """Returns the signer's JWKS; counts calls; can be told to fail."""
+
+    def __init__(self, jwks: dict) -> None:
+        self.jwks = jwks
+        self.calls = 0
+        self.error: Exception | None = None
+
+    def __call__(self) -> dict:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.jwks
+
+
+@pytest.fixture
+def user_id() -> uuid.UUID:
+    return TOKEN_USER_ID
+
+
+@pytest.fixture
+def signer() -> Signer:
+    return Signer()
+
+
+@pytest.fixture
+def other_signer() -> Signer:
+    return Signer()
+
+
+@pytest.fixture
+def fetch(signer) -> FakeFetch:
+    return FakeFetch(signer.jwks())

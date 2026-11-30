@@ -19,13 +19,14 @@ def ensure_cross_user_role(admin_conn, role: str, password: str, schema: str) ->
     """Create the read-only role that bypasses row-level security, if missing.
 
     BYPASSRLS can only be granted by a superuser, which is why this runs on the admin connection
-    beside jobs._ensure_role_and_schema. The role gets `schema` as its search_path, because
-    unlike the service role it has no like-named schema for Postgres's "$user" entry to find."""
+    beside shared.db.roles.ensure_role_and_schema. The role gets `schema` as its search_path,
+    because unlike the service role it has no like-named schema for Postgres's "$user" entry to
+    find."""
     with transaction(admin_conn):
         with admin_conn.cursor() as cur:
             cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
             if cur.fetchone() is None:
-                # Same reason as in jobs._ensure_role_and_schema: keep the password out of the log.
+                # Same reason as in shared.db.roles: keep the password out of the log.
                 cur.execute("SET LOCAL log_statement = 'none'")
                 cur.execute(
                     sql.SQL("CREATE ROLE {} LOGIN BYPASSRLS PASSWORD {}").format(

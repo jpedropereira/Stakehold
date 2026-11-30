@@ -56,8 +56,8 @@ def test_db_init_creates_expected_tables(pg_connect):
     with pg_connect() as conn:
         with conn.cursor() as cur:
             # 'portfolio', not 'public': db init creates and connects as a role that owns a
-            # like-named schema, so that's where the tables land. See jobs.py's
-            # _ensure_role_and_schema and schema.sql's header comment.
+            # like-named schema, so that's where the tables land. See shared.db.roles's
+            # ensure_role_and_schema and schema.sql's header comment.
             cur.execute(
                 "SELECT table_name FROM information_schema.tables "
                 "WHERE table_schema = 'portfolio' AND table_name = ANY(%s) ORDER BY table_name",

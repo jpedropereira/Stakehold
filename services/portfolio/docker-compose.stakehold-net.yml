@@ -2,6 +2,15 @@
 # `-f` alongside docker-compose.yml, never loaded by default. See services/auth's own copy of
 # this file for why this is a sidecar overlay rather than a merged root compose file.
 services:
+  # app-postgres also serves agent (schema and role `agent`), whose containers live in agent's own
+  # compose project. stakehold-app-db is how they reach it: a network for app-postgres's tenants
+  # only, so web, auth-api and data-store-api, on stakehold-net, can't open a connection to it.
+  # `app-postgres` is the container name agent's compose file connects to.
+  postgres:
+    networks:
+      - default
+      - stakehold-app-db
+
   api:
     networks:
       - default
@@ -101,4 +110,6 @@ services:
 
 networks:
   stakehold-net:
+    external: true
+  stakehold-app-db:
     external: true

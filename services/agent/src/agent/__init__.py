@@ -1,1 +1,2 @@
-"""Conversational agents for Stakehold, Pedro first. Design only: see docs/architecture.md."""
+"""Conversational agents for Stakehold, Pedro first. Only the service skeleton is built: see
+docs/architecture.md."""
