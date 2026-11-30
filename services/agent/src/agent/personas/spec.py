@@ -1,7 +1,8 @@
 """`AgentSpec`: the unit a conversation runs under (docs/architecture.md, "Personas").
 
-PD-11 defines the parts the runner reads: the persona's name, its tools and its loop policy. PD-15
-adds the prompt and the model policy, and builds Pedro's spec.
+PD-11 defines the parts the runner reads: the persona's name, its tools and its loop policy. PD-12
+adds the prompt text the context assembler puts first. PD-15 loads that text from the versioned
+prompt file, records its hash, adds the model policy, and builds Pedro's spec.
 """
 
 from dataclasses import dataclass, field
@@ -41,6 +42,9 @@ class AgentSpec:
     # never offered too: a tool that's both would overlap the preload.
     preloaded_tools: tuple[str, ...] = ()
     loop_policy: LoopPolicy = field(default_factory=LoopPolicy)
+    # The persona's own prompt, written by us. Never formatted with content from outside the app:
+    # that goes in the context assembler's labelled blocks (.claude/rules/prompt-injection.md).
+    system_prompt: str = ""
 
     def __post_init__(self) -> None:
         both = sorted(set(self.offered_tools) & set(self.preloaded_tools))

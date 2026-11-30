@@ -145,8 +145,14 @@ Pedro then can't present a partial list as complete.
 ### Untrusted fields
 
 Some result fields come from outside the app: broker imports, users' labels, providers'
-metadata. Each `ToolResult` lists their paths, so the context assembler (PD-12) can put them in
-labelled untrusted blocks (`.claude/rules/prompt-injection.md`).
+metadata. Each `ToolResult` lists their paths, so the context assembler can wrap each value with
+its provenance (`.claude/rules/prompt-injection.md`, and [`architecture.md`](architecture.md),
+"Context assembly").
+
+A path is keys joined by dots, where `[]` after a key means each element of that list:
+`account_label`, `holdings[].account_label`, `excluded[].reason`, `tags[]`. `ToolResult` refuses a
+malformed path when it's built, since a typo would otherwise label nothing. A path that reaches
+nothing in a given result (an empty list, a missing key) is fine.
 
 | Tool | Untrusted fields |
 |---|---|

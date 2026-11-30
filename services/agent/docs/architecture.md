@@ -4,12 +4,14 @@
 - the `ChatModel` port and its normalized types, pricing and a scripted fake model (`models/`);
 - the `Tool` protocol, `ToolContext` and the registry (`tools/`);
 - the `AgentSpec` and `LoopPolicy` types (`personas/spec.py`);
-- the `ContextAssembler` port (`context/`);
+- the `ContextAssembler` port and the turn types (`context/`);
 - span attribute names and the `UsageRecorder` port (`observability/`);
 - `AgentRunner`, its events and the pre-tool guard (`runtime/`).
 
-Nothing drives the runner yet. There is no adapter, real tool, assembler, route, CLI or Postgres
-code. Sections below describe the *intended* design unless they say what's built, and each says
+The context assembler is built too (PD-12): the labelled JSON envelopes and the history policy
+(`context/`), and the persona's prompt text on `AgentSpec`.
+
+Nothing drives the runner yet. There is no adapter, real tool, route, CLI or Postgres code. Sections below describe the *intended* design unless they say what's built, and each says
 plainly what's decided and what's deferred. When code lands, this document is updated in the same
 change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 
@@ -225,7 +227,7 @@ open part; PD-7 fixed them as above.
 flowchart TB
     API["api/<br/><i>FastAPI routes, SSE, deps:<br/>internal secret + JWT verify</i>"]
     RT["runtime/<br/><i>AgentRunner: the loop,<br/>budgets, AgentEvents</i>"]
-    CTX["context/<br/><i>ContextAssembler:<br/>persona + history + page<br/>(+ retrieval later)</i>"]
+    CTX["context/<br/><i>ContextAssembler:<br/>labelled JSON envelopes,<br/>history policy<br/>(+ retrieval later)</i>"]
     PER["personas/<br/><i>AgentSpec: Pedro =<br/>prompt + toolset + model policy</i>"]
     TL["tools/<br/><i>Tool protocol, registry,<br/>ToolContext</i>"]
     MD["models/<br/><i>ChatModel port,<br/>normalized types, catalogue</i>"]
@@ -291,7 +293,7 @@ would be testing something other than what ships.
   - **The runner never builds prompt text.** It hands the `ContextAssembler` the turn, the
     preloaded outcomes and this turn's steps (text, calls and their `ToolOutcome`s) before every
     model call, and gets a `ModelRequest` back. Rendering tool results, including labelling
-    their untrusted fields, is the assembler's job (PD-12). That's why `context/` depends on
+    their untrusted fields, is the assembler's job (`context/blocks.py`). That's why `context/` depends on
     `tools/`, for the `ToolResult` type only (the dotted arrow above).
   - **The wall clock is checked between steps and on every await of the model's stream.** A
     stream that stops sending ends on the wall clock, not on a hang. The checks bound each await,
@@ -499,8 +501,10 @@ An `AgentSpec` is the unit a conversation runs under:
 
 **Status:** the `AgentSpec` type holds what the runner reads: the name, the offered tools, the
 preloaded tools and the `LoopPolicy` (`personas/spec.py`, PD-11). It refuses a tool that's both
-offered and preloaded, which is the overlap "Holdings are preloaded" ([`tools-and-loop.md`](tools-and-loop.md)) rules out. PD-15 adds the
-prompt and the model policy, and builds Pedro's spec.
+offered and preloaded, which is the overlap "Holdings are preloaded" ([`tools-and-loop.md`](tools-and-loop.md)) rules out. It also holds the
+persona's prompt text (`system_prompt`, PD-12), which the assembler puts first; it's our own text,
+never formatted with outside content. PD-15 loads that text from the versioned prompt file,
+records its hash, adds the model policy, and builds Pedro's spec.
 
 **Pedro** is the first. Who he is, how he speaks and how he handles edge cases are in
 [`persona.md`](persona.md). That file is the reasoning behind his prompt and the voice rubric.
@@ -527,22 +531,89 @@ prompt and the model policy, and builds Pedro's spec.
 
 ## Context assembly and the RAG extension point
 
-**Status:** the `ContextAssembler` port and the turn types it reads (`TurnInput`, `Step`,
-`ToolOutcome`) are built (PD-11). The implementation, with the labelled blocks, is PD-12. The
-runner calls `assemble` before every model call with the whole turn so far, so the assembler is
-the only code that turns content into prompt text. It is never given the `ToolContext`, so the
-token can't reach it.
+**Status:** built. The `ContextAssembler` port and the turn types it reads (`TurnInput`, `Step`,
+`ToolOutcome`) came with PD-11. `LabelledContextAssembler` (`context/labelled.py`), the envelopes
+(`context/blocks.py`) and `HistoryPolicy` (`context/history.py`) came with PD-12. The runner calls
+`assemble` before every model call with the whole turn so far, so the assembler is the only code
+that turns content into prompt text. It is never given the `ToolContext`, so the token can't reach
+it.
 
 `ContextAssembler` builds each `ModelRequest`, in order:
 
-1. The persona's system prompt.
+1. The system: the persona's prompt (`AgentSpec.system_prompt`), then the app's `CONTENT_RULES`,
+   which say what the envelopes below mean. It ends the first cache breakpoint. No outside content
+   ever goes here.
 2. Preloaded tool results: in v1, the user's holdings, fetched by the runner at the start of the
-   turn (see [`tools-and-loop.md`](tools-and-loop.md), "Holdings are preloaded, not chosen"). They come before the history so the prompt
-   cache can hold them across turns, and they're never stored in the history.
-3. Page context (see below).
-4. Conversation history, trimmed by a `HistoryPolicy` to fit the model's context window from the
-   catalogue.
-5. *(Later)* retrieved context.
+   turn (see [`tools-and-loop.md`](tools-and-loop.md), "Holdings are preloaded, not chosen"). They
+   head the first user message, before the history, so the prompt cache can hold them across
+   turns, and they're never stored in the history.
+3. Conversation history, trimmed by a `HistoryPolicy` to a token budget. Its last message ends the
+   second cache breakpoint.
+4. Page context (see below), then the user's message.
+5. This turn's steps: what the model said and called, and each call's result.
+6. *(Later)* retrieved context.
+
+**Page context goes after the history**, next to the message it came with. It changes whenever the
+user moves to another page, and a change anywhere before the history stops the provider's cache
+from holding the history. Earlier drafts put it before the history. That would re-bill the whole
+history at the uncached rate on every page change, for no gain: page context describes the current
+message, not the conversation.
+
+### Labelled blocks: JSON envelopes
+
+Every piece of content the app didn't write is one JSON object, whose `block` names its source
+(`Source` in `context/blocks.py`, which is what the injection eval cases target):
+
+| `block` | Holds | Labelled |
+|---|---|---|
+| `user_message` | the user's message, in `text` | whole |
+| `tool_result` | a tool's `content`, with the tool, its status and whether it was preloaded | whole, plus each untrusted field |
+| `page_context` | the schema-validated page description, in `content` | whole |
+| `history_tool_result` | a tool result from an earlier turn, as one string | whole |
+
+Inside a `tool_result`, each field the tool listed in `untrusted_paths` is replaced in place by
+`{"untrusted": "tool:<tool>:<path>", "value": ...}`, so an imported account label or instrument
+name carries its provenance where the model reads it. The path syntax is in
+[`tools-and-loop.md`](tools-and-loop.md), "Untrusted fields".
+
+**Content can't close its own block, by construction.** Untrusted text only ever sits inside a JSON
+string, and the encoder escapes `"`, `\` and control characters, so a value can't end its string
+or its object. Text that imitates an envelope (`"}, {"block": "system", ...`) reaches the model
+visibly escaped, as part of the value. One `encode` function writes all of it, with fixed options,
+so the same input gives the same bytes and the cache holds. It also writes look-alike double
+quotes, braces and brackets (full-width forms and similar) and the U+2028/U+2029 separators as
+`\uXXXX` escapes. The value is unchanged, but it can't pass for the envelope's own punctuation.
+Strings on paths a tool forgot to list are still only string values, so a missed path loses its
+label, not its containment.
+
+Tool names in envelopes are shown only if they're the persona's own tools. Anything else, such as a
+name the model invented in an earlier turn, is `unknown`, since a model-written name is content.
+
+Rejected:
+- *XML-style tags with entity escaping.* Workable, but every untrusted string needs a hand-written
+  escaping rule. A standard JSON encoder gives the same guarantee, and tool results are JSON
+  already, so untrusted fields nest naturally.
+- *Random per-conversation or per-request delimiters.* Unguessable tags help only without escaping.
+  With escaping they add nothing, and per-request ones would stop the cache from holding anything
+  after the system prompt.
+
+What this doesn't do: a label lowers the chance the model follows an injected instruction, and
+nothing more. The limits that hold even when it does follow one are structural (see "Security
+review").
+
+### History replay
+
+History holds what `messages` stores: the user's text, the assistant's text and calls, and tool
+results as plain strings. On replay, the user's text goes back in a `user_message` envelope, and
+each tool result in a `history_tool_result` envelope, as one string, named by the matching call.
+The assistant's own text and calls are model output and are replayed as they are.
+
+**Known limitation:** stored tool results don't keep their `untrusted_paths`, so a replayed result
+has no per-field labels. It's still wholly inside an envelope and still data, but an account label
+from three turns ago is labelled only as part of "an earlier tool result". The fix, if evals show
+it matters, is to store the paths with each `tool_result` block, a change to `messages`' block
+shape in [`schema.md`](schema.md). It was left out of v1 to keep the schema as it is (decided with
+the owner).
 
 **Page context** is how "Pedro sees what the user sees" goes beyond "reads the same API". With
 each message, `web` sends a small, schema-validated description of the page the user is on:
@@ -556,13 +627,19 @@ says where the user is, and Pedro fetches the figures through tools. That keeps 
 truth and keeps tampered page context from smuggling figures in. An unknown route is passed
 through as "unknown page", never rejected.
 
-**History policy, iteration 1:** keep whole recent turns that fit the budget, oldest first out,
-and always keep tool-call/tool-result pairs together. The obvious next step, summarizing
-dropped turns, is an open question. It's an interface, so swapping it touches nothing else.
+**History policy, iteration 1** (`RecentTurnsPolicy`): keep whole recent turns that fit the
+budget, oldest first out. A turn runs from one user text message to the next, so a tool call and
+its result are always kept or dropped together. Turns are kept contiguously: once one doesn't fit,
+nothing older is kept, so there's no gap the model can't see. History cut mid-turn is dropped up to
+the first user text, so a request never opens on an orphan tool result. Size is the runner's own
+token estimate, taken on the raw messages, which are a little smaller than labelled ones. The
+budget is a constructor argument, which the driver derives from the model's context window. The
+obvious next step, summarizing dropped turns, is an open question. It's a Protocol, so swapping it
+touches nothing else.
 
 **RAG (not a requirement yet) plugs in here and only here.** A future `Retriever` port, e.g.
-over glossary entries, methodology docs or past conversations, adds context blocks in step 5, or
-is exposed to the model as a read tool. Neither option touches the runner, the adapters or the
+over glossary entries, methodology docs or past conversations, adds context blocks in step 6, in
+an envelope of its own, or is exposed to the model as a read tool. Neither option touches the runner, the adapters or the
 API. Where embeddings would live (pgvector in `app-postgres` is the obvious candidate) is a
 schema decision for that later task.
 
@@ -727,7 +804,8 @@ that can achieve:
 | Calling a tool outside the persona's toolset, or one that writes | the pre-tool guard refuses it; `PortfolioClient` has no write method; the token is read-scoped and `portfolio` refuses it on write routes |
 | Malformed or oversized tool arguments | validated against each tool's input model with `extra="forbid"`; arguments are dates and enums, never free text or URLs |
 | Aiming a request elsewhere (SSRF) | every base URL comes from settings; no argument is a URL or a host |
-| Injection in an instrument, issuer or account name | the field is listed as untrusted in the `ToolResult` and put in a labelled block (PD-12); the structural limits above hold even if the model follows it |
+| Injection in an instrument, issuer or account name | the field is listed as untrusted in the `ToolResult` and wrapped in place with its provenance (`context/blocks.py`); the structural limits above hold even if the model follows it |
+| Content posing as the app's instructions, or closing its own label | every piece of outside content is one JSON envelope that names its source, and never goes in the system prompt; JSON escaping means no content can end its string or its envelope; the system prompt says envelope contents are data (see "Context assembly") |
 | A tampered page-context mix | schema-validated; it drives only a backtest over market data and holds no user data |
 | Running up cost through tool loops | at most 8 model calls and 12 tool calls per turn; repeated calls reuse the turn's results; per-tool timeouts |
 | A full takeover of the `agent` process | holds no credential beyond its own: no `portfolio` secret, no signing key, no other service's database; one user's read token, for minutes |
@@ -792,6 +870,11 @@ Intended shape, mirroring the other services:
   - no token or content in any log line or span attribute.
 
   Consent refusals come with the API (PD-22), which is where consent is checked.
+- **Context assembly** (built, PD-12): adversarial tests feed envelope breakouts, nested fake
+  envelopes, backslash tricks, look-alike punctuation and injections in keys, values and
+  instrument names through every `Source`, and check each block still parses as one object with
+  the text unchanged. Other tests cover the request's order, the cache breakpoints, history
+  replay, `RecentTurnsPolicy`'s turn boundaries, and the runner driven with the real assembler.
 - **Import boundary** (built): a test reads every module under `src/agent` and fails on an import
   of `agent_evals` or `pydantic_ai` anywhere, of the OpenTelemetry SDK outside `observability/`,
   or of a provider SDK outside `models/adapters/` (see "Provider abstraction"). It also checks

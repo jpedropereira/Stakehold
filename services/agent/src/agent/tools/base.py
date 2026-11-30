@@ -1,5 +1,6 @@
 """The `Tool` protocol and the values a tool takes and returns (.claude/rules/tools.md)."""
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -35,12 +36,34 @@ class ToolContext:
     page_context: Mapping[str, Any] | None = None
 
 
+# One key, optionally followed by `[]` for "each element of this list". Keys are joined with dots:
+# `holdings[].account_label`, `excluded[].reason`, `tags[]`.
+_PATH_SEGMENT = r"[A-Za-z_][A-Za-z0-9_]*(?:\[\])?"
+_PATH = re.compile(rf"{_PATH_SEGMENT}(?:\.{_PATH_SEGMENT})*")
+
+
+@dataclass(frozen=True)
+class PathStep:
+    key: str
+    each: bool
+
+
+def parse_path(path: str) -> tuple[PathStep, ...]:
+    """Parse an untrusted-field path (docs/tools-and-loop.md, "Untrusted fields")."""
+    if not _PATH.fullmatch(path):
+        raise ValueError(f"malformed untrusted path: {path!r}")
+    return tuple(
+        PathStep(segment.removesuffix("[]"), segment.endswith("[]")) for segment in path.split(".")
+    )
+
+
 @dataclass(frozen=True)
 class ToolResult:
     """What a tool returns.
 
     - `content` is what the model is shown, as JSON-able data. The context assembler renders it,
-      labelling the fields listed in `untrusted_paths`. A tool never pre-renders it as prompt text.
+      labelling the fields listed in `untrusted_paths` (see `parse_path` for their syntax). A tool
+      never pre-renders it as prompt text.
     - `data` is structured output for graders, never shown to the model.
     - `truncated` says the tool dropped rows to stay under the size cap, and `content` says which.
     - `error` is set, with a short code, when the tool failed. The model is still shown `content`,
@@ -52,6 +75,11 @@ class ToolResult:
     untrusted_paths: tuple[str, ...] = ()
     truncated: bool = False
     error: str | None = None
+
+    def __post_init__(self) -> None:
+        # A malformed path would silently label nothing, so it fails where the tool builds it.
+        for path in self.untrusted_paths:
+            parse_path(path)
 
     @property
     def ok(self) -> bool:

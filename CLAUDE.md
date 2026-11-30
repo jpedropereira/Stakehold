@@ -26,7 +26,8 @@ possible improvements. It's a uv workspace containing five services plus two lib
   its own copy.
   See [`services/shared/docs/architecture.md`](services/shared/docs/architecture.md).
 - `services/agent/` — the `agent` package, which hosts the AI agent Pedro (chat-based portfolio
-  evaluation). Partly built: the runtime core (model port, tool protocol, `AgentRunner`), with no
+  evaluation). Partly built: the runtime core (model port, tool protocol, `AgentRunner`) and the
+  context assembler that labels untrusted content, with no
   adapter, tool, API or persistence code yet. See
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
   rules under `services/agent/.claude/rules/` and its own `services/agent/CLAUDE.md`.
