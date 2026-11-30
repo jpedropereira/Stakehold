@@ -73,7 +73,7 @@ services:
       retries: 10
 
   # Applies db/schema.sql (and, on a first run, creates portfolio's own role/schema -- see
-  # jobs._ensure_role_and_schema) and exits. A one-shot service rather than an api entrypoint
+  # shared.db.roles.ensure_role_and_schema) and exits. A one-shot service rather than an api entrypoint
   # step because the schema is idempotent but not concurrency-safe: running it once, before
   # anything serves, keeps it that way even if `api` is ever scaled past one replica. Without it
   # the api container comes up against an empty database and 500s on every request.

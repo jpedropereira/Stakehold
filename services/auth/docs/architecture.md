@@ -312,7 +312,7 @@ caps the default `json-file` driver at `max-size: 10m` / `max-file: 5` per conta
 this on doesn't grow unboundedly on a long-lived host — it does not make the logs durable, only
 bounded.
 
-`portfolio`'s `_ensure_role_and_schema` (`services/portfolio/src/portfolio/jobs.py`) temporarily
+`shared`'s `ensure_role_and_schema` (`services/shared/src/shared/db/roles.py`, used by every app-postgres tenant's `db init`) temporarily
 sets `log_statement=none` for the one transaction that runs `CREATE ROLE ... PASSWORD`, since that
 password is a SQL literal, not a bind parameter — `log_parameter_max_length` has no effect on it,
 and it would otherwise be logged in full on every fresh environment's first `db init` run.

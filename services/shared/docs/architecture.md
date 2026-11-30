@@ -42,6 +42,15 @@ logic. Every other workspace member depends on this; it depends on nothing works
     `pool.connection()` block exits cleanly, kept them. That's why `shared` depends on `anyio`.
   - Its integration tests run against `app-postgres-test` (agent's future server) inside a
     throwaway schema per test, since `shared` has no database of its own.
+- `db/roles.py` — `ensure_role_and_schema`. A service's own non-superuser role and like-named
+  schema in a Postgres instance it shares with other services, created once by its `db init` on
+  the instance's admin connection. It started in `portfolio.jobs`. It moved here in PD-20 when
+  `agent` became app-postgres's second tenant and needed the same steps. Keeping two copies
+  would risk the one detail that matters drifting apart: `SET LOCAL log_statement = 'none'`
+  before `CREATE ROLE ... PASSWORD`, which keeps the password literal out of the server log. It
+  returns whether it created the role, so a caller can tell a first run from a rerun.
+  `portfolio`'s cross-user role (`portfolio/db/roles.py`) stays in `portfolio`, because its
+  grants name `portfolio`'s own tables.
 - `logging_config.py` — `configure_logging`. Installs the one stderr handler every entry point
   needs so `logger.info` isn't silently dropped (Python's default `lastResort` handler only emits
   WARNING and above), and keeps the "results on stdout, everything else on stderr" convention
@@ -119,12 +128,13 @@ its own database would have made it three.
 - `data_store.jobs` and `auth.jobs` — `get_connection`, `apply_schema`, `configure_logging`.
 - `auth.api` — `connection_pool` (opened/closed in the FastAPI lifespan) and `transaction` (each
   write-path repository call still wraps its statements in one, same as `data_store`'s).
-- `shared.db.aio` — none yet. `agent` is the planned first consumer, for its `async def` routes.
+- `portfolio.jobs` and `agent.db` — `ensure_role_and_schema`, in their `db init`.
+- `shared.db.aio` — `agent.api`, its pool opened and closed in the FastAPI lifespan.
 - `auth.settings` and `web.settings` — `int_env`/`bool_env` (`web.settings` also uses
   `float_env`).
 - `auth.delegation` and `auth.signing` — the claim constants from `delegated_token`.
-  `DelegatedTokenVerifier` has no runtime consumer yet. `agent` (on its API) and `portfolio`
-  (on its read routes) will use it, each with its own name as `audience`.
+  `DelegatedTokenVerifier` is used by `portfolio` (on its read routes) and `agent` (on its API),
+  each with its own name as `audience`.
 
 ## Deployment
 

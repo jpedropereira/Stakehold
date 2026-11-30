@@ -31,9 +31,9 @@ from portfolio.run_result import build_run_result
 from portfolio.settings import Settings, SettingsError, load_settings
 from portfolio.ticker_mapping.repository import TickerMappingRow
 from portfolio.twr import flows as twr_flows
-from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
-from shared.db.connection import apply_schema, get_connection, transaction
+from shared.db.connection import apply_schema, get_connection
+from shared.db.roles import ensure_role_and_schema
 from shared.logging_config import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -61,39 +61,6 @@ def _existing_tables(conn, schema: str) -> set[str]:
         return {row[0] for row in cur.fetchall()}
 
 
-def _ensure_role_and_schema(admin_conn, role: str, password: str) -> None:
-    """Create this service's own non-superuser role and its like-named schema, if missing.
-
-    `admin_conn` is a Postgres superuser only because the official postgres image's bootstrap
-    (`POSTGRES_USER`) always grants that -- this is the one place that privilege gets used, so
-    nothing after it (the rest of this run, or the running app) ever holds it. Owning its own
-    schema is sufficient isolation on its own: Postgres denies cross-schema access by default,
-    so `role` gets no more reach than `schema`, and no GRANTs beyond AUTHORIZATION are needed.
-    A role connecting under its own name gets this schema first on its search_path for free
-    (Postgres's built-in `"$user"` entry), which is why nothing downstream has to
-    schema-qualify a single table name.
-    """
-    with transaction(admin_conn):
-        with admin_conn.cursor() as cur:
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
-            if cur.fetchone() is None:
-                # CREATE ROLE embeds the password as a literal, not a bind parameter -- with
-                # `log_statement=mod` (docker-compose.yml) that would otherwise write it to the
-                # server log verbatim. SET LOCAL reverts automatically when this transaction
-                # commits, so it can't leak into later connections or statements.
-                cur.execute("SET LOCAL log_statement = 'none'")
-                cur.execute(
-                    sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
-                        sql.Identifier(role), sql.Literal(password)
-                    )
-                )
-            cur.execute(
-                sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION {}").format(
-                    sql.Identifier(role), sql.Identifier(role)
-                )
-            )
-
-
 def run_db_init() -> dict[str, int | str]:
     """Apply the schema. Idempotent -- see docs/schema.md on why every statement is guarded.
 
@@ -115,7 +82,7 @@ def run_db_init() -> dict[str, int | str]:
     admin_conn = get_connection(settings.admin_database_url)
     try:
         logger.info("db init: ensuring role and schema %r exist.", role)
-        _ensure_role_and_schema(admin_conn, role, conn_info["password"])
+        ensure_role_and_schema(admin_conn, role, conn_info["password"])
         if cross_user_info is not None:
             logger.info(
                 "db init: ensuring read-only cross-user role %r exists.", cross_user_info["user"]

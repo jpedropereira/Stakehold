@@ -106,7 +106,7 @@ delegated_read_router = APIRouter(dependencies=[Depends(authenticate_reader)])
 # Cheap enough to run on every healthcheck tick: to_regclass is a catalogue lookup, not a scan,
 # and returns NULL rather than erroring for a table that doesn't exist. Unqualified table names
 # rely on the connecting role's own schema being first on its search_path -- see
-# jobs._ensure_role_and_schema's docstring.
+# shared.db.roles.ensure_role_and_schema's docstring.
 _SCHEMA_PROBE = (
     "SELECT to_regclass('accounts'), to_regclass('transactions'), "
     "to_regclass('position_snapshots'), to_regclass('return_snapshots'), "

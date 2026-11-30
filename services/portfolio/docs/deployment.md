@@ -77,7 +77,7 @@ schema and not just in the container name.
 grants superuser to whatever role it bootstraps via `POSTGRES_USER` — there is no env-var way
 around that — so `docker-compose.yml` and `ci.yml` bootstrap a separate admin role
 (`APP_POSTGRES_ADMIN_USER`) that the running app never connects as. `portfolio db init`
-(`jobs.py`'s `_ensure_role_and_schema`) uses that admin role exactly once, to create the
+(`shared.db.roles.ensure_role_and_schema`) uses that admin role exactly once, to create the
 non-superuser `portfolio` role and a like-named schema it owns (`CREATE SCHEMA portfolio
 AUTHORIZATION portfolio`) — Postgres denies cross-schema access by default, so owning the schema
 is the entire isolation mechanism *between services*, no further `GRANT`s needed. A role's default `search_path`
