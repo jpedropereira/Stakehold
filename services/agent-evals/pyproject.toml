@@ -5,7 +5,13 @@ description = "Offline eval harness for the agent service: datasets, graders, ru
 requires-python = ">=3.14"
 dependencies = [
     "agent",
+    # Exact pin: pydantic-evals and pydantic-ai-slim release in lockstep, and an upgrade is an
+    # eval-affecting change (docs/architecture.md, "Open questions").
+    "pydantic-evals==2.77.0",
 ]
+
+[project.scripts]
+agent-evals = "agent_evals.cli:main"
 
 [build-system]
 requires = ["hatchling"]

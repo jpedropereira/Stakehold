@@ -4,13 +4,17 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
     "agent",
-    "agent-evals",
     "auth",
     "data-store",
     "portfolio",
     "shared",
     "web",
 ]
+
+[project.optional-dependencies]
+# The eval harness and pydantic-evals stay out of the service images, which run a plain
+# `uv sync --frozen` (services/agent-evals/docs/architecture.md, "Packaging").
+evals = ["agent-evals"]
 
 [tool.uv]
 package = false
