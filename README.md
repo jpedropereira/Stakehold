@@ -33,8 +33,8 @@ It's a uv workspace: five services and two library packages.
   [its architecture](services/web/docs/architecture.md).
 - `services/auth/`: the `auth` package, which owns users, credentials and sessions. See
   [its architecture](services/auth/docs/architecture.md).
-- `services/agent/`: the `agent` package, which will host Pedro. Design only so far: see
-  [its architecture](services/agent/docs/architecture.md).
+- `services/agent/`: the `agent` package, which will host Pedro. Only the service skeleton is
+  built so far: see [its architecture](services/agent/docs/architecture.md).
 - `services/shared/`: a library, not a service. Cross-service Postgres and logging helpers.
 - `services/agent-evals/`: a library, not a service. The offline evals for `agent`, kept
   deliberately low-cost. Design only so far: see

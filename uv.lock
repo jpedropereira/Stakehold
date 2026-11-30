@@ -26,20 +26,30 @@ source = { editable = "services/agent" }
 dependencies = [
     { name = "anthropic" },
     { name = "anyio" },
+    { name = "fastapi" },
     { name = "httpx2" },
     { name = "opentelemetry-api" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
+    { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "shared" },
+    { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=2.14.0" },
     { name = "anyio", specifier = ">=4" },
+    { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx2", specifier = ">=2,<3" },
     { name = "opentelemetry-api", specifier = ">=1.45.2" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
     { name = "pydantic", specifier = ">=2" },
+    { name = "python-dotenv", specifier = ">=1.0" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "shared", editable = "services/shared" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
 ]
 
 [[package]]
