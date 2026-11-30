@@ -27,7 +27,8 @@ class GetHoldings:
         "value, cost basis and returns, how it splits across accounts, and the portfolio's "
         "totals. Ordered by market value, largest first. A null market value means the holding "
         "isn't priced yet; a null native_currency means its accounts hold it in different "
-        "currencies. `price_date` is the totals' date unless a holding gives its own. "
+        "currencies. `price_date` is the totals' date unless a holding gives its own, which is "
+        "null when the holding isn't priced. "
         "`account_label` names the account when a holding is in one; `accounts` shows the split "
         "when it's in several."
     )
@@ -81,7 +82,7 @@ def _holding(h: Holding, as_of: date | None) -> dict[str, Any]:
 
     - `priced` and `mixed_currency`: a null market value says unpriced, a null `native_currency`
       says mixed.
-    - `price_date`: given only when it isn't the totals' date.
+    - `price_date`: given only when it isn't the totals' date, so as null on an unpriced holding.
     - `unrealized_return_pct`: the total return's pct and the EUR figures cover it.
     - One account: its label on the holding. Several: how the holding splits across them.
     """
@@ -96,7 +97,7 @@ def _holding(h: Holding, as_of: date | None) -> dict[str, Any]:
         "total_return_eur": jsonable(h.total_return_eur),
         "total_return_pct": jsonable(h.total_return_pct),
     }
-    if h.price_date is not None and h.price_date != as_of:
+    if h.price_date != as_of:
         holding["price_date"] = jsonable(h.price_date)
     if len(h.accounts) == 1:
         holding["account_label"] = h.accounts[0].account_label

@@ -68,7 +68,8 @@ async def test_an_unpriced_holding_has_null_values(payloads, tool_ctx):
     (holding,) = result.content["holdings"]
     assert holding["market_value_eur"] is None
     assert holding["total_return_pct"] is None
-    assert "price_date" not in holding
+    # Given as null, so it isn't read as priced on the totals' date.
+    assert holding["price_date"] is None
 
 
 async def test_holdings_are_ordered_by_market_value_with_unpriced_ones_last(payloads, tool_ctx):

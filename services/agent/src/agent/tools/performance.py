@@ -1,7 +1,7 @@
 """`get_performance`: how the portfolio has done. One tool for the value series and the TWR, since
 both answer the same question (docs/tools-and-loop.md, "Few tools, one per question")."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Self
 
 import anyio
@@ -24,6 +24,10 @@ from agent.tools.shaping import (
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MAX_POINTS = 60
+
+# The furthest ahead of UTC any timezone runs (Kiribati, UTC+14). A date is only in the future
+# once it is for every user, so a user ahead of UTC can ask for their own today.
+_LATEST_UTC_OFFSET = timedelta(hours=14)
 
 _VALUE_COLUMNS = (
     "date",
@@ -48,7 +52,7 @@ class PerformanceArgs(BaseModel):
 
     @model_validator(mode="after")
     def _dates_make_a_period(self) -> Self:
-        today = datetime.now(UTC).date()
+        today = (datetime.now(UTC) + _LATEST_UTC_OFFSET).date()
         if any(d is not None and d > today for d in (self.start, self.end)):
             raise ValueError("start and end can't be in the future")
         if self.start is not None and self.end is not None and self.end < self.start:
