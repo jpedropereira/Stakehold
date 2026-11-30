@@ -28,8 +28,8 @@ possible improvements. It's a uv workspace containing five services plus two lib
 - `services/agent/` — the `agent` package, which hosts the AI agent Pedro (chat-based portfolio
   evaluation). Partly built: the service skeleton (settings, an `agent` CLI with `serve` and
   `db init`, `/health`, the internal-secret and delegated-token check, its containers) and the
-  runtime core (model port, tool protocol, `AgentRunner`), with no adapter, tool, chat API or
-  persistence code yet. See
+  runtime core (model port, tool protocol, `AgentRunner`), and slice 1 of Pedro's read tools
+  over a `PortfolioClient`, with no adapter, chat API or persistence code yet. See
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
   rules under `services/agent/.claude/rules/` and its own `services/agent/CLAUDE.md`.
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness
