@@ -22,6 +22,7 @@ from agent.models.types import (
     StopReason,
     SystemBlock,
     TextBlock,
+    TextDelta,
     ToolCall,
     ToolCallBlock,
     ToolResultBlock,
@@ -97,6 +98,51 @@ def test_a_message_breakpoint_skips_a_trailing_reasoning_block_which_cant_carry_
 
     assert content[0]["cache_control"] == {"type": "ephemeral"}
     assert "cache_control" not in content[1]
+
+
+def test_a_message_left_with_no_blocks_is_not_sent():
+    other = ReasoningBlock("openai", {"type": "reasoning", "id": "rs_1"})
+    request = a_request(
+        messages=(
+            Message(Role.USER, (TextBlock("hi"),)),
+            Message(Role.ASSISTANT, (other,)),
+            Message(Role.USER, (TextBlock("again"),)),
+        )
+    )
+
+    sent = params(request)["messages"]
+
+    assert [m["role"] for m in sent] == ["user", "user"]
+
+
+def test_a_breakpoint_on_a_message_with_no_block_that_can_carry_it_moves_to_an_earlier_block():
+    other = ReasoningBlock("openai", {"type": "reasoning", "id": "rs_1"})
+    request = a_request(
+        messages=(
+            Message(Role.USER, (TextBlock("one"), TextBlock("two"))),
+            Message(Role.ASSISTANT, (THOUGHT,), cache_breakpoint=True),
+            Message(Role.USER, (TextBlock("three"),)),
+            Message(Role.ASSISTANT, (other,), cache_breakpoint=True),
+        )
+    )
+
+    sent = params(request)["messages"]
+
+    assert sent[0]["content"][1]["cache_control"] == {"type": "ephemeral"}
+    assert sent[2]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in sent[0]["content"][0]
+    assert "cache_control" not in sent[1]["content"][0]
+    assert len(sent) == 3
+
+
+def test_a_breakpoint_with_no_block_to_go_on_is_dropped_with_a_warning(caplog):
+    request = a_request(messages=(Message(Role.ASSISTANT, (THOUGHT,), cache_breakpoint=True),))
+
+    with caplog.at_level(logging.WARNING, logger="agent.models.anthropic"):
+        sent = params(request)["messages"]
+
+    assert "cache_control" not in sent[0]["content"][0]
+    assert [r.getMessage() for r in caplog.records] == ["cache_breakpoint_dropped message=0"]
 
 
 def test_tools_calls_and_results_use_anthropics_blocks():
@@ -353,6 +399,20 @@ async def test_tool_arguments_that_arent_json_fail_the_call_and_report_the_attem
     assert len(r.transport.requests) == 1
 
 
+async def test_output_limit_reached_inside_tool_arguments_stops_by_length(run_events):
+    events, r = await run_events(
+        message_start(),
+        *text(0, "Let me check."),
+        *tool_use(1, '{"window": ', '"3'),
+        *message_end("max_tokens"),
+    )
+
+    assert not [e for e in events if isinstance(e, ToolCall)]
+    assert Stop(StopReason.MAX_TOKENS, "msg_1", "claude-haiku-5-5") in events
+    assert events[-1].final and events[-1].status is AttemptStatus.OK
+    assert len(r.transport.requests) == 1
+
+
 async def test_redacted_thinking_is_kept_whole(run_events):
     block = {"type": "redacted_thinking", "data": "opaque-1"}
     events, _ = await run_events(
@@ -427,11 +487,28 @@ async def test_an_unsupported_block_type_is_ignored(run_events):
 # -- retries, errors and secrecy -----------------------------------------------------------------
 
 
-async def test_a_long_retry_after_is_capped_at_the_max_delay(replay, exchange):
+async def test_a_retry_after_longer_than_the_max_delay_fails_at_once(replay, exchange):
     r = replay(
         "anthropic",
         exchanges=[
-            exchange.http(429, "rate_limit_error.json", **{"retry-after": "600"}),
+            exchange.http(429, "rate_limit_error.json", **{"retry-after": "30"}),
+            exchange.sse("plain_answer.sse"),
+        ],
+    )
+
+    with pytest.raises(ProviderUnavailable) as raised:
+        [e async for e in r.model.stream(a_request())]
+
+    assert (raised.value.code, raised.value.status) == ("rate_limit_error", 429)
+    assert r.sleeps == []
+    assert len(r.transport.requests) == 1
+
+
+async def test_a_retry_after_up_to_the_max_delay_is_waited_out(replay, exchange):
+    r = replay(
+        "anthropic",
+        exchanges=[
+            exchange.http(429, "rate_limit_error.json", **{"retry-after": "8"}),
             exchange.sse("plain_answer.sse"),
         ],
     )
@@ -532,6 +609,28 @@ async def test_a_call_cancelled_during_its_backoff_makes_no_further_attempt(repl
 
     assert scope.cancelled_caught
     assert len(r.transport.requests) == 1
+
+
+async def test_a_call_cancelled_mid_stream_closes_its_response(replay, exchange):
+    r = replay("anthropic", exchanges=[exchange.hang("partial_text.sse")])
+
+    with anyio.move_on_after(0.1) as scope:
+        [e async for e in r.model.stream(a_request())]
+
+    assert scope.cancelled_caught
+    assert r.transport.closed == [True]
+
+
+async def test_a_call_closed_by_its_caller_mid_stream_closes_its_response(replay, exchange):
+    r = replay("anthropic", exchanges=[exchange.hang("partial_text.sse")])
+    stream = r.model.stream(a_request())
+
+    async for event in stream:
+        if isinstance(event, TextDelta):
+            break
+    await stream.aclose()
+
+    assert r.transport.closed == [True]
 
 
 # -- built from the catalogue --------------------------------------------------------------------

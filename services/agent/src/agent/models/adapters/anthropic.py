@@ -1,9 +1,9 @@
 """The `anthropic` adapter: Claude models through the official async SDK.
 
-This module is the only one that imports `anthropic` (tests/unit/test_import_boundary.py), so no
-vendor type crosses the `ChatModel` port (docs/architecture.md, "Provider abstraction"). It
-translates both ways: a `ModelRequest` out to a Messages API request, and the raw event stream back
-into `ModelEvent`s.
+This is the only module of the `agent` package that imports `anthropic`
+(tests/unit/test_import_boundary.py), so no vendor type crosses the `ChatModel` port
+(docs/architecture.md, "Provider abstraction"). It translates both ways: a `ModelRequest` out to a
+Messages API request, and the raw event stream back into `ModelEvent`s.
 
 Retries are ours, not the SDK's (`max_retries=0` on the client), because every attempt must be
 reported on the port so it can be recorded and billed (.claude/rules/consumption.md). Once any
@@ -14,6 +14,7 @@ import json
 import logging
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -80,7 +81,9 @@ class RetryPolicy:
     """Attempts per call, counting the first, and the exponential backoff between them.
 
     A failure's `retry-after` wins over a shorter backoff. Every delay is capped at `max_delay`,
-    because the turn's wall clock (120 s by default) is shorter than a long `retry-after`.
+    because the turn's wall clock (120 s by default) is short. A `retry-after` longer than
+    `max_delay` isn't retried at all: an attempt before it has passed would be refused again, and
+    each attempt is recorded and may be billed.
     """
 
     max_attempts: int = 3
@@ -115,7 +118,7 @@ def to_anthropic_params(
     params: dict[str, Any] = {
         "model": model_name,
         "max_tokens": limit,
-        "messages": [_message(m) for m in request.messages],
+        "messages": _messages(request.messages),
     }
     if request.system:
         params["system"] = [_system_block(b.text, b.cache_breakpoint) for b in request.system]
@@ -136,15 +139,30 @@ def _system_block(text: str, breakpoint: bool) -> dict[str, Any]:
     return block
 
 
-def _message(message: Message) -> dict[str, Any]:
-    content = [b for b in (_content_block(block) for block in message.content) if b is not None]
-    if message.cache_breakpoint:
-        # A thinking block can't carry a breakpoint, so it goes on the last block that can.
-        for block in reversed(content):
-            if block["type"] not in ("thinking", "redacted_thinking"):
-                block["cache_control"] = _EPHEMERAL
-                break
-    return {"role": str(message.role), "content": content}
+def _messages(messages: Sequence[Message]) -> list[dict[str, Any]]:
+    """The messages, less any left with no block (another provider's reasoning only), which the
+    API refuses.
+
+    A thinking block can't carry a cache breakpoint, so a message's breakpoint goes on its last
+    block that can. A message with no such block moves it to the closest earlier one: a shorter
+    cached prefix still hits, where a lost breakpoint misses every turn."""
+    sent: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        content = [b for b in (_content_block(block) for block in message.content) if b is not None]
+        if message.cache_breakpoint and not _mark_breakpoint(content):
+            if not any(_mark_breakpoint(earlier["content"]) for earlier in reversed(sent)):
+                logger.warning("cache_breakpoint_dropped message=%d", index)
+        if content:
+            sent.append({"role": str(message.role), "content": content})
+    return sent
+
+
+def _mark_breakpoint(content: list[dict[str, Any]]) -> bool:
+    for block in reversed(content):
+        if block["type"] not in ("thinking", "redacted_thinking"):
+            block["cache_control"] = _EPHEMERAL
+            return True
+    return False
 
 
 def _content_block(block: ContentBlock) -> dict[str, Any] | None:
@@ -202,6 +220,9 @@ class _Attempt:
     response_id: str | None = None
     response_model: str | None = None
     stop_reason: str | None = None
+    # A tool call whose arguments didn't parse. Fine if the output limit cut it off, which only
+    # the stop reason, still to come, can tell.
+    unparsed_call: bool = False
 
 
 class AnthropicChatModel:
@@ -243,8 +264,10 @@ class AnthropicChatModel:
             number += 1
             attempt = _Attempt(number)
             try:
-                async for event in self._attempt(params, attempt):
-                    yield event
+                # Closed with the call, so an abandoned call closes its response at once.
+                async with aclosing(self._attempt(params, attempt)) as events:
+                    async for event in events:
+                        yield event
                 return
             except Exception as exc:  # cancellation is a BaseException and passes through
                 failure = _classify(exc)
@@ -252,7 +275,8 @@ class AnthropicChatModel:
             yield UsageReport(number, AttemptStatus.ERROR, attempt.usage)
             if not failure.transient:
                 raise ModelCallFailed(failure.code, failure.status) from None
-            if attempt.content_sent or number >= self._retry.max_attempts:
+            too_long = (failure.retry_after or 0.0) > self._retry.max_delay
+            if attempt.content_sent or too_long or number >= self._retry.max_attempts:
                 raise ProviderUnavailable(failure.code, failure.status) from None
             delay = self._delay(number, failure.retry_after)
             logger.warning(
@@ -283,6 +307,8 @@ class AnthropicChatModel:
                         attempt.content_sent = True
                     yield event
                 if raw.type == "message_stop":
+                    if attempt.unparsed_call and attempt.stop_reason != "max_tokens":
+                        raise _Failure("invalid_tool_arguments", None, transient=False)
                     reason = _STOP_REASONS.get(attempt.stop_reason or "", StopReason.OTHER)
                     yield Stop(reason, attempt.response_id, attempt.response_model)
                     yield UsageReport(attempt.number, AttemptStatus.OK, attempt.usage)
@@ -316,7 +342,7 @@ class AnthropicChatModel:
         if kind == "content_block_delta":
             return self._on_delta(raw, attempt)
         if kind == "content_block_stop":
-            return self._on_block_stop(attempt.blocks.pop(raw.index, None))
+            return self._on_block_stop(attempt.blocks.pop(raw.index, None), attempt)
         return []
 
     def _on_delta(self, raw: Any, attempt: _Attempt) -> Sequence[ModelEvent]:
@@ -334,24 +360,31 @@ class AnthropicChatModel:
             block.payload["signature"] = block.payload.get("signature", "") + delta.signature
         return []
 
-    def _on_block_stop(self, block: _Block | None) -> Sequence[ModelEvent]:
+    def _on_block_stop(self, block: _Block | None, attempt: _Attempt) -> Sequence[ModelEvent]:
         if block is None:
             return []
         if block.kind == "tool_use":
-            return [ToolCall(block.tool_id, block.tool_name, _tool_args(block.parts))]
+            args = _tool_args(block.parts)
+            if args is None:
+                # Dropped: a call cut off by the output limit is never run (the run ends
+                # incomplete). Any other stop fails the attempt at `message_stop`.
+                attempt.unparsed_call = True
+                return []
+            return [ToolCall(block.tool_id, block.tool_name, args)]
         if block.kind == "reasoning":
             return [ReasoningBlock(PROVIDER, _reasoning_payload(block.payload))]
         return []
 
 
-def _tool_args(parts: Sequence[str]) -> Mapping[str, Any]:
+def _tool_args(parts: Sequence[str]) -> Mapping[str, Any] | None:
+    """The arguments, or None if they aren't JSON, which may be a call cut off part way."""
     raw = "".join(parts)
     if not raw.strip():
         return {}
     try:
         args = json.loads(raw)
     except ValueError:
-        raise _Failure("invalid_tool_arguments", None, transient=False) from None
+        return None
     if not isinstance(args, dict):
         raise _Failure("invalid_tool_arguments", None, transient=False)
     return args

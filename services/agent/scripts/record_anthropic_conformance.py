@@ -208,8 +208,11 @@ def problems(case: Case, body: bytes) -> list[str]:
         found.append(f"stop {stop}, expected {case.stop}")
     if reasoning is not case.reasoning:
         found.append(f"reasoning {'missing' if case.reasoning else 'present'}")
-    if case.min_fragments and min((len(f) for f in fragments.values()), default=0) < 2:
-        found.append("tool arguments arrived in fewer than 2 fragments")
+    if (
+        case.min_fragments
+        and min((len(f) for f in fragments.values()), default=0) < case.min_fragments
+    ):
+        found.append(f"tool arguments arrived in fewer than {case.min_fragments} fragments")
     return found
 
 
@@ -235,7 +238,7 @@ def main() -> int:
         print(f"  {case.name}: saved ({len(body)} bytes)")
     print(f"Done: {saved} saved, {skipped} not saved.")
     if skipped:
-        print("Re-run with --only for the ones not saved; their hand-built files are unchanged.")
+        print("Re-run with --only for the ones not saved; their existing files are unchanged.")
     return 1 if skipped else 0
 
 

@@ -33,7 +33,10 @@ receives a `ChatModel`, a toolset and an assembled context, and yields `AgentEve
 run the same runner, the API and the eval harness, so a loop that depended on the transport would
 make the evals test something other than what ships.
 
-- No vendor type crosses the `ChatModel` port. Only `models/adapters/` imports a provider SDK.
+- No vendor type crosses the `ChatModel` port. Within `src/agent`, only `models/adapters/`
+  imports a provider SDK (`tests/unit/test_import_boundary.py`). Tests and
+  `scripts/record_anthropic_conformance.py` may import one to build a client for an adapter or
+  record its responses: they sit outside the package and nothing in it imports them.
 - `agent` never imports `agent_evals` (the dependency runs the other way), nor `pydantic_ai`.
 - Only `observability/` imports the OpenTelemetry SDK. `runtime/` and `models/adapters/` use the
   OpenTelemetry API, which is a no-op until a driver installs the SDK. Span attribute names come

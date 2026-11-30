@@ -283,7 +283,8 @@ class Exchange:
     """One HTTP exchange an adapter's client makes during a conformance case.
 
     `kind` is "sse" (a 200 stream from `file`), "http" (an error status with `file`'s JSON body),
-    "drop" (a 200 stream from `file`, then the connection resets), "connect_error" or "timeout".
+    "drop" (a 200 stream from `file`, then the connection resets), "hang" (a 200 stream from
+    `file`, then nothing more until it's closed), "connect_error" or "timeout".
     """
 
     kind: str
@@ -339,13 +340,36 @@ class _Dropped(httpx2.AsyncByteStream):
         raise httpx2.ReadError("connection reset")
 
 
+class _Hanging(httpx2.AsyncByteStream):
+    """Sends `body`, then waits forever. Counts its closes in `closed`.
+
+    The close has a checkpoint, as a real one does, shielded as httpcore2's pooled stream shields
+    it, so a close started in a cancelled scope still finishes."""
+
+    def __init__(self, body: bytes, closed: list[bool]) -> None:
+        self._body = body
+        self._closed = closed
+
+    async def __aiter__(self):
+        yield self._body
+        await anyio.sleep_forever()
+
+    async def aclose(self) -> None:
+        with anyio.CancelScope(shield=True):
+            await anyio.sleep(0)
+        self._closed.append(True)
+
+
 class ReplayTransport(httpx2.MockTransport):
-    """Answers each request with the next exchange, and keeps the requests' JSON bodies."""
+    """Answers each request with the next exchange, and keeps the requests' JSON bodies.
+
+    `closed` gets one entry for each "hang" response whose body was closed."""
 
     def __init__(self, adapter: str, exchanges) -> None:
         self._adapter = adapter
         self._exchanges = list(exchanges)
         self.requests: list[dict[str, Any]] = []
+        self.closed: list[bool] = []
         super().__init__(self._handle)
 
     def _read(self, file: str) -> bytes:
@@ -361,6 +385,9 @@ class ReplayTransport(httpx2.MockTransport):
             return httpx2.Response(200, headers=stream_headers, content=self._read(exchange.file))
         if exchange.kind == "drop":
             body = _Dropped(self._read(exchange.file))
+            return httpx2.Response(200, headers=stream_headers, stream=body)
+        if exchange.kind == "hang":
+            body = _Hanging(self._read(exchange.file), self.closed)
             return httpx2.Response(200, headers=stream_headers, stream=body)
         if exchange.kind == "http":
             return httpx2.Response(
@@ -439,6 +466,7 @@ def exchange():
         sse=sse,
         http=http,
         drop=lambda file: Exchange("drop", file),
+        hang=lambda file: Exchange("hang", file),
         connect_error=lambda: Exchange("connect_error"),
         timeout=lambda: Exchange("timeout"),
     )

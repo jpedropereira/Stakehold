@@ -439,11 +439,27 @@ sends to the context window.
 - **Retries are the adapter's, and the SDK's are off** (`max_retries=0`). The SDK would retry
   inside one call and hide the attempts, but every attempt must be reported and recorded
   (`.claude/rules/consumption.md`). It retries 408, 409, 429 and 5xx (529 included), connection
-  errors, timeouts, an `overloaded_error`/`api_error` event inside a stream, and a stream that
-  ends without `message_stop`. It makes up to 3 attempts, with exponential backoff from 0.5 s,
-  jittered between half and all of each delay. A longer `retry-after` wins, and every delay is
-  capped at 8 s because the turn's wall clock is short. A connection lost mid-stream reaches it
-  as an `httpx2` transport error, not an SDK one, so it handles both.
+  errors, timeouts, an `overloaded_error`, `api_error`, `rate_limit_error` or `timeout_error`
+  event inside a stream, and a stream that ends without `message_stop`. It makes up to 3
+  attempts, with exponential backoff from 0.5 s, jittered between half and all of each delay. A
+  longer `retry-after` wins, up to 8 s, because the turn's wall clock is short. A `retry-after`
+  over 8 s fails the call at once (`ProviderUnavailable`) rather than retrying into a window the
+  provider has said it will refuse: each such attempt is recorded and may be billed. A connection
+  lost mid-stream reaches it as an `httpx2` transport error, not an SDK one, so it handles both,
+  and `httpx2` is a declared dependency rather than reached through `anthropic`'s.
+- **A tool call cut off by the output limit isn't an error.** Tool arguments that aren't JSON
+  fail the call with `invalid_tool_arguments`, except when the stop reason is `max_tokens`: then
+  the limit landed inside the arguments, the half-written call is dropped, and the call stops
+  with `StopReason.MAX_TOKENS` like any other, so the runner ends the run incomplete. The stop
+  reason arrives after the block ends, so the check waits for `message_stop`.
+- **Messages it can't send are left out.** A message with no block Anthropic accepts (only
+  another provider's reasoning) is not sent, since the API refuses empty content. A cache
+  breakpoint on a message with no block that can carry one (thinking blocks can't) moves to the
+  closest earlier block that can: a shorter cached prefix still hits. With none, it is dropped
+  and logged (`cache_breakpoint_dropped`).
+- **An abandoned call closes its response.** When the caller closes the stream (wall clock,
+  client disconnect), the attempt's generator is closed with it rather than left to the garbage
+  collector, so the HTTP response, and the generation it bills, ends at once.
 - **Never after content.** Once a text delta, tool call or reasoning block has gone up the port,
   a failure raises `ProviderUnavailable` instead of retrying. The user has seen the partial text,
   and a retry would show different text after it.

@@ -93,7 +93,8 @@ adapter waits:
 WARNING agent.models.anthropic: model_retry model=claude-sonnet-5-5 attempt=1 error=overloaded_error status=529 delay_ms=500
 ```
 
-`error` is the provider's error type (`overloaded_error`, `rate_limit_error`, ...),
+`error` is the provider's error type (`overloaded_error`, `rate_limit_error`, `api_error`,
+`timeout_error`, ...),
 `connection_error`, `timeout` or `stream_incomplete`. `status` is the HTTP status, or `none` for a
 failure inside a stream or before a response. It never carries the provider's message. When
 the last attempt fails, there's no `model_retry` line: the call raises, and the run's own lines
