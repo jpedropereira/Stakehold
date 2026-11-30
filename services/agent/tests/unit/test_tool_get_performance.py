@@ -1,0 +1,137 @@
+from datetime import date, timedelta
+
+import pytest
+from agent.clients.fake import FakePortfolioClient
+from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
+from agent.tools.performance import GetPerformance
+from pydantic import ValidationError
+
+pytestmark = pytest.mark.anyio
+
+
+def daily(first: date, days: int) -> list[str]:
+    return [(first + timedelta(days=n)).isoformat() for n in range(days)]
+
+
+async def run(tool_ctx, *, returns, twr, **args):
+    client = FakePortfolioClient(returns=returns, twr=twr)
+    tool = GetPerformance(client)
+    result = await tool.run(tool_ctx, tool.input_model(**args))
+    return result, client
+
+
+def column(section, name):
+    index = section["columns"].index(name)
+    return [row[index] for row in section["rows"]]
+
+
+async def test_the_value_series_is_reduced_to_month_ends_plus_the_first_point(payloads, tool_ctx):
+    days = ["2026-01-05", "2026-01-20", "2026-01-30", "2026-02-10", "2026-02-27", "2026-03-04"]
+
+    result, _ = await run(tool_ctx, returns=payloads.returns(days), twr=payloads.twr(days))
+
+    series = result.content["value_series"]
+    assert column(series, "date") == ["2026-01-05", "2026-01-30", "2026-02-27", "2026-03-04"]
+    assert column(series, "market_value_eur") == ["1000.00"] * 4
+    assert series["points_in_period"] == 6
+
+
+async def test_the_twr_is_reduced_the_same_way_and_says_it_covers_the_whole_history(
+    payloads, tool_ctx
+):
+    days = ["2026-01-05", "2026-01-20", "2026-01-30", "2026-02-10"]
+
+    result, _ = await run(
+        tool_ctx, returns=payloads.returns(days), twr=payloads.twr(days), start=date(2026, 1, 20)
+    )
+
+    twr = result.content["twr"]
+    assert twr["period"] == "whole history"
+    assert twr["base_date"] == "2026-01-05"
+    assert column(twr, "date") == ["2026-01-05", "2026-01-30", "2026-02-10"]
+    assert column(twr, "twr_growth") == ["1.0500"] * 3
+    assert twr["n_gaps"] == 0
+
+
+async def test_start_and_end_go_to_the_value_series(payloads, tool_ctx):
+    _, client = await run(
+        tool_ctx,
+        returns=payloads.returns(),
+        twr=payloads.twr(),
+        start=date(2026, 1, 1),
+        end=date(2026, 2, 1),
+    )
+
+    calls = dict((path, params) for path, _, params in client.calls)
+    assert calls["/returns/portfolio"] == {"start": "2026-01-01", "end": "2026-02-01"}
+    assert calls["/returns/portfolio/twr"] == {}
+
+
+async def test_a_long_history_keeps_the_latest_sixty_points(payloads, tool_ctx):
+    days = daily(date(2015, 1, 1), 365 * 10)
+
+    result, _ = await run(tool_ctx, returns=payloads.returns(days), twr=payloads.twr(days))
+
+    series = result.content["value_series"]
+    assert len(series["rows"]) == 60
+    assert column(series, "date")[-1] == days[-1]
+    assert series["omitted"] > 0
+    assert len(result.content["twr"]["rows"]) == 60
+    assert serialized_size(result.content) <= RESULT_CAP_BYTES
+
+
+async def test_excluded_holdings_are_sent_as_codes_not_text(payloads, tool_ctx):
+    excluded = [
+        payloads.excluded("AAA", "not_tracked"),
+        payloads.excluded("BBB", "no_fx_rate"),
+        payloads.excluded("CCC", "something portfolio added later"),
+    ]
+
+    result, _ = await run(tool_ctx, returns=payloads.returns(), twr=payloads.twr(excluded=excluded))
+
+    assert result.content["twr"]["excluded"] == [
+        {"ticker": "AAA", "code": "not_tracked"},
+        {"ticker": "BBB", "code": "no_fx_rate"},
+        {"ticker": "CCC", "code": "other"},
+    ]
+    assert "reason" not in str(result.content["twr"]["excluded"])
+    assert result.untrusted_paths == ()
+
+
+async def test_an_empty_history_is_a_result_not_a_failure(payloads, tool_ctx):
+    result, _ = await run(tool_ctx, returns=payloads.returns([]), twr=payloads.twr([]))
+
+    assert result.ok
+    assert result.content["value_series"]["rows"] == []
+    assert result.content["twr"]["base_date"] is None
+
+
+async def test_graders_get_both_whole_responses(payloads, tool_ctx):
+    days = daily(date(2020, 1, 1), 400)
+
+    result, _ = await run(tool_ctx, returns=payloads.returns(days), twr=payloads.twr(days))
+
+    assert len(result.data["value_series"]["series"]) == 400
+    assert len(result.data["twr"]["points"]) == 400
+
+
+def test_end_before_start_is_refused():
+    with pytest.raises(ValidationError):
+        GetPerformance.input_model(start=date(2026, 3, 1), end=date(2026, 2, 1))
+
+
+@pytest.mark.parametrize("field", ["start", "end"])
+def test_a_date_in_the_future_is_refused(field):
+    with pytest.raises(ValidationError):
+        GetPerformance.input_model(**{field: date(2999, 1, 1)})
+
+
+def test_an_extra_argument_is_refused():
+    with pytest.raises(ValidationError):
+        GetPerformance.input_model.model_validate({"benchmark": "SPY"})
+
+
+def test_dates_are_optional():
+    args = GetPerformance.input_model.model_validate({})
+
+    assert args.start is None and args.end is None

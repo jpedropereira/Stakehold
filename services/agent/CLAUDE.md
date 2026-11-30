@@ -4,8 +4,9 @@ The `agent` package hosts Stakehold's conversational agents. The first is **Pedr
 user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: the service
 skeleton (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
 containers) and the runtime core (the `ChatModel` port, the `Tool` protocol and registry, the
-context and usage ports, and `AgentRunner`). No adapter, real tool, assembler, chat route or
-persistence code exists yet. Read
+context and usage ports, and `AgentRunner`), and slice 1 of Pedro's read tools over the
+`PortfolioClient` port (`clients/`: the HTTP client and an in-package fake). No adapter,
+assembler, chat route or persistence code exists yet. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
 pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md).
