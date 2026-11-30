@@ -211,8 +211,10 @@ question if there was one.
 The prompt asks for this behaviour, but **the prompt is not the defence.** What limits an injected
 instruction is structural: no write scope, identity only from the verified token, and no tool that
 fetches a URL (see [`.claude/rules/prompt-injection.md`](../.claude/rules/prompt-injection.md) and
-the architecture "Security review"). Labelling untrusted content in context is PD-12's job, in
-`context/`. The prompt only tells the model what the labels mean.
+the architecture "Security review"). Labelling untrusted content is the context assembler's job, in
+`context/`. It wraps each piece in a JSON envelope and adds its own system block, after the
+persona's prompt, saying what the envelopes mean. The persona's prompt only restates how Pedro
+treats them.
 
 ## Language
 

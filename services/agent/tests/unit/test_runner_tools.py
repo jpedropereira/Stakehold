@@ -6,6 +6,7 @@ from agent.personas.spec import AgentSpec, LoopPolicy
 from agent.runtime.events import RunCompleted, ToolFinished, ToolStarted
 from agent.runtime.guard import Refusal
 from agent.tools.base import ToolResult, ToolStatus
+from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
 
 pytestmark = pytest.mark.anyio
 
@@ -160,6 +161,31 @@ async def test_a_result_over_the_size_cap_is_replaced_by_a_failure(harness, fake
     assert outcome.status is ToolStatus.ERROR
     assert outcome.result.error == "result_too_large"
     assert "rows" not in outcome.result.content
+
+
+async def test_the_size_cap_is_measured_on_the_labelled_result(harness, fake_tool):
+    # Raw, it's under the cap; each label adds its provenance, which takes it over.
+    rows = [{"label": "x" * 20}] * 400
+    assert serialized_size({"rows": rows}) < RESULT_CAP_BYTES
+    tool = fake_tool("get_risk", content={"rows": rows}, untrusted_paths=("rows[].label",))
+    h = harness(two_calls(ToolCall("c1", "get_risk", {})), tools=[tool])
+
+    await h.run()
+
+    (outcome,) = outcomes_shown_to_model(h)
+    assert outcome.result.error == "result_too_large"
+
+
+async def test_a_labelled_result_under_the_cap_is_shown(harness, fake_tool):
+    tool = fake_tool(
+        "get_risk", content={"rows": [{"label": "x"}] * 10}, untrusted_paths=("rows[].label",)
+    )
+    h = harness(two_calls(ToolCall("c1", "get_risk", {})), tools=[tool])
+
+    await h.run()
+
+    (outcome,) = outcomes_shown_to_model(h)
+    assert outcome.status is ToolStatus.OK
 
 
 async def test_results_go_back_in_the_order_the_model_made_the_calls(harness, fake_tool):

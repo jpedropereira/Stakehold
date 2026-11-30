@@ -62,7 +62,7 @@ class GetHoldings:
                 "units": UNITS,
             }
 
-        content, truncated = fit(build, len(shown))
+        content, truncated = fit(build, len(shown), tool=self.name, untrusted_paths=UNTRUSTED_PATHS)
         return ToolResult(
             content=content,
             data=holdings.model_dump(mode="json"),

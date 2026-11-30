@@ -133,7 +133,8 @@ values.
 - `get_holdings`: holdings ordered by market value (unpriced ones last), up to 50, plus the
   totals. The count of any left out is stated. Each holding is compact, so that 50 fit under the
   cap with room for long labels: about 270 bytes, against 420 with every field `portfolio` sends,
-  which put only 38 under the cap. Fields another one implies are left out (`priced`: a null
+  plus about 67 for its label's provenance. Fifty realistic holdings come to about 17.8 KB
+  labelled. Fields another one implies are left out (`priced`: a null
   market value; `mixed_currency`: a null native currency; `unrealized_return_pct`), a holding's
   `price_date` is given only when it isn't the totals' (so as null on an unpriced holding, which
   would otherwise read as priced on the totals' date), and a holding in one account carries that
@@ -152,15 +153,27 @@ values.
 - `get_backtest`: the period-return table for the mix and each asset, and every asset's status.
   The growth series is left out.
 
-**Hard cap: about 16 KB of serialized result per tool call.** It's a backstop behind the shaping.
+**Hard cap: 20 KB of serialized result per tool call,** measured with its untrusted fields
+labelled, since that's what the model is shown. It's a backstop behind the shaping. It was 16 KB
+measured raw. Measuring labelled put 50 holdings at about 17.8 KB, so the cap rather than the limit
+of 50 would have decided how many a user sees; 20 KB keeps the limit deciding, with headroom for
+longer labels, at about 1k more tokens for a worst-case result.
 Past it, rows are dropped from the end, and the result says so (`truncated`, with what was dropped).
 Pedro then can't present a partial list as complete.
 
 ### Untrusted fields
 
 Some result fields come from outside the app: broker imports, users' labels, providers'
-metadata. Each `ToolResult` lists their paths, so the context assembler (PD-12) can put them in
-labelled untrusted blocks (`.claude/rules/prompt-injection.md`).
+metadata. Each `ToolResult` lists their paths, so the context assembler can wrap each value with
+its provenance (`.claude/rules/prompt-injection.md`, and [`architecture.md`](architecture.md),
+"Context assembly").
+
+A path is keys joined by dots, where `[]` after a key means each element of that list:
+`account_label`, `holdings[].account_label`, `excluded[].reason`, `tags[]`. `ToolResult` refuses a
+malformed path when it's built, since a typo would otherwise label nothing. A path that reaches
+nothing in a given result (an empty list, a missing key, a null) is fine. A path that meets a value
+of another shape (a mapping where it expects a list, a string where it expects an object) labels
+that whole value instead.
 
 | Tool | Untrusted fields |
 |---|---|

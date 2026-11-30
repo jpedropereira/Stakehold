@@ -95,6 +95,7 @@ class FakeTool:
         error: str | None = None,
         kind: ToolKind = ToolKind.READ,
         on_run=None,
+        untrusted_paths: tuple[str, ...] = (),
     ) -> None:
         self.name = name
         self.description = f"The {name} tool."
@@ -106,6 +107,7 @@ class FakeTool:
         self.delay = delay
         self.error = error
         self.on_run = on_run
+        self.untrusted_paths = untrusted_paths
         self.calls: list[tuple[ToolContext, BaseModel]] = []
 
     async def run(self, ctx: ToolContext, args: BaseModel) -> ToolResult:
@@ -121,11 +123,12 @@ class FakeTool:
             raise self.raises
         if self.error is not None:
             return ToolResult.failure(self.error, "The tool failed.")
-        return ToolResult(content=self.content)
+        return ToolResult(content=self.content, untrusted_paths=self.untrusted_paths)
 
 
 class RecordingAssembler:
-    """Builds a plain request and records what the runner gave it. PD-12 writes the real one."""
+    """Builds a plain request and records what the runner gave it, for tests about the loop rather
+    than about labelling. `LabelledContextAssembler` is the real one (test_assembler.py)."""
 
     def __init__(self, raises: BaseException | None = None) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -201,7 +204,7 @@ def harness():
         *,
         tools=(),
         spec: AgentSpec | None = None,
-        assembler: RecordingAssembler | None = None,
+        assembler=None,
         recorder=None,
         clock=None,
         tracer=None,

@@ -1,4 +1,4 @@
-"""The `ContextAssembler` port. PD-12 builds the implementation.
+"""The `ContextAssembler` port. `LabelledContextAssembler` (context/labelled.py) implements it.
 
 The assembler is the one place that turns a turn into model input: it labels every piece of
 content the app didn't write (.claude/rules/prompt-injection.md). The runner never builds prompt
@@ -27,7 +27,8 @@ class ContextAssembler(Protocol):
 
         In order: the persona's system prompt, the preloaded results (after the system prompt and
         before the history, so the prompt cache can hold them, and never written into the history),
-        the page context, the history, the user's message, then this turn's steps. `tools` is what
-        to offer: empty on the turn's last allowed call.
+        the history, the page context with the user's message (after the history, since it changes
+        from page to page and would otherwise stop the cache holding the history), then this
+        turn's steps. `tools` is what to offer: empty on the turn's last allowed call.
         """
         ...

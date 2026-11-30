@@ -1,1 +1,2 @@
-"""Context assembly: the ContextAssembler port and the turn types it reads."""
+"""Context assembly: the ContextAssembler port, its labelled implementation, the history policy
+and the turn types they read."""

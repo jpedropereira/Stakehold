@@ -138,7 +138,9 @@ class GetPerformance:
                 "units": UNITS,
             }
 
-        content, truncated = fit(build, max(len(value_rows), len(twr_rows)))
+        content, truncated = fit(
+            build, max(len(value_rows), len(twr_rows)), tool=self.name, untrusted_paths=()
+        )
         return ToolResult(
             content=content,
             data={

@@ -1,9 +1,17 @@
 import pytest
 from agent.clients.fake import FakePortfolioClient
+from agent.tools.base import labelled_content
 from agent.tools.holdings import GetHoldings
 from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
 
 pytestmark = pytest.mark.anyio
+
+
+def shown_size(result):
+    """The size the model is shown, untrusted fields labelled: what the runner's cap measures."""
+    return serialized_size(
+        labelled_content(result.content, result.untrusted_paths, GetHoldings.name)
+    )
 
 
 async def run(payload, tool_ctx):
@@ -113,6 +121,7 @@ async def test_at_most_fifty_holdings_are_shown_and_the_rest_are_counted(payload
     assert result.content["count"] == 60
     assert result.content["omitted"] == 10
     assert result.truncated is False
+    assert shown_size(result) <= RESULT_CAP_BYTES
 
 
 async def test_holdings_past_the_size_cap_are_dropped_from_the_end(payloads, tool_ctx):
@@ -126,11 +135,26 @@ async def test_holdings_past_the_size_cap_are_dropped_from_the_end(payloads, too
 
     assert result.ok
     assert result.truncated is True
-    assert serialized_size(result.content) <= RESULT_CAP_BYTES
+    assert shown_size(result) <= RESULT_CAP_BYTES
     shown = len(result.content["holdings"])
     assert 0 < shown < 40
     assert result.content["omitted"] == 40 - shown
     assert result.content["holdings"][0]["ticker"] == "T00"
+
+
+async def test_rows_are_dropped_to_fit_the_labelled_size_not_the_raw_one(payloads, tool_ctx):
+    # Short labels in many accounts: each label's provenance outweighs the label itself, so the
+    # raw content fits long before the labelled one does.
+    accounts = [payloads.account(account_label=f"A{n}") for n in range(12)]
+    payload = payloads.holdings(
+        [payloads.holding(f"T{i:02d}", f"{1000 - i}.00", accounts=accounts) for i in range(50)]
+    )
+
+    result, _ = await run(payload, tool_ctx)
+
+    assert result.truncated is True
+    assert shown_size(result) <= RESULT_CAP_BYTES
+    assert serialized_size(result.content) < RESULT_CAP_BYTES * 0.8
 
 
 async def test_an_empty_portfolio_is_a_result_not_a_failure(payloads, tool_ctx):

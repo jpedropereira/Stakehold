@@ -77,7 +77,7 @@ One row per message in a conversation, in order.
 | `conversation_id` | `UUID NOT NULL REFERENCES conversations(id)` | |
 | `seq` | `INTEGER NOT NULL` | Position in the conversation, from 0. `UNIQUE (conversation_id, seq)`. History is replayed in this order, not by `created_at`, because two messages written in the same transaction share a timestamp. |
 | `role` | `VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant', 'tool'))` | `tool` holds the tool results the app produced, kept apart from what the user typed. The adapter maps the roles to the provider's wire format (Anthropic puts tool results in a `user` turn). This is a `CHECK` rather than app validation because `agent` defines this closed set itself and the runner branches on it, unlike a registry key. |
-| `content` | `JSONB NOT NULL CHECK (jsonb_typeof(content) = 'array')` | The ordered content blocks: `text`, `tool_call`, `tool_result`, `action_proposal`. Each is an object with a `type`. Shapes are validated by the normalized `Message` pydantic model when the row is written and when it's read, not by Postgres. |
+| `content` | `JSONB NOT NULL CHECK (jsonb_typeof(content) = 'array')` | The ordered content blocks: `text`, `tool_call`, `tool_result`, `action_proposal`. Each is an object with a `type`. Shapes are validated by the normalized `Message` pydantic model when the row is written and when it's read, not by Postgres. A `tool_result` block is `{"type": "tool_result", "call_id": str, "content": str, "is_error": bool, "untrusted_paths": [str, ...], "truncated": bool}`; see "The `tool_result` block" below. |
 | `content_version` | `SMALLINT NOT NULL` | The block-schema version the row was written with, so a later change to a block's shape can still read old rows. `1` at launch. Separate from each action proposal's own per-kind version. |
 | `run_id` | `BIGINT REFERENCES runs(id)` | The run that produced this message. `NULL` for a `user` message, which is written before its run exists. |
 | `incomplete` | `BOOLEAN NOT NULL DEFAULT false` | `true` when an assistant message was cut off (a disconnect, a tripped budget, the output-length limit), so the record shows what the user actually saw (`architecture.md`, "Failure isolation and limits"). |
@@ -93,6 +93,23 @@ message has one.
   turn's preloaded figures can't be reconstructed from `messages`. See open items.
 - **The system prompt.** `runs.prompt_hash` names it, and the versioned prompt file holds the
   text.
+
+**The `tool_result` block** (decided with the owner, PD-12):
+
+- `content` is the tool's own content, serialized as JSON (`tools/limits.py`'s `serialized`, the
+  same bytes the size cap measured). It's never the labelled envelope the model was shown: rows
+  would then depend on the envelope's format, and replay would take a stored string's labels on
+  trust.
+- `untrusted_paths` is the `ToolResult`'s list of untrusted fields, e.g.
+  `["holdings[].account_label"]`, and `[]` when there are none. Replay labels those fields again,
+  exactly as in the turn that ran the tool (`architecture.md`, "History replay"). Without it, a
+  replayed result could only be labelled whole.
+- `truncated` is the `ToolResult`'s flag: the tool dropped rows to stay under the size cap. Replay
+  puts it in the envelope, so a partial result still says so turns later. Without it the model
+  would be shown the same rows with no marker and could present them as complete. Only
+  `truncated` is stored, not the live status: `is_error` already separates ok from failed, and a
+  refusal's content carries its code.
+- Both arrived before any row was written, so `content_version` stays `1`.
 
 **Writing order, which avoids a circular foreign key:**
 

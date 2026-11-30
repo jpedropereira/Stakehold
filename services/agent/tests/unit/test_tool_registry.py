@@ -133,5 +133,5 @@ def test_serialized_size_counts_utf8_bytes():
     assert serialized_size({"a": "é"}) == len('{"a":"é"}'.encode())
 
 
-def test_the_result_cap_is_16_kib():
-    assert RESULT_CAP_BYTES == 16 * 1024
+def test_the_result_cap_is_20_kib():
+    assert RESULT_CAP_BYTES == 20 * 1024

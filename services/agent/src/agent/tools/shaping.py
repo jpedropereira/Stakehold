@@ -17,7 +17,7 @@ from agent.clients.portfolio import (
     PortfolioRejected,
     PortfolioUnavailable,
 )
-from agent.tools.base import ToolResult
+from agent.tools.base import ToolResult, labelled_content
 from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
 
 # Said once per result, so the model reads every figure the same way.
@@ -98,21 +98,34 @@ def failure(error: PortfolioError) -> ToolResult:
     return ToolResult.failure("portfolio_error", "Reading the portfolio data failed.")
 
 
-def fit(build: Callable[[int], Mapping[str, Any]], rows: int) -> tuple[Mapping[str, Any], bool]:
+def fit(
+    build: Callable[[int], Mapping[str, Any]],
+    rows: int,
+    *,
+    tool: str,
+    untrusted_paths: Sequence[str],
+) -> tuple[Mapping[str, Any], bool]:
     """Build content with as many of `rows` as fit under the size cap.
 
     `build(n)` makes the content with the first `n` rows (the tool decides which rows come first,
-    so which are dropped). Returns the content and whether any row was dropped. Content over the
-    cap with no rows left is returned as it is, for the runner's backstop to fail.
+    so which are dropped). Returns the content and whether any row was dropped. The size is
+    measured with `untrusted_paths` labelled, as the runner's backstop measures it: each label
+    adds its provenance, which on many short labels is more than the content. Content over the cap
+    with no rows left is returned as it is, for the runner's backstop to fail.
     """
+
+    def fits(content: Mapping[str, Any]) -> bool:
+        labelled = labelled_content(content, untrusted_paths, tool)
+        return serialized_size(labelled) <= RESULT_CAP_BYTES
+
     content = build(rows)
-    if rows == 0 or serialized_size(content) <= RESULT_CAP_BYTES:
+    if rows == 0 or fits(content):
         return content, False
     # Fewest rows dropped that fit: the size grows with n, so search on it.
     low, high = 0, rows - 1
     while low < high:
         middle = (low + high + 1) // 2
-        if serialized_size(build(middle)) <= RESULT_CAP_BYTES:
+        if fits(build(middle)):
             low = middle
         else:
             high = middle - 1

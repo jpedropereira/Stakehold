@@ -5,9 +5,9 @@ user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: 
 skeleton (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
 containers), the runtime core (the `ChatModel` port, the `Tool` protocol and registry, the
 context and usage ports, and `AgentRunner`), the `anthropic` adapter, the model catalogue
-(`config/models.yaml`), and slice 1 of Pedro's read tools over the `PortfolioClient` port
-(`clients/`: the HTTP client and an in-package fake). No assembler, chat route or persistence
-code exists yet. Read
+(`config/models.yaml`), the context assembler that labels outside content, and slice 1 of Pedro's
+read tools over the `PortfolioClient` port (`clients/`: the HTTP client and an in-package fake).
+No chat route or persistence code exists yet. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
 pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md). The model port, the
@@ -29,7 +29,8 @@ api/ -> runtime/ -> context/ -> personas/
                  -> models/ -> models/adapters/
                  -> observability/
 api/ -> conversations/, consent/
-context/ -> tools/          (the ToolResult type only)
+context/ -> tools/          (tools/base.py's result types only: ToolResult, ToolStatus, and
+                            labelled_content)
 ```
 
 Arrows point inward. `runtime/` (`AgentRunner`) doesn't know HTTP, SSE or Postgres exist: it
@@ -37,6 +38,11 @@ receives a `ChatModel`, a toolset and an assembled context, and yields `AgentEve
 run the same runner, the API and the eval harness, so a loop that depended on the transport would
 make the evals test something other than what ships.
 
+- `context/` takes `labelled_content`, which wraps each untrusted field with its provenance, from
+  `tools/` rather than owning it. The size cap is measured on the labelled form, and a tool
+  shaping its rows (`tools/shaping.py`) has to measure it too, so owning it in `context/` would
+  make `tools/` import `context/`. The path syntax is `ToolResult`'s contract already: it refuses
+  a malformed path when it's built. `test_import_boundary.py` checks the list above.
 - No vendor type crosses the `ChatModel` port. Within `src/agent`, only `models/adapters/`
   imports a provider SDK (`tests/unit/test_import_boundary.py`). Tests and
   `scripts/record_anthropic_conformance.py` may import one to build a client for an adapter or

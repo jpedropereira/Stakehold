@@ -49,7 +49,7 @@ from agent.runtime.guard import (
     Refusal,
     ToolInvocation,
 )
-from agent.tools.base import Tool, ToolContext, ToolResult, ToolStatus
+from agent.tools.base import Tool, ToolContext, ToolResult, ToolStatus, labelled_content
 from agent.tools.limits import RESULT_CAP_BYTES, serialized, serialized_size
 from agent.tools.registry import ToolRegistry
 from opentelemetry import trace
@@ -601,7 +601,10 @@ class AgentRunner:
             except Exception:
                 # A tool failure is shown to the model as a result, never raised through the loop.
                 result = ToolResult.failure("tool_error", "The tool failed.")
-            if serialized_size(result.content) > RESULT_CAP_BYTES:
+            # Measured on the labelled form, the one the model is shown: each label adds its
+            # provenance, which on a long list is more than the raw content.
+            labelled = labelled_content(result.content, result.untrusted_paths, job.tool.name)
+            if serialized_size(labelled) > RESULT_CAP_BYTES:
                 result = ToolResult.failure(
                     "result_too_large", "The result was larger than the size cap and wasn't shown."
                 )
