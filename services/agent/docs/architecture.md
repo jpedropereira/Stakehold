@@ -1,17 +1,21 @@
 # agent architecture
 
-**Status: first iteration, partly built.** The runtime core is built (PD-11):
-- the `ChatModel` port and its normalized types, pricing and a scripted fake model (`models/`);
-- the `Tool` protocol, `ToolContext` and the registry (`tools/`);
-- the `AgentSpec` and `LoopPolicy` types (`personas/spec.py`);
-- the `ContextAssembler` port and the turn types (`context/`);
-- span attribute names and the `UsageRecorder` port (`observability/`);
-- `AgentRunner`, its events and the pre-tool guard (`runtime/`).
+**Status: first iteration, partly built.** Built so far:
+- the service skeleton (PD-20): `settings.py`, `agent serve`, `agent db init` (role and schema
+  only), `GET /health`, the `authenticate` dependency that checks the internal secret and the
+  delegated token, the Dockerfile and the compose files (see "Deployment");
+- the runtime core (PD-11):
+  - the `ChatModel` port and its normalized types, pricing and a scripted fake model (`models/`);
+  - the `Tool` protocol, `ToolContext` and the registry (`tools/`);
+  - the `AgentSpec` and `LoopPolicy` types (`personas/spec.py`);
+  - the `ContextAssembler` port and the turn types (`context/`);
+  - span attribute names and the `UsageRecorder` port (`observability/`);
+  - `AgentRunner`, its events and the pre-tool guard (`runtime/`);
+- the context assembler (PD-12): the labelled JSON envelopes and the history policy
+  (`context/`), and the persona's prompt text on `AgentSpec`.
 
-The context assembler is built too (PD-12): the labelled JSON envelopes and the history policy
-(`context/`), and the persona's prompt text on `AgentSpec`.
-
-Nothing drives the runner yet. There is no adapter, real tool, route, CLI or Postgres code. Sections below describe the *intended* design unless they say what's built, and each says
+Nothing drives the runner yet. There is no adapter, real tool, table, or route besides
+`/health`. Sections below describe the *intended* design unless they say what's built, and each says
 plainly what's decided and what's deferred. When code lands, this document is updated in the same
 change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 
@@ -73,7 +77,9 @@ flowchart LR
         PX["phoenix<br/><i>trace store + UI<br/>(UI on host 127.0.0.1 only)</i>"]
     end
 
-    APPDB[("app-postgres<br/><i>role/schema agent:<br/>conversations, runs, model calls, consent<br/>role/schema phoenix: spans</i>")]
+    subgraph appdb["stakehold-app-db (database traffic only)"]
+        APPDB[("app-postgres<br/><i>role/schema agent:<br/>conversations, runs, model calls, consent<br/>role/schema phoenix: spans</i>")]
+    end
 
     subgraph llm["model providers"]
         AN["Anthropic API"]
@@ -266,7 +272,8 @@ would be testing something other than what ships.
   - `POST /conversations` and `GET /conversations` (the user's own, from `sub`);
   - `GET /conversations/{id}`;
   - `POST /conversations/{id}/messages`, which returns `text/event-stream` of `AgentEvent`s;
-  - `GET /health`, which checks the schema as `auth`'s does.
+  - `GET /health`, which checks the schema as `auth`'s does (built, PD-20: today it checks that
+    the role's own schema resolves; PD-21 adds the tables).
 - **`runtime/`: `AgentRunner`** (built, PD-11). The loop: run the preloaded tools, assemble
   context, call the model (streaming), execute any tool calls, hand their results to the next
   assembly, and repeat until the model gives a final answer or a budget trips. Budgets are per
@@ -341,8 +348,17 @@ would be testing something other than what ships.
   (`usage.py`), are built (PD-11). The SDK setup is PD-23, and the Postgres recorder is
   PD-21/PD-23. The runner takes its `Tracer` as an argument (the global one by default), so
   tests read spans without touching global state. See [`observability.md`](observability.md).
-- **`settings.py`, `cli.py`:** `agent serve`, `agent db init` and `agent usage` (the consumption
-  report), with `shared.logging_config` for output.
+- **`settings.py`, `cli.py`:** `agent serve` and `agent db init` (built, PD-20), and `agent usage`
+  (the consumption report, PD-23), with `shared.logging_config` for output. Only
+  `AGENT_DATABASE_URL` is required by every command. `db init` checks the admin URL, and
+  `create_app()` refuses to start without the internal secret or the JWKS URL. Unlike
+  `portfolio`, which still serves `web` without a JWKS URL, every `agent` route but `/health`
+  needs both, so a deployment missing either should fail at startup and not on the first request.
+- **`api/deps.py`, `authenticate` (built, PD-20):** every route but `/health` takes it, through
+  `api/routes.py`'s `router`. It checks the secret first, so an unauthenticated caller never makes
+  `agent` fetch `auth`'s keys. Then it verifies the token in a worker thread, because a JWKS
+  refetch blocks. Unavailable keys get a 503 rather than a 401, since `auth` being down says
+  nothing about the token. The `Caller` it yields keeps the token out of `repr`.
 
 ## Tools, loop policy and reach
 
@@ -868,33 +884,64 @@ covered above. Each new tool or data source repeats this review, since each is n
 
 ## Deployment
 
-Intended shape, mirroring the other services:
+**Built (PD-20):** `agent-db-init`, `agent-api`, the Dockerfile, `services/agent/docker-compose.yml`
+and its `docker-compose.stakehold-net.yml` overlay. **Not built yet:** `phoenix` (with the traces
+work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27).
 
-- **`agent-api`** runs `agent serve`. Its own `services/agent/docker-compose.yml` plus a
-  `docker-compose.stakehold-net.yml` overlay join it to `stakehold-net`. It isn't published to
-  the host in the networked setup, since only `web` is public.
+- **`agent-api`** runs `agent serve` on port 8003 (web is 8000, auth 8001, portfolio 8002).
+  **It's never published to the host, in either compose file.** `web` is its only caller, over
+  `stakehold-net`, and `agent` isn't a public edge. Standalone, it's checked through its container
+  healthcheck or `docker exec`. The overlay joins `api` (only) to `stakehold-net` and points
+  `AGENT_AUTH_JWKS_URL` at `auth-api`.
 - **`agent-db-init`** runs `agent db init` once and exits. `api` waits on it
   (`service_completed_successfully`), for the reason `auth`'s doc gives: idempotent but not
-  concurrency-safe schema application.
-- **`phoenix`**, the trace store and UI, from the `arizephoenix/phoenix` image pinned to an exact
-  version, in the same compose file and on `stakehold-net`. It stores to `app-postgres` under its
-  own role and schema `phoenix`, created by the same admin-role step as `agent`'s. Its UI port is
-  published on `127.0.0.1` only. `agent-api` doesn't wait on it: a missing Phoenix loses spans,
-  never a run. Its hardened settings are in [`observability.md`](observability.md) ("Phoenix
-  deployment and configuration").
+  concurrency-safe schema application. Today it only creates role and schema `agent`, through
+  `shared.db.roles.ensure_role_and_schema`. That's the admin-role step `portfolio db init` uses,
+  moved into `shared` so the two tenants can't drift apart in how they keep the role's password
+  out of the server log. PD-21 adds `schema.sql` and `agent_cross_user`. The role and its password
+  come from `AGENT_DATABASE_URL`, the URL the app then connects with, so the two can't disagree.
+  Because the shared step accepts any existing role, `db init` refuses a role agent-api mustn't
+  hold. The role must be `agent` ([`schema.md`](schema.md)), so the URL can't name the admin role
+  or another tenant's. It must not be the admin URL's user. An existing `agent` role that is a
+  superuser or `BYPASSRLS` is refused rather than reused.
+- **Reaching `app-postgres`: the `stakehold-app-db` network.** `app-postgres` is started by
+  `portfolio`'s compose project (see [`portfolio`'s deployment doc](../../portfolio/docs/deployment.md)),
+  and `agent`'s containers live in their own project. `portfolio`'s overlay attaches `postgres` to
+  `stakehold-app-db`, an external network for the database's tenants only, and both `agent`
+  containers join it. Two alternatives were rejected:
+  - *`app-postgres` on `stakehold-net`:* it would let every container there (`web`, `auth-api`,
+    `data-store-api`) open a connection to the application database.
+  - *Through the host's published port:* it ties `agent` to `portfolio`'s host port mapping.
+
+  **Known limitation:** Compose can't declare a dependency across projects, so `portfolio`'s stack,
+  with its overlay, must be up before `agent`'s. A `db-init` run before `app-postgres` is up fails
+  with a connection error, and `api` then doesn't start. `agent`'s compose file says so. PD-27
+  puts the order in `scripts/stack.sh`, which already creates the network.
+- **`phoenix`** (not built), the trace store and UI, from the `arizephoenix/phoenix` image pinned
+  to an exact version, in the same compose file and on `stakehold-net`. It stores to
+  `app-postgres` under its own role and schema `phoenix`, created by the same admin-role step as
+  `agent`'s. Its UI port is published on `127.0.0.1` only. `agent-api` doesn't wait on it: a
+  missing Phoenix loses spans, never a run. Its hardened settings are in
+  [`observability.md`](observability.md) ("Phoenix deployment and configuration").
 - **Dockerfile** built from the repo root with the multi-`COPY` of every workspace member, because
   `uv sync --frozen` resolves the whole workspace lock. Adding `agent` and `agent-evals` as
   members already required adding their `COPY` lines to every other image's Dockerfile. The eval
   harness's dependencies are kept out of every image by making `agent-evals` a root optional
   extra rather than a root dependency. That's verified, and lands with the first eval code; see
   the eval doc's "Packaging".
-- **Environment.**
-  - Credentials: provider API keys, `AGENT_INTERNAL_SECRET` (shared with `web`), and the Phoenix
-    API key in `OTEL_EXPORTER_OTLP_HEADERS`. Phoenix's own: `PHOENIX_SECRET`,
+- **Environment.** `services/agent/.env.example` documents the built ones.
+  - Built (PD-20): `AGENT_DATABASE_URL` (named per service, for the root `conftest.py`'s
+    test-database guard; the only variable every command needs), `APP_POSTGRES_ADMIN_DATABASE_URL`
+    (the instance's admin role, shared with `portfolio`, used only by `db init`),
+    `AGENT_INTERNAL_SECRET` (shared with `web`), `AGENT_AUTH_JWKS_URL`, `AGENT_API_HOST`,
+    `AGENT_API_PORT`, `AGENT_POOL_MIN_SIZE` / `AGENT_POOL_MAX_SIZE`. The compose file builds both
+    database URLs from `APP_POSTGRES_*` and `AGENT_POSTGRES_USER` / `AGENT_POSTGRES_PASSWORD`,
+    pointed at `app-postgres:5432`.
+  - Planned credentials: provider API keys, and the Phoenix API key in
+    `OTEL_EXPORTER_OTLP_HEADERS`. Phoenix's own: `PHOENIX_SECRET`,
     `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD` and its database URL.
-  - Behaviour-changing: `AGENT_DATABASE_URL` (named per service, for the root `conftest.py`'s
-    test-database guard), `AGENT_AUTH_JWKS_URL`, `AGENT_PORTFOLIO_API_URL`,
-    `AGENT_MODEL_CATALOGUE` (path), and a local-runtime base URL.
+  - Planned behaviour-changing: `AGENT_PORTFOLIO_API_URL`, `AGENT_MODEL_CATALOGUE` (path), and a
+    local-runtime base URL.
   - Tracing, the standard OpenTelemetry variables rather than our own:
     `OTEL_EXPORTER_OTLP_ENDPOINT` (Phoenix), `OTEL_SERVICE_NAME=agent`,
     `OTEL_RESOURCE_ATTRIBUTES=openinference.project.name=agent` (the Phoenix project),
@@ -903,6 +950,7 @@ Intended shape, mirroring the other services:
     [`observability.md`](observability.md)).
   - A local runtime on the host is reached from the container via `host.docker.internal`, which
     needs an `extra_hosts` entry on Linux.
+
 ## Testing
 
 - **Unit tests:** `services/agent/tests/unit/`, with no `__init__.py`, per `CLAUDE.md`. The

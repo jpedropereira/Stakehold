@@ -1,6 +1,8 @@
 # app-postgres: the shared application database for non-data-store, non-credential services.
-# It lives here because portfolio is its only tenant today -- the container is not portfolio's
-# to own, only portfolio's to start. See docs/architecture.md's deployment section.
+# It lives here because portfolio was its first tenant -- the container is not portfolio's to
+# own, only portfolio's to start. agent is the second (its own role and schema); its containers
+# reach it over stakehold-app-db, which docker-compose.stakehold-net.yml attaches it to. See
+# docs/architecture.md's deployment section.
 #
 # POSTGRES_USER/PASSWORD here bootstrap an admin role, not the app's own role -- the official
 # postgres image always grants that role superuser, so nothing in this file's control. `db init`
@@ -73,7 +75,7 @@ services:
       retries: 10
 
   # Applies db/schema.sql (and, on a first run, creates portfolio's own role/schema -- see
-  # jobs._ensure_role_and_schema) and exits. A one-shot service rather than an api entrypoint
+  # shared.db.roles.ensure_role_and_schema) and exits. A one-shot service rather than an api entrypoint
   # step because the schema is idempotent but not concurrency-safe: running it once, before
   # anything serves, keeps it that way even if `api` is ever scaled past one replica. Without it
   # the api container comes up against an empty database and 500s on every request.

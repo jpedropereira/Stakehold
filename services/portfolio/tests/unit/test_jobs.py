@@ -86,9 +86,10 @@ def _patch_common(monkeypatch, tmp_path, existing_tables):
     monkeypatch.setattr(jobs, "SCHEMA_PATH", schema_path)
     monkeypatch.setattr(jobs, "_TARGET_TABLES", ("accounts", "transactions"))
     monkeypatch.setattr(jobs, "load_settings", _fake_settings)
-    # _ensure_role_and_schema runs real DDL against Postgres -- covered by an integration
-    # test, not faked cursors here. These tests are about run_db_init's own orchestration.
-    monkeypatch.setattr(jobs, "_ensure_role_and_schema", lambda admin_conn, role, password: None)
+    # ensure_role_and_schema runs real DDL against Postgres -- covered by shared's unit tests
+    # and an integration test, not faked cursors here. These tests are about run_db_init's own
+    # orchestration.
+    monkeypatch.setattr(jobs, "ensure_role_and_schema", lambda admin_conn, role, password: None)
     fake_conn = _FakeConnection(existing_tables)
     monkeypatch.setattr(jobs, "get_connection", lambda url: fake_conn)
     monkeypatch.setattr(jobs, "user_connection", lambda settings, user_id: fake_conn)
@@ -159,7 +160,7 @@ def test_run_db_init_bootstraps_the_role_parsed_from_the_app_url(monkeypatch, tm
     calls = []
     monkeypatch.setattr(
         jobs,
-        "_ensure_role_and_schema",
+        "ensure_role_and_schema",
         lambda admin_conn, role, password: calls.append((role, password)),
     )
 
@@ -221,7 +222,7 @@ def test_run_db_init_closes_the_admin_connection(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs, "SCHEMA_PATH", schema_path)
     monkeypatch.setattr(jobs, "_TARGET_TABLES", ("accounts", "transactions"))
     monkeypatch.setattr(jobs, "load_settings", _fake_settings)
-    monkeypatch.setattr(jobs, "_ensure_role_and_schema", lambda admin_conn, role, password: None)
+    monkeypatch.setattr(jobs, "ensure_role_and_schema", lambda admin_conn, role, password: None)
 
     connections = {}
 
@@ -236,51 +237,6 @@ def test_run_db_init_closes_the_admin_connection(monkeypatch, tmp_path):
 
     assert connections[_FAKE_ADMIN_DATABASE_URL].closed is True
     assert connections[_FAKE_DATABASE_URL].closed is True
-
-
-class _RoleCheckCursor(_FakeCursor):
-    def __init__(self, role_exists):
-        super().__init__(existing_tables=[])
-        self._role_exists = role_exists
-
-    def fetchone(self):
-        return (1,) if self._role_exists else None
-
-
-class _RoleCheckConnection(_FakeConnection):
-    """Records every cursor it hands out, so a test can inspect what each one executed."""
-
-    def __init__(self, role_exists):
-        super().__init__(existing_tables=[])
-        self._role_exists = role_exists
-        self.cursors = []
-
-    def cursor(self):
-        cur = _RoleCheckCursor(self._role_exists)
-        self.cursors.append(cur)
-        return cur
-
-
-def test_ensure_role_and_schema_creates_role_when_missing_then_the_schema():
-    admin_conn = _RoleCheckConnection(role_exists=False)
-
-    jobs._ensure_role_and_schema(admin_conn, "portfolio", "secret")
-
-    statements = [str(s) for s in admin_conn.cursors[0].executed]
-    assert any("CREATE ROLE" in s for s in statements)
-    assert any("CREATE SCHEMA" in s and "AUTHORIZATION" in s for s in statements)
-    assert admin_conn.committed is True
-
-
-def test_ensure_role_and_schema_skips_create_role_when_role_already_exists():
-    admin_conn = _RoleCheckConnection(role_exists=True)
-
-    jobs._ensure_role_and_schema(admin_conn, "portfolio", "secret")
-
-    statements = [str(s) for s in admin_conn.cursors[0].executed]
-    assert not any("CREATE ROLE" in s for s in statements)
-    assert any("CREATE SCHEMA" in s for s in statements)
-    assert admin_conn.committed is True
 
 
 class _SimpleFakeConnection:

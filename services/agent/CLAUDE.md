@@ -1,10 +1,11 @@
 # CLAUDE.md (agent)
 
 The `agent` package hosts Stakehold's conversational agents. The first is **Pedro**, who reads a
-user's portfolio through `portfolio`'s HTTP API and evaluates it. Only the runtime core is built:
-the `ChatModel` port, the `Tool` protocol and registry, the usage port, `AgentRunner`, and the
-context assembler that labels outside content. No adapter, real tool, API or persistence code
-exists yet. Read
+user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: the service
+skeleton (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
+containers), the runtime core (the `ChatModel` port, the `Tool` protocol and registry, the usage
+port, and `AgentRunner`), and the context assembler that labels outside content. No adapter,
+real tool, chat route or persistence code exists yet. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
 pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md).

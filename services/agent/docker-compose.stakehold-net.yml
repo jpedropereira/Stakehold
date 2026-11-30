@@ -1,0 +1,22 @@
+# Opt-in overlay for the cross-service stack (see /docs/smoke-test.md) -- pass with `-f` alongside
+# docker-compose.yml. See services/auth's own copy of this file for why this is a sidecar overlay
+# rather than a merged root compose file.
+#
+# Only api joins stakehold-net: web calls it there, and it calls auth's JWKS (and, from PD-22,
+# portfolio-api). Still not published to the host: web is the only public edge.
+services:
+  api:
+    networks:
+      - default
+      - stakehold-app-db
+      - stakehold-net
+    environment:
+      # Overrides the host-oriented AGENT_AUTH_JWKS_URL from .env (localhost:8001) with auth-api's
+      # in-network address, as portfolio's overlay does for its own PORTFOLIO_AUTH_JWKS_URL.
+      AGENT_AUTH_JWKS_URL: http://auth-api:8001/.well-known/jwks.json
+
+networks:
+  stakehold-net:
+    external: true
+  stakehold-app-db:
+    external: true

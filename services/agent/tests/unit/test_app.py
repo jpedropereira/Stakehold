@@ -1,0 +1,157 @@
+"""create_app's startup checks, the pool's lifecycle, and /health, with a fake async pool."""
+
+from contextlib import asynccontextmanager
+
+import pytest
+from agent.api.app import create_app
+from agent.settings import SettingsError, load_settings
+from fastapi.testclient import TestClient
+
+_DB_URL = "postgresql://agent:pw@localhost:5435/app"  # pragma: allowlist secret
+
+
+class _FakeCursor:
+    def __init__(self, pool):
+        self._pool = pool
+
+    async def execute(self, query, params=None):
+        self._pool.queries.append(query)
+
+    async def fetchone(self):
+        return self._pool.row
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _FakeConnection:
+    def __init__(self, pool):
+        self._pool = pool
+
+    def cursor(self):
+        return _FakeCursor(self._pool)
+
+
+class FakePool:
+    """Stands in for shared.db.aio's AsyncConnectionPool."""
+
+    def __init__(self, *, row=("agent",), error: Exception | None = None):
+        self.row = row
+        self.error = error
+        self.queries = []
+        self.opened = False
+        self.closed = False
+
+    async def open(self, wait=False):
+        self.opened = True
+
+    async def close(self):
+        self.closed = True
+
+    @asynccontextmanager
+    async def connection(self):
+        if self.error is not None:
+            raise self.error
+        yield _FakeConnection(self)
+
+
+@pytest.fixture
+def env(monkeypatch):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", "s3cret")
+    monkeypatch.setenv("AGENT_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
+
+
+def test_create_app_refuses_to_start_without_the_internal_secret(env, monkeypatch):
+    monkeypatch.delenv("AGENT_INTERNAL_SECRET")
+
+    with pytest.raises(SettingsError, match="AGENT_INTERNAL_SECRET"):
+        create_app(load_settings(), pool=FakePool())
+
+
+def test_create_app_refuses_to_start_without_the_jwks_url(env, monkeypatch):
+    monkeypatch.delenv("AGENT_AUTH_JWKS_URL")
+
+    with pytest.raises(SettingsError, match="AGENT_AUTH_JWKS_URL"):
+        create_app(load_settings(), pool=FakePool())
+
+
+def test_create_app_does_not_fetch_the_jwks_at_startup(env, monkeypatch):
+    # A fetch at startup would make agent need auth up before it could start.
+    from agent.api import app as app_module
+
+    calls = []
+
+    def recording_fetcher(url, **kwargs):
+        def fetch():
+            calls.append(url)
+            raise AssertionError("fetched")
+
+        return fetch
+
+    monkeypatch.setattr(app_module, "http_fetcher", recording_fetcher)
+
+    with TestClient(create_app(load_settings(), pool=FakePool())) as client:
+        assert client.get("/health").status_code == 200
+
+    assert calls == []
+
+
+def test_lifespan_opens_the_pool_and_closes_it_on_shutdown(env):
+    pool = FakePool()
+
+    with TestClient(create_app(load_settings(), pool=pool)):
+        assert pool.opened is True
+        assert pool.closed is False
+
+    assert pool.closed is True
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_interactive_docs_are_not_served(env, path):
+    with TestClient(create_app(load_settings(), pool=FakePool())) as client:
+        assert client.get(path).status_code == 404
+
+
+def test_health_is_ok_when_the_schema_resolves(env):
+    pool = FakePool(row=("agent",))
+
+    with TestClient(create_app(load_settings(), pool=pool)) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_health_needs_no_credential(env):
+    with TestClient(create_app(load_settings(), pool=FakePool())) as client:
+        response = client.get("/health", headers={})
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("row", [(None,), ("public",), None])
+def test_health_is_503_when_the_schema_is_missing(env, row, caplog):
+    # current_schema() is NULL when no schema on the search_path exists, and 'public' would mean
+    # the role's own schema wasn't found first: either way `agent db init` hasn't run.
+    pool = FakePool(row=row)
+
+    with TestClient(create_app(load_settings(), pool=pool)) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "schema_missing"}
+    assert any("agent db init" in r.getMessage() for r in caplog.records)
+
+
+def test_health_is_503_when_the_database_is_unreachable(env):
+    pool = FakePool(error=OSError("connection refused"))
+
+    with TestClient(create_app(load_settings(), pool=pool)) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "database_unreachable"}
