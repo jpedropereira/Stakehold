@@ -112,8 +112,11 @@ def _replay_user_block(
     if isinstance(block, TextBlock):
         return TextBlock(user_message_block(block.text))
     if isinstance(block, ToolResultBlock):
-        content = history_tool_result_block(names.get(block.call_id), block.content, known)
-        return replace(block, content=content)
+        content = history_tool_result_block(
+            names.get(block.call_id), block.content, known, block.untrusted_paths
+        )
+        # The labels are in the envelope now; the request's block carries no paths of its own.
+        return replace(block, content=content, untrusted_paths=())
     return block
 
 

@@ -569,7 +569,7 @@ Every piece of content the app didn't write is one JSON object, whose `block` na
 | `user_message` | the user's message, in `text` | whole |
 | `tool_result` | a tool's `content`, with the tool, its status and whether it was preloaded | whole, plus each untrusted field |
 | `page_context` | the schema-validated page description, in `content` | whole |
-| `history_tool_result` | a tool result from an earlier turn, as one string | whole |
+| `history_tool_result` | a tool result from an earlier turn, in `content` | whole, plus each stored untrusted field |
 
 Inside a `tool_result`, each field the tool listed in `untrusted_paths` is replaced in place by
 `{"untrusted": "tool:<tool>:<path>", "value": ...}`, so an imported account label or instrument
@@ -603,17 +603,25 @@ review").
 
 ### History replay
 
-History holds what `messages` stores: the user's text, the assistant's text and calls, and tool
-results as plain strings. On replay, the user's text goes back in a `user_message` envelope, and
-each tool result in a `history_tool_result` envelope, as one string, named by the matching call.
-The assistant's own text and calls are model output and are replayed as they are.
+History holds what `messages` stores: the user's text, the assistant's text and calls, and each
+tool result as the tool's own content serialized as JSON, with the `untrusted_paths` its
+`ToolResult` listed (the `tool_result` block in [`schema.md`](schema.md)). On replay:
+- the user's text goes back in a `user_message` envelope;
+- each tool result goes in a `history_tool_result` envelope, named by the matching call. Its
+  stored paths are labelled again exactly as in the turn that ran it, so an account label from
+  three turns ago still carries its provenance;
+- the assistant's own text and calls are model output, and are replayed as they are.
 
-**Known limitation:** stored tool results don't keep their `untrusted_paths`, so a replayed result
-has no per-field labels. It's still wholly inside an envelope and still data, but an account label
-from three turns ago is labelled only as part of "an earlier tool result". The fix, if evals show
-it matters, is to store the paths with each `tool_result` block, a change to `messages`' block
-shape in [`schema.md`](schema.md). It was left out of v1 to keep the schema as it is (decided with
-the owner).
+A stored result that isn't a JSON object, or that lists a malformed path, is wrapped whole as one
+string. A row written wrongly then loses its per-field labels but still can't break out.
+
+The stored content is the tool's, never the envelope the model was shown. Storing the rendered
+envelope would make rows depend on today's block format, and replay would trust a stored string
+as its own labelling.
+
+Rejected: *wrapping replayed results whole, with no stored paths* (PD-12's first draft). It kept
+the block shape as it was, but a replayed result lost its per-field labels, so the same injection
+was labelled less precisely three turns later than in the turn that fetched it.
 
 **Page context** is how "Pedro sees what the user sees" goes beyond "reads the same API". With
 each message, `web` sends a small, schema-validated description of the page the user is on:

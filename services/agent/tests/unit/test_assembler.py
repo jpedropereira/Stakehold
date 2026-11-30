@@ -169,7 +169,24 @@ def test_history_user_text_is_wrapped_and_assistant_turns_pass_through():
     assert json.loads(block.content) == {
         "block": "history_tool_result",
         "tool": "get_risk",
-        "content": '{"vol": 0.1}',
+        "content": {"vol": 0.1},
+    }
+
+
+def test_a_history_tool_results_stored_untrusted_paths_are_labelled_again():
+    stored = ToolResultBlock(
+        "h1",
+        json.dumps({"holdings": [{"ticker": "AAA", "account_label": INJECTION}]}),
+        untrusted_paths=("holdings[].account_label",),
+    )
+    history = (HISTORY[0], HISTORY[1], Message(Role.USER, (stored,)), HISTORY[3])
+
+    result = assemble(t=turn(history=history), preloaded=()).messages[2]
+
+    (block,) = result.content
+    assert json.loads(block.content)["content"]["holdings"][0]["account_label"] == {
+        "untrusted": "tool:get_risk:holdings[].account_label",
+        "value": INJECTION,
     }
 
 
