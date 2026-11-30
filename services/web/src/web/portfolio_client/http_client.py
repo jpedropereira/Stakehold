@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
@@ -559,10 +560,35 @@ class HttpPortfolioClient:
             _raise_for_status(response)
         return _transaction_write_result(_json_body(response))
 
-    async def list_transactions(self, *, user_id: str, account_label: str) -> list[Transaction]:
-        response = await self._request(
-            "GET", "/transactions", params={"user_id": user_id, "account_label": account_label}
-        )
+    async def list_transactions(
+        self,
+        *,
+        user_id: str,
+        account_label: str,
+        transaction_types: Sequence[str] | None = None,
+        ticker: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        newest_first: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[Transaction]:
+        # Only the options that are set: a bare call is the same request it was before TA-3.
+        params: list[tuple[str, str]] = [("user_id", user_id), ("account_label", account_label)]
+        params += [("transaction_type", kind) for kind in transaction_types or ()]
+        if ticker is not None:
+            params.append(("ticker", ticker))
+        if date_from is not None:
+            params.append(("date_from", date_from.isoformat()))
+        if date_to is not None:
+            params.append(("date_to", date_to.isoformat()))
+        if newest_first:
+            params.append(("order", "desc"))
+        if limit is not None:
+            params.append(("limit", str(limit)))
+        if offset:
+            params.append(("offset", str(offset)))
+        response = await self._request("GET", "/transactions", params=params)
         if response.status_code != 200:
             _raise_for_status(response)
         return [_transaction(item) for item in _json_body(response)]

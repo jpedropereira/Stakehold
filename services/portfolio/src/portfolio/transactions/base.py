@@ -10,7 +10,7 @@ job, done before a CanonicalTransaction is ever built.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from portfolio.errors import InvalidTransaction
@@ -53,6 +53,41 @@ class CanonicalTransaction:
     fx_rate: Decimal | None
     fx_rate_source: str | None
     fees_native: Decimal | None
+
+
+@dataclass(frozen=True)
+class TransactionQuery:
+    """Which of an account's transactions a read wants, and in what order (TA-3). The default
+    is the whole log, oldest first: the replay order, and what every caller got before filters
+    existed. transactions/repository.py's list_page says how each field is matched."""
+
+    transaction_types: tuple[str, ...] | None = None
+    instrument_identifier: str | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    newest_first: bool = False
+    limit: int | None = None
+    offset: int = 0
+
+    def describe(self) -> str:
+        """The query in words, for a job's start log line."""
+        parts = []
+        if self.transaction_types is not None:
+            parts.append(f"type in {', '.join(self.transaction_types)}")
+        if self.instrument_identifier is not None:
+            parts.append(f"instrument {self.instrument_identifier}")
+        if self.date_from is not None:
+            parts.append(f"from {self.date_from.isoformat()}")
+        if self.date_to is not None:
+            parts.append(f"to {self.date_to.isoformat()}")
+        if not parts and self.limit is None and not self.offset:
+            parts.append("whole log")
+        parts.append("newest first" if self.newest_first else "oldest first")
+        if self.limit is not None:
+            parts.append(f"limit {self.limit}")
+        if self.offset:
+            parts.append(f"offset {self.offset}")
+        return ", ".join(parts)
 
 
 def to_eur(native_amount: Decimal, fx_rate: Decimal | None) -> Decimal:

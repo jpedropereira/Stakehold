@@ -98,6 +98,7 @@ class FakeTransactionsRepo:
         self.saved = []
         self._accounts_repo = accounts_repo
         self.list_by_accounts_calls: list[list[int]] = []
+        self.list_page_calls: list[tuple[int, dict]] = []
 
     def insert_transactions(self, conn, transactions):
         existing = {(t.account_id, t.broker_transaction_ref) for t in self.saved}
@@ -196,6 +197,12 @@ class FakeTransactionsRepo:
         return self.list_by_accounts(conn, [account_id], transaction_types=transaction_types).get(
             account_id, []
         )
+
+    def list_page(self, conn, account_id, **options):
+        # The filtering and paging themselves are SQL, covered against Postgres in
+        # tests/integration/test_list_transactions.py; this records what the pipeline asked for.
+        self.list_page_calls.append((account_id, options))
+        return self.list_by_account(conn, account_id)
 
 
 class FakePositionsRepo:

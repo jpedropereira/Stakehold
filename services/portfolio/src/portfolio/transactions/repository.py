@@ -7,6 +7,7 @@ docs/modules.md's module table.
 """
 
 from collections.abc import Sequence
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
 from portfolio.transactions.base import CanonicalTransaction
@@ -193,6 +194,63 @@ def list_by_account(
     return list_by_accounts(conn, [account_id], transaction_types=transaction_types).get(
         account_id, []
     )
+
+
+def list_page(
+    conn,
+    account_id: int,
+    *,
+    transaction_types: Sequence[str] | None = None,
+    instrument_identifier: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    newest_first: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[CanonicalTransaction]:
+    """One account's transaction log, filtered and paged, for the read API (TA-3). With no
+    options it is exactly list_by_account: the whole log, oldest first.
+
+    - `instrument_identifier` matches the identifier as recorded, whatever its kind, ignoring
+      case. It is not resolved through ticker_mappings, so an ISIN-recorded row matches its
+      ISIN, not its ticker.
+    - `date_from`/`date_to` are inclusive whole days in UTC, the convention schema.md uses for
+      trade_datetime: `date_to` reads up to, not including, the next day's midnight.
+    - Ordered by (trade_datetime, broker_transaction_ref), both ascending or both descending.
+      The ref breaks same-timestamp ties, so the order is total and an offset page never repeats
+      or skips a row between requests. The (account_id, trade_datetime) index serves it.
+
+    Unscoped by user_id, like list_by_accounts: the caller resolves account_id first."""
+    sql = _LIST_BY_ACCOUNTS_SQL.replace("account_id = ANY(%s)", "account_id = %s")
+    params: list[object] = [account_id]
+    if transaction_types is not None:
+        sql += " AND transaction_type = ANY(%s)"
+        params.append(list(transaction_types))
+    if instrument_identifier is not None:
+        sql += " AND upper(instrument_identifier) = upper(%s)"
+        params.append(instrument_identifier)
+    if date_from is not None:
+        sql += " AND trade_datetime >= %s"
+        params.append(_utc_midnight(date_from))
+    if date_to is not None:
+        sql += " AND trade_datetime < %s"
+        params.append(_utc_midnight(date_to + timedelta(days=1)))
+    direction = "DESC" if newest_first else "ASC"
+    sql += f" ORDER BY trade_datetime {direction}, broker_transaction_ref {direction}"
+    if limit is not None:
+        sql += " LIMIT %s"
+        params.append(limit)
+    if offset:
+        sql += " OFFSET %s"
+        params.append(offset)
+
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        return [CanonicalTransaction(*row) for row in cur.fetchall()]
+
+
+def _utc_midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=UTC)
 
 
 def get_one(conn, *, account_id: int, broker_transaction_ref: str) -> CanonicalTransaction | None:

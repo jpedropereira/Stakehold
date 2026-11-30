@@ -20,6 +20,7 @@ import tempfile
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from fastapi import (
@@ -90,6 +91,7 @@ from portfolio.benchmark.base import DEFAULT_BENCHMARK
 from portfolio.risk.what_if import PRO_RATA, Funding
 from portfolio.run_result import STATUS_OK
 from portfolio.settings import Settings
+from portfolio.transactions.base import TRANSACTION_TYPES, TransactionQuery
 from shared.db.connection import get_connection
 from starlette.concurrency import run_in_threadpool
 
@@ -117,6 +119,11 @@ _SCHEMA_PROBE = (
 # streamed to disk in chunks, never held in memory at once, but the temp file itself is not
 # unbounded.
 _MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+# The most transactions one GET /transactions page may ask for. web asks for 51 (a page of 50,
+# plus one to tell whether an older page exists); the cap only stops a caller asking for a
+# page so large it defeats the point of paging.
+_MAX_TRANSACTIONS_PAGE = 500
 
 
 @health_router.get("/health")
@@ -357,9 +364,46 @@ def delete_ticker_mapping(
 def list_transactions(
     user_id: UUID = Query(...),
     account_label: str = Query(...),
+    transaction_type: list[str] | None = Query(None),
+    ticker: str | None = Query(None),
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
+    order: Literal["asc", "desc"] = Query("asc"),
+    limit: int | None = Query(None, ge=1, le=_MAX_TRANSACTIONS_PAGE),
+    offset: int = Query(0, ge=0),
     settings: Settings = Depends(get_settings),
 ) -> list[dict]:
-    return jobs.get_transactions(user_id=user_id, account_label=account_label, settings=settings)
+    """One account's transactions. Every filter and paging option is optional: with none, the
+    whole log, oldest first, as before TA-3. `transaction_type` repeats to match any of several;
+    `ticker` matches the identifier as recorded, ignoring case; the dates are inclusive UTC
+    days. The response stays a bare list: a caller that pages asks for one row more than it
+    shows to learn whether another page follows, so no count query or envelope is needed."""
+    unknown = sorted(set(transaction_type or ()) - set(TRANSACTION_TYPES))
+    if unknown:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"transaction_type must be one of {TRANSACTION_TYPES}; got {unknown}",
+        )
+    if ticker is not None:
+        ticker = ticker.strip()
+        if not ticker:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "ticker must not be blank")
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "date_from must not be after date_to"
+        )
+    query = TransactionQuery(
+        transaction_types=tuple(transaction_type) if transaction_type else None,
+        instrument_identifier=ticker,
+        date_from=date_from,
+        date_to=date_to,
+        newest_first=order == "desc",
+        limit=limit,
+        offset=offset,
+    )
+    return jobs.get_transactions(
+        user_id=user_id, account_label=account_label, query=query, settings=settings
+    )
 
 
 @router.post("/transactions", response_model=TransactionsWriteResponse)

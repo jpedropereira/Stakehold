@@ -30,6 +30,7 @@ from portfolio.labs.calculator import BacktestResult, Period, Rebalance
 from portfolio.run_result import build_run_result
 from portfolio.settings import Settings, SettingsError, load_settings
 from portfolio.ticker_mapping.repository import TickerMappingRow
+from portfolio.transactions.base import TransactionQuery
 from portfolio.twr import flows as twr_flows
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
@@ -1301,23 +1302,29 @@ def run_update_tracked_ticker(
 
 
 def get_transactions(
-    *, user_id: UUID, account_label: str, settings: Settings | None = None
+    *,
+    user_id: UUID,
+    account_label: str,
+    query: TransactionQuery = TransactionQuery(),
+    settings: Settings | None = None,
 ) -> list[dict]:
-    """One account's transaction log, oldest first -- for the read API. Named `get_*` rather
-    than `run_*`, and returns data rather than a run result, matching data-store's own read-job
-    convention (jobs.get_price_series): there is nothing to save and no {"status", "rows_saved"}
-    to report. Raises AccountNotFound if account_label doesn't resolve for this user."""
+    """One account's transaction log, as `query` filters, orders and pages it (by default the
+    whole log, oldest first) -- for the read API. Named `get_*` rather than `run_*`, and returns
+    data rather than a run result, matching data-store's own read-job convention
+    (jobs.get_price_series): there is nothing to save and no {"status", "rows_saved"} to report.
+    Raises AccountNotFound if account_label doesn't resolve for this user."""
     configure_logging()
     settings = settings or load_settings()
     conn = user_connection(settings, user_id)
     try:
         logger.info(
-            "get-transactions: listing transactions for account %r (user %s).",
+            "get-transactions: listing transactions for account %r (user %s; %s).",
             account_label,
             user_id,
+            query.describe(),
         )
         transactions = pipeline.list_transactions(
-            conn, user_id=user_id, account_label=account_label
+            conn, user_id=user_id, account_label=account_label, query=query
         )
     finally:
         conn.close()

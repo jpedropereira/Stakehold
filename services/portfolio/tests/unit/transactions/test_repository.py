@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+from dataclasses import astuple
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from portfolio.transactions.base import CanonicalTransaction
@@ -10,6 +11,7 @@ from portfolio.transactions.repository import (
     list_by_account,
     list_by_accounts,
     list_distinct_instruments,
+    list_page,
     update_one,
 )
 
@@ -212,6 +214,94 @@ def test_list_by_account_filters_by_transaction_type_when_given():
     sql, params = conn._cursor.executed[0]
     assert "AND transaction_type = ANY(%s)" in sql
     assert params == [[1], ["BUY", "SELL"]]
+
+
+# --- list_page (TA-3) ---
+
+
+def test_list_page_with_no_options_reads_the_whole_account_oldest_first():
+    conn = FakeReadConnection(rows=[])
+
+    list_page(conn, account_id=7)
+
+    sql, params = conn._cursor.executed[0]
+    assert "WHERE account_id = %s" in sql
+    assert sql.rstrip().endswith("ORDER BY trade_datetime ASC, broker_transaction_ref ASC")
+    assert "LIMIT" not in sql
+    assert "OFFSET" not in sql
+    assert params == [7]
+
+
+def test_list_page_returns_canonical_transactions():
+    txn = _txn()
+    conn = FakeReadConnection(rows=[astuple(txn)])
+
+    assert list_page(conn, account_id=1) == [txn]
+
+
+def test_list_page_newest_first_orders_both_keys_descending():
+    conn = FakeReadConnection(rows=[])
+
+    list_page(conn, account_id=1, newest_first=True)
+
+    sql, _ = conn._cursor.executed[0]
+    assert "ORDER BY trade_datetime DESC, broker_transaction_ref DESC" in sql
+
+
+def test_list_page_filters_by_transaction_type():
+    conn = FakeReadConnection(rows=[])
+
+    list_page(conn, account_id=1, transaction_types=["BUY", "SELL"])
+
+    sql, params = conn._cursor.executed[0]
+    assert "AND transaction_type = ANY(%s)" in sql
+    assert params == [1, ["BUY", "SELL"]]
+
+
+def test_list_page_filters_by_instrument_identifier_ignoring_case():
+    conn = FakeReadConnection(rows=[])
+
+    list_page(conn, account_id=1, instrument_identifier="vwce")
+
+    sql, params = conn._cursor.executed[0]
+    assert "AND upper(instrument_identifier) = upper(%s)" in sql
+    assert params == [1, "vwce"]
+
+
+def test_list_page_date_range_is_inclusive_whole_utc_days():
+    conn = FakeReadConnection(rows=[])
+
+    list_page(conn, account_id=1, date_from=date(2026, 1, 1), date_to=date(2026, 1, 31))
+
+    sql, params = conn._cursor.executed[0]
+    assert "AND trade_datetime >= %s" in sql
+    assert "AND trade_datetime < %s" in sql
+    assert params == [
+        1,
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 2, 1, tzinfo=UTC),
+    ]
+
+
+def test_list_page_applies_limit_and_offset_after_the_order():
+    conn = FakeReadConnection(rows=[])
+
+    list_page(conn, account_id=1, limit=51, offset=100)
+
+    sql, params = conn._cursor.executed[0]
+    assert sql.index("ORDER BY") < sql.index("LIMIT %s OFFSET %s")
+    assert params == [1, 51, 100]
+
+
+def test_list_page_offset_without_limit_still_skips_rows():
+    conn = FakeReadConnection(rows=[])
+
+    list_page(conn, account_id=1, offset=10)
+
+    sql, params = conn._cursor.executed[0]
+    assert "LIMIT" not in sql
+    assert "OFFSET %s" in sql
+    assert params == [1, 10]
 
 
 # --- list_by_accounts ---

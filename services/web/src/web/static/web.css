@@ -121,6 +121,7 @@ a {
 
 /* A date/time input's calendar button is a Tab stop of its own inside the input; while it has
    focus the input matches :focus-within but not :focus-visible, so the ring needs this too. */
+input[type="date"]:focus-within,
 input[type="datetime-local"]:focus-within {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -480,6 +481,21 @@ img.logo-on-dark {
   font: var(--text-caption);
   color: var(--text-muted);
   margin: 0;
+}
+
+/* The transaction log's Newer / Older links (TA-3), under the table. No page count: the
+   log has no total to count against. */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.pager-page {
+  font: var(--text-caption);
+  color: var(--text-muted);
 }
 
 /* A link at a card's foot to the page that holds the whole list (UX-11). */
@@ -1819,22 +1835,24 @@ img.logo-on-dark {
 /* ---- benchmark (RK-14) ---- */
 
 /* The benchmark field and its button on one line, the button level with the input. The
-   what-if form (RK-20) lays out its three fields and button the same way, wrapping on a
-   narrow screen. */
+   what-if form (RK-20) and the transactions filter (TA-3) lay out their fields and buttons the
+   same way, wrapping on a narrow screen. */
 .benchmark-form,
-.what-if-form {
+.what-if-form,
+.transactions-filter {
   margin: var(--space-3) 0;
 }
 
 .benchmark-row,
-.what-if-fields {
+.what-if-fields,
+.transactions-filter-fields {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: var(--space-3);
 }
 
-:is(.benchmark-row, .what-if-fields) .field {
+:is(.benchmark-row, .what-if-fields, .transactions-filter-fields) .field {
   margin-top: 0;
 }
 
@@ -1844,16 +1862,22 @@ img.logo-on-dark {
 
 /* One height for all: the input is in the 15px figure font and the button in body text, so
    matching their padding alone leaves them a few pixels apart. */
-:is(.benchmark-row, .what-if-fields) :is(input, select, .btn) {
+:is(.benchmark-row, .what-if-fields, .transactions-filter-fields) :is(input, select, .btn) {
   box-sizing: border-box;
   height: 2.75rem;
 }
 
-:is(.benchmark-row, .what-if-fields) .btn {
+:is(.benchmark-row, .what-if-fields, .transactions-filter-fields) .btn {
   padding-block: 0;
 }
 
-:is(.benchmark-form, .what-if-form) .field-hint {
+/* The filter's Clear link, level with the Filter button beside it. */
+.transactions-filter-fields .btn-ghost {
+  display: inline-flex;
+  align-items: center;
+}
+
+:is(.benchmark-form, .what-if-form, .transactions-filter) .field-hint {
   margin-top: var(--space-1);
 }
 

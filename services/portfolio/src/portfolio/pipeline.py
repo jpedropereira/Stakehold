@@ -9,7 +9,7 @@ service.py's repository modules.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -48,6 +48,7 @@ from portfolio.transactions import repository as transactions_repository
 from portfolio.transactions.base import (
     FX_RATE_SOURCE_MANUAL,
     CanonicalTransaction,
+    TransactionQuery,
     to_eur,
     validate,
 )
@@ -267,12 +268,14 @@ def list_accounts(conn, *, user_id: UUID) -> list[Account]:
     return accounts_repository.list_by_user(conn, user_id)
 
 
-def list_transactions(conn, *, user_id: UUID, account_label: str) -> list[CanonicalTransaction]:
-    """One account's transaction log, oldest first. Raises AccountNotFound if account_label
-    doesn't resolve for this user -- the isolation chokepoint every account-scoped read goes
-    through."""
+def list_transactions(
+    conn, *, user_id: UUID, account_label: str, query: TransactionQuery = TransactionQuery()
+) -> list[CanonicalTransaction]:
+    """One account's transaction log, filtered, ordered and paged as `query` says -- by default
+    the whole log, oldest first. Raises AccountNotFound if account_label doesn't resolve for this
+    user -- the isolation chokepoint every account-scoped read goes through."""
     account = _resolve_account(conn, user_id=user_id, account_label=account_label)
-    return transactions_repository.list_by_account(conn, account.id)
+    return transactions_repository.list_page(conn, account.id, **asdict(query))
 
 
 def delete_transaction(
