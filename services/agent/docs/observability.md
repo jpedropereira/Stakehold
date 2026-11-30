@@ -6,6 +6,10 @@
 - one `UsageRecord` per attempt, sent to a `UsageRecorder`;
 - the `cost_usd` function.
 
+The adapter's part is built too (PD-13): the `anthropic` adapter's usage mapping, its
+per-attempt reports, its `model_retry` line, and the catalogue's pricing, long-context tier
+included.
+
 The SDK setup, the exporter, `record_content`, the Postgres recorder and the usage report aren't
 built yet. This document decides how every run is made visible and how its consumption is
 recorded and reported.
@@ -80,6 +84,20 @@ distinction applied to a turn.
   where there's a traceback, but the traceback must not carry content: a provider error message
   can echo part of the request, so adapter exceptions are re-raised as our typed errors with the
   provider's error code and status only.
+
+The adapter adds one line of its own, under its own logger, when it is about to retry. The
+runner's `model_call` line for that attempt says it failed. This one says why, and how long the
+adapter waits:
+
+```text
+WARNING agent.models.anthropic: model_retry model=claude-sonnet-5-5 attempt=1 error=overloaded_error status=529 delay_ms=500
+```
+
+`error` is the provider's error type (`overloaded_error`, `rate_limit_error`, ...),
+`connection_error`, `timeout` or `stream_incomplete`. `status` is the HTTP status, or `none` for a
+failure inside a stream or before a response. It never carries the provider's message. When
+the last attempt fails, there's no `model_retry` line: the call raises, and the run's own lines
+say so.
 
 A failed recorder write gets a line of its own: `warning`, with the run id and the error class.
 That's the one failure that would otherwise hide spend. The runner logs it for a model call
@@ -371,6 +389,10 @@ mid-stream failure the recorded count is a lower bound, and the doc for the usag
 `cost_usd` is computed once, when the attempt finishes, and stored with the pricing version used:
 
 ```text
+rates    = long_context rates  if the entry has a tier and total input > its threshold
+           base rates          otherwise
+           (total input = input_tokens + cache_read_tokens + cache_write_tokens)
+
 cost_usd = ( input_tokens                              × input_price
            + output_tokens                             × output_price
            + cache_read_tokens                         × cache_read_price
@@ -390,9 +412,12 @@ cost_usd = ( input_tokens                              × input_price
   - `inference_geo: "us"` applies a 1.1× multiplier to every token category; v1 sends no
     `inference_geo` (the default, global), so the multiplier is 1;
   - fast mode and the Batch API change prices too; v1 uses neither.
-  PD-13 checks these against Anthropic's pricing page when it writes the catalogue, and the cost
-  function covers whatever the catalogue's entries need. A dimension v1 doesn't use stays out of
-  the code until a persona turns it on.
+  PD-13 checked these against the pricing page on 2026-11-30 (`pricing_version:
+  anthropic-2026-11-30`). Haiku 5.5's tier is built as `Pricing.long_context`: it applies when the
+  call's total input, cached included, is over 100,000 tokens, and then its rates cover every
+  token of the call, as the page says. The pre-call estimate uses the same rule. The residency
+  multiplier stays 1, and fast mode and Batch stay out of the code. A dimension v1 doesn't use
+  stays out until a persona turns it on.
 - **One function computes cost**, in `models/` next to the catalogue, from the normalized usage
   and the request settings that affect price. The runner uses it for the per-turn cost budget and
   the log lines, `observability/` stores its result, and the eval harness uses it for its cost

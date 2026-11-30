@@ -1,9 +1,10 @@
 # CLAUDE.md (agent)
 
 The `agent` package hosts Stakehold's conversational agents. The first is **Pedro**, who reads a
-user's portfolio through `portfolio`'s HTTP API and evaluates it. Only the runtime core is built:
-the `ChatModel` port, the `Tool` protocol and registry, the context and usage ports, and
-`AgentRunner`. No adapter, real tool, assembler, API or persistence code exists yet. Read
+user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: the runtime core
+(the `ChatModel` port, the `Tool` protocol and registry, the context and usage ports, and
+`AgentRunner`), the `anthropic` adapter, and the model catalogue (`config/models.yaml`). No real
+tool, assembler, API or persistence code exists yet. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
 pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md).
@@ -61,5 +62,11 @@ uv run pytest services/agent -m integration       # needs docker-compose.test.ym
 - Drive the runner with the scripted fake `ChatModel` (`agent.models.scripted`), so loop
   behaviour is deterministic and free. `tests/unit/conftest.py` has the fake tools, assembler,
   clock and in-memory span exporter.
+- Adapters are tested by the conformance suite on recorded responses
+  (`tests/unit/recordings/`, see its `README.md`). Never edit a recording by hand to make a test
+  pass, and don't let a formatter touch one: they're replayed byte for byte. Re-recording costs
+  money, so don't run `scripts/record_anthropic_conformance.py` yourself; ask the user to.
+- A price in `config/models.yaml` is a quoted string from the provider's pricing page, and any
+  price change bumps `pricing_version` (`.claude/rules/consumption.md`).
 - Tests never call a real model. Evals are not tests: they live in `agent-evals`, cost money, and
   run only by hand.
