@@ -163,7 +163,7 @@ What we give up, said plainly, and what we build to make up for it:
 "does not depend on pydantic-ai", but its package metadata pins `pydantic-ai-slim` exactly, and
 the spike's install confirmed it. That's acceptable because the judge isn't the system under test
 and is free to use pydantic-ai's model layer. But it puts a framework the agent design rejected
-for its own loop (`agent/docs/architecture.md`, "Provider abstraction") into the same venv as
+for its own loop (`agent/docs/providers.md`) into the same venv as
 `agent`. The import test above keeps it out of `src/agent`.
 
 **Triggers to revisit:**

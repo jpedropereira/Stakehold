@@ -24,14 +24,19 @@ repos:
     rev: v6.0.0
     hooks:
       - id: check-yaml
+      # Two kinds of file are excluded from the reformatting hooks:
+      # - vendored, minified third-party JS, which isn't ours to reformat (see
+      #   services/web/src/web/static/vendor/README.md for its provenance);
+      # - agent's recorded provider responses, which are replayed byte for byte. An SSE stream
+      #   ends each event with a blank line, so trimming the file's last newline drops its last
+      #   event (services/agent/tests/unit/recordings/README.md).
       - id: end-of-file-fixer
-        # Vendored, minified third-party JS -- not ours to reformat. See
-        # services/web/src/web/static/vendor/README.md for its provenance.
-        exclude: ^services/web/src/web/static/vendor/htmx\.min\.js$
+        exclude: ^(services/web/src/web/static/vendor/htmx\.min\.js|services/agent/tests/unit/recordings/.*)$
       - id: pretty-format-json
         args: ["--autofix", "--no-sort-keys"]
+        exclude: ^services/agent/tests/unit/recordings/
       - id: trailing-whitespace
-        exclude: ^services/web/src/web/static/vendor/htmx\.min\.js$
+        exclude: ^(services/web/src/web/static/vendor/htmx\.min\.js|services/agent/tests/unit/recordings/.*)$
       - id: check-added-large-files
       - id: check-merge-conflict
 

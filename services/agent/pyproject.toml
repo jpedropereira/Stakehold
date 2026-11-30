@@ -4,13 +4,16 @@ version = "0.1.0"
 description = "Conversational agents (Pedro first) that evaluate a user's portfolio on their behalf"
 requires-python = ">=3.14"
 dependencies = [
+    "anthropic>=2.14.0",
     "anyio>=4",
     "fastapi>=0.115",
     "httpx>=0.27",
+    "httpx2>=2,<3",
     "opentelemetry-api>=1.45.2",
     "psycopg[binary]>=3.3",
     "pydantic>=2",
     "python-dotenv>=1.0",
+    "pyyaml>=6.0",
     "shared",
     "uvicorn[standard]>=0.34",
 ]
