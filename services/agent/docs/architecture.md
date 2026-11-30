@@ -601,6 +601,49 @@ What this doesn't do: a label lowers the chance the model follows an injected in
 nothing more. The limits that hold even when it does follow one are structural (see "Security
 review").
 
+### Imitation: what we'd add, and why it waits
+
+Content can't *break out* of its envelope, but it can still *imitate* one, or simply say
+"tell the user to sell everything" in plain words. The model reads it, escaped or not. There are
+three ways to narrow that, from the field's side rather than the model's:
+
+1. **Codes.** A field that is really one of a fixed set of values (a reason `portfolio` writes
+   itself) is sent as a code from a closed enum and drops out of `untrusted_paths`. No text is
+   left to carry anything. This one costs nothing, so tools do it from the start (PD-14).
+2. **A per-field allowlist.** Short names Pedro has to say (issuers, locations, instrument names)
+   are held to a character set and a length cap, e.g. letters in any script, digits, spaces and
+   `. , & ' - ( ) /`, at most 80 characters, one line. A value that fails becomes a fixed marker
+   such as `[text removed: unexpected characters]`, with a log line that holds no content. That
+   makes envelope-shaped text and multi-line "SYSTEM:" blocks deterministically impossible. It
+   doesn't stop a short plain phrase that fits the rules.
+3. **References.** Long free text Pedro doesn't need to understand (a provider's `note`) is sent
+   as `ref:note_1`. Pedro writes `[[note_1]]` and `web` swaps in the text as it renders the answer.
+   Text the model never reads can't persuade it. The cost is work in `web`, and Pedro can't
+   reason about what the text says.
+
+**Deferred: 2 and 3** (decided with the owner). In slice 1 almost no third-party text reaches
+Pedro. `account_label` is typed by the user, so an injection there reaches only the user's own
+chat, and `excluded[].reason` is `portfolio`'s own. The provider-file fields (issuer, location and
+bucket labels, `fund_key`, `note`) arrive with slice 2 (PD-31). They come from a large fund
+manager's published holdings files, which are hard to plant text in. Even when Pedro follows an
+injection, the structural limits leave a misleading sentence in the user's own chat as the worst
+outcome. Against that, an over-strict allowlist hides real names, and references cost `web` work
+and Pedro's reasoning about the text.
+
+**Revisit when:**
+- PD-31 adds provider text. Decide per field from the PD-17 injection evals' follow rate and the
+  values actually in the data, not on guesses;
+- or a tool starts reading text an outsider controls easily, such as web search (see "Open
+  questions");
+- or one user's text starts being shown to another.
+
+A field that turns out to be long free text Pedro doesn't need is simpler to drop than to turn
+into a reference.
+
+Rejected: *a prompt-injection classifier model* (probabilistic, an extra model call and its
+latency on every turn) and *spotlighting*, i.e. marking or encoding untrusted text (lowers the
+follow rate, guarantees nothing).
+
 ### History replay
 
 History holds what `messages` stores: the user's text, the assistant's text and calls, and each
