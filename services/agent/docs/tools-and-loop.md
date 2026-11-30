@@ -10,7 +10,8 @@ pre-tool guard, and what the running process can reach. It was split out of
 
 ## Tools (v1)
 
-**Status: agreed design, not built.** PD-14 builds slice 1 and a later task builds slice 2.
+**Status: slice 1 built (PD-14):** `get_holdings`, `get_performance`, `get_risk` (ex-post only),
+in `src/agent/tools/`. Slice 2 is PD-31.
 
 ### Few tools, one per question the user asks
 
@@ -127,10 +128,20 @@ keep the precision and period `portfolio` returned them with, since the persona 
 the tool returned them" (`persona.md`). The numeric-grounding grader also matches against these
 values.
 
-- `get_holdings`: holdings ordered by market value, up to 50, plus the totals. The count of any
-  left out is stated.
+- `get_holdings`: holdings ordered by market value (unpriced ones last), up to 50, plus the
+  totals. The count of any left out is stated. Each holding is compact, so that 50 fit under the
+  cap with room for long labels: about 270 bytes, against 420 with every field `portfolio` sends,
+  which put only 38 under the cap. Fields another one implies are left out (`priced`: a null
+  market value; `mixed_currency`: a null native currency; `unrealized_return_pct`), a holding's
+  `price_date` is given only when it isn't the totals', and a holding in one account carries that
+  account's label rather than an `accounts` list.
 - `get_performance`: the value series reduced to month-end points plus the first and last, up to
-  60 points; the TWR summary with its reduced points, gap count and excluded holdings.
+  60 points; the TWR summary with its reduced points, gap count and excluded holdings. Both are
+  sent as columns and rows rather than one object per point, which halves their size. `start`
+  and `end` crop the value series only: `GET /returns/portfolio/twr` takes no dates, so the TWR
+  covers the whole history, and the result says so. Cropping or rebasing it in `agent` would be
+  computing a return, which `agent` never does. Past 60 points, the oldest are dropped. If either
+  call fails, the tool fails: half the answer would read as the whole one.
 - `get_risk`: each standard window's figures with their `reason`, `flags` and observation counts.
   The rolling series and the regime view are left out, since they're charts.
 - `get_concentration`: coverage, the 10 heaviest buckets per dimension plus an "other" total, the
@@ -150,13 +161,22 @@ labelled untrusted blocks (`.claude/rules/prompt-injection.md`).
 
 | Tool | Untrusted fields |
 |---|---|
-| `get_holdings` | `account_label` (typed by the user) |
-| `get_performance` | `excluded[].reason` |
-| `get_risk` | `excluded[].reason` |
+| `get_holdings` | `holdings[].account_label`, `holdings[].accounts[].account_label` (typed by the user) |
+| `get_performance` | none |
+| `get_risk` | none |
 | `get_concentration` | issuer, location and bucket labels, `fund_key`, `note` (from the provider's holdings files) |
 | `get_backtest` | `statuses[].reason` |
 
 Tickers are app-validated identifiers, not free text. Figures are numbers. Neither is listed.
+
+**Codes, not text, for what `portfolio` writes from a fixed set** (PD-12, PD-14). `excluded[]`
+used to be listed here by its `reason`. That text is `portfolio`'s own wording of `status`, one
+of `not_tracked`, `no_history`, `no_fx_rate` or `failed`. The tools send `excluded[].code`, from
+`agent`'s closed `ExclusionCode` enum (`tools/shaping.py`), and drop `reason`. A status outside
+the set becomes `other` instead of passing through. The tool descriptions say what each code
+means. A code carries no text, so it carries no instruction and needs no label. Figure `reason`s
+and the benchmark's are `portfolio`'s own wording with dates in it, not a fixed set, and stay
+text; nothing outside the app writes them.
 
 **Deferred:**
 

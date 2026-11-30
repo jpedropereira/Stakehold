@@ -13,10 +13,11 @@
   - `AgentRunner`, its events and the pre-tool guard (`runtime/`);
 - the first adapter and the model catalogue (PD-13): the `anthropic` adapter
   (`models/adapters/`), the catalogue file and its loader (`config/models.yaml`,
-  `models/catalogue.py`), and the adapter conformance suite.
+  `models/catalogue.py`), and the adapter conformance suite;
+- slice 1 of Pedro's read tools (PD-14): the holdings, performance and risk tools (`tools/`) over
+  the `PortfolioClient` port, its HTTP client and an in-package fake (`clients/`).
 
-Nothing drives the runner yet. There is no real tool, assembler, table, or route besides
-`/health`. Sections below describe the *intended* design unless they say what's built, and each says
+Nothing drives the runner yet. There is no assembler, table, or route besides `/health`. Sections below describe the *intended* design unless they say what's built, and each says
 plainly what's decided and what's deferred. When code lands, this document is updated in the same
 change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 
@@ -325,7 +326,7 @@ would be testing something other than what ships.
     and sent to `web` as `unknown`, never by the name the model wrote.
   - **The spec is checked when the runner is built.** A spec that names an unregistered tool
     fails then, not mid-turn.
-- **`tools/`** (the protocol and registry built, PD-11; the tools are PD-14): `Tool` is a
+- **`tools/`** (the protocol and registry built, PD-11; slice 1's tools built, PD-14): `Tool` is a
   Protocol: a name, a description, a pydantic model for its input (so its JSON Schema is
   generated, not hand-written) and `async run(ctx: ToolContext, args)`. It returns a `ToolResult`
   (JSON-able content for the model, structured data for graders, the untrusted fields' paths, and
@@ -338,10 +339,40 @@ would be testing something other than what ships.
   "whose portfolio" reads it from the context. That removes a whole class of injection escalation
   by construction: there is no argument the model could set to another user's id. Tools come in
   two kinds, *read tools* (call `portfolio`) and *proposal tools* (return an `ActionProposal`, and
-  never perform it). Pedro's v1 tools are in [`tools-and-loop.md`](tools-and-loop.md).
-- **`clients/`:** `PortfolioClient` is a Protocol with one HTTP implementation that sends the
-  bearer token. The eval harness substitutes a fake serving a frozen synthetic portfolio, so evals
-  need no running services and no real data.
+  never perform it). Pedro's v1 tools are in [`tools-and-loop.md`](tools-and-loop.md). One
+  module per tool (`holdings.py`, `performance.py`, `risk.py`), with what they share in
+  `shaping.py` (the cap-fitting, the failure codes, the exclusion codes) and
+  `portfolio_read_tools(client)` building the set over one client. A tool catches only the
+  client's `PortfolioError`s and returns them as failures the model sees
+  (`portfolio_unavailable`, `not_authorized`, `bad_response`); anything else is a bug, and the
+  runner turns it into `tool_error`.
+- **`clients/`** (built, PD-14): `PortfolioClient` is a Protocol with one HTTP implementation that
+  sends the bearer token. The eval harness substitutes a fake serving a frozen synthetic
+  portfolio, so evals need no running services and no real data. How it's built:
+  - **No method takes a user.** Each takes the token, from the turn's `ToolContext`, and
+    `portfolio` takes `user_id` from its `sub`. The client sends no `user_id` and no internal
+    secret, and has no write method.
+  - **The response models are `agent`'s own**, mirroring only the fields the tools use, with
+    extra fields ignored. `portfolio` can add a field without breaking `agent`, and a missing or
+    mistyped one fails as `PortfolioBadResponse`, which the tool reports, rather than as a
+    wrong figure. Money stays `Decimal`, so the model sees the precision `portfolio` sent. Importing
+    `portfolio`'s own models was rejected: services don't import each other's packages (`web`
+    parses `portfolio`'s responses itself too), and it would tie `agent` to every change in a
+    model it reads only a part of.
+  - **`HttpPortfolioClient` takes an `httpx.AsyncClient`** that already holds the base URL and
+    timeout. The driver builds it from settings: `AGENT_PORTFOLIO_API_URL` arrives with the chat
+    API (PD-22), the first driver. Paths are constants and redirects aren't followed. Only
+    `clients/` may import `httpx` (`tests/unit/test_import_boundary.py`), so no tool can make a
+    request of its own.
+  - **Errors name the route and the kind of failure, never the token or the body:**
+    `PortfolioUnavailable` (unreachable, timeout, 5xx), `PortfolioRejected` (401, 403),
+    `PortfolioBadResponse` (any other status, not JSON, the wrong shape). One log line per call
+    (path, status, ms), a warning when it fails.
+  - **`FakePortfolioClient` is in the package** (`clients/fake.py`), as the scripted model is,
+    so the eval harness can serve its worlds through it. Each route is a raw payload in
+    `portfolio`'s shape or an exception, parsed by the same function as the HTTP client's, so a
+    world of the wrong shape fails as a real response would. It crops the value series to
+    `start`/`end` as `portfolio` does.
 - **`conversations/`, `consent/`, `observability/`:** persistence-backed modules, each split into
   a domain model, a repository that only executes SQL, and a service that owns the transaction
   boundary. That split is the reasoning `auth/docs/architecture.md` "Transaction boundaries"
@@ -652,6 +683,7 @@ that can achieve:
 | Malformed or oversized tool arguments | validated against each tool's input model with `extra="forbid"`; arguments are dates and enums, never free text or URLs |
 | Aiming a request elsewhere (SSRF) | every base URL comes from settings; no argument is a URL or a host |
 | Injection in an instrument, issuer or account name | the field is listed as untrusted in the `ToolResult` and put in a labelled block (PD-12); the structural limits above hold even if the model follows it |
+| Text in a field `portfolio` writes from a fixed set | sent as a code from a closed enum, not as text (slice 1: `excluded[].code`); a value outside the set becomes `other` |
 | A tampered page-context mix | schema-validated; it drives only a backtest over market data and holds no user data |
 | Running up cost through tool loops | at most 8 model calls and 12 tool calls per turn; repeated calls reuse the turn's results; per-tool timeouts |
 | A full takeover of the `agent` process | holds no credential beyond its own: no `portfolio` secret, no signing key, no other service's database; one user's read token, for minutes |
@@ -659,7 +691,12 @@ that can achieve:
 
 Provider API keys come from the environment only, per
 [`.claude/rules/security.md`](../../../.claude/rules/security.md). The tools in [`tools-and-loop.md`](tools-and-loop.md) are
-covered above. Each new tool or data source repeats this review, since each is new attack surface.
+covered above. Slice 1's review (PD-14): the client sends only the bearer token to constant
+paths; no tool argument names a user (the registry refuses one, and a test registers every
+tool); the only untrusted text is the user's own `account_label`; `excluded[].reason` is no
+longer sent at all. The eval cases a new tool needs (`.claude/rules/evals-required.md`),
+an injection in `account_label` among them, land with the eval suites (PD-17), since the harness
+doesn't exist yet. Each new tool or data source repeats this review, since each is new attack surface.
 
 ## Deployment
 
