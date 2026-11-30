@@ -92,6 +92,8 @@ class _ModelCall:
     attempts: int = 0
     text: list[str] = field(default_factory=list)
     calls: list[m.ToolCall] = field(default_factory=list)
+    # The assistant's message in the order the model produced it, consecutive text merged.
+    content: list[m.ContentBlock] = field(default_factory=list)
     stop: m.Stop | None = None
     usage: m.Usage = field(default_factory=m.Usage)
     cost: Decimal = Decimal(0)
@@ -144,6 +146,16 @@ class _Planned:
     reused: ToolResult | None = None
     job: _Job | None = None
     ended: bool = False
+
+
+def _append_text(content: list[m.ContentBlock], text: str) -> None:
+    """Add streamed text, merged into the text block it continues."""
+    if not text:
+        return
+    if content and isinstance(content[-1], m.TextBlock):
+        content[-1] = m.TextBlock(content[-1].text + text)
+    else:
+        content.append(m.TextBlock(text))
 
 
 @asynccontextmanager
@@ -298,7 +310,9 @@ class AgentRunner:
                 )
                 for outcome in outcomes:
                     yield self._finished_event(outcome)
-                steps.append(Step("".join(call.text), tuple(call.calls), outcomes))
+                steps.append(
+                    Step("".join(call.text), tuple(call.calls), outcomes, tuple(call.content))
+                )
         except ProviderUnavailable:
             yield await self._failed(state, "provider_unavailable", "provider_unavailable")
             return
@@ -338,9 +352,14 @@ class AgentRunner:
                 call.open = True
                 if isinstance(event, m.TextDelta):
                     call.text.append(event.text)
+                    _append_text(call.content, event.text)
                     yield ev.TextDelta(text=event.text)
                 elif isinstance(event, m.ToolCall):
                     call.calls.append(event)
+                    call.content.append(m.ToolCallBlock(event.id, event.name, event.args))
+                elif isinstance(event, m.ReasoningBlock):
+                    # Content: kept for the assembler to replay, never logged or traced.
+                    call.content.append(event)
                 elif isinstance(event, m.Stop):
                     call.stop = event
 
