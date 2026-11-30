@@ -1,5 +1,5 @@
 """The model catalogue: the shipped file, and the configs the loader refuses
-(docs/architecture.md, "Provider abstraction")."""
+(docs/providers.md)."""
 
 import copy
 from decimal import Decimal

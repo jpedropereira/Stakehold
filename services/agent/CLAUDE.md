@@ -8,7 +8,8 @@ context and usage ports, and `AgentRunner`), the `anthropic` adapter, and the mo
 (`config/models.yaml`). No real tool, assembler, chat route or persistence code exists yet. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
-pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md).
+pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md). The model port, the
+adapters and the model catalogue are in [`docs/providers.md`](docs/providers.md).
 
 ## What it owns, and what it doesn't
 

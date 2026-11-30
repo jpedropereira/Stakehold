@@ -1,4 +1,4 @@
-"""The adapter conformance suite (docs/architecture.md, "Provider abstraction").
+"""The adapter conformance suite (docs/providers.md).
 
 Every adapter runs these cases against its own recorded provider responses, and must produce the
 same normalized output: the same events in the same order, the same usage contract and the same

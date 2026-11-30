@@ -1,5 +1,5 @@
 """The model's reasoning blocks: kept in order on the step, so the assembler can send them back
-unchanged, and never shown to anyone (docs/architecture.md, "Provider abstraction")."""
+unchanged, and never shown to anyone (docs/providers.md)."""
 
 import logging
 

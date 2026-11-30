@@ -307,7 +307,7 @@ would be testing something other than what ships.
     reasoning, text and tool calls, in order, with streamed text merged into blocks. The assembler
     replays it as the assistant turn rather than rebuilding it from the flattened `text` and
     `tool_calls`, because a provider can require its reasoning blocks back unchanged and in place
-    (see "Provider abstraction"). Reasoning is content: the runner never logs or traces it, and it
+    (see [`providers.md`](providers.md)). Reasoning is content: the runner never logs or traces it, and it
     never reaches an `AgentEvent`.
   - **The wall clock is checked between steps and on every await of the model's stream.** A
     stream that stops sending ends on the wall clock, not on a hang. The checks bound each await,
@@ -378,212 +378,20 @@ These are in [`tools-and-loop.md`](tools-and-loop.md):
 
 ## Provider abstraction
 
-### Decision: `agent` owns a thin port; adapters wrap official SDKs
+`agent` owns a thin `ChatModel` port, and one adapter per provider wraps that provider's official
+SDK. No vendor type crosses the port, and only `models/adapters/` imports a provider SDK. The
+runner never branches on the provider: it reads the model's `capabilities`. Personas name
+catalogue ids from a config file (`config/models.yaml`), never adapter classes. There's no
+automatic fallback to another provider, because that could send a portfolio somewhere the user
+didn't consent to.
 
-```text
-ChatModel (Protocol)
-    capabilities: ModelCapabilities
-    stream(request: ModelRequest) -> AsyncIterator[ModelEvent]
-
-ModelRequest      system blocks, messages, tool specs (JSON Schema), sampling params,
-                  optional hints (cache breakpoints, reasoning budget)
-Message           role + ordered content blocks: text | tool_call | tool_result | reasoning
-ModelEvent        text_delta | tool_call (complete, parsed args) | reasoning (opaque, per provider)
-                  | usage(attempt, status, counts, final) | stop(reason, response id/model)
-ModelCapabilities tool_calling, parallel_tool_calls, streaming, context_window,
-                  max_output_tokens, prompt_caching, reasoning
-```
-
-**Built (PD-11):** the port and its types (`models/port.py`, `models/types.py`), with
-`ProviderUnavailable` and `ModelCallFailed`, the typed errors an adapter raises once its retries
-are spent. They carry a code and an HTTP status, never the provider's message. Also built:
-`ModelRef`, the resolved catalogue entry the runner reports against (`models/binding.py`),
-`Pricing` and `cost_usd` (`models/pricing.py`), and `ScriptedChatModel` (`models/scripted.py`).
-**Built (PD-13):** the `anthropic` adapter (`models/adapters/anthropic.py`), the adapter registry
-(`models/adapters/__init__.py`), the catalogue file and its loader (`config/models.yaml`,
-`models/catalogue.py`), and the conformance suite. **Not built:** the `openai` and local-runtime
-adapters (rollout steps 2 and 3).
-
-**Reasoning blocks (PD-13).** Claude Sonnet 5.5, Haiku 5.5 and Opus 5.5 all think adaptively,
-and Opus 5.5 can't turn it off. Their thinking blocks are signed, must be sent back unchanged on
-later requests (tool-use continuations included), and are bound to the conversation: editing
-earlier history invalidates them. The port's first version had no type for them, so a thinking
-block would have been dropped between steps. `ReasoningBlock(provider, payload)` carries one
-through the port as opaque, JSON-able data that only the adapter that produced it reads:
-- the adapter streams one per thinking or redacted-thinking block, signature included;
-- the runner keeps it in order on the `Step` (see "Internal layering");
-- the assembler replays it in place, and the adapter sends the payload back as received;
-- an adapter drops another provider's reasoning, since it can't read it.
-
-Two things follow. History must stay append-only, which the assembler's fixed order already gives.
-And persisted conversations (PD-21) must keep reasoning blocks if a later turn is to replay them.
-The rejected alternative was to turn thinking off. That can't be done on Opus 5.5, and on the other
-two models it would trade answer quality for a simpler port.
-
-**The usage contract.** The adapter reports every attempt it makes, retries included:
-- each attempt ends with one `usage` event with `final` set, carrying its status (`ok`, `error`,
-  `aborted`) and counts;
-- a successful attempt sends its `stop` first, so the record can carry the stop reason;
-- before that, an adapter may send non-final `usage` events with the counts so far. They're
-  cumulative, and the last one wins. The runner keeps the latest, so a stream it cuts off
-  (wall clock, client gone) is recorded with what the provider had reported;
-- an attempt that fails before reporting anything is recorded with zeros;
-- once its last retry fails, the adapter raises.
-
-All of these are `agent`'s own types, and no vendor type crosses the port. Adapters translate both
-ways: request out, stream in. They own everything provider-specific:
-
-- the SDK client;
-- authentication;
-- the provider's tool-call wire format (Anthropic's `tool_use` content blocks vs OpenAI's
-  `tool_calls`);
-- reassembling streamed tool-call argument fragments into one parsed call;
-- mapping stop reasons and usage;
-- **retries with backoff on transient errors** (rate limits, 5xx, dropped streams before the
-  first token).
-
-Provider-specific features enter as **optional hints** on the request: prompt-cache breakpoints
-for Anthropic, a reasoning budget. An adapter whose model lacks the capability ignores the hint.
-The runner never branches on the provider; it reads `capabilities`, e.g. to cap the history it
-sends to the context window.
-
-**How the `anthropic` adapter is built (PD-13)**, where the design left a choice:
-- **It streams the raw Messages API events** (`messages.create(stream=True)`) and assembles tool
-  arguments and thinking blocks itself, rather than using the SDK's accumulating stream helper.
-  The port needs each event as it arrives, and owning the assembly keeps one place that can fail
-  a call whose arguments aren't a JSON object (`invalid_tool_arguments`, not retried).
-- **Retries are the adapter's, and the SDK's are off** (`max_retries=0`). The SDK would retry
-  inside one call and hide the attempts, but every attempt must be reported and recorded
-  (`.claude/rules/consumption.md`). It retries 408, 409, 429 and 5xx (529 included), connection
-  errors, timeouts, an `overloaded_error`, `api_error`, `rate_limit_error` or `timeout_error`
-  event inside a stream, and a stream that ends without `message_stop`. It makes up to 3
-  attempts, with exponential backoff from 0.5 s, jittered between half and all of each delay. A
-  longer `retry-after` wins, up to 8 s, because the turn's wall clock is short. A `retry-after`
-  over 8 s fails the call at once (`ProviderUnavailable`) rather than retrying into a window the
-  provider has said it will refuse: each such attempt is recorded and may be billed. A connection
-  lost mid-stream reaches it as an `httpx2` transport error, not an SDK one, so it handles both,
-  and `httpx2` is a declared dependency rather than reached through `anthropic`'s.
-- **A tool call cut off by the output limit isn't an error.** Tool arguments that aren't JSON
-  fail the call with `invalid_tool_arguments`, except when the stop reason is `max_tokens`: then
-  the limit landed inside the arguments, the half-written call is dropped, and the call stops
-  with `StopReason.MAX_TOKENS` like any other, so the runner ends the run incomplete. The stop
-  reason arrives after the block ends, so the check waits for `message_stop`.
-- **Messages it can't send are left out.** A message with no block Anthropic accepts (only
-  another provider's reasoning) is not sent, since the API refuses empty content. A cache
-  breakpoint on a message with no block that can carry one (thinking blocks can't) moves to the
-  closest earlier block that can: a shorter cached prefix still hits. With none, it is dropped
-  and logged (`cache_breakpoint_dropped`).
-- **An abandoned call closes its response.** When the caller closes the stream (wall clock,
-  client disconnect), the attempt's generator is closed with it rather than left to the garbage
-  collector, so the HTTP response, and the generation it bills, ends at once.
-- **Never after content.** Once a text delta, tool call or reasoning block has gone up the port,
-  a failure raises `ProviderUnavailable` instead of retrying. The user has seen the partial text,
-  and a retry would show different text after it.
-- **What it doesn't send.** No `temperature`/`top_p`: these models refuse non-default values (and
-  every model does on API version 2026-10-21). No thinking budget: `budget_tokens` is refused, so
-  `reasoning_budget_tokens` is ignored and depth is set by `effort`. It sends `effort` only when
-  the catalogue entry's options set it, otherwise the model's own default applies. No
-  `eager_input_streaming`, because v1's tool arguments are small enums and dates, and without it
-  the API validates them.
-- **Refusals stop; there's no server-side fallback.** A `refusal` stop becomes
-  `StopReason.REFUSAL`. Anthropic's `fallbacks` parameter, which re-runs a refused request on
-  another model in the same call, stays off. It bills that model's rates inside one call, which
-  one catalogue entry's pricing can't price, and it would be a fallback no persona declared (see
-  "No automatic cross-provider fallback"). Revisit it as a persona-declared fallback, with
-  per-model pricing of each iteration.
-- **Output limit.** `max_tokens` is the request's own limit, else the entry's
-  `default_max_output_tokens`, else the model's maximum, and never above the model's maximum.
-  The shipped entries set 8,000, the loop's per-turn output budget. Otherwise an unset limit would
-  allow 128K output tokens on one call, about $2.56 on Opus 5.5 against a $0.25 turn budget, and
-  the runner's cost estimate before a call covers input only.
-
-**Model catalogue.** This is a config file, not code (`config/models.yaml`, loaded by
-`models/catalogue.py`). It maps a catalogue id (e.g. `anthropic:<model>`) to:
-
-- an adapter name;
-- the provider (reported on spans) and the provider's model name;
-- capabilities;
-- per-token pricing (for budgets and cost reports), optionally with a long-context tier;
-- a **residency class**, `cloud` or `local`, which consent routing depends on;
-- a default output limit, and options only its adapter reads (e.g. Anthropic's `effort`).
-
-An adapter registry maps adapter names to factories and to each adapter's options model, so a
-bad option fails when the catalogue loads, not mid-turn. A persona names catalogue ids, never
-adapter classes.
-
-How it's built:
-- **One `pricing_version` for the whole file**, copied into every entry's `Pricing`. Any price
-  edit bumps it, and every `model_calls` row snapshots it.
-- **Prices are quoted strings**, and the loader refuses a YAML float, which is already
-  binary-rounded by the time it's read.
-- **Entries are a list with an `id` field**, not a mapping keyed by id. PyYAML silently keeps the
-  last of two duplicate keys, so a mapping can't catch a duplicate; a list can.
-- **The loader takes a path.** `DEFAULT_CATALOGUE_PATH` is the service's own `config/models.yaml`,
-  found from the source tree as data-store's config is, and it ships in the image because the
-  Dockerfile copies all of `services/agent`. Nothing loads the catalogue yet. `settings.py` gains
-  `AGENT_MODEL_CATALOGUE` (an override of that path) with the first driver that does, the chat API
-  (PD-22). Until then it stays under "Planned" in "Deployment".
-- **Long-context tier.** Claude Haiku 5.5 charges more for a prompt over 100,000 tokens, counting
-  cached input, and the higher rates then cover the whole call. `Pricing.long_context` holds the
-  threshold and those rates, and `cost_usd` picks the tier from the call's total input. Sonnet
-  5.5 and Opus 5.5 have no tier.
-
-v1 ships Claude Sonnet 5.5 (the default), Haiku 5.5 and Opus 5.5, priced from Anthropic's pricing
-page as read on 2026-11-30 (`pricing_version: anthropic-2026-11-30`).
-
-**Adding a provider is three steps, by design:**
-
-1. Write one adapter module implementing `ChatModel`.
-2. Add catalogue entries for its models.
-3. Pass the **adapter conformance suite**. These are shared, parametrized tests every adapter
-   runs against *recorded* provider responses, asserting identical normalized output:
-   - a plain answer;
-   - one tool call;
-   - parallel tool calls;
-   - a tool call whose arguments stream in fragments;
-   - a refusal or stop by length;
-   - each transient-error class and its retry.
-
-A provider isn't supported until it passes. That turns "relatively easy to add" from a hope into
-a checklist.
-
-**Rollout order.**
-
-1. `anthropic` (official `anthropic` SDK, async client).
-2. `openai` (official `openai` SDK).
-3. A local runtime. Both candidates, Ollama and LM Studio, document OpenAI-compatible HTTP
-   endpoints, so the expectation is that step 3 needs only catalogue entries pointing the
-   OpenAI-compatible adapter at a `base_url`. **That is an expectation to verify against each
-   runtime's docs and the conformance suite when step 3 starts, not a fact this design relies
-   on.** In particular, tool-call support and streaming tool-call fragments vary by runtime and
-   by model.
-
-**No automatic cross-provider fallback.** If the configured provider is down, the turn fails
-with a typed `provider_unavailable` event. It doesn't retry on another provider. Silent fallback
-from a local model to a cloud model would send a user's portfolio to a third party they didn't
-consent to (see "Consent"). Fallback is allowed only *within* the set of models the user's
-consent permits, and only when a persona declares an ordered fallback list.
-
-**Rejected alternatives:**
-
-- *pydantic-ai* (agent loop, tools, providers and a companion eval library). This is the
-  least code. But the core loop, the part every eval and every stage-2 behaviour depends on,
-  would follow a fast-moving framework's release cadence. Provider features would be available
-  only when and as the framework exposes them.
-
-  This rejection covers the *runtime loop* only. The eval harness, pydantic-evals, pins
-  `pydantic-ai-slim` exactly and uses it for its LLM judge, so pydantic-ai is in the workspace's
-  shared venv. A unit test asserts that no module under `src/agent` imports `pydantic_ai` (or
-  `agent_evals`), so the port can't quietly start depending on it. See the eval doc's "Harness
-  choice".
-- *LiteLLM plus our own loop.* It covers many providers at once, but it's a heavy dependency that
-  normalizes everything to the OpenAI wire shape. That's exactly where provider differences
-  (Anthropic's content blocks, prompt caching) get flattened.
-
-The cost of owning the port is real, and the trade-off is named. Adapter code to write and
-maintain is roughly one module per provider. Conformance cases must be re-recorded when a
-provider changes its API. Confidence: medium. The thing that would change this call is if the
-adapters end up reimplementing most of a framework (e.g. we need ten providers, not three).
+The detail is in [`providers.md`](providers.md):
+- the port, its normalized types and the per-attempt usage contract;
+- reasoning blocks, and why history must stay append-only;
+- how the `anthropic` adapter handles retries, refusals, unsent parameters and the output limit;
+- the model catalogue and its long-context price tier;
+- adding a provider (three steps), the conformance suite, and the rollout order;
+- the rejected alternatives (pydantic-ai, LiteLLM).
 
 ## Consent and model routing
 
@@ -942,9 +750,9 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   Consent refusals come with the API (PD-22), which is where consent is checked.
 - **Import boundary** (built): a test reads every module under `src/agent` and fails on an import
   of `agent_evals` or `pydantic_ai` anywhere, of the OpenTelemetry SDK outside `observability/`,
-  or of a provider SDK outside `models/adapters/` (see "Provider abstraction"). It also checks
+  or of a provider SDK outside `models/adapters/` (see [`providers.md`](providers.md)). It also checks
   that it catches a planted violation, so it can't pass by reading nothing.
-- **Adapter conformance suite** (built, PD-13): see "Provider abstraction". It runs on recorded
+- **Adapter conformance suite** (built, PD-13): see [`providers.md`](providers.md). It runs on recorded
   responses in the normal unit run, with no network and no keys. Each case is defined once,
   provider-neutrally, in `test_adapter_conformance.py`, and each adapter has a table in
   `conftest.py` saying which recording answers which case. The recordings are replayed byte for

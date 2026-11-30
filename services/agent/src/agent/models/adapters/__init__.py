@@ -1,7 +1,7 @@
 """The adapter registry: what each adapter name in the catalogue means.
 
 A persona names catalogue ids and a catalogue entry names an adapter; nothing else names an adapter
-class (docs/architecture.md, "Provider abstraction"). Each adapter validates its own `options`.
+class (docs/providers.md). Each adapter validates its own `options`.
 """
 
 from collections.abc import Callable, Mapping

@@ -3,7 +3,7 @@
 It's a config file (`config/models.yaml`), not code, so a price change or a new model is a reviewed
 edit to data. Each entry maps a catalogue id to an adapter, the provider's model name, the model's
 capabilities, its per-token pricing and its residency class, which consent routing filters on
-(docs/architecture.md, "Provider abstraction" and "Consent and model routing").
+(docs/providers.md, and docs/architecture.md, "Consent and model routing").
 
 Every price in the file carries the catalogue's `pricing_version`, which each `model_calls` row
 snapshots, so a later price change never rewrites past cost (.claude/rules/consumption.md).

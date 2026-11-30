@@ -387,7 +387,7 @@ def fetch(signer) -> FakeFetch:
     return FakeFetch(signer.jwks())
 
 
-# -- adapter conformance (docs/architecture.md, "Provider abstraction") --------------------------
+# -- adapter conformance (docs/providers.md) --------------------------
 
 RECORDINGS = Path(__file__).parent / "recordings"
 

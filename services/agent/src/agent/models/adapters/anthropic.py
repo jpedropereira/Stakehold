@@ -2,7 +2,7 @@
 
 This is the only module of the `agent` package that imports `anthropic`
 (tests/unit/test_import_boundary.py), so no vendor type crosses the `ChatModel` port
-(docs/architecture.md, "Provider abstraction"). It translates both ways: a `ModelRequest` out to a
+(docs/providers.md). It translates both ways: a `ModelRequest` out to a
 Messages API request, and the raw event stream back into `ModelEvent`s.
 
 Retries are ours, not the SDK's (`max_retries=0` on the client), because every attempt must be

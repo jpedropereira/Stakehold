@@ -2,7 +2,7 @@
 
 All of these are `agent`'s own. No provider SDK type crosses the port: adapters translate a
 `ModelRequest` into their provider's request and the provider's stream back into `ModelEvent`s
-(docs/architecture.md, "Provider abstraction").
+(docs/providers.md).
 """
 
 from collections.abc import Mapping
