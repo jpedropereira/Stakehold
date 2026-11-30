@@ -1,8 +1,8 @@
 # Pedro: persona and tone
 
-**Status: agreed design for v1, not yet wired in.** Pedro's prompt is the draft at
+**Status: agreed design for v1, wired in (PD-15).** Pedro's prompt is the draft at
 [`../src/agent/personas/prompts/pedro/v1.md`](../src/agent/personas/prompts/pedro/v1.md).
-PD-15 loads it into Pedro's `AgentSpec`. The voice rubric the evals judge him against is
+`personas/pedro.py` loads it into Pedro's `AgentSpec`. The voice rubric the evals judge him against is
 [`../../agent-evals/rubrics/voice/v1.md`](../../agent-evals/rubrics/voice/v1.md). This document
 explains the reasoning behind both. When they change, this changes in the same PR.
 
@@ -233,8 +233,9 @@ another language.
   in the repo produces.
 - **Until then it's a draft, and is edited in place.** Unit tests with the fake model, smoke runs
   and eval reports in the gitignored results directory don't freeze anything, since nothing kept
-  points at their hash. `pedro/v1.md` is a draft until PD-17 commits the first baseline or PD-15's
-  wiring records its first run, whichever comes first.
+  points at their hash. `pedro/v1.md` is a draft until PD-17 commits the first baseline or a
+  deployed `agent` records its first run, whichever comes first. Loading it in Pedro's spec
+  (PD-15) doesn't freeze it: no run is persisted yet.
 - The voice rubric is `services/agent-evals/rubrics/voice/v<N>.md`, versioned the same way. Its
   hash is recorded on every judged result, so it's frozen by the first committed baseline that used
   it (PD-18). It has one pass/fail dimension per voice principle, plus not-advice framing. Each

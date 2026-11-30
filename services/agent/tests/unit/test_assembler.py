@@ -12,13 +12,14 @@ from agent.models.types import (
     Message,
     ReasoningBlock,
     Role,
+    Sampling,
     TextBlock,
     ToolCall,
     ToolCallBlock,
     ToolResultBlock,
     ToolSpec,
 )
-from agent.personas.spec import AgentSpec
+from agent.personas.spec import AgentSpec, ModelPolicy
 from agent.tools.base import ToolResult, ToolStatus
 
 PROMPT = "You are a test persona."
@@ -84,6 +85,16 @@ def test_a_spec_without_a_prompt_still_gets_the_content_rules():
     request = assembler.assemble(spec=spec, turn=turn(), preloaded=(), steps=(), tools=())
 
     assert [b.text for b in request.system] == [CONTENT_RULES]
+
+
+def test_the_request_carries_the_personas_sampling_defaults():
+    assembler = LabelledContextAssembler(RecentTurnsPolicy(), history_budget_tokens=1_000)
+    sampling = Sampling(temperature=0.2, max_output_tokens=500)
+    spec = AgentSpec(name="bare", offered_tools=(), model_policy=ModelPolicy(sampling=sampling))
+
+    request = assembler.assemble(spec=spec, turn=turn(), preloaded=(), steps=(), tools=())
+
+    assert request.sampling == sampling
 
 
 def test_no_untrusted_text_ever_reaches_the_system():

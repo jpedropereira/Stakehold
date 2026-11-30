@@ -1,1 +1,1 @@
-"""Personas: AgentSpec, the prompt files, and (PD-15) Pedro himself."""
+"""Personas: AgentSpec, the versioned prompt files and their loader, and Pedro's spec."""

@@ -216,6 +216,8 @@ class AgentRunner:
                 sc.STAKEHOLD_CATALOGUE_MODEL_ID: self._model_ref.catalogue_id,
             },
         )
+        if self._spec.prompt_hash is not None:
+            root.set_attribute(sc.STAKEHOLD_PROMPT_HASH, self._spec.prompt_hash)
         parent = trace.set_span_in_context(root)
         self._log_started(turn, ctx)
         try:
@@ -718,12 +720,14 @@ class AgentRunner:
         else:
             shown = "other"
         logger.info(
-            "run_started run=%s conversation=%s user=%s persona=%s model=%s route=%s preload=%d",
+            "run_started run=%s conversation=%s user=%s persona=%s model=%s prompt=%s route=%s "
+            "preload=%d",
             turn.run_id,
             turn.conversation_id,
             ctx.user_id,
             self._spec.name,
             self._model_ref.catalogue_id,
+            self._spec.prompt_hash or "none",
             shown,
             len(self._spec.preloaded_tools),
         )
