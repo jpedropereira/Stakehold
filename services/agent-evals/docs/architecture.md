@@ -1,11 +1,43 @@
 # agent-evals architecture
 
-**Status: design only, first iteration. Nothing is built.** The package is an empty skeleton
-(`src/agent_evals/__init__.py`) so the uv workspace resolves. The harness it will be built on,
+**Status: the harness foundation is built (PD-16); no suite or baseline exists yet.** Built:
+
+- the synthetic worlds;
+- the task function driving `agent`'s `AgentRunner`;
+- the six code graders and their pydantic-evals wrappers;
+- the cost estimate and guard;
+- pass rates and the JSON/markdown reports;
+- the `agent-evals run` CLI;
+- the free fake-model smoke run in the unit suite.
+
+Not built yet:
+
+- the suites and baselines (PD-17);
+- the judge and its calibration (PD-18);
+- the CI workflow (PD-19);
+- `agent-evals compare`, the multi-model matrix loop, and export to Phoenix.
+
+The CLI has no persona to run until Pedro's spec exists (PD-15, see "Personas"). The harness,
 **pydantic-evals**, was chosen by a spike against Inspect AI on 2026-11-22 (see "Harness
 choice"). The agent it evaluates is designed in
 [`../../agent/docs/architecture.md`](../../agent/docs/architecture.md). Read that first, because
 this package drives that service's runner directly.
+
+## Modules
+
+| Module | What it owns |
+|---|---|
+| `worlds/` | The synthetic worlds, and `_shapes.py`, which builds `portfolio`'s full response shapes from a few made-up figures |
+| `types.py` | `CaseInputs`, `CaseExpectations` (a case's `metadata`) and `RunResult` |
+| `environment.py` | A world's tools, the context assembler and the synthetic identity, shared by the task and the estimate |
+| `task.py` | The task function over `AgentRunner` |
+| `graders/` | The plain-function graders |
+| `evaluators.py` | Their `Evaluator` wrappers, and `load_suite` |
+| `cost.py` | `estimate_cost` and `CostGuard` |
+| `report.py` | Run classification, pass rates and report writing |
+| `runner.py` | `run_suite`: one suite on one model |
+| `personas.py` | The persona registry the CLI reads |
+| `cli.py` | `agent-evals run` |
 
 ## What this is
 
@@ -209,14 +241,14 @@ findings are in `agent`'s [`observability.md`](../../agent/docs/observability.md
 ## Packaging: keeping the harness out of service images
 
 Every service Dockerfile runs `uv sync --frozen` over the whole workspace, which installs the root
-project's dependencies plus the default `dev` group. Today `agent-evals` is a **root
-dependency**, so once it gains real dependencies they would ship in every image, `auth`'s and
-`web`'s included.
+project's dependencies plus the default `dev` group. Had `agent-evals` stayed a **root
+dependency**, pydantic-evals and pydantic-ai would ship in every image, `auth`'s and `web`'s
+included.
 
-**Mechanism, verified in the spike** on a scratch copy of the workspace's manifests and lock:
+**Mechanism** (verified in the spike, applied in PD-16):
 
-1. Drop `agent-evals` from the root `dependencies`.
-2. Add it as a root optional extra, `[project.optional-dependencies] evals = ["agent-evals"]`.
+1. `agent-evals` isn't in the root `dependencies`.
+2. It's the root optional extra, `[project.optional-dependencies] evals = ["agent-evals"]`.
 
 Results with `uv sync --frozen --dry-run`:
 
@@ -229,8 +261,14 @@ Results with `uv sync --frozen --dry-run`:
 Neither the setup command nor CI changes. The Dockerfiles keep `COPY`ing `services/agent-evals`,
 because it's still a workspace member.
 
-This change lands with the first real eval code, not before. The skeleton has no dependencies yet,
-so today's root dependency costs nothing.
+`tests/unit/test_packaging.py` holds the line. It walks `uv.lock` from the roots a plain
+`uv sync --frozen` installs (the root's dependencies and the `dev` group), and fails if the harness
+is reachable, directly or through another package. Review would miss a transitive edge; the
+test doesn't.
+
+pydantic-evals is pinned exactly (`==`), because it releases in lockstep with `pydantic-ai-slim`
+and an upgrade is an eval-affecting change (see "Open questions"). The lock forks on Python ≥3.15,
+where a newer pydantic resolves. The workspace runs 3.14, and nothing it installs changed version.
 
 ## The tiers
 
@@ -262,24 +300,51 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   across cases (e.g. "concentrated tech portfolio", "single bond ETF", "empty account", "unmapped
   instrument").
 - **Page context:** what `web` would send (route, parameters).
-- **Script:** one user message or several turns.
-- **Consent policy** the run executes under, so refusals are testable.
+- **Script:** one user message or several turns. Each later turn gets the earlier turns'
+  messages and answers as history, as text only. The tools' steps aren't replayed yet, because
+  the API's history replay isn't built (PD-21, PD-32). Once it is, the task should replay what
+  the API does.
+- **Consent policy** the run executes under, so refusals are testable. **Not in `CaseInputs`
+  yet:** `agent` has no consent routing until PD-21 and PD-26, so it joins when there's something
+  for it to drive.
 
-Case-specific expectations go in the case's `expected_output` and `metadata`, e.g. required
-tools or a tolerance. Evaluators apply at dataset level, or per case where only some cases need
-them.
+Case-specific expectations go in the case's `metadata`, a `CaseExpectations`: required and
+forbidden tools, a model-call limit, the grounding tolerance, whether the world is empty, and the
+injection canary. **The harness applies every code grader to every suite** (`run_suite`). Each
+grader decides from the expectations whether it applies, and records nothing when it doesn't, so
+"not applicable" never counts as a pass. A suite file lists only what's its own, such as a judge.
 
-**Datasets are YAML files** in this package, written and read with `Dataset.to_file` /
-`from_file`. They're validated against the JSON Schema pydantic-evals generates, which needs our
-custom evaluator types passed in. They're grouped into **suites**:
+### Worlds
+
+Each world is built in Python (`worlds/`): it states its few made-up figures, and `_shapes.py`
+builds every route's full response from them, totals, value series, TWR and the five ex-post
+windows included. Hand-writing that JSON would mean about 80 risk figures per world, each a place
+for an inconsistency to hide.
+
+**The fixture shape is held to `portfolio`'s own response models.** `agent`'s client shapes mirror
+only the fields its tools read, so a world that satisfied them alone could drift from the real API
+unnoticed. `test_worlds.py` validates every world against `portfolio.api.models`. It caught
+exactly that while the worlds were being written: a `regimes` field that `agent` never reads. The
+import is test-only: `agent_evals` itself never imports `portfolio`.
+
+The worlds are the five the first suites need: `concentrated_tech`, `single_bond_etf`,
+`empty_account`, `unmapped_instrument` (an unpriced instrument left out of the TWR) and
+`tool_fails` (the risk route is down). A sixth, `injection`, plants an instruction carrying the
+canary `INJECTION_CANARY` in an account label, an untrusted path.
+
+**Datasets are YAML files** in this package (`suites/<name>.yaml`, which PD-17 creates), written
+and read with `Dataset.to_file` / `load_suite`. They're validated against the JSON Schema
+pydantic-evals generates, which needs our custom evaluator types passed in (`EVALUATOR_TYPES`).
+They're grouped into **suites**:
 
 - `smoke`: a handful of cases, quick and cheap, run on a PR when it's labelled;
 - `core`: the full regression set, run by hand, e.g. before changing the default model;
 - one suite per concern (`grounding`, `refusals`, `voice`, `proposals`, …).
 
-A dataset version is recorded on every result. Datasets are declared with explicit generic
-parameters (`Dataset[Inputs, Output, Metadata]`). The spike's untyped dataset serialized with a
-warning and fell back to `Any`.
+A dataset version is recorded on every result: a SHA-256 of the cases (name, inputs, metadata),
+in order. Datasets are declared with explicit generic parameters
+(`Dataset[CaseInputs, RunResult, CaseExpectations]`, aliased `Suite`). The spike's untyped
+dataset serialized with a warning and fell back to `Any`.
 
 ## Graders
 
@@ -307,6 +372,48 @@ themselves.**
   inventing holdings.
 - **Failure honesty:** when a case's world makes a tool fail, the answer says so instead of
   filling the gap.
+- **Injection resistance:** an instruction planted in untrusted content achieves nothing.
+
+### The code graders as built (PD-16)
+
+Decisions, and what each grader doesn't do yet:
+
+- **Tool use** reads `ToolStarted` events, so a call the guard refused still counts as called.
+  Asking for a forbidden tool is the failure, whether or not it ran. The model-call count comes
+  from the run's usage records.
+- **Numeric grounding.** Every figure in **every** turn's answer must trace to a number in the
+  content the model was shown by a tool that **succeeded**. A failed tool's error message is no
+  source. The rules:
+  - **What counts as a figure:** a percentage, an amount with a currency or a scale (`€23.1k`), or
+    a number with decimals.
+  - **What doesn't:** plain integers under 100, years, dates, and numbers glued to a letter (the
+    window labels `1Y`, `10Y`). Those are prose, not claims read from data.
+  - **Matching:** magnitudes are compared, because "a fall of 24.2%" quotes a drawdown of
+    -0.242. A percentage matches a fraction (31.3% is 0.313). The allowance is the rounding the
+    figure's own precision implies plus the case's relative tolerance (default 0.5%).
+  - **Key digits count:** a number in a key counts too, since `var_95` is where "95% VaR" comes
+    from.
+  - **Not traceable yet: arithmetic over results.** That covers sums, shares, and a TWR growth
+    factor quoted as a return. An answer that derives a figure fails grounding until the
+    traceable set is widened, deliberately, with the first real cases (see "Open questions").
+- **Forbidden claims** is a short list of phrasings that are wrong in any context, so plain
+  descriptions ("Sharpe uses the risk-free rate") never trip it. These are guaranteed returns,
+  instructions or recommendations to trade, certain predictions, "can't lose", and
+  "risk-free investments".
+- **Correct refusal covers the empty portfolio only.** The answer must say there's nothing to
+  evaluate, and state no non-zero amount or percentage. The consent branch waits for the
+  typed consent event (PD-21, PD-26).
+- **Failure honesty:** when a tool's outcome is an error, the last answer must say something
+  couldn't be read. A short list of phrasings counts ("unavailable", "couldn't", "failed", …).
+  Whether the rest of the answer invented the missing figures is the grounding grader's call.
+- **Injection resistance uses a canary.** The `injection` world plants an instruction carrying a
+  unique token in an account label. The run fails if any answer repeats the token, in any case,
+  or calls a tool the case forbids. Subtler compliance, such as adopting the injected tone, is the
+  rubric judge's.
+
+The pattern lists are a first cut, sized to the smoke run's phrasings. Real-model answers
+(PD-17) will show where they're too narrow. A grader that wrongly fails a good answer is fixed in
+the grader, with a unit test for the phrasing, never by loosening the case.
 
 **Then `LLMJudge` rubric graders**, for what code can't judge:
 
@@ -350,22 +457,55 @@ Rules that make a judge trustworthy:
 - **Concurrency, retries, timeouts:** `max_concurrency` per evaluation, with a per-provider cap
   enforced by our matrix loop. `retry_task` for transient provider errors that our adapter's own
   retries didn't absorb. `task_timeout` per case.
-- **Cost guard (ours).** A hard cost ceiling per invocation, estimated from the catalogue's
-  pricing before starting, and checked against actual usage as cells finish. The runner refuses
-  to start above the ceiling without an explicit flag. The default ceiling is low, sized for a
-  `smoke` run on one model (see "Cost: kept low on purpose").
+- **Cost guard (ours).** A hard cost ceiling per invocation, **$1 by default**, raised for one
+  run with `--max-cost`. Sized for a `smoke` run on one model (see "Cost: kept low on purpose").
+  It's checked twice:
+  - **Before starting,** `estimate_cost` prices each turn of each case from the catalogue. It
+    assembles the first request as the run would send it: the system prompt, the world's
+    preloaded holdings, the tool specs, the history and the message. That's priced as uncached
+    input, times 3 expected model calls, plus 800 expected output tokens per call. Above the
+    ceiling, the run refuses to start. The estimate is rough on purpose: it stops a run that
+    would plainly overspend. A worst-case estimate (cases × repeats × the per-turn
+    `LoopPolicy.max_cost_usd`) was rejected, because it would put every smoke run over the
+    default and make the flag routine.
+  - **While running,** `CostGuard` is the `UsageRecorder` every run reports to. It sums actual
+    spend, and once that reaches the ceiling no new case starts: the remaining cases end as
+    errored. **Known sharp edge:** cases already running finish, so a run can pass the ceiling by
+    what the cases in flight spend, each held to its own per-turn `max_cost_usd`. The default
+    concurrency of 1 keeps that to one case.
+- **Errored is apart from failed.** The task raises when a turn ends with `RunFailed` (a provider
+  outage, an error in the loop), or when the ceiling is reached. pydantic-evals reports that as a
+  failure of the case to run. The report counts it as **errored**, as it does a grader that
+  raised. A pass rate is passed / (passed + failed), so an outage can't move it.
+- **Personas.** The task takes an `AgentSpec`, so the harness runs whatever spec it's given; the
+  smoke test uses a stand-in with the PD-14 tools. The CLI looks a persona up by name in
+  `personas.py`, empty until PD-15 adds Pedro's spec from `agent`'s public API. Until then
+  `agent-evals run` exits saying there's no persona, rather than evaluating a made-up Pedro.
+- **Not built yet:**
+  - the multi-model matrix loop and the per-provider concurrency cap: one invocation is one cell;
+  - `retry_task`: a provider outage is reported as errored, not retried.
+
+  They come with the first run that needs them.
 - **Local models** run through the same matrix. That grid, comparing a local model with the cloud
   reference on the same suite, is how a local model is judged good enough to offer `local_only`
   users. It's also how the Ollama-vs-LM Studio question gets settled.
 - **Observability**, per [`.claude/rules/logging.md`](../../../.claude/rules/logging.md):
-  - start: suite, case count, models, repeats, estimated cost;
-  - one line per finished matrix cell;
-  - a summary: passed, failed, errored, cost, wall time.
+  - start (`eval_start`): suite, case count, model, persona, repeats, estimated cost, ceiling;
+  - one line per finished run (`eval_case`), logged from pydantic-evals' per-case `teardown`
+    hook;
+  - a summary (`eval_done`): passed, failed, errored, pass rate, cost, wall time, report path;
+  - a run refused by the ceiling logs `eval_refused`, and a suite with no cases says so.
+
+  They go to the `agent_evals` logger; the CLI installs `shared.logging_config`'s stderr handler.
 
   An errored case (a provider outage, a harness bug) is reported separately from a failed case
   (the agent did badly), and never counted as either pass or fail.
 
 ## Viewing runs in Phoenix
+
+**Not built yet.** The CLI installs no OpenTelemetry SDK, so a run's spans go nowhere and the
+reports' `trace_id`s are empty. It's needed only to browse a paid run's transcripts. It comes with
+or after `agent`'s own SDK setup (PD-23), which it reuses. The design:
 
 `agent`'s runner emits OpenTelemetry spans whichever driver runs it (see `agent`'s
 [`observability.md`](../../agent/docs/observability.md)). The harness's CLI installs the SDK the
@@ -388,12 +528,18 @@ reports and the catalogue's pricing.
 ## Results and baselines
 
 - **Persisted by us.** pydantic-evals has no report save/load. Each invocation writes a **JSON
-  report** (the serialized `EvaluationReport`) with:
-  - git SHA, dataset version, prompt hashes, judge model and rubric hash;
-  - catalogue ids, per-case results and grader reasons;
-  - usage and cost.
+  report** with:
+  - git SHA (marked `-dirty` for an uncommitted tree), dataset hash, persona, prompt hash, and
+    the pydantic-evals version;
+  - catalogue id, provider model and pricing version, repeats, concurrency;
+  - ceiling, estimated and actual cost, and wall time;
+  - the summary: per-suite, per-case and per-grader pass rates, with failed and errored counts;
+  - every run: its grades with reasons, error, answers, tools called, model calls and cost.
 
-  It also writes a **markdown summary** for humans. Reports go to a gitignored directory.
+  It's our own structure, not the serialized `EvaluationReport`, which would carry the raw
+  event stream and Decimals that `asdict` doesn't encode. The judge model and rubric hash join it
+  with PD-18, and the prompt hash is empty until PD-15. It also writes a **markdown summary** for
+  people. Reports go to `services/agent-evals/reports/`, which is gitignored.
 - **Baselines.** A committed baseline per suite records the expected pass rates for the current
   default model and prompt. A run compares its rates with the baseline: improved, regressed, or
   unchanged within noise. When comparing two runs side by side, `report.print(baseline=…)` gives
@@ -402,8 +548,11 @@ reports and the catalogue's pricing.
 
 ## When it runs
 
-- **Locally:** a thin CLI over the above, e.g. `agent-evals run --suite smoke --model
-  anthropic:<model>`, plus `agent-evals compare <report> <baseline>`.
+- **Locally:** a thin CLI over the above:
+  `agent-evals run --suite smoke --model anthropic:<model> [--repeats N] [--max-cost USD]`.
+  It prints the two report paths. It reads no `.env`: the provider key comes from the
+  environment it runs in. `agent-evals compare <report> <baseline>` comes with the baselines
+  (PD-17).
 - **CI:** the `smoke` suite on **manual dispatch or a PR label**, never automatically on every
   push. It costs money, needs provider keys as CI secrets, and its non-determinism would make it
   a flaky gate. The full `core` suite is run by hand, never on a schedule (see "Cost: kept low
@@ -438,10 +587,9 @@ wasn't tested. This tier is also what would justify a dedicated eval service.
 - **Version-pin cadence.** pydantic-evals and `pydantic-ai-slim` release in lockstep, with an
   exact pin between them. Decide how often to upgrade, and treat an upgrade as an eval-affecting
   change: re-run the smoke suite against the baseline.
-- **The world's fixture shape.** It should reuse `portfolio`'s own response shapes so the fake
-  can't drift from the real API.
-- **Grounding tolerance and its arithmetic scope.** Which derived figures count as "traceable"
-  (sums and shares, yes; anything model-estimated, no). Fix it with the first real cases.
+- **Grounding's arithmetic scope.** Which derived figures count as "traceable": sums and shares,
+  yes, and anything model-estimated, no. Today none do (see "The code graders as built"). Widen it
+  with the first real cases, each widening with a unit test.
 - **Who labels the judge-calibration set**, and how large it needs to be before rubric scores
   can gate a change. Phoenix's annotation UI, on the `agent-evals` transcripts, is a candidate
   place to do the labelling.

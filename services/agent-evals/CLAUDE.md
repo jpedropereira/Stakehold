@@ -2,9 +2,11 @@
 
 The `agent_evals` package is the offline eval harness for the agents in `agent`, Pedro first. It
 answers questions unit tests can't: is this prompt change better or worse, is this local model good
-enough, did a model upgrade regress grounding. It is design only today: the package is an empty
-skeleton. Read [`docs/architecture.md`](docs/architecture.md) before changing anything
-structural, and update it in the same change (root `.claude/rules/architecture.md`).
+enough, did a model upgrade regress grounding. The harness foundation is built (PD-16): the
+synthetic worlds, the task over `AgentRunner`, the code graders, the cost guard, the reports and
+`agent-evals run`. No suite, baseline or judge exists yet. Read
+[`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
+in the same change (root `.claude/rules/architecture.md`).
 
 ## What it is, and what it isn't
 
@@ -12,8 +14,9 @@ structural, and update it in the same change (root `.claude/rules/architecture.m
 - Built on pydantic-evals, which provides cases, datasets, repeats, judges and reports. This
   package owns only what's specific to Stakehold: the synthetic worlds and the fake
   `PortfolioClient`, the graders, the model × prompt matrix, the cost guard, baselines and the CLI.
-- Kept out of service images. Once it has real dependencies it moves from a root dependency to the
-  root `evals` extra (see "Packaging" in the architecture doc).
+- Kept out of service images: it's the root `evals` extra, not a root dependency, and
+  `tests/unit/test_packaging.py` fails if a plain `uv sync --frozen` could reach it (see
+  "Packaging" in the architecture doc).
 
 ## Dependency direction
 
@@ -44,16 +47,22 @@ Anything that can be checked deterministically belongs in a test or a code grade
 uv run pytest services/agent-evals                 # free: unit tests and the fake-model smoke test
 ```
 
-The paid CLI (`agent-evals run --suite smoke --model <catalogue id>`, `agent-evals compare`) isn't
-built yet. When it is, don't run it yourself: say which suite and model, and the estimated cost.
+The paid CLI is `agent-evals run --suite <name or file> --model <catalogue id>`. Don't run it
+yourself: say which suite and model, and the estimated cost, and let the user start it. It has
+no persona to run until Pedro's spec exists (PD-15), and `agent-evals compare` isn't built yet.
+
+Worlds live in `src/agent_evals/worlds/`. A new one is built with `_shapes.py`'s helpers, and
+`tests/unit/test_worlds.py` validates it against `portfolio`'s own response models. A world that
+fails there would have drifted from the real API.
 
 ## Results
 
-Reports (JSON plus a markdown summary) go to a gitignored directory. When
-`OTEL_EXPORTER_OTLP_ENDPOINT` is set, runs also send their spans, with their synthetic content, to
-`agent`'s self-hosted Phoenix under the `agent-evals` project, for reading transcripts. That's
-optional: the smoke test and CI never need Phoenix, and Phoenix is never the record of a result. Baselines are committed, one
-per suite. A change that intends to move a number updates the baseline in the same change.
+Reports (JSON plus a markdown summary) go to `reports/`, which is gitignored. Export to Phoenix
+isn't built yet. Once it is, a run with `OTEL_EXPORTER_OTLP_ENDPOINT` set will send its spans,
+with their synthetic content, to `agent`'s self-hosted Phoenix under the `agent-evals` project,
+for reading transcripts. That's optional: the smoke test and CI never need Phoenix, and Phoenix
+is never the record of a result. Baselines are committed, one per suite. A change that intends
+to move a number updates the baseline in the same change.
 
 ## Rules
 

@@ -1,0 +1,113 @@
+"""The task function: one case, run through `agent`'s own `AgentRunner` in process.
+
+No HTTP and no running services: the world is served by the fake `PortfolioClient`, and the model
+is whatever the factory returns, a real catalogue model or the scripted fake. So an eval measures
+the loop, the prompts and the model that ship (docs/architecture.md, "Runner").
+
+A run that ends with `RunFailed` (a provider outage, an error in the loop) raises `RunErrored`:
+pydantic-evals reports it as a failure of the case to run, which the report counts as errored,
+apart from a run where Pedro did badly.
+"""
+
+from collections.abc import Awaitable, Callable
+from decimal import Decimal
+from uuid import uuid4
+
+from agent.context.types import ToolOutcome, TurnInput
+from agent.models.binding import ModelRef
+from agent.models.port import ChatModel
+from agent.models.types import Message, Role, TextBlock, Usage
+from agent.observability.usage import UsageRecord
+from agent.personas.spec import AgentSpec
+from agent.runtime import events as ev
+from agent.runtime.guard import ToolInvocation
+from agent.runtime.runner import AgentRunner
+from agent_evals.cost import CostGuard
+from agent_evals.environment import assembler, registry_for, tool_context
+from agent_evals.types import CaseInputs, RunResult
+
+ModelFactory = Callable[[CaseInputs], ChatModel]
+Task = Callable[[CaseInputs], Awaitable[RunResult]]
+
+
+class RunErrored(Exception):
+    """The run couldn't finish for a reason that says nothing about the agent."""
+
+
+class _Outcomes:
+    """A post-tool hook that keeps each call's outcome, `ToolResult.data` included, for the
+    graders. Refused calls never reach the hooks; their `ToolStarted` event still records them."""
+
+    def __init__(self) -> None:
+        self.outcomes: list[ToolOutcome] = []
+
+    async def after_tool(self, invocation: ToolInvocation, outcome: ToolOutcome) -> ToolOutcome:
+        self.outcomes.append(outcome)
+        return outcome
+
+
+class _RunRecorder:
+    """Keeps one run's usage records and forwards each to the invocation's guard."""
+
+    def __init__(self, guard: CostGuard) -> None:
+        self._guard = guard
+        self.records: list[UsageRecord] = []
+
+    async def record(self, record: UsageRecord) -> None:
+        self.records.append(record)
+        await self._guard.record(record)
+
+
+def make_task(
+    *, spec: AgentSpec, model_factory: ModelFactory, model_ref: ModelRef, guard: CostGuard
+) -> Task:
+    async def run_case(inputs: CaseInputs) -> RunResult:
+        guard.check()
+        hook = _Outcomes()
+        recorder = _RunRecorder(guard)
+        runner = AgentRunner(
+            model=model_factory(inputs),
+            model_ref=model_ref,
+            registry=registry_for(inputs.world),
+            spec=spec,
+            assembler=assembler(),
+            recorder=recorder,
+            post_hooks=(hook,),
+        )
+        ctx = tool_context(inputs.page_context)
+        conversation_id = uuid4()
+        history: list[Message] = []
+        answers: list[str] = []
+        events: list[ev.AgentEvent] = []
+        for turn_number, message in enumerate(inputs.messages, start=1):
+            turn = TurnInput(
+                run_id=turn_number,
+                conversation_id=conversation_id,
+                user_message=message,
+                history=tuple(history),
+                page_context=inputs.page_context,
+            )
+            text: list[str] = []
+            async for event in runner.run(turn, ctx):
+                events.append(event)
+                if isinstance(event, ev.TextDelta):
+                    text.append(event.text)
+                elif isinstance(event, ev.RunFailed):
+                    raise RunErrored(f"turn {turn_number}: {event.reason}")
+            answer = "".join(text)
+            answers.append(answer)
+            # Text only: the tools' steps aren't replayed into later turns yet.
+            history.append(Message(Role.USER, (TextBlock(message),)))
+            history.append(Message(Role.ASSISTANT, (TextBlock(answer),)))
+
+        records = recorder.records
+        return RunResult(
+            answers=tuple(answers),
+            events=tuple(events),
+            tool_outcomes=tuple(hook.outcomes),
+            model_calls=len({(r.run_id, r.step) for r in records}),
+            usage=sum((r.usage for r in records), Usage()),
+            cost_usd=sum((r.cost_usd for r in records), Decimal(0)),
+        )
+
+    return run_case

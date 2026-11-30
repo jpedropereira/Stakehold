@@ -65,12 +65,14 @@ source = { editable = "services/agent-evals" }
 dependencies = [
     { name = "agent" },
     { name = "pydantic-evals" },
+    { name = "shared" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "agent", editable = "services/agent" },
     { name = "pydantic-evals", specifier = "==2.77.0" },
+    { name = "shared", editable = "services/shared" },
 ]
 
 [[package]]
