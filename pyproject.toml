@@ -36,6 +36,9 @@ dev = [
     "hatchling",
     "httpx",
     "isort",
+    # agent's unit tests read spans through the SDK's in-memory exporter; agent itself imports
+    # only the OpenTelemetry API.
+    "opentelemetry-sdk>=1.45.2",
     # services/web/scripts/review_pages.py drives Chromium; data-store depends on it at runtime.
     "playwright",
     "pre-commit",

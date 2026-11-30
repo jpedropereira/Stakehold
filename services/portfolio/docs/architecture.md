@@ -428,6 +428,17 @@ already documented below for positions (an instrument split across a mapped and 
 identifier kind for one broker), not a new one, and it does not block the ticker's rebuild, since
 the ticker may still be fully computable from its `BUY`/`SELL` rows regardless.
 
+**TA-3: the read API filters and pages in SQL.** `GET /transactions` takes optional type,
+ticker, date-range, order and limit/offset parameters. They travel as one
+`transactions/base.py` `TransactionQuery` through `jobs.get_transactions` and
+`pipeline.list_transactions` to `transactions/repository.py`'s `list_page`, a read separate from
+`list_by_accounts`. The rebuilds keep `list_by_accounts`, which always wants every row, and
+`list_page` shares only its column list. The account is still resolved through
+`_resolve_account` first, so the isolation chokepoint is unchanged. The default
+`TransactionQuery()` is the whole log, oldest first, so no existing caller changed. Why paging
+has no total count, why `ticker` doesn't resolve through mappings, and the known cost of
+offset paging are in [`flows.md`](flows.md)'s HTTP API limitations.
+
 ## The three-file shape of a domain module
 
 Moved to [`modules.md`](modules.md): each domain module's shape, why it deviates from the

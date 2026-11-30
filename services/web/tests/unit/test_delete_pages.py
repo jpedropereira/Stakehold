@@ -53,7 +53,7 @@ class FakePortfolioClient:
     async def list_accounts(self, *, user_id):
         return self.list_accounts_result
 
-    async def list_transactions(self, *, user_id, account_label):
+    async def list_transactions(self, *, user_id, account_label, **_options):
         if self.list_transactions_error:
             raise self.list_transactions_error
         return self.list_transactions_result

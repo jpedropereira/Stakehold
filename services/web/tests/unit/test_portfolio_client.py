@@ -832,6 +832,57 @@ async def test_list_transactions_sends_expected_query_params_and_parses_fields()
     assert txn.fees_native == Decimal("1")
 
 
+async def test_list_transactions_sends_filters_and_paging_when_given():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["params"] = request.url.params.multi_items()
+        return httpx.Response(200, json=[])
+
+    await _client(handler).list_transactions(
+        user_id=USER_ID,
+        account_label="main",
+        transaction_types=["BUY", "SELL"],
+        ticker="VWCE.DE",
+        date_from=date(2026, 1, 1),
+        date_to=date(2026, 1, 31),
+        newest_first=True,
+        limit=51,
+        offset=50,
+    )
+
+    assert captured["params"] == [
+        ("user_id", USER_ID),
+        ("account_label", "main"),
+        ("transaction_type", "BUY"),
+        ("transaction_type", "SELL"),
+        ("ticker", "VWCE.DE"),
+        ("date_from", "2026-01-01"),
+        ("date_to", "2026-01-31"),
+        ("order", "desc"),
+        ("limit", "51"),
+        ("offset", "50"),
+    ]
+
+
+async def test_list_transactions_sends_only_the_options_that_are_set():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["params"] = request.url.params.multi_items()
+        return httpx.Response(200, json=[])
+
+    await _client(handler).list_transactions(
+        user_id=USER_ID, account_label="main", date_to=date(2026, 1, 31), offset=0
+    )
+
+    assert captured["params"] == [
+        ("user_id", USER_ID),
+        ("account_label", "main"),
+        ("date_to", "2026-01-31"),
+    ]
+
+
 async def test_list_transactions_parses_nulls_on_a_cash_only_row():
     deposit = _transaction_json(
         transaction_type="DEPOSIT",

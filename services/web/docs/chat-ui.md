@@ -205,7 +205,7 @@ From top to bottom, the panel's body (`GET /pedro/panel`, also the body of `/ped
 ## States
 
 Each state's trigger, what's shown, and what stays usable. The events are `agent`'s
-(`architecture.md`, "Internal layering" and "Loop policy"). Where `agent` reports something only
+(`architecture.md`, "Internal layering", and `tools-and-loop.md`, "Loop policy"). Where `agent` reports something only
 as a `run_failed` reason, the state names the reason.
 
 | State | Trigger | Shown | Usable |
@@ -294,7 +294,7 @@ as a `run_failed` reason, the state names the reason.
 ### Budget exceeded
 
 - **The answer stays.** The loop's last allowed model call has no tools, so a turn that runs out
-  of steps still answers (`architecture.md`, "Loop policy"). After it, a muted note:
+  of steps still answers (`tools-and-loop.md`, "Loop policy"). After it, a muted note:
   > Pedro reached his limit for one answer. A narrower question can go further.
 - **Which budget.** For a token or cost budget, the answer may be cut short. Such an answer is also
   marked incomplete (below). The note is the same for every budget: the user can't act on which

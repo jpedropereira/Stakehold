@@ -20,7 +20,7 @@ from portfolio.positions.calculator import PositionSnapshot
 from portfolio.returns.calculator import ReturnSnapshot
 from portfolio.settings import SettingsError
 from portfolio.ticker_mapping.base import TickerMappings
-from portfolio.transactions.base import CanonicalTransaction
+from portfolio.transactions.base import CanonicalTransaction, TransactionQuery
 
 _FAKE_DATABASE_URL = "postgresql://portfolio:pw@localhost/app"  # pragma: allowlist secret
 _FAKE_ADMIN_DATABASE_URL = "postgresql://admin:pw@localhost/app"  # pragma: allowlist secret
@@ -1103,7 +1103,56 @@ def test_get_transactions_passes_user_and_account_through(monkeypatch):
 
     jobs.get_transactions(user_id=user_id, account_label="m")
 
-    assert captured == {"user_id": user_id, "account_label": "m"}
+    assert captured == {"user_id": user_id, "account_label": "m", "query": TransactionQuery()}
+
+
+def test_get_transactions_passes_the_query_through(monkeypatch):
+    _patch_new_job_common(monkeypatch)
+    captured = {}
+
+    def fake_list_transactions(conn, **kw):
+        captured.update(kw)
+        return []
+
+    monkeypatch.setattr(jobs.pipeline, "list_transactions", fake_list_transactions)
+    query = TransactionQuery(transaction_types=("SELL",), newest_first=True, limit=51)
+
+    jobs.get_transactions(user_id=uuid.uuid4(), account_label="m", query=query)
+
+    assert captured["query"] == query
+
+
+def test_get_transactions_logs_the_filters_and_page_it_reads(monkeypatch, caplog):
+    _patch_new_job_common(monkeypatch)
+    monkeypatch.setattr(jobs.pipeline, "list_transactions", lambda conn, **kw: [])
+    caplog.set_level(logging.INFO)
+    query = TransactionQuery(
+        transaction_types=("BUY", "SELL"),
+        instrument_identifier="VWCE.DE",
+        date_from=date(2026, 1, 1),
+        date_to=date(2026, 1, 31),
+        newest_first=True,
+        limit=51,
+        offset=50,
+    )
+
+    jobs.get_transactions(user_id=uuid.uuid4(), account_label="m", query=query)
+
+    assert (
+        "type in BUY, SELL, instrument VWCE.DE, from 2026-01-01, to 2026-01-31, "
+        "newest first, limit 51, offset 50" in caplog.text
+    )
+    assert "done, 0 transaction(s) found." in caplog.text
+
+
+def test_get_transactions_logs_a_whole_log_read_as_such(monkeypatch, caplog):
+    _patch_new_job_common(monkeypatch)
+    monkeypatch.setattr(jobs.pipeline, "list_transactions", lambda conn, **kw: [])
+    caplog.set_level(logging.INFO)
+
+    jobs.get_transactions(user_id=uuid.uuid4(), account_label="m")
+
+    assert "; whole log, oldest first)." in caplog.text
 
 
 # --- get_positions ---

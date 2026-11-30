@@ -1,11 +1,12 @@
-"""GET /transactions: an account's transaction log, newest first (UI-8).
+"""GET /transactions: an account's transaction log, newest first (UI-8), filtered and paged
+(TA-3).
 
 Kept apart from test_routes.py, which is at the repo's 64KB file limit. Like
 test_portfolio_page.py, it carries its own minimal fakes: only the calls this one page makes.
 """
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -45,6 +46,7 @@ class FakePortfolioClient:
         self.list_accounts_error: Exception | None = None
         self.list_transactions_result: list[Transaction] = []
         self.list_transactions_error: Exception | None = None
+        self.list_transactions_options: list[dict] = []
         # {ticker: display_name} for tickers data-store tracks (UX-2).
         self.tracked_names: dict[str, str] = {}
         self.list_tracked_tickers_error: Exception | None = None
@@ -55,11 +57,23 @@ class FakePortfolioClient:
             raise self.list_accounts_error
         return self.list_accounts_result
 
-    async def list_transactions(self, *, user_id, account_label):
+    async def list_transactions(self, *, user_id, account_label, **options):
         self.calls.append(("list_transactions", user_id, account_label))
+        # Only the options that are set: an unset one is None, which the real client drops.
+        self.list_transactions_options.append(
+            {name: value for name, value in options.items() if value is not None}
+        )
         if self.list_transactions_error:
             raise self.list_transactions_error
-        return self.list_transactions_result
+        # Like portfolio: list_transactions_result is the log oldest first, and the order and
+        # page are applied to it. Filtering is portfolio's SQL, not emulated: a test sets the
+        # rows a filter would leave.
+        rows = list(self.list_transactions_result)
+        if options.get("newest_first"):
+            rows.reverse()
+        offset = options.get("offset", 0)
+        limit = options.get("limit")
+        return rows[offset : None if limit is None else offset + limit]
 
     async def list_tracked_tickers(self, *, requested_by=None, statuses=None, tickers=None):
         self.calls.append(("list_tracked_tickers", tuple(tickers or ())))
@@ -450,3 +464,308 @@ def test_transactions_page_degrades_to_a_label_only_header_when_accounts_unavail
     assert "<h1>main</h1>" in response.text
     assert 'class="account-broker"' not in response.text
     assert len(_rows(response.text)) == 1
+
+
+# --- filters and paging (TA-3) --------------------------------------------------
+
+_NEWEST_FIRST_PAGE = {"newest_first": True, "limit": 51, "offset": 0}
+
+
+def _log(count: int) -> list[Transaction]:
+    """`count` deposits, oldest first, refs dep-000.. so their order is easy to read."""
+    start = datetime(2025, 1, 1, 8, 0, tzinfo=timezone.utc)
+    return [
+        Transaction(
+            **{
+                **_deposit().__dict__,
+                "broker_transaction_ref": f"dep-{i:03d}",
+                "trade_datetime": start.replace(day=1 + i % 28, month=1 + i // 28 % 12),
+            }
+        )
+        for i in range(count)
+    ]
+
+
+def _account(label: str) -> Account:
+    return Account(id=2, account_label=label, broker="acme", created_at="2026-01-01T00:00:00Z")
+
+
+def _refs(html: str) -> list[str]:
+    return [_cells(row)[7] for row in _rows(html)]
+
+
+def _filter_form(html: str) -> str:
+    return html.split('id="transactions-filter"', 1)[1].split("</form>", 1)[0]
+
+
+def _pager(html: str) -> str:
+    match = re.search(r'<nav class="pager"[^>]*>(.*?)</nav>', html, flags=re.S)
+    return match.group(1) if match else ""
+
+
+def test_transactions_page_asks_for_the_first_page_newest_first(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+
+    _get(test_client)
+
+    assert fake_portfolio.list_transactions_options == [_NEWEST_FIRST_PAGE]
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"from": "2026-01-01"}, {"date_from": date(2026, 1, 1)}),
+        ({"to": "2026-01-31"}, {"date_to": date(2026, 1, 31)}),
+        ({"type": "DIVIDEND"}, {"transaction_types": ["DIVIDEND"]}),
+        ({"ticker": "  vwce.de "}, {"ticker": "vwce.de"}),
+        (
+            {"from": "2026-01-05", "to": "2026-01-05", "type": "BUY", "ticker": "VWCE.DE"},
+            {
+                "date_from": date(2026, 1, 5),
+                "date_to": date(2026, 1, 5),
+                "transaction_types": ["BUY"],
+                "ticker": "VWCE.DE",
+            },
+        ),
+    ],
+)
+def test_transactions_page_passes_each_filter_to_portfolio(client, params, expected):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+
+    test_client.get("/transactions", params={"account": "main", **params})
+
+    assert fake_portfolio.list_transactions_options == [{**_NEWEST_FIRST_PAGE, **expected}]
+
+
+@pytest.mark.parametrize("params", [{"from": ""}, {"to": ""}, {"type": ""}, {"ticker": "   "}])
+def test_transactions_page_treats_a_blank_filter_as_no_filter(client, params):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+
+    test_client.get("/transactions", params={"account": "main", **params})
+
+    assert fake_portfolio.list_transactions_options == [_NEWEST_FIRST_PAGE]
+
+
+def test_transactions_page_filter_form_keeps_what_was_chosen(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_accounts_result = [_account("my isa")]
+    fake_portfolio.list_transactions_result = [_buy()]
+
+    html = test_client.get(
+        "/transactions",
+        params={"account": "my isa", "from": "2026-01-01", "type": "BUY", "ticker": "VWCE.DE"},
+    ).text
+
+    form = _filter_form(html)
+    assert 'method="get" action="/transactions"' in html
+    assert '<input type="hidden" name="account" value="my isa">' in form
+    assert 'name="from" value="2026-01-01"' in form
+    assert 'name="to" value=""' in form
+    assert '<option value="BUY" selected>BUY</option>' in form
+    assert 'name="ticker" value="VWCE.DE"' in form
+
+
+def test_transactions_page_filter_form_offers_every_type(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = [_buy()]
+
+    form = _filter_form(_get(test_client).text)
+
+    options = re.findall(r'<option value="([^"]*)"', form)
+    assert options == [
+        "",
+        "BUY",
+        "SELL",
+        "DEPOSIT",
+        "WITHDRAWAL",
+        "DIVIDEND",
+        "FX",
+        "FEE",
+        "ADJUSTMENT",
+    ]
+
+
+def test_transactions_page_clear_link_drops_every_filter(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = [_buy()]
+
+    html = test_client.get(
+        "/transactions", params={"account": "main", "type": "BUY", "page": "2"}
+    ).text
+
+    assert 'href="/transactions?account=main">Clear</a>' in _filter_form(html)
+
+
+def test_transactions_page_shows_fifty_rows_and_an_older_link_when_more_follow(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = _log(51)
+
+    html = _get(test_client).text
+
+    refs = _refs(html)
+    assert len(refs) == 50
+    assert refs[0] == "dep-050"
+    assert refs[-1] == "dep-001"
+    pager = _pager(html)
+    assert 'href="/transactions?account=main&amp;page=2"' in pager
+    assert "Older" in pager
+    assert "Newer" not in pager
+
+
+def test_transactions_page_with_exactly_fifty_rows_has_no_pager(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = _log(50)
+
+    html = _get(test_client).text
+
+    assert len(_refs(html)) == 50
+    assert '<nav class="pager"' not in html
+
+
+def test_transactions_page_middle_page_links_both_ways(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = _log(120)
+
+    html = test_client.get("/transactions", params={"account": "main", "page": "2"}).text
+
+    assert fake_portfolio.list_transactions_options == [
+        {"newest_first": True, "limit": 51, "offset": 50}
+    ]
+    refs = _refs(html)
+    assert (refs[0], refs[-1], len(refs)) == ("dep-069", "dep-020", 50)
+    pager = _pager(html)
+    # Back to page 1 drops the page parameter rather than sending page=1.
+    assert 'href="/transactions?account=main" rel="prev"' in pager
+    assert 'href="/transactions?account=main&amp;page=3" rel="next"' in pager
+    assert "Page 2" in " ".join(re.sub(r"<[^>]+>", " ", pager).split())
+
+
+def test_transactions_page_partial_last_page_has_only_a_newer_link(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = _log(120)
+
+    html = test_client.get("/transactions", params={"account": "main", "page": "3"}).text
+
+    assert _refs(html) == [f"dep-{i:03d}" for i in range(19, -1, -1)]
+    pager = _pager(html)
+    assert 'href="/transactions?account=main&amp;page=2"' in pager
+    assert "Older" not in pager
+
+
+def test_transactions_page_links_keep_the_filters(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_accounts_result = [_account("my isa")]
+    fake_portfolio.list_transactions_result = _log(120)
+
+    html = test_client.get(
+        "/transactions",
+        params={
+            "account": "my isa",
+            "from": "2025-01-01",
+            "to": "2025-12-31",
+            "type": "DEPOSIT",
+            "ticker": "A&B",
+            "page": "2",
+        },
+    ).text
+
+    kept = "account=my+isa&amp;from=2025-01-01&amp;to=2025-12-31&amp;type=DEPOSIT&amp;ticker=A%26B"
+    pager = _pager(html)
+    assert f'href="/transactions?{kept}" rel="prev"' in pager
+    assert f'href="/transactions?{kept}&amp;page=3"' in pager
+
+
+@pytest.mark.parametrize("page", ["0", "-1", "two", "", "1.5"])
+def test_transactions_page_reads_a_bad_page_number_as_the_first_page(client, page):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+
+    response = test_client.get("/transactions", params={"account": "main", "page": page})
+
+    assert response.status_code == 200
+    assert fake_portfolio.list_transactions_options == [_NEWEST_FIRST_PAGE]
+
+
+def test_transactions_page_no_match_is_not_the_empty_account_state(client):
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    html = test_client.get("/transactions", params={"account": "main", "type": "FX"}).text
+
+    assert 'id="transactions-empty"' not in html
+    no_match = html.split('id="transactions-no-match"', 1)[1].split("</p>", 1)[0]
+    assert "No transactions match these filters." in no_match
+    assert 'href="/transactions?account=main">Clear the filters</a>' in no_match
+    assert 'id="transactions-filter"' in html
+
+
+def test_transactions_page_past_the_last_page_links_back_to_the_first(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = _log(3)
+
+    html = test_client.get(
+        "/transactions", params={"account": "main", "type": "DEPOSIT", "page": "9"}
+    ).text
+
+    assert 'id="transactions-empty"' not in html
+    assert 'id="transactions-no-match"' not in html
+    past_end = html.split('id="transactions-past-end"', 1)[1].split("</p>", 1)[0]
+    assert "Nothing on this page." in past_end
+    assert 'href="/transactions?account=main&amp;type=DEPOSIT">' in past_end
+
+
+def test_transactions_page_empty_account_shows_no_filter_form(client):
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    html = _get(test_client).text
+
+    assert 'id="transactions-empty"' in html
+    assert 'id="transactions-filter"' not in html
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"from": "2026-13-01"}, "From isn&#39;t a date"),
+        ({"to": "31/01/2026"}, "To isn&#39;t a date"),
+        ({"from": "2026-02-01", "to": "2026-01-31"}, "From must be on or before To"),
+        ({"type": "LOSS"}, "Type must be one of the listed types"),
+    ],
+)
+def test_transactions_page_bad_filter_shows_a_notice_and_no_rows(client, params, message):
+    """An unfiltered table must never pass for a filtered one, so nothing is listed."""
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = [_buy()]
+
+    response = test_client.get("/transactions", params={"account": "main", **params})
+
+    assert response.status_code == 200
+    assert message in response.text
+    assert "<table" not in response.text
+    assert 'id="transactions-empty"' not in response.text
+    assert fake_portfolio.list_transactions_options == []
+    form = _filter_form(response.text)
+    assert 'aria-invalid="true"' in form
+
+
+def test_transactions_page_bad_filter_still_checks_the_account(client):
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    response = test_client.get("/transactions", params={"account": "someone-elses", "from": "nope"})
+
+    assert response.status_code == 404

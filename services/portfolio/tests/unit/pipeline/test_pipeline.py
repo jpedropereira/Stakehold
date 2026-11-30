@@ -30,7 +30,7 @@ from portfolio.positions.calculator import PositionSnapshot
 from portfolio.returns.calculator import ReturnSnapshot
 from portfolio.ticker_mapping.base import TickerMappings
 from portfolio.ticker_mapping.repository import TickerMappingRow
-from portfolio.transactions.base import CanonicalTransaction
+from portfolio.transactions.base import CanonicalTransaction, TransactionQuery
 
 _ISIN = "IE00B4L5Y983"
 
@@ -1070,6 +1070,73 @@ def test_list_transactions_never_returns_another_users_account(repos, conn):
 
     with pytest.raises(AccountNotFound):
         pipeline.list_transactions(conn, user_id=other, account_label="m")
+
+
+def test_list_transactions_without_a_query_reads_the_whole_log_oldest_first(repos, conn):
+    accounts_repo, transactions_repo, positions_repo = repos
+    user_id = uuid.uuid4()
+    account = _seed_account(accounts_repo, user_id=user_id)
+
+    pipeline.list_transactions(conn, user_id=user_id, account_label="m")
+
+    assert transactions_repo.list_page_calls == [
+        (
+            account.id,
+            {
+                "transaction_types": None,
+                "instrument_identifier": None,
+                "date_from": None,
+                "date_to": None,
+                "newest_first": False,
+                "limit": None,
+                "offset": 0,
+            },
+        )
+    ]
+
+
+def test_list_transactions_passes_the_query_to_the_resolved_account(repos, conn):
+    accounts_repo, transactions_repo, positions_repo = repos
+    user_id = uuid.uuid4()
+    _seed_account(accounts_repo, user_id=user_id, label="other")
+    account = _seed_account(accounts_repo, user_id=user_id, label="m")
+    query = TransactionQuery(
+        transaction_types=("BUY",),
+        instrument_identifier="VWCE.DE",
+        date_from=date(2026, 1, 1),
+        date_to=date(2026, 1, 31),
+        newest_first=True,
+        limit=51,
+        offset=50,
+    )
+
+    pipeline.list_transactions(conn, user_id=user_id, account_label="m", query=query)
+
+    assert transactions_repo.list_page_calls == [
+        (
+            account.id,
+            {
+                "transaction_types": ("BUY",),
+                "instrument_identifier": "VWCE.DE",
+                "date_from": date(2026, 1, 1),
+                "date_to": date(2026, 1, 31),
+                "newest_first": True,
+                "limit": 51,
+                "offset": 50,
+            },
+        )
+    ]
+
+
+def test_list_transactions_with_a_query_still_refuses_another_users_account(repos, conn):
+    accounts_repo, transactions_repo, positions_repo = repos
+    _seed_account(accounts_repo, user_id=uuid.uuid4(), label="m")
+
+    with pytest.raises(AccountNotFound):
+        pipeline.list_transactions(
+            conn, user_id=uuid.uuid4(), account_label="m", query=TransactionQuery(limit=10)
+        )
+    assert transactions_repo.list_page_calls == []
 
 
 # --- list_positions ---

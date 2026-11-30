@@ -100,7 +100,7 @@ class FakePortfolioClient:
     async def list_latest_returns(self, *, user_id, account_label):
         return self.latest_returns
 
-    async def list_transactions(self, *, user_id, account_label):
+    async def list_transactions(self, *, user_id, account_label, **_options):
         return self.transactions
 
     async def list_ticker_mappings(self):
@@ -659,6 +659,8 @@ def test_date_input_keeps_a_focus_ring_on_its_calendar_button():
     rule = re.search(r'input\[type="datetime-local"\]:focus-within\s*\{([^}]*)\}', _css())
     assert rule, "no focus ring for a date input's calendar button"
     assert "var(--focus-ring)" in rule.group(1)
+    # The transaction log's From and To (TA-3) are plain date inputs, with the same button.
+    assert re.search(r'input\[type="date"\]:focus-within,\s*input\[type="datetime-local"\]', _css())
 
 
 def _review_script():

@@ -1,9 +1,11 @@
 import uuid
+from datetime import date
 from decimal import Decimal
 
 import pytest
 from portfolio import jobs
 from portfolio.errors import AccountNotFound, TransactionNotFound
+from portfolio.transactions.base import TransactionQuery
 
 
 def test_list_transactions_returns_the_jobs_own_list(monkeypatch, client):
@@ -43,6 +45,106 @@ def test_list_transactions_requires_account_label(client):
     response = client.get("/transactions", params={"user_id": str(uuid.uuid4())})
 
     assert response.status_code == 422
+
+
+# --- GET /transactions filters and paging (TA-3) ---
+
+
+@pytest.fixture
+def captured_query(monkeypatch):
+    captured = {}
+
+    def fake_get_transactions(**kw):
+        captured.update(kw)
+        return []
+
+    monkeypatch.setattr(jobs, "get_transactions", fake_get_transactions)
+    return captured
+
+
+def _get(client, **params):
+    return client.get(
+        "/transactions",
+        params={"user_id": str(uuid.uuid4()), "account_label": "m", **params},
+    )
+
+
+def test_list_transactions_without_options_asks_for_the_whole_log(client, captured_query):
+    response = _get(client)
+
+    assert response.status_code == 200
+    assert captured_query["query"] == TransactionQuery()
+
+
+def test_list_transactions_forwards_every_option(client, captured_query):
+    response = client.get(
+        "/transactions",
+        params=[
+            ("user_id", str(uuid.uuid4())),
+            ("account_label", "m"),
+            ("transaction_type", "BUY"),
+            ("transaction_type", "SELL"),
+            ("ticker", " VWCE.DE "),
+            ("date_from", "2026-01-01"),
+            ("date_to", "2026-01-31"),
+            ("order", "desc"),
+            ("limit", "51"),
+            ("offset", "50"),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert captured_query["query"] == TransactionQuery(
+        transaction_types=("BUY", "SELL"),
+        instrument_identifier="VWCE.DE",
+        date_from=date(2026, 1, 1),
+        date_to=date(2026, 1, 31),
+        newest_first=True,
+        limit=51,
+        offset=50,
+    )
+
+
+def test_list_transactions_accepts_a_single_day_range(client, captured_query):
+    response = _get(client, date_from="2026-01-05", date_to="2026-01-05")
+
+    assert response.status_code == 200
+
+
+def test_list_transactions_order_asc_is_oldest_first(client, captured_query):
+    _get(client, order="asc")
+
+    assert captured_query["query"].newest_first is False
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"transaction_type": "NOT_A_TYPE"},
+        {"ticker": "   "},
+        {"ticker": ""},
+        {"date_from": "2026-13-01"},
+        {"date_to": "yesterday"},
+        {"date_from": "2026-02-01", "date_to": "2026-01-31"},
+        {"order": "sideways"},
+        {"limit": "0"},
+        {"limit": "501"},
+        {"limit": "ten"},
+        {"offset": "-1"},
+    ],
+)
+def test_list_transactions_rejects_an_invalid_option(client, captured_query, params):
+    response = _get(client, **params)
+
+    assert response.status_code == 422
+    assert captured_query == {}
+
+
+def test_list_transactions_accepts_the_largest_page(client, captured_query):
+    response = _get(client, limit="500")
+
+    assert response.status_code == 200
+    assert captured_query["query"].limit == 500
 
 
 def test_create_transaction_returns_201_when_saved(monkeypatch, client):

@@ -1,11 +1,14 @@
 # CLAUDE.md (agent)
 
 The `agent` package hosts Stakehold's conversational agents. The first is **Pedro**, who reads a
-user's portfolio through `portfolio`'s HTTP API and evaluates it. Today only the service skeleton
-is built (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
-containers). The runner, tools, persistence and chat API are still design. Read
+user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: the service
+skeleton (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
+containers) and the runtime core (the `ChatModel` port, the `Tool` protocol and registry, the
+context and usage ports, and `AgentRunner`). No adapter, real tool, assembler, chat route or
+persistence code exists yet. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
-in the same change (root `.claude/rules/architecture.md`).
+in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
+pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md).
 
 ## What it owns, and what it doesn't
 
@@ -23,6 +26,7 @@ api/ -> runtime/ -> context/ -> personas/
                  -> models/ -> models/adapters/
                  -> observability/
 api/ -> conversations/, consent/
+context/ -> tools/          (the ToolResult type only)
 ```
 
 Arrows point inward. `runtime/` (`AgentRunner`) doesn't know HTTP, SSE or Postgres exist: it
@@ -56,6 +60,8 @@ uv run pytest services/agent -m integration       # needs docker-compose.test.ym
 ```
 
 - Unit tests live in `services/agent/tests/unit/`, with **no `__init__.py`** (root `CLAUDE.md`).
-- Drive the runner with a scripted fake `ChatModel`, so loop behaviour is deterministic and free.
+- Drive the runner with the scripted fake `ChatModel` (`agent.models.scripted`), so loop
+  behaviour is deterministic and free. `tests/unit/conftest.py` has the fake tools, assembler,
+  clock and in-memory span exporter.
 - Tests never call a real model. Evals are not tests: they live in `agent-evals`, cost money, and
   run only by hand.

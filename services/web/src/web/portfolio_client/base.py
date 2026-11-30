@@ -8,6 +8,7 @@ session; user_id is sent explicitly as trusted input (see portfolio/docs/archite
 "Conceptual entity model").
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -1057,8 +1058,22 @@ class PortfolioClient(Protocol):
         self, *, user_id: str, account_label: str, broker_transaction_ref: str
     ) -> TransactionDeleteResult: ...
 
-    # Oldest first, as portfolio returns it.
-    async def list_transactions(self, *, user_id: str, account_label: str) -> list[Transaction]: ...
+    # The whole log, oldest first, unless the options say otherwise (TA-3). `ticker` matches the
+    # identifier as recorded, ignoring case; the dates are inclusive UTC days. Paging has no
+    # count: ask for one row more than the page shows to learn whether another page follows.
+    async def list_transactions(
+        self,
+        *,
+        user_id: str,
+        account_label: str,
+        transaction_types: Sequence[str] | None = None,
+        ticker: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        newest_first: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[Transaction]: ...
 
     async def list_positions(self, *, user_id: str, account_label: str) -> list[Position]: ...
 
