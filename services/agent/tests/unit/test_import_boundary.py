@@ -14,6 +14,9 @@ RULES = [
     ("opentelemetry.sdk", "observability"),  # runtime and adapters use the API only
     ("anthropic", "models/adapters"),  # no vendor type crosses the port
     ("openai", "models/adapters"),
+    # Tools reach portfolio only through the PortfolioClient port, so evals can swap in a fake,
+    # and no tool can make a request of its own (.claude/rules/tools.md).
+    ("httpx", "clients"),
 ]
 
 
@@ -62,6 +65,7 @@ def test_no_module_breaks_the_dependency_rules():
         ("runtime/x.py", "from opentelemetry.sdk.trace import TracerProvider"),
         ("models/x.py", "import anthropic"),
         ("tools/x.py", "from openai.types import Completion"),
+        ("tools/x.py", "import httpx"),
     ],
 )
 def test_the_check_catches_a_forbidden_import(where, source):
@@ -75,6 +79,7 @@ def test_the_check_catches_a_forbidden_import(where, source):
         ("models/adapters/anthropic.py", "import anthropic"),
         ("runtime/x.py", "from opentelemetry import trace"),
         ("runtime/x.py", "import anthropicish"),
+        ("clients/http.py", "import httpx"),
     ],
 )
 def test_the_check_allows_permitted_imports(where, source):
@@ -82,9 +87,9 @@ def test_the_check_allows_permitted_imports(where, source):
 
 
 # What context/ may take from tools/ (services/agent/CLAUDE.md): the ToolResult value types and
-# the untrusted-path syntax that is part of ToolResult's contract. Never a tool, the registry or
-# the size cap's machinery.
-CONTEXT_MAY_IMPORT_FROM_TOOLS = {"ToolResult", "ToolStatus", "PathStep", "parse_path"}
+# the labelling of untrusted paths, which is part of ToolResult's contract. Never a tool, the
+# registry or the size cap's machinery.
+CONTEXT_MAY_IMPORT_FROM_TOOLS = {"ToolResult", "ToolStatus", "labelled_content"}
 
 
 def tools_names_imported(source: str) -> set[tuple[str, str]]:

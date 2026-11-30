@@ -1,7 +1,7 @@
 """The `Tool` protocol and the values a tool takes and returns (.claude/rules/tools.md)."""
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
@@ -55,6 +55,47 @@ def parse_path(path: str) -> tuple[PathStep, ...]:
     return tuple(
         PathStep(segment.removesuffix("[]"), segment.endswith("[]")) for segment in path.split(".")
     )
+
+
+def labelled_content(content: Any, untrusted_paths: Sequence[str], tool: str) -> Any:
+    """`content` with the value at each untrusted path wrapped as
+    `{"untrusted": "tool:<tool>:<path>", "value": ...}`: the form the model is shown.
+
+    It lives with `ToolResult` rather than in `context/` because the size cap is measured on this
+    form, and both a tool shaping its rows (tools/shaping.py) and the runner's backstop measure
+    it. The context assembler renders it into the envelope (context/blocks.py).
+    """
+    for path in untrusted_paths:
+        content = _label(content, parse_path(path), f"tool:{tool}:{path}")
+    return content
+
+
+def _label(node: Any, steps: Sequence[PathStep], provenance: str) -> Any:
+    """Return a copy of `node` with the value at `steps` wrapped.
+
+    A path that reaches nothing (a missing key, a null) leaves the node as it was. A path that goes
+    through a value of the wrong shape (a string or list where a mapping was expected, a mapping
+    where a list was) wraps that value whole: the tool declared untrusted text somewhere below it,
+    so it fails closed, losing only the label's precision.
+    """
+    if not steps:
+        return {"untrusted": provenance, "value": node}
+    if node is None:
+        return node
+    if not isinstance(node, Mapping):
+        return {"untrusted": provenance, "value": node}
+    step, rest = steps[0], steps[1:]
+    if step.key not in node:
+        return node
+    child = node[step.key]
+    if step.each and child is not None:
+        if isinstance(child, (list, tuple)):
+            labelled: Any = [_label(item, rest, provenance) for item in child]
+        else:
+            labelled = {"untrusted": provenance, "value": child}
+    else:
+        labelled = _label(child, rest, provenance)
+    return {**node, step.key: labelled}
 
 
 @dataclass(frozen=True)

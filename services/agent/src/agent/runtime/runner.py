@@ -33,7 +33,6 @@ from uuid import UUID
 
 import anyio
 from agent.context.assembler import ContextAssembler
-from agent.context.blocks import labelled_content
 from agent.context.types import Step, ToolOutcome, TurnInput
 from agent.models import types as m
 from agent.models.binding import ModelRef
@@ -50,7 +49,7 @@ from agent.runtime.guard import (
     Refusal,
     ToolInvocation,
 )
-from agent.tools.base import Tool, ToolContext, ToolResult, ToolStatus
+from agent.tools.base import Tool, ToolContext, ToolResult, ToolStatus, labelled_content
 from agent.tools.limits import RESULT_CAP_BYTES, serialized, serialized_size
 from agent.tools.registry import ToolRegistry
 from opentelemetry import trace

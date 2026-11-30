@@ -13,7 +13,7 @@ from enum import StrEnum
 from typing import Any
 
 from agent.context.types import ToolOutcome
-from agent.tools.base import PathStep, parse_path
+from agent.tools.base import labelled_content
 
 
 class Source(StrEnum):
@@ -68,14 +68,6 @@ def page_context_block(page_context: Mapping[str, Any]) -> str:
     return encode({"block": Source.PAGE_CONTEXT.value, "source": "web", "content": page_context})
 
 
-def labelled_content(content: Any, untrusted_paths: Sequence[str], tool: str) -> Any:
-    """`content` with the value at each untrusted path wrapped with its provenance: the form the
-    model is shown, which the runner's size cap measures (runtime/runner.py)."""
-    for path in untrusted_paths:
-        content = _label(content, parse_path(path), f"tool:{tool}:{path}")
-    return content
-
-
 def tool_result_block(outcome: ToolOutcome, known: Collection[str]) -> str:
     tool = _tool_name(outcome.name, known)
     envelope: dict[str, Any] = {
@@ -125,34 +117,6 @@ def history_tool_result_block(
     if truncated:
         envelope["truncated"] = True
     return encode(envelope)
-
-
-def _label(node: Any, steps: Sequence[PathStep], provenance: str) -> Any:
-    """Return a copy of `node` with the value at `steps` wrapped.
-
-    A path that reaches nothing (a missing key, a null) leaves the node as it was. A path that goes
-    through a value of the wrong shape (a string or list where a mapping was expected, a mapping
-    where a list was) wraps that value whole: the tool declared untrusted text somewhere below it,
-    so it fails closed, losing only the label's precision.
-    """
-    if not steps:
-        return {"untrusted": provenance, "value": node}
-    if node is None:
-        return node
-    if not isinstance(node, Mapping):
-        return {"untrusted": provenance, "value": node}
-    step, rest = steps[0], steps[1:]
-    if step.key not in node:
-        return node
-    child = node[step.key]
-    if step.each and child is not None:
-        if isinstance(child, (list, tuple)):
-            labelled: Any = [_label(item, rest, provenance) for item in child]
-        else:
-            labelled = {"untrusted": provenance, "value": child}
-    else:
-        labelled = _label(child, rest, provenance)
-    return {**node, step.key: labelled}
 
 
 CONTENT_RULES = """\

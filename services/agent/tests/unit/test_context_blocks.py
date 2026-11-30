@@ -12,13 +12,12 @@ from agent.context.blocks import (
     Source,
     encode,
     history_tool_result_block,
-    labelled_content,
     page_context_block,
     tool_result_block,
     user_message_block,
 )
 from agent.context.types import ToolOutcome
-from agent.tools.base import ToolResult, ToolStatus
+from agent.tools.base import ToolResult, ToolStatus, labelled_content
 
 KNOWN = ("get_holdings", "get_risk")
 
