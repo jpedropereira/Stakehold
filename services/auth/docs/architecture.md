@@ -145,7 +145,7 @@ and `service.issue_delegated_token`.
   on the session routes; this one gives it nothing to forward. `web` has just called
   `/sessions/validate`, which already refreshed the cookie.
 - **The JWKS skips the internal secret.** `agent` fetches it and deliberately holds no `auth`
-  secret (agent doc, "Pedro's reach"), and a public key isn't a secret. "Internal" here means
+  secret (agent's tools-and-loop doc, "Pedro's reach"), and a public key isn't a secret. "Internal" here means
   reachable only on `stakehold-net`, like every `auth` route.
 - **TTL**: `AUTH_DELEGATED_TOKEN_TTL_SECONDS`, default 300. It bounds a leaked token and outlasts
   one chat turn (agent's 120 s budget plus retries). It must be positive.
