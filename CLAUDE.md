@@ -26,7 +26,9 @@ possible improvements. It's a uv workspace containing five services plus two lib
   its own copy.
   See [`services/shared/docs/architecture.md`](services/shared/docs/architecture.md).
 - `services/agent/` — the `agent` package, which hosts the AI agent Pedro (chat-based portfolio
-  evaluation). Design only, empty skeleton: see
+  evaluation). Service skeleton built: settings, an `agent` CLI (`serve`, `db init`), `/health`,
+  the internal-secret and delegated-token check, and its containers. The runner, tools,
+  persistence and chat API are still design: see
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
   rules under `services/agent/.claude/rules/` and its own `services/agent/CLAUDE.md`.
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness

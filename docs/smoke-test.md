@@ -32,7 +32,14 @@ independent.
 
 Each overlay file joins only the service that's actually called cross-stack (`api`/`web`, never
 `postgres`/`db-init`/`pgadmin`/the Airflow containers) onto `stakehold-net`, and overrides the
-caller-side settings that need an in-network address instead of `localhost:<published-port>`:
+caller-side settings that need an in-network address instead of `localhost:<published-port>`.
+
+One more network, `stakehold-app-db`, carries database traffic only. `app-postgres` has two
+tenants, `portfolio` and `agent` (PD-20), and `agent`'s containers live in their own compose
+project. So `portfolio`'s overlay attaches `app-postgres` to `stakehold-app-db`, and `agent`'s
+containers join it. It's a separate network so that the APIs on `stakehold-net` (`web`,
+`auth-api`, `data-store-api`) can't open a connection to `app-postgres`. `agent` isn't part of
+this walk-through yet. PD-27 adds it, and `scripts/stack.sh` already creates both networks.
 
 | Overlay | Joins | Overrides |
 |---|---|---|
@@ -40,6 +47,9 @@ caller-side settings that need an in-network address instead of `localhost:<publ
 | `services/portfolio/docker-compose.stakehold-net.yml` | `api` | `DATASTORE_API_URL=http://data-store-api:8000` |
 | `services/auth/docker-compose.stakehold-net.yml` | `api` | — (auth is a callee only) |
 | `services/data-store/docker-compose.stakehold-net.yml` | `api` | — (data-store is a callee only) |
+| `services/agent/docker-compose.stakehold-net.yml` | `api` (not published to the host) | `AGENT_AUTH_JWKS_URL=http://auth-api:8001/.well-known/jwks.json` |
+
+`portfolio`'s overlay also joins its `postgres` (`app-postgres`) to `stakehold-app-db`.
 
 Note the `data-store` port asymmetry: its container's own listen port is `8000`; `8082` is only
 where it's published to the host.
@@ -48,6 +58,7 @@ where it's published to the host.
 
 ```bash
 docker network create stakehold-net
+docker network create stakehold-app-db
 ```
 
 Then, **the user's own step, not something Claude does**: create all four real `.env` files (copy
@@ -150,5 +161,5 @@ docker compose -f services/web/docker-compose.yml down
 docker compose -f services/portfolio/docker-compose.yml down
 docker compose -f services/data-store/docker-compose.yml down
 docker compose -f services/auth/docker-compose.yml down
-docker network rm stakehold-net   # only if you don't intend to bring the stack back up soon
+docker network rm stakehold-net stakehold-app-db   # only if you don't intend to bring the stack back up soon
 ```

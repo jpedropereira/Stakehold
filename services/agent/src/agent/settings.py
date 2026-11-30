@@ -1,0 +1,62 @@
+"""agent's configuration, from the environment (and a `.env` for a run from the host).
+
+Only `AGENT_DATABASE_URL` is required here, because every entry point needs it. The rest are
+checked by the entry point that needs them, as in `portfolio`: `agent db init` needs the admin
+URL and nothing else, and `create_app()` refuses to start without the internal secret and the
+JWKS URL.
+
+Credentials and URLs that embed a password are left out of `repr`, so a logged or printed
+`Settings` can't leak them.
+"""
+
+import os
+from dataclasses import dataclass, field
+
+from dotenv import load_dotenv
+from shared.env import int_env
+
+
+class SettingsError(Exception):
+    """Raised when required configuration is missing from the environment."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    # Named per service, not DATABASE_URL: the root conftest.py's test-database guard checks
+    # every *DATABASE_URL by name, and data-store owns the bare name.
+    database_url: str = field(repr=False)
+    # The app-postgres bootstrap superuser, shared with portfolio. Used once by `agent db init`
+    # to create agent's own role and schema, never by the running app.
+    admin_database_url: str | None = field(repr=False)
+    # Proves the caller is web (docs/architecture.md, "Identity and authorization").
+    internal_secret: str | None = field(repr=False)
+    # auth's JWKS, for verifying the delegated token that says which user a request is for.
+    auth_jwks_url: str | None
+    api_host: str
+    api_port: int
+    pool_min_size: int
+    pool_max_size: int
+
+
+def _optional(name: str) -> str | None:
+    return os.environ.get(name) or None
+
+
+def load_settings() -> Settings:
+    load_dotenv()
+
+    database_url = _optional("AGENT_DATABASE_URL")
+    if not database_url:
+        raise SettingsError("AGENT_DATABASE_URL is not set")
+
+    return Settings(
+        database_url=database_url,
+        admin_database_url=_optional("APP_POSTGRES_ADMIN_DATABASE_URL"),
+        internal_secret=_optional("AGENT_INTERNAL_SECRET"),
+        auth_jwks_url=_optional("AGENT_AUTH_JWKS_URL"),
+        api_host=os.environ.get("AGENT_API_HOST", "0.0.0.0"),
+        # 8003: web is 8000, auth 8001, portfolio 8002, data-store's read API 8082.
+        api_port=int_env("AGENT_API_PORT", 8003),
+        pool_min_size=int_env("AGENT_POOL_MIN_SIZE", 1),
+        pool_max_size=int_env("AGENT_POOL_MAX_SIZE", 10),
+    )

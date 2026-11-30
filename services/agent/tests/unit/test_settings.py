@@ -1,0 +1,78 @@
+import pytest
+from agent.settings import SettingsError, load_settings
+
+_DB_URL = "postgresql://agent:pw@localhost:5435/app"  # pragma: allowlist secret
+_ADMIN_URL = "postgresql://admin:pw@localhost:5435/app"  # pragma: allowlist secret
+
+
+def test_requires_the_database_url():
+    with pytest.raises(SettingsError, match="AGENT_DATABASE_URL"):
+        load_settings()
+
+
+def test_an_empty_database_url_counts_as_unset(monkeypatch):
+    monkeypatch.setenv("AGENT_DATABASE_URL", "")
+
+    with pytest.raises(SettingsError, match="AGENT_DATABASE_URL"):
+        load_settings()
+
+
+def test_defaults_when_only_the_database_url_is_set(monkeypatch):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+
+    settings = load_settings()
+
+    assert settings.database_url == _DB_URL
+    assert settings.admin_database_url is None
+    assert settings.internal_secret is None
+    assert settings.auth_jwks_url is None
+    assert settings.api_host == "0.0.0.0"
+    assert settings.api_port == 8003
+    assert settings.pool_min_size == 1
+    assert settings.pool_max_size == 10
+
+
+def test_reads_every_variable(monkeypatch):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("APP_POSTGRES_ADMIN_DATABASE_URL", _ADMIN_URL)
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", "s3cret")
+    monkeypatch.setenv("AGENT_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
+    monkeypatch.setenv("AGENT_API_HOST", "127.0.0.1")
+    monkeypatch.setenv("AGENT_API_PORT", "9003")
+    monkeypatch.setenv("AGENT_POOL_MIN_SIZE", "2")
+    monkeypatch.setenv("AGENT_POOL_MAX_SIZE", "4")
+
+    settings = load_settings()
+
+    assert settings.admin_database_url == _ADMIN_URL
+    assert settings.internal_secret == "s3cret"  # pragma: allowlist secret
+    assert settings.auth_jwks_url == "http://auth-api:8001/.well-known/jwks.json"
+    assert settings.api_host == "127.0.0.1"
+    assert settings.api_port == 9003
+    assert settings.pool_min_size == 2
+    assert settings.pool_max_size == 4
+
+
+@pytest.mark.parametrize(
+    "name", ["APP_POSTGRES_ADMIN_DATABASE_URL", "AGENT_INTERNAL_SECRET", "AGENT_AUTH_JWKS_URL"]
+)
+def test_empty_optional_values_count_as_unset(monkeypatch, name):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv(name, "")
+
+    settings = load_settings()
+
+    assert settings.admin_database_url is None
+    assert settings.internal_secret is None
+    assert settings.auth_jwks_url is None
+
+
+def test_settings_repr_hides_the_secret_and_database_passwords(monkeypatch):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("APP_POSTGRES_ADMIN_DATABASE_URL", _ADMIN_URL)
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", "s3cret")
+
+    text = repr(load_settings())
+
+    assert "s3cret" not in text
+    assert ":pw@" not in text

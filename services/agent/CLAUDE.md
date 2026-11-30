@@ -1,10 +1,11 @@
 # CLAUDE.md (agent)
 
 The `agent` package hosts Stakehold's conversational agents. The first is **Pedro**, who reads a
-user's portfolio through `portfolio`'s HTTP API and evaluates it. It is design only today: the
-package is an empty skeleton. Read [`docs/architecture.md`](docs/architecture.md) before changing
-anything structural, and update it in the same change (root
-`.claude/rules/architecture.md`).
+user's portfolio through `portfolio`'s HTTP API and evaluates it. Today only the service skeleton
+is built (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
+containers). The runner, tools, persistence and chat API are still design. Read
+[`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
+in the same change (root `.claude/rules/architecture.md`).
 
 ## What it owns, and what it doesn't
 

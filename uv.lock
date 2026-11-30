@@ -23,6 +23,20 @@ members = [
 name = "agent"
 version = "0.1.0"
 source = { editable = "services/agent" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "python-dotenv" },
+    { name = "shared" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "python-dotenv", specifier = ">=1.0" },
+    { name = "shared", editable = "services/shared" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
+]
 
 [[package]]
 name = "agent-evals"
