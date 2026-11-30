@@ -89,21 +89,68 @@ class LabelledContextAssembler:
         return ModelRequest(system=tuple(system), messages=tuple(messages), tools=tuple(tools))
 
 
+# What a call that nothing answers is closed with. A turn can end while its tools run (a
+# disconnect, the wall clock or a step budget), leaving a stored call with no result, and a
+# provider rejects a request that replays a call without one.
+NOT_RUN = '{"error":"not_run","message":"The turn ended before this tool returned a result."}'
+
+
 def _replay(history: Sequence[Message], known: Sequence[str]) -> list[Message]:
-    names = {
-        block.id: block.name
-        for message in history
-        for block in message.content
-        if isinstance(block, ToolCallBlock)
-    }
+    closed = _close_unanswered_calls(history)
+    # A call id is only unique within a response: some providers and local models reuse ids
+    # ("call_0") across turns. Each result is named by the nearest call before it with its id.
+    names: dict[str, str] = {}
     replayed = []
-    for message in history:
+    for message in closed:
         if message.role is Role.USER:
             content = tuple(_replay_user_block(b, names, known) for b in message.content)
             message = replace(message, content=content)
+        else:
+            names.update(
+                (block.id, block.name)
+                for block in message.content
+                if isinstance(block, ToolCallBlock)
+            )
         # The assistant's own text and calls are model output, so they're replayed as they are.
         replayed.append(replace(message, cache_breakpoint=False))
     return replayed
+
+
+def _close_unanswered_calls(history: Sequence[Message]) -> list[Message]:
+    """Answer each call that the message after it doesn't answer with a failed `NOT_RUN` result.
+
+    A result has to be in the user message right after its call, before any text there, so the
+    missing ones join that message's results, or go in a message of their own when the next
+    message holds no results.
+    """
+    closed: list[Message] = []
+    i = 0
+    while i < len(history):
+        message = history[i]
+        closed.append(message)
+        i += 1
+        call_ids = [b.id for b in message.content if isinstance(b, ToolCallBlock)]
+        if message.role is not Role.ASSISTANT or not call_ids:
+            continue
+        following = history[i] if i < len(history) else None
+        results: tuple[ContentBlock, ...] = ()
+        if following is not None and following.role is Role.USER:
+            results = tuple(b for b in following.content if isinstance(b, ToolResultBlock))
+        answered = {b.call_id for b in results if isinstance(b, ToolResultBlock)}
+        missing = tuple(
+            ToolResultBlock(call_id, NOT_RUN, is_error=True)
+            for call_id in dict.fromkeys(call_ids)
+            if call_id not in answered
+        )
+        if not missing:
+            continue
+        if following is not None and results:
+            rest = tuple(b for b in following.content if not isinstance(b, ToolResultBlock))
+            closed.append(replace(following, content=(*results, *missing, *rest)))
+            i += 1
+        else:
+            closed.append(Message(Role.USER, missing))
+    return closed
 
 
 def _replay_user_block(
@@ -113,10 +160,15 @@ def _replay_user_block(
         return TextBlock(user_message_block(block.text))
     if isinstance(block, ToolResultBlock):
         content = history_tool_result_block(
-            names.get(block.call_id), block.content, known, block.untrusted_paths
+            names.get(block.call_id),
+            block.content,
+            known,
+            block.untrusted_paths,
+            is_error=block.is_error,
+            truncated=block.truncated,
         )
-        # The labels are in the envelope now; the request's block carries no paths of its own.
-        return replace(block, content=content, untrusted_paths=())
+        # The labels and flag are in the envelope now; the request's block carries neither.
+        return replace(block, content=content, untrusted_paths=(), truncated=False)
     return block
 
 

@@ -169,6 +169,7 @@ def test_history_user_text_is_wrapped_and_assistant_turns_pass_through():
     assert json.loads(block.content) == {
         "block": "history_tool_result",
         "tool": "get_risk",
+        "status": "ok",
         "content": {"vol": 0.1},
     }
 
@@ -201,6 +202,128 @@ def test_a_history_tool_result_whose_call_is_missing_is_labelled_unknown():
     result = assemble(t=turn(history=history), preloaded=()).messages[2]
 
     assert [json.loads(b.content)["tool"] for b in result.content] == ["unknown", "unknown"]
+
+
+def test_a_reused_call_id_names_each_result_by_its_own_turns_call():
+    stored = json.dumps({"holdings": [{"account_label": "ISA"}]})
+    history = (
+        Message(Role.USER, (TextBlock("q1"),)),
+        Message(Role.ASSISTANT, (ToolCallBlock("c1", "get_holdings", {}),)),
+        Message(
+            Role.USER,
+            (ToolResultBlock("c1", stored, untrusted_paths=("holdings[].account_label",)),),
+        ),
+        Message(Role.ASSISTANT, (TextBlock("a1"),)),
+        Message(Role.USER, (TextBlock("q2"),)),
+        Message(Role.ASSISTANT, (ToolCallBlock("c1", "get_risk", {}),)),
+        Message(Role.USER, (ToolResultBlock("c1", '{"vol": 0.1}'),)),
+        Message(Role.ASSISTANT, (TextBlock("a2"),)),
+    )
+
+    messages = assemble(t=turn(history=history), preloaded=()).messages
+
+    first = json.loads(messages[2].content[0].content)
+    second = json.loads(messages[6].content[0].content)
+    assert first["tool"] == "get_holdings"
+    assert first["content"]["holdings"][0]["account_label"]["untrusted"] == (
+        "tool:get_holdings:holdings[].account_label"
+    )
+    assert second["tool"] == "get_risk"
+
+
+def test_a_replayed_truncated_or_failed_result_still_says_so():
+    history = (
+        Message(Role.USER, (TextBlock("q"),)),
+        Message(
+            Role.ASSISTANT,
+            (ToolCallBlock("h1", "get_risk", {}), ToolCallBlock("h2", "get_risk", {})),
+        ),
+        Message(
+            Role.USER,
+            (
+                ToolResultBlock("h1", '{"rows": [1]}', truncated=True),
+                ToolResultBlock("h2", '{"error": "timeout"}', is_error=True),
+            ),
+        ),
+        Message(Role.ASSISTANT, (TextBlock("a"),)),
+    )
+
+    cut, failed = assemble(t=turn(history=history), preloaded=()).messages[2].content
+
+    assert json.loads(cut.content)["truncated"] is True
+    assert json.loads(failed.content)["status"] == "error"
+    assert failed.is_error is True
+
+
+def answers(message):
+    return {b.call_id for b in message.content if isinstance(b, ToolResultBlock)}
+
+
+def calls(message):
+    return {b.id for b in message.content if isinstance(b, ToolCallBlock)}
+
+
+def assert_every_call_is_answered_by_the_next_message(messages):
+    for message, following in zip(messages, messages[1:]):
+        if message.role is Role.ASSISTANT and calls(message):
+            assert following.role is Role.USER
+            assert calls(message) <= answers(following)
+            # A provider wants the results before any text in that message.
+            kinds = [isinstance(b, ToolResultBlock) for b in following.content]
+            assert kinds == sorted(kinds, reverse=True)
+
+
+def test_a_call_the_turn_ended_before_answering_is_closed_with_a_failed_result():
+    # The wall clock ran out while the tool ran: nothing answers the call.
+    history = (
+        Message(Role.USER, (TextBlock("q1"),)),
+        Message(Role.ASSISTANT, (TextBlock("Checking."), ToolCallBlock("h1", "get_risk", {}))),
+        Message(Role.USER, (TextBlock("q2"),)),
+        Message(Role.ASSISTANT, (TextBlock("a2"),)),
+    )
+
+    messages = assemble(t=turn(history=history), preloaded=()).messages
+
+    assert_every_call_is_answered_by_the_next_message(messages)
+    (closed,) = messages[2].content
+    assert isinstance(closed, ToolResultBlock) and closed.call_id == "h1" and closed.is_error
+    block = json.loads(closed.content)
+    assert block["tool"] == "get_risk" and block["status"] == "error"
+    assert block["content"]["error"] == "not_run"
+    assert messages[3].content == (messages[3].content[0],)
+    assert json.loads(messages[3].content[0].text)["text"] == "q2"
+
+
+def test_a_call_at_the_end_of_the_history_is_closed_before_the_current_message():
+    history = (
+        Message(Role.USER, (TextBlock("q1"),)),
+        Message(Role.ASSISTANT, (ToolCallBlock("h1", "get_risk", {}),)),
+    )
+
+    messages = assemble(t=turn(history=history), preloaded=()).messages
+
+    assert_every_call_is_answered_by_the_next_message(messages)
+    assert [m.role for m in messages] == [Role.USER, Role.ASSISTANT, Role.USER, Role.USER]
+    assert messages[2].cache_breakpoint is True
+
+
+def test_only_the_unanswered_calls_of_a_step_are_closed():
+    history = (
+        Message(Role.USER, (TextBlock("q1"),)),
+        Message(
+            Role.ASSISTANT,
+            (ToolCallBlock("h1", "get_risk", {}), ToolCallBlock("h2", "get_risk", {})),
+        ),
+        Message(Role.USER, (ToolResultBlock("h1", '{"vol": 0.1}'),)),
+        Message(Role.ASSISTANT, (TextBlock("a1"),)),
+    )
+
+    messages = assemble(t=turn(history=history), preloaded=()).messages
+
+    assert_every_call_is_answered_by_the_next_message(messages)
+    answered, closed = messages[2].content
+    assert answered.call_id == "h1" and not answered.is_error
+    assert closed.call_id == "h2" and closed.is_error
 
 
 def test_this_turns_steps_follow_the_current_message():

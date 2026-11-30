@@ -79,3 +79,36 @@ def test_the_check_catches_a_forbidden_import(where, source):
 )
 def test_the_check_allows_permitted_imports(where, source):
     assert violations(SRC / where, source) == []
+
+
+# What context/ may take from tools/ (services/agent/CLAUDE.md): the ToolResult value types and
+# the untrusted-path syntax that is part of ToolResult's contract. Never a tool, the registry or
+# the size cap's machinery.
+CONTEXT_MAY_IMPORT_FROM_TOOLS = {"ToolResult", "ToolStatus", "PathStep", "parse_path"}
+
+
+def tools_names_imported(source: str) -> set[tuple[str, str]]:
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module
+            and node.module.startswith("agent.tools")
+        ):
+            found.update((node.module, alias.name) for alias in node.names)
+        elif isinstance(node, ast.Import):
+            found.update(
+                (alias.name, "*") for alias in node.names if alias.name.startswith("agent.tools")
+            )
+    return found
+
+
+def test_context_takes_only_the_tool_result_types_from_tools():
+    found = [
+        f"{path.relative_to(SRC).as_posix()} imports {module}.{name}"
+        for path in sorted((SRC / "context").rglob("*.py"))
+        for module, name in tools_names_imported(path.read_text())
+        if module != "agent.tools.base" or name not in CONTEXT_MAY_IMPORT_FROM_TOOLS
+    ]
+
+    assert found == []

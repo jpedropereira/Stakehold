@@ -47,16 +47,18 @@ class ToolResultBlock:
     """A tool's result, answering the `ToolCallBlock` with the same `call_id`.
 
     In history (as `messages` stores it, docs/schema.md), `content` is the tool's own content
-    serialized as JSON, never the rendered envelope, and `untrusted_paths` are the paths its
-    `ToolResult` listed, so the context assembler can label those fields again on replay. In a
-    request the assembler builds, `content` is the envelope and `untrusted_paths` is empty: the
-    labels are already in it, and adapters ignore the field.
+    serialized as JSON, never the rendered envelope, `untrusted_paths` are the paths its
+    `ToolResult` listed, so the context assembler can label those fields again on replay, and
+    `truncated` is its `ToolResult.truncated`, so a partial result still says so on replay. In a
+    request the assembler builds, `content` is the envelope, which carries both, and
+    `untrusted_paths` is empty and `truncated` false: adapters ignore the two fields.
     """
 
     call_id: str
     content: str
     is_error: bool = False
     untrusted_paths: tuple[str, ...] = ()
+    truncated: bool = False
 
 
 ContentBlock = TextBlock | ToolCallBlock | ToolResultBlock

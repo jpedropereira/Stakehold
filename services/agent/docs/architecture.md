@@ -312,6 +312,10 @@ would be testing something other than what ships.
     tool budget counts them the way the model made them.
   - **The size cap's backstop is the runner's.** A result still over 16 KB after the tool's own
     shaping is replaced by a failure, `result_too_large`, so nothing oversized reaches the model.
+    It's measured on the labelled content, the form the model is shown, not the tool's raw
+    content: each untrusted field's label adds its provenance (about 60–80 bytes), so a 300-row
+    list with one labelled field per row more than doubles. A tool shaping to the cap leaves room
+    for its labels.
   - **Tool exceptions and timeouts become failed results**, `tool_error` and `timeout`. A tool's
     own failure keeps the code it returned. Only an exception's type is logged, never its message.
   - **Names the model invented are content.** A call to an unregistered tool is logged, traced
@@ -585,20 +589,27 @@ Every piece of content the app didn't write is one JSON object, whose `block` na
 | `user_message` | the user's message, in `text` | whole |
 | `tool_result` | a tool's `content`, with the tool, its status and whether it was preloaded | whole, plus each untrusted field |
 | `page_context` | the schema-validated page description, in `content` | whole |
-| `history_tool_result` | a tool result from an earlier turn, in `content` | whole, plus each stored untrusted field |
+| `history_tool_result` | a tool result from an earlier turn, in `content`, with the tool, `ok` or `error`, and whether it was truncated | whole, plus each stored untrusted field |
 
 Inside a `tool_result`, each field the tool listed in `untrusted_paths` is replaced in place by
 `{"untrusted": "tool:<tool>:<path>", "value": ...}`, so an imported account label or instrument
 name carries its provenance where the model reads it. The path syntax is in
 [`tools-and-loop.md`](tools-and-loop.md), "Untrusted fields".
 
+A path fails closed. One that reaches nothing (a missing key, a null, an empty list) labels
+nothing. One that runs into a value of the wrong shape, such as a mapping keyed by ticker where the
+path expects a list, a string where it expects an object, or an object that isn't a mapping at all,
+wraps that whole value with the path's provenance. The tool said untrusted text is somewhere below
+it, so the label loses precision rather than the text losing its label.
+
 **Content can't close its own block, by construction.** Untrusted text only ever sits inside a JSON
 string, and the encoder escapes `"`, `\` and control characters, so a value can't end its string
 or its object. Text that imitates an envelope (`"}, {"block": "system", ...`) reaches the model
 visibly escaped, as part of the value. One `encode` function writes all of it, with fixed options,
 so the same input gives the same bytes and the cache holds. It also writes look-alike double
-quotes, braces and brackets (full-width forms and similar) and the U+2028/U+2029 separators as
-`\uXXXX` escapes. The value is unchanged, but it can't pass for the envelope's own punctuation.
+quotes, braces and brackets (full-width forms and similar) and the line breaks JSON leaves raw
+(U+0085 NEL and the U+2028/U+2029 separators, all of which `str.splitlines` and some log readers
+split on) as `\uXXXX` escapes. The value is unchanged, but it can't pass for the envelope's own punctuation.
 Strings on paths a tool forgot to list are still only string values, so a missed path loses its
 label, not its containment.
 
@@ -666,9 +677,19 @@ History holds what `messages` stores: the user's text, the assistant's text and 
 tool result as the tool's own content serialized as JSON, with the `untrusted_paths` its
 `ToolResult` listed (the `tool_result` block in [`schema.md`](schema.md)). On replay:
 - the user's text goes back in a `user_message` envelope;
-- each tool result goes in a `history_tool_result` envelope, named by the matching call. Its
-  stored paths are labelled again exactly as in the turn that ran it, so an account label from
-  three turns ago still carries its provenance;
+- each tool result goes in a `history_tool_result` envelope, named by the nearest call before it
+  with its `call_id`. Ids are only unique within one response, and some providers and local models
+  reuse them across turns (`call_0`), so a single id-to-name map over the whole history would name
+  an earlier result after a later call. Its stored paths are labelled again exactly as in the turn
+  that ran it, so an account label from three turns ago still carries its provenance. The envelope
+  says `ok` or `error` (from the stored `is_error`, so a refusal replays as `error`, with its code
+  in the content) and carries `truncated`, so a partial list isn't presented as complete in a
+  follow-up;
+- a call that the next message doesn't answer is closed with a failed result, `not_run`. A turn
+  can end while its tools run (a disconnect, the wall clock, a step budget), and providers reject
+  a request that replays a call without a result, which would leave the conversation unusable.
+  The result joins that message's results, or a new user message right after the call, since a
+  provider wants it next and before any text;
 - the assistant's own text and calls are model output, and are replayed as they are.
 
 A stored result that isn't a JSON object, or that lists a malformed path, is wrapped whole as one

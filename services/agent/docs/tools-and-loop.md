@@ -138,7 +138,8 @@ values.
 - `get_backtest`: the period-return table for the mix and each asset, and every asset's status.
   The growth series is left out.
 
-**Hard cap: about 16 KB of serialized result per tool call.** It's a backstop behind the shaping.
+**Hard cap: about 16 KB of serialized result per tool call,** measured with its untrusted fields
+labelled, since that's what the model is shown. It's a backstop behind the shaping.
 Past it, rows are dropped from the end, and the result says so (`truncated`, with what was dropped).
 Pedro then can't present a partial list as complete.
 
@@ -152,7 +153,9 @@ its provenance (`.claude/rules/prompt-injection.md`, and [`architecture.md`](arc
 A path is keys joined by dots, where `[]` after a key means each element of that list:
 `account_label`, `holdings[].account_label`, `excluded[].reason`, `tags[]`. `ToolResult` refuses a
 malformed path when it's built, since a typo would otherwise label nothing. A path that reaches
-nothing in a given result (an empty list, a missing key) is fine.
+nothing in a given result (an empty list, a missing key, a null) is fine. A path that meets a value
+of another shape (a mapping where it expects a list, a string where it expects an object) labels
+that whole value instead.
 
 | Tool | Untrusted fields |
 |---|---|

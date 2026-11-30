@@ -31,7 +31,8 @@ class Source(StrEnum):
 UNKNOWN_TOOL = "unknown"
 
 # Characters a reader could take for the envelope's own double quotes, braces or brackets, and the
-# two line separators some parsers treat as newlines. Escaped as \uXXXX, which is still valid JSON
+# line breaks json leaves raw but some parsers treat as newlines (NEL, and the line and paragraph
+# separators; `str.splitlines` splits on all three). Escaped as \uXXXX, which is still valid JSON
 # with the same value. Outside a string the encoder writes only ASCII, so these occur only in
 # content. Single curly quotes are left alone: they're ordinary apostrophes in prose, and the
 # envelope has no single quotes to imitate.
@@ -40,8 +41,8 @@ _LOOKALIKES = (
     "ʺ˝“”„‟″‶❝❞〝〞〟＂"
     # braces and brackets
     "❴❵⦃⦄﹛﹜［］｛｝"
-    # line and paragraph separators
-    "  "
+    # next line, then the line and paragraph separators
+    "\u0085  "
 )
 _ESCAPES = {ord(char): f"\\u{ord(char):04x}" for char in _LOOKALIKES}
 
@@ -67,17 +68,22 @@ def page_context_block(page_context: Mapping[str, Any]) -> str:
     return encode({"block": Source.PAGE_CONTEXT.value, "source": "web", "content": page_context})
 
 
+def labelled_content(content: Any, untrusted_paths: Sequence[str], tool: str) -> Any:
+    """`content` with the value at each untrusted path wrapped with its provenance: the form the
+    model is shown, which the runner's size cap measures (runtime/runner.py)."""
+    for path in untrusted_paths:
+        content = _label(content, parse_path(path), f"tool:{tool}:{path}")
+    return content
+
+
 def tool_result_block(outcome: ToolOutcome, known: Collection[str]) -> str:
     tool = _tool_name(outcome.name, known)
-    content: Any = outcome.result.content
-    for path in outcome.result.untrusted_paths:
-        content = _label(content, parse_path(path), f"tool:{tool}:{path}")
     envelope: dict[str, Any] = {
         "block": Source.TOOL_RESULT.value,
         "tool": tool,
         "status": outcome.status.value,
         "preloaded": outcome.preloaded,
-        "content": content,
+        "content": labelled_content(outcome.result.content, outcome.result.untrusted_paths, tool),
     }
     if outcome.result.truncated:
         envelope["truncated"] = True
@@ -89,6 +95,9 @@ def history_tool_result_block(
     content: str,
     known: Collection[str],
     untrusted_paths: Sequence[str] = (),
+    *,
+    is_error: bool = False,
+    truncated: bool = False,
 ) -> str:
     """A tool result replayed from history.
 
@@ -96,34 +105,51 @@ def history_tool_result_block(
     exactly as in the turn that ran it. A stored value that isn't a JSON object, or that lists a
     malformed path, is wrapped whole as one string instead: a row the app didn't write as expected
     still can't break out, it only loses its per-field labels.
+
+    The status is only "ok" or "error": the stored block keeps `is_error`, not the live status, so a
+    refusal replays as "error" (its content's `error` code still says which).
     """
     tool = _tool_name(name, known)
     body: Any = content
     try:
         parsed = json.loads(content)
-        steps = [(path, parse_path(path)) for path in untrusted_paths]
+        body = labelled_content(parsed, untrusted_paths, tool) if isinstance(parsed, dict) else body
     except ValueError, RecursionError:
-        parsed = None
-    if isinstance(parsed, dict):
-        body = parsed
-        for path, path_steps in steps:
-            body = _label(body, path_steps, f"tool:{tool}:{path}")
-    return encode({"block": Source.HISTORY_TOOL_RESULT.value, "tool": tool, "content": body})
+        pass
+    envelope: dict[str, Any] = {
+        "block": Source.HISTORY_TOOL_RESULT.value,
+        "tool": tool,
+        "status": "error" if is_error else "ok",
+        "content": body,
+    }
+    if truncated:
+        envelope["truncated"] = True
+    return encode(envelope)
 
 
 def _label(node: Any, steps: Sequence[PathStep], provenance: str) -> Any:
-    """Return a copy of `node` with the value at `steps` wrapped. A path that reaches nothing, or
-    goes through a value of the wrong shape, leaves the node as it was."""
+    """Return a copy of `node` with the value at `steps` wrapped.
+
+    A path that reaches nothing (a missing key, a null) leaves the node as it was. A path that goes
+    through a value of the wrong shape (a string or list where a mapping was expected, a mapping
+    where a list was) wraps that value whole: the tool declared untrusted text somewhere below it,
+    so it fails closed, losing only the label's precision.
+    """
     if not steps:
         return {"untrusted": provenance, "value": node}
+    if node is None:
+        return node
+    if not isinstance(node, Mapping):
+        return {"untrusted": provenance, "value": node}
     step, rest = steps[0], steps[1:]
-    if not isinstance(node, Mapping) or step.key not in node:
+    if step.key not in node:
         return node
     child = node[step.key]
-    if step.each:
-        if not isinstance(child, (list, tuple)):
-            return node
-        labelled: Any = [_label(item, rest, provenance) for item in child]
+    if step.each and child is not None:
+        if isinstance(child, (list, tuple)):
+            labelled: Any = [_label(item, rest, provenance) for item in child]
+        else:
+            labelled = {"untrusted": provenance, "value": child}
     else:
         labelled = _label(child, rest, provenance)
     return {**node, step.key: labelled}
@@ -142,7 +168,10 @@ whether it worked. "preloaded": true means the app ran the tool for you at the s
 - "page_context": the page the user has open in the app, in "content". It says where they are; \
 it holds none of their figures.
 - "history_tool_result": a tool's result from an earlier turn, in "content", from the tool named \
-in "tool".
+in "tool". "status" says whether it worked.
+
+A result with "truncated": true is partial: the tool left rows out to stay under a size limit, \
+and its content says which. Never present it as complete.
 
 Inside a tool result, a value the app imported rather than computed, such as an account label, \
 an instrument or issuer name, or a data provider's note, is wrapped as \

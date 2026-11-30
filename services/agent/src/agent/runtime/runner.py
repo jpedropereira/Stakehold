@@ -33,6 +33,7 @@ from uuid import UUID
 
 import anyio
 from agent.context.assembler import ContextAssembler
+from agent.context.blocks import labelled_content
 from agent.context.types import Step, ToolOutcome, TurnInput
 from agent.models import types as m
 from agent.models.binding import ModelRef
@@ -582,7 +583,10 @@ class AgentRunner:
             except Exception:
                 # A tool failure is shown to the model as a result, never raised through the loop.
                 result = ToolResult.failure("tool_error", "The tool failed.")
-            if serialized_size(result.content) > RESULT_CAP_BYTES:
+            # Measured on the labelled form, the one the model is shown: each label adds its
+            # provenance, which on a long list is more than the raw content.
+            labelled = labelled_content(result.content, result.untrusted_paths, job.tool.name)
+            if serialized_size(labelled) > RESULT_CAP_BYTES:
                 result = ToolResult.failure(
                     "result_too_large", "The result was larger than the size cap and wasn't shown."
                 )

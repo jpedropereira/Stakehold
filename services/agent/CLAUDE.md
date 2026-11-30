@@ -26,7 +26,8 @@ api/ -> runtime/ -> context/ -> personas/
                  -> models/ -> models/adapters/
                  -> observability/
 api/ -> conversations/, consent/
-context/ -> tools/          (the ToolResult type only)
+context/ -> tools/          (tools/base.py's result types only: ToolResult, ToolStatus, and
+                            the untrusted-path parser, PathStep and parse_path)
 ```
 
 Arrows point inward. `runtime/` (`AgentRunner`) doesn't know HTTP, SSE or Postgres exist: it
@@ -34,6 +35,10 @@ receives a `ChatModel`, a toolset and an assembled context, and yields `AgentEve
 run the same runner, the API and the eval harness, so a loop that depended on the transport would
 make the evals test something other than what ships.
 
+- `context/` takes the path parser from `tools/` rather than owning it, because the path syntax is
+  part of `ToolResult`'s contract: `ToolResult` refuses a malformed path when it's built, so
+  owning the parser in `context/` would make `tools/` import `context/`. `test_import_boundary.py`
+  checks the list above.
 - No vendor type crosses the `ChatModel` port. Only `models/adapters/` imports a provider SDK.
 - `agent` never imports `agent_evals` (the dependency runs the other way), nor `pydantic_ai`.
 - Only `observability/` imports the OpenTelemetry SDK. `runtime/` and `models/adapters/` use the
