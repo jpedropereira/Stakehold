@@ -24,7 +24,9 @@ name = "agent"
 version = "0.1.0"
 source = { editable = "services/agent" }
 dependencies = [
+    { name = "anyio" },
     { name = "fastapi" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "python-dotenv" },
     { name = "shared" },
     { name = "uvicorn", extra = ["standard"] },
@@ -32,7 +34,9 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
     { name = "python-dotenv", specifier = ">=1.0" },
     { name = "shared", editable = "services/shared" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },

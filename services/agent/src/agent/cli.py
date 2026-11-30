@@ -11,13 +11,20 @@ from agent.settings import SettingsError
 
 
 def _db_init(_args: argparse.Namespace) -> int:
-    from agent.db.init import STATUS_OK, run_db_init
+    from agent.db.init import UnsafeRole, run_db_init
 
-    result = run_db_init()
-    if result["status"] == STATUS_OK:
-        print(f"role and schema '{result['role']}' created")
+    try:
+        result = run_db_init()
+    except UnsafeRole as exc:
+        print(f"agent db init: {exc}", file=sys.stderr)
+        return 1
+    role = result["role"]
+    if result["role_created"]:
+        print(f"role and schema '{role}' created")
+    elif result["schema_created"]:
+        print(f"schema '{role}' created (role already existed)")
     else:
-        print(f"role and schema '{result['role']}' already present")
+        print(f"role and schema '{role}' already present")
     return 0
 
 

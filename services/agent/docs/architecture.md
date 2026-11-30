@@ -935,7 +935,10 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   moved into `shared` so the two tenants can't drift apart in how they keep the role's password
   out of the server log. PD-21 adds `schema.sql` and `agent_cross_user`. The role and its password
   come from `AGENT_DATABASE_URL`, the URL the app then connects with, so the two can't disagree.
-  `/health` expects the schema named after that role.
+  Because the shared step accepts any existing role, `db init` refuses a role agent-api mustn't
+  hold. The role must be `agent` ([`schema.md`](schema.md)), so the URL can't name the admin role
+  or another tenant's. It must not be the admin URL's user. An existing `agent` role that is a
+  superuser or `BYPASSRLS` is refused rather than reused.
 - **Reaching `app-postgres`: the `stakehold-app-db` network.** `app-postgres` is started by
   `portfolio`'s compose project (see [`portfolio`'s deployment doc](../../portfolio/docs/deployment.md)),
   and `agent`'s containers live in their own project. `portfolio`'s overlay attaches `postgres` to

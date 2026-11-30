@@ -42,6 +42,15 @@ def _optional(name: str) -> str | None:
     return os.environ.get(name) or None
 
 
+def _int(name: str, default: int) -> int:
+    # A SettingsError, not int()'s ValueError, so the CLI reports it as one line naming the
+    # variable instead of a traceback.
+    try:
+        return int_env(name, default)
+    except ValueError:
+        raise SettingsError(f"{name} must be an integer") from None
+
+
 def load_settings() -> Settings:
     load_dotenv()
 
@@ -56,7 +65,7 @@ def load_settings() -> Settings:
         auth_jwks_url=_optional("AGENT_AUTH_JWKS_URL"),
         api_host=os.environ.get("AGENT_API_HOST", "0.0.0.0"),
         # 8003: web is 8000, auth 8001, portfolio 8002, data-store's read API 8082.
-        api_port=int_env("AGENT_API_PORT", 8003),
-        pool_min_size=int_env("AGENT_POOL_MIN_SIZE", 1),
-        pool_max_size=int_env("AGENT_POOL_MAX_SIZE", 10),
+        api_port=_int("AGENT_API_PORT", 8003),
+        pool_min_size=_int("AGENT_POOL_MIN_SIZE", 1),
+        pool_max_size=_int("AGENT_POOL_MAX_SIZE", 10),
     )

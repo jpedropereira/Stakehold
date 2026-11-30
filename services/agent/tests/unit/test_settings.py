@@ -76,3 +76,12 @@ def test_settings_repr_hides_the_secret_and_database_passwords(monkeypatch):
 
     assert "s3cret" not in text
     assert ":pw@" not in text
+
+
+@pytest.mark.parametrize("name", ["AGENT_API_PORT", "AGENT_POOL_MIN_SIZE", "AGENT_POOL_MAX_SIZE"])
+def test_a_non_numeric_integer_setting_is_a_settings_error_naming_it(monkeypatch, name):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv(name, "80o3")
+
+    with pytest.raises(SettingsError, match=f"{name} must be an integer"):
+        load_settings()

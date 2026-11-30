@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Conversational agents (Pedro first) that evaluate a user's portfolio on their behalf"
 requires-python = ">=3.14"
 dependencies = [
+    "anyio>=4",
     "fastapi>=0.115",
+    "psycopg[binary]>=3.3",
     "python-dotenv>=1.0",
     "shared",
     "uvicorn[standard]>=0.34",

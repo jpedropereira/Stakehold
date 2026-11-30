@@ -81,7 +81,8 @@ the container to a compose project of its own was the alternative. It would make
 lifecycle independent of portfolio's, but it adds a fifth stack for one shared container, and every
 service would still start in the same order. **Known limitation:** `agent` can't run unless
 portfolio's stack is up with its overlay, and Compose can't declare that dependency across
-projects. `agent`'s compose file says so, and `scripts/stack.sh` starts portfolio first. Revisit if
+projects. `agent`'s compose file says so. `scripts/stack.sh` doesn't run `agent` yet (PD-27 adds
+it, after portfolio), though it already creates the network. Revisit if
 a third tenant arrives, or if portfolio's stack ever needs to go down while `agent` keeps serving.
 
 Inside that one instance the **database is named for the instance (`app`) and the role for the
