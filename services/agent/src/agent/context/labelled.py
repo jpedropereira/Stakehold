@@ -173,9 +173,15 @@ def _replay_user_block(
 
 
 def _step(step: Step, known: Sequence[str]) -> list[Message]:
-    said: tuple[ContentBlock, ...] = (TextBlock(step.text),) if step.text else ()
-    calls = tuple(ToolCallBlock(c.id, c.name, c.args) for c in step.tool_calls)
-    messages = [Message(Role.ASSISTANT, (*said, *calls))]
+    # The assistant's message as the model produced it, when the runner kept it: a provider can
+    # require its reasoning blocks back unchanged and in place (docs/providers.md). It's model
+    # output, so it isn't wrapped. A step without it is rebuilt from the flattened text and calls.
+    if step.assistant_content:
+        produced = step.assistant_content
+    else:
+        said: tuple[ContentBlock, ...] = (TextBlock(step.text),) if step.text else ()
+        produced = (*said, *(ToolCallBlock(c.id, c.name, c.args) for c in step.tool_calls))
+    messages = [Message(Role.ASSISTANT, produced)]
     if step.outcomes:
         results = tuple(
             ToolResultBlock(

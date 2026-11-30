@@ -115,7 +115,9 @@ the persona covers: what's held, how it has done and how volatile it has been. S
 
 **Arguments.** These are validated against each tool's pydantic model, with `extra="forbid"`:
 
-- `start` and `end` are dates, with `end` not before `start` and neither in the future;
+- `start` and `end` are dates, with `end` not before `start` and neither in the future. The
+  future starts after today in the timezone furthest ahead of UTC (UTC+14), so a user ahead of
+  UTC can ask for their own today just after their midnight;
 - `window` is `portfolio`'s standard-window enum, 3Y by default as on the page.
 
 `get_risk` uses `portfolio`'s default benchmark in v1. A benchmark argument would let the model
@@ -134,7 +136,8 @@ values.
   plus about 67 for its label's provenance. Fifty realistic holdings come to about 17.8 KB
   labelled. Fields another one implies are left out (`priced`: a null
   market value; `mixed_currency`: a null native currency; `unrealized_return_pct`), a holding's
-  `price_date` is given only when it isn't the totals', and a holding in one account carries that
+  `price_date` is given only when it isn't the totals' (so as null on an unpriced holding, which
+  would otherwise read as priced on the totals' date), and a holding in one account carries that
   account's label rather than an `accounts` list.
 - `get_performance`: the value series reduced to month-end points plus the first and last, up to
   60 points; the TWR summary with its reduced points, gap count and excluded holdings. Both are

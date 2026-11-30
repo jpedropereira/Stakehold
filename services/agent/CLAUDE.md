@@ -4,12 +4,14 @@ The `agent` package hosts Stakehold's conversational agents. The first is **Pedr
 user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: the service
 skeleton (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
 containers), the runtime core (the `ChatModel` port, the `Tool` protocol and registry, the
-context and usage ports, and `AgentRunner`), the context assembler that labels outside content,
-and slice 1 of Pedro's read tools over the `PortfolioClient` port (`clients/`: the HTTP client and
-an in-package fake). No adapter, chat route or persistence code exists yet. Read
+context and usage ports, and `AgentRunner`), the `anthropic` adapter, the model catalogue
+(`config/models.yaml`), the context assembler that labels outside content, and slice 1 of Pedro's
+read tools over the `PortfolioClient` port (`clients/`: the HTTP client and an in-package fake).
+No chat route or persistence code exists yet. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
-pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md).
+pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md). The model port, the
+adapters and the model catalogue are in [`docs/providers.md`](docs/providers.md).
 
 ## What it owns, and what it doesn't
 
@@ -41,7 +43,10 @@ make the evals test something other than what ships.
   shaping its rows (`tools/shaping.py`) has to measure it too, so owning it in `context/` would
   make `tools/` import `context/`. The path syntax is `ToolResult`'s contract already: it refuses
   a malformed path when it's built. `test_import_boundary.py` checks the list above.
-- No vendor type crosses the `ChatModel` port. Only `models/adapters/` imports a provider SDK.
+- No vendor type crosses the `ChatModel` port. Within `src/agent`, only `models/adapters/`
+  imports a provider SDK (`tests/unit/test_import_boundary.py`). Tests and
+  `scripts/record_anthropic_conformance.py` may import one to build a client for an adapter or
+  record its responses: they sit outside the package and nothing in it imports them.
 - `agent` never imports `agent_evals` (the dependency runs the other way), nor `pydantic_ai`.
 - Only `observability/` imports the OpenTelemetry SDK. `runtime/` and `models/adapters/` use the
   OpenTelemetry API, which is a no-op until a driver installs the SDK. Span attribute names come
@@ -70,5 +75,11 @@ uv run pytest services/agent -m integration       # needs docker-compose.test.ym
 - Drive the runner with the scripted fake `ChatModel` (`agent.models.scripted`), so loop
   behaviour is deterministic and free. `tests/unit/conftest.py` has the fake tools, assembler,
   clock and in-memory span exporter.
+- Adapters are tested by the conformance suite on recorded responses
+  (`tests/unit/recordings/`, see its `README.md`). Never edit a recording by hand to make a test
+  pass, and don't let a formatter touch one: they're replayed byte for byte. Re-recording costs
+  money, so don't run `scripts/record_anthropic_conformance.py` yourself; ask the user to.
+- A price in `config/models.yaml` is a quoted string from the provider's pricing page, and any
+  price change bumps `pricing_version` (`.claude/rules/consumption.md`).
 - Tests never call a real model. Evals are not tests: they live in `agent-evals`, cost money, and
   run only by hand.

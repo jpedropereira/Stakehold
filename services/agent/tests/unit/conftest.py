@@ -17,16 +17,21 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import anthropic
 import anyio
+import httpx2
 import jwt
 import pytest
 from agent import settings as settings_module
 from agent.context.types import TurnInput
 from agent.models.binding import ModelRef
 from agent.models.pricing import Pricing
+from agent.models.scripted import DEFAULT_CAPABILITIES
 from agent.models.types import (
     Message,
     ModelRequest,
@@ -52,6 +57,8 @@ USER_ID = UUID("00000000-0000-4000-8000-000000000001")
 CONVERSATION_ID = UUID("00000000-0000-4000-8000-0000000000c1")
 TOKEN = "SENTINEL-TOKEN-HEADER.SENTINEL-TOKEN-PAYLOAD.SENTINEL-TOKEN-SIGNATURE"
 USER_MESSAGE = "SENTINEL-USER-MESSAGE how risky is my portfolio?"
+# Not a real key: the conformance cases never leave the process.
+FAKE_PROVIDER_KEY = "sk-ant-SENTINEL-NOT-A-REAL-KEY"  # pragma: allowlist secret
 
 PRICING = Pricing(
     pricing_version="test-1",
@@ -381,6 +388,215 @@ def other_signer() -> Signer:
 @pytest.fixture
 def fetch(signer) -> FakeFetch:
     return FakeFetch(signer.jwks())
+
+
+# -- adapter conformance (docs/providers.md) --------------------------
+
+RECORDINGS = Path(__file__).parent / "recordings"
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """One HTTP exchange an adapter's client makes during a conformance case.
+
+    `kind` is "sse" (a 200 stream from `file`), "http" (an error status with `file`'s JSON body),
+    "drop" (a 200 stream from `file`, then the connection resets), "hang" (a 200 stream from
+    `file`, then nothing more until it's closed), "connect_error" or "timeout".
+    """
+
+    kind: str
+    file: str | None = None
+    status: int = 200
+    headers: tuple[tuple[str, str], ...] = ()
+
+
+def sse(file):
+    return Exchange("sse", file)
+
+
+def http(status, file, **headers):
+    return Exchange("http", file, status, tuple(headers.items()))
+
+
+# The Anthropic recordings for each provider-neutral case. Another adapter adds its own table
+# with the same case names, and the same expectations in test_adapter_conformance.py apply.
+ANTHROPIC_CASES = {
+    "plain_answer": [sse("plain_answer.sse")],
+    "one_tool_call": [sse("one_tool_call.sse")],
+    "parallel_tool_calls": [sse("parallel_tool_calls.sse")],
+    "fragmented_tool_arguments": [sse("fragmented_tool_arguments.sse")],
+    "stop_by_length": [sse("stop_by_length.sse")],
+    "refusal": [sse("refusal.sse")],
+    "reasoning": [sse("reasoning.sse")],
+    "rate_limited_then_answers": [
+        http(429, "rate_limit_error.json", **{"retry-after": "2"}),
+        sse("plain_answer.sse"),
+    ],
+    "server_error_then_answers": [http(500, "api_error.json"), sse("plain_answer.sse")],
+    "overloaded_then_answers": [http(529, "overloaded_error.json"), sse("plain_answer.sse")],
+    "connection_error_then_answers": [Exchange("connect_error"), sse("plain_answer.sse")],
+    "timeout_then_answers": [Exchange("timeout"), sse("plain_answer.sse")],
+    "overloaded_mid_stream_then_answers": [
+        sse("overloaded_mid_stream.sse"),
+        sse("plain_answer.sse"),
+    ],
+    "retries_exhausted": [http(529, "overloaded_error.json")] * 3,
+    "dropped_after_text": [Exchange("drop", "partial_text.sse"), sse("plain_answer.sse")],
+    "bad_request": [http(400, "invalid_request_error.json"), sse("plain_answer.sse")],
+}
+
+CONFORMANCE_CASES = {"anthropic": ANTHROPIC_CASES}
+
+
+class _Dropped(httpx2.AsyncByteStream):
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    async def __aiter__(self):
+        yield self._body
+        raise httpx2.ReadError("connection reset")
+
+
+class _Hanging(httpx2.AsyncByteStream):
+    """Sends `body`, then waits forever. Counts its closes in `closed`.
+
+    The close has a checkpoint, as a real one does, shielded as httpcore2's pooled stream shields
+    it, so a close started in a cancelled scope still finishes."""
+
+    def __init__(self, body: bytes, closed: list[bool]) -> None:
+        self._body = body
+        self._closed = closed
+
+    async def __aiter__(self):
+        yield self._body
+        await anyio.sleep_forever()
+
+    async def aclose(self) -> None:
+        with anyio.CancelScope(shield=True):
+            await anyio.sleep(0)
+        self._closed.append(True)
+
+
+class ReplayTransport(httpx2.MockTransport):
+    """Answers each request with the next exchange, and keeps the requests' JSON bodies.
+
+    `closed` gets one entry for each "hang" response whose body was closed."""
+
+    def __init__(self, adapter: str, exchanges) -> None:
+        self._adapter = adapter
+        self._exchanges = list(exchanges)
+        self.requests: list[dict[str, Any]] = []
+        self.closed: list[bool] = []
+        super().__init__(self._handle)
+
+    def _read(self, file: str) -> bytes:
+        return (RECORDINGS / self._adapter / file).read_bytes()
+
+    def _handle(self, request):
+        self.requests.append(json.loads(request.content))
+        if not self._exchanges:
+            raise AssertionError(f"unexpected request {len(self.requests)}")
+        exchange = self._exchanges.pop(0)
+        stream_headers = {"content-type": "text/event-stream"}
+        if exchange.kind == "sse":
+            return httpx2.Response(200, headers=stream_headers, content=self._read(exchange.file))
+        if exchange.kind == "drop":
+            body = _Dropped(self._read(exchange.file))
+            return httpx2.Response(200, headers=stream_headers, stream=body)
+        if exchange.kind == "hang":
+            body = _Hanging(self._read(exchange.file), self.closed)
+            return httpx2.Response(200, headers=stream_headers, stream=body)
+        if exchange.kind == "http":
+            return httpx2.Response(
+                exchange.status,
+                headers={"content-type": "application/json", **dict(exchange.headers)},
+                content=self._read(exchange.file),
+            )
+        if exchange.kind == "connect_error":
+            raise httpx2.ConnectError("connection refused")
+        if exchange.kind == "timeout":
+            raise httpx2.ReadTimeout("read timed out")
+        raise AssertionError(f"unknown exchange kind {exchange.kind}")
+
+
+@dataclass
+class Replay:
+    """A `ChatModel` replaying a case, the requests it sent and the backoff delays it slept."""
+
+    model: Any
+    transport: ReplayTransport
+    sleeps: list[float]
+
+
+def _anthropic_replay(transport: ReplayTransport, sleeps: list[float], **overrides) -> Any:
+    from agent.models.adapters.anthropic import (
+        AnthropicChatModel,
+        AnthropicOptions,
+        RetryPolicy,
+    )
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    client = anthropic.AsyncAnthropic(
+        api_key=FAKE_PROVIDER_KEY,
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=transport),
+    )
+    kwargs = {
+        "model_name": "claude-haiku-5-5",
+        "capabilities": DEFAULT_CAPABILITIES,
+        "options": AnthropicOptions(),
+        "default_max_output_tokens": 8_000,
+        "client": client,
+        "retry": RetryPolicy(max_attempts=3, base_delay=0.5, max_delay=8.0),
+        "sleep": sleep,
+        # Fixed jitter: every backoff is exactly its base delay.
+        "jitter": lambda: 1.0,
+    }
+    kwargs.update(overrides)
+    return AnthropicChatModel(**kwargs)
+
+
+_REPLAY_BUILDERS = {"anthropic": _anthropic_replay}
+
+
+@pytest.fixture
+def replay():
+    """`replay(adapter, case)` or `replay(adapter, exchanges=[...])`: a model over recordings."""
+
+    def build(adapter: str, case: str | None = None, *, exchanges=None, **overrides) -> Replay:
+        if exchanges is None:
+            exchanges = CONFORMANCE_CASES[adapter][case]
+        transport = ReplayTransport(adapter, exchanges)
+        sleeps: list[float] = []
+        model = _REPLAY_BUILDERS[adapter](transport, sleeps, **overrides)
+        return Replay(model, transport, sleeps)
+
+    return build
+
+
+@pytest.fixture
+def exchange():
+    """Builders for one-off exchanges, e.g. `exchange.sse(file)` or `exchange.http(429, file)`."""
+    return SimpleNamespace(
+        sse=sse,
+        http=http,
+        drop=lambda file: Exchange("drop", file),
+        hang=lambda file: Exchange("hang", file),
+        connect_error=lambda: Exchange("connect_error"),
+        timeout=lambda: Exchange("timeout"),
+    )
+
+
+@pytest.fixture
+def conformance_cases():
+    return CONFORMANCE_CASES
+
+
+@pytest.fixture
+def fake_provider_key():
+    return FAKE_PROVIDER_KEY
 
 
 # --- portfolio's response shapes (PD-14) ---

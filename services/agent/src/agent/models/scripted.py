@@ -12,6 +12,7 @@ from agent.models.types import (
     ModelCapabilities,
     ModelEvent,
     ModelRequest,
+    ReasoningBlock,
     Stop,
     StopReason,
     TextDelta,
@@ -93,9 +94,16 @@ def answer(
     ]
 
 
-def tool_step(*calls: ToolCall, usage: Usage = Usage(), text: str = "") -> list[ScriptItem]:
-    """A one-attempt call that asks for `calls`."""
-    items: list[ScriptItem] = [TextDelta(text)] if text else []
+def tool_step(
+    *calls: ToolCall,
+    usage: Usage = Usage(),
+    text: str = "",
+    reasoning: Sequence[ReasoningBlock] = (),
+) -> list[ScriptItem]:
+    """A one-attempt call that asks for `calls`, after its `reasoning` and `text`."""
+    items: list[ScriptItem] = [*reasoning]
+    if text:
+        items.append(TextDelta(text))
     return [
         *items,
         *calls,

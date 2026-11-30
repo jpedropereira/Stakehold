@@ -14,7 +14,7 @@ dist/
 
 # Testing
 .pytest_cache/
-.testmondata
+.testmondata*
 .coverage
 htmlcov/
 

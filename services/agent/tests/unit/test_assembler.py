@@ -10,6 +10,7 @@ from agent.context.labelled import LabelledContextAssembler
 from agent.context.types import Step, ToolOutcome, TurnInput
 from agent.models.types import (
     Message,
+    ReasoningBlock,
     Role,
     TextBlock,
     ToolCall,
@@ -362,6 +363,28 @@ def test_this_turns_steps_follow_the_current_message():
         "value": INJECTION,
     }
     assert json.loads(refused.content)["status"] == "refused"
+
+
+def test_a_step_replays_the_assistant_message_as_the_model_produced_it():
+    # Signed reasoning must go back unchanged and in place, before the text and calls it led to.
+    thinking = ReasoningBlock("anthropic", {"type": "thinking", "thinking": "t", "signature": "s"})
+    produced = (
+        thinking,
+        TextBlock("Let me check."),
+        ToolCallBlock("c1", "get_risk", {}),
+    )
+    outcome = ToolOutcome("get_risk", "c1", ToolStatus.OK, ToolResult(content={"vol": 0.1}))
+    step = Step(
+        text="Let me check.",
+        tool_calls=(ToolCall("c1", "get_risk", {}),),
+        outcomes=(outcome,),
+        assistant_content=produced,
+    )
+
+    *_, assistant, results = assemble(steps=(step,)).messages
+
+    assert assistant.content == produced
+    assert [b.call_id for b in results.content] == ["c1"]
 
 
 def test_a_step_without_text_has_only_its_calls():

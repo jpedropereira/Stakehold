@@ -2,7 +2,7 @@
 
 All of these are `agent`'s own. No provider SDK type crosses the port: adapters translate a
 `ModelRequest` into their provider's request and the provider's stream back into `ModelEvent`s
-(docs/architecture.md, "Provider abstraction").
+(docs/providers.md).
 """
 
 from collections.abc import Mapping
@@ -61,7 +61,21 @@ class ToolResultBlock:
     truncated: bool = False
 
 
-ContentBlock = TextBlock | ToolCallBlock | ToolResultBlock
+@dataclass(frozen=True)
+class ReasoningBlock:
+    """The model's reasoning, opaque to everything but the adapter that produced it.
+
+    Anthropic's thinking blocks are signed and must be sent back unchanged on later requests, so
+    the adapter streams one of these per block and replays its `payload` as is. An adapter drops a
+    block whose `provider` isn't its own. `payload` is JSON-able, so it can be persisted. It's
+    content: never logged, never put on a span or an `AgentEvent`.
+    """
+
+    provider: str
+    payload: Mapping[str, Any]
+
+
+ContentBlock = TextBlock | ToolCallBlock | ToolResultBlock | ReasoningBlock
 
 
 @dataclass(frozen=True)
@@ -195,4 +209,4 @@ class UsageReport:
     final: bool = True
 
 
-ModelEvent = TextDelta | ToolCall | UsageReport | Stop
+ModelEvent = TextDelta | ToolCall | ReasoningBlock | UsageReport | Stop
