@@ -64,9 +64,10 @@ def excluded(holdings: Iterable[ExcludedHolding]) -> list[dict[str, str]]:
 
 def jsonable(value: Any) -> Any:
     """A figure as the model sees it. A Decimal becomes its string, so `"1200.00"` stays
-    `"1200.00"`: the precision `portfolio` returned, which the persona repeats as given."""
+    `"1200.00"`: the precision `portfolio` returned, which the persona repeats as given. Always in
+    plain notation: `str` would turn 0.00000012 into `"1.2E-7"`, which the persona would repeat."""
     if isinstance(value, Decimal):
-        return str(value)
+        return format(value, "f")
     if isinstance(value, date):
         return value.isoformat()
     return value
@@ -101,11 +102,11 @@ def fit(build: Callable[[int], Mapping[str, Any]], rows: int) -> tuple[Mapping[s
     """Build content with as many of `rows` as fit under the size cap.
 
     `build(n)` makes the content with the first `n` rows (the tool decides which rows come first,
-    so which are dropped). Returns the content and whether any row was dropped. The runner's own
-    backstop still fails a result that is over the cap with no rows at all.
+    so which are dropped). Returns the content and whether any row was dropped. Content over the
+    cap with no rows left is returned as it is, for the runner's backstop to fail.
     """
     content = build(rows)
-    if serialized_size(content) <= RESULT_CAP_BYTES:
+    if rows == 0 or serialized_size(content) <= RESULT_CAP_BYTES:
         return content, False
     # Fewest rows dropped that fit: the size grows with n, so search on it.
     low, high = 0, rows - 1

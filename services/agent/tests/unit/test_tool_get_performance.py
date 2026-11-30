@@ -1,7 +1,8 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from agent.clients.fake import FakePortfolioClient
+from agent.tools import performance
 from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
 from agent.tools.performance import GetPerformance
 from pydantic import ValidationError
@@ -124,6 +125,34 @@ def test_end_before_start_is_refused():
 def test_a_date_in_the_future_is_refused(field):
     with pytest.raises(ValidationError):
         GetPerformance.input_model(**{field: date(2999, 1, 1)})
+
+
+class _ClockAt:
+    """Stands in for the module's `datetime`, with `now` fixed."""
+
+    def __init__(self, moment: datetime) -> None:
+        self._moment = moment
+
+    def now(self, tz=None):
+        return self._moment.astimezone(tz)
+
+
+@pytest.mark.parametrize("field", ["start", "end"])
+def test_today_for_a_user_ahead_of_utc_is_accepted(field, monkeypatch):
+    # 23:30 UTC on 1 July is already 2 July in Lisbon (UTC+1) and everywhere east of it.
+    monkeypatch.setattr(performance, "datetime", _ClockAt(datetime(2026, 7, 1, 23, 30, tzinfo=UTC)))
+
+    args = GetPerformance.input_model(**{field: date(2026, 7, 2)})
+
+    assert getattr(args, field) == date(2026, 7, 2)
+
+
+@pytest.mark.parametrize("field", ["start", "end"])
+def test_a_date_after_today_everywhere_is_refused(field, monkeypatch):
+    monkeypatch.setattr(performance, "datetime", _ClockAt(datetime(2026, 7, 1, 23, 30, tzinfo=UTC)))
+
+    with pytest.raises(ValidationError):
+        GetPerformance.input_model(**{field: date(2026, 7, 3)})
 
 
 def test_an_extra_argument_is_refused():
