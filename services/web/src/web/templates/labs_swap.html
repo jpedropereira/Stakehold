@@ -1,4 +1,4 @@
-{% from "partials/_labs_figures.html" import period_switch, window_switch, form_kept with context %}
+{% from "partials/_labs_figures.html" import period_switch, window_switch, form_kept, save_kept_inputs, rebalance_switch with context %}
 {% from "partials/_kept.html" import kept_inputs %}
 {# The answer to a Labs switch's htmx request (UX-10, api/labs.py): the region it swaps, then,
    out of band, everything outside it whose query carries the choice, so no link or form on the
@@ -12,3 +12,6 @@
 {% endif %}
 {% if risk %}{{ kept_inputs("labs-benchmark-kept", benchmark_kept, oob=true) }}{% endif %}
 {{ form_kept(oob=true) }}
+{# Only where labs.html draws them: an oob element with no target is an htmx error. #}
+{% if sent and not backtest_error and backtest.mix is not none %}{{ rebalance_switch(oob=true) }}{% endif %}
+{% if can_save %}{{ save_kept_inputs(oob=true) }}{% endif %}

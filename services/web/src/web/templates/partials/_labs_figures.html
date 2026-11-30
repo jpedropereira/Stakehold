@@ -45,8 +45,26 @@ Against {{ ticker(bench.ticker, ticker_names) }}{% if not bench.available %}: un
 {% macro window_switch(oob=false) -%}
 {{ segmented_links("Comparison window", risk_window_links, risk_window, mono=true, class_="labs-risk-windows", id="labs-risk-windows", swap="labs-risk-compare", oob=oob) }}
 {%- endmacro %}
-{# The mix form's hidden inputs: the chart's period, the risk comparison's window and the
-   benchmark stay chosen across an update. #}
+{# The rebalancing switch (LF-2). Plain links, never a swap: the choice changes the table, the
+   chart and the risk section, so each reloads the page at the returns. Its links carry the
+   period and the window, so both swaps send it out of band. #}
+{% macro rebalance_switch(oob=false) -%}
+{{ segmented_links("Rebalancing", rebalance_links, rebalance, labels={"none": "Buy and hold", "monthly": "Monthly", "quarterly": "Quarterly", "yearly": "Yearly"}, class_="labs-rebalance", id="labs-rebalance", oob=oob) }}
+{%- endmacro %}
+{# How the mix was held, for the copy that says so: after "bought on its first day at these
+   weights". #}
+{% macro held_phrase() -%}
+{%- if rebalance == "none" -%}and held ({{ term("buy and hold", "buy-and-hold") }})
+{%- else -%}and {{ term("rebalanced", "rebalancing") }} to those weights at the end of each {{ {"monthly": "month", "quarterly": "quarter", "yearly": "year"}[rebalance] }}
+{%- endif -%}
+{%- endmacro %}
+{# The save form's hidden inputs (LF-1): the view the page comes back to after a save. Only the
+   choices in the query, as saved_labs.py carries them. #}
+{% macro save_kept_inputs(oob=false) -%}
+{{ kept_inputs("labs-save-kept", save_kept, oob=oob) }}
+{%- endmacro %}
+{# The mix form's hidden inputs: the chart's period, the risk comparison's window, the
+   benchmark and the rebalancing stay chosen across an update. #}
 {% macro form_kept(oob=false) -%}
-{{ kept_inputs("labs-form-kept", [("period", period), ("risk_window", risk_window), ("benchmark", benchmark)], oob=oob) }}
+{{ kept_inputs("labs-form-kept", [("period", period), ("risk_window", risk_window), ("benchmark", benchmark), ("rebalance", rebalance)], oob=oob) }}
 {%- endmacro %}

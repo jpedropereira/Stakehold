@@ -33,6 +33,7 @@ from portfolio.labs.calculator import (
     AssetInput,
     BacktestResult,
     Period,
+    Rebalance,
     compute_backtest,
 )
 from portfolio.labs.risk import (
@@ -94,11 +95,12 @@ def run_backtest(
     period: Period,
     *,
     benchmark: str = DEFAULT_BENCHMARK,
+    rebalance: Rebalance = Rebalance.NONE,
     today: date | None = None,
 ) -> LabsBacktest:
     """Backtest `mix` (ticker, weight) pairs, with the growth series for `period` and the risk
-    table measured against `benchmark`. The mix is assumed valid (non-empty, unique tickers,
-    positive weights): the API checks that first."""
+    table measured against `benchmark`, the mix rebalanced as `rebalance` says. The mix is
+    assumed valid (non-empty, unique tickers, positive weights): the API checks that first."""
     today = today or date.today()
     fetched_or_not = fetch.fetch_series(
         datastore_client, [ticker for ticker, _ in mix], EPOCH, today
@@ -125,7 +127,7 @@ def run_backtest(
         if ticker in fetched
     ]
     if inputs:
-        result = compute_backtest(inputs, growth_period=period)
+        result = compute_backtest(inputs, growth_period=period, rebalance=rebalance)
     else:
         result = BacktestResult(end_date=None, mix=None, assets=[], unavailable=[], growth=None)
     for unavailable in result.unavailable:
@@ -147,7 +149,7 @@ def run_backtest(
             )
             statuses.append(AssetStatus(ticker, INCLUDED, None))
 
-    risk = _risk(datastore_client, inputs, result, benchmark, today) if inputs else None
+    risk = _risk(datastore_client, inputs, result, benchmark, rebalance, today) if inputs else None
     return LabsBacktest(result=result, statuses=statuses, risk=risk)
 
 
@@ -156,6 +158,7 @@ def _risk(
     inputs: Sequence[AssetInput],
     result: BacktestResult,
     benchmark_ticker: str,
+    rebalance: Rebalance,
     today: date,
 ) -> BacktestRisk | None:
     span = risk_free_span(result)
@@ -164,7 +167,7 @@ def _risk(
     else:
         risk_free = _fetch_risk_free(datastore_client, *span)
     benchmark = fetch_benchmark(datastore_client, benchmark_ticker, today, context="backtest risk")
-    risk = compute_backtest_risk(inputs, risk_free, result.growth, benchmark)
+    risk = compute_backtest_risk(inputs, risk_free, result.growth, benchmark, rebalance)
     if risk is not None:
         _log_risk(risk)
     return risk

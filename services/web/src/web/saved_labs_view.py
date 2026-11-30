@@ -14,6 +14,9 @@ from web.labs_mix import MixRow, canonical_query, parse_weight
 from web.portfolio_client.base import SavedLab
 
 STATUS_PARAMS = frozenset({"saved", "lab_deleted"})
+# The view choices /labs's save form sends and the save carries back to the page, when the query
+# has them: one list for both, so a new choice can't reach the form and be dropped by the save.
+VIEW_KEYS = ("period", "risk_window", "benchmark", "rebalance")
 
 
 def lab_rows(lab: SavedLab) -> tuple[MixRow, ...]:

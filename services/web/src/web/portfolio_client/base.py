@@ -302,6 +302,10 @@ class TrackedTickerAddResult:
 
 # portfolio's labs Period values, in the table's column order. web can't import portfolio's enum.
 BACKTEST_PERIODS = ("1M", "3M", "6M", "1Y", "2Y", "5Y", "Max")
+# How often the backtest splits the mix again by its weights (LF-2), as portfolio spells each;
+# "none" is buy and hold, its default.
+BACKTEST_REBALANCES = ("none", "monthly", "quarterly", "yearly")
+DEFAULT_REBALANCE = "none"
 
 
 @dataclass(frozen=True)
@@ -1074,9 +1078,15 @@ class PortfolioClient(Protocol):
     # A Labs backtest of (ticker, weight) pairs; weights are normalized by portfolio. Read-only
     # despite the POST. An asset portfolio can't backtest is a status in the result, not an
     # error; InvalidPortfolioRequest means the mix itself was rejected. An unavailable
-    # `benchmark` isn't an error either: the result's risk.benchmark says why.
+    # `benchmark` isn't an error either: the result's risk.benchmark says why. `rebalance` is
+    # one of BACKTEST_REBALANCES (LF-2).
     async def backtest(
-        self, *, assets: list[tuple[str, Decimal]], period: str, benchmark: str
+        self,
+        *,
+        assets: list[tuple[str, Decimal]],
+        period: str,
+        benchmark: str,
+        rebalance: str = DEFAULT_REBALANCE,
     ) -> Backtest: ...
 
     # This user's ex-post risk figures over the standard windows (RK-11), and against

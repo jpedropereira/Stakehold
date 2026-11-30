@@ -23,7 +23,7 @@ from portfolio.datastore_client.base import (
 from portfolio.errors import DataStoreApiError
 from portfolio.eur_returns.fetch import Fetched
 from portfolio.labs import flows
-from portfolio.labs.calculator import AssetInput, Period, compute_backtest
+from portfolio.labs.calculator import AssetInput, Period, Rebalance, compute_backtest
 from portfolio.labs.risk import (
     BenchmarkStatus,
     RiskFree,
@@ -123,6 +123,27 @@ def test_included_assets_get_the_calculators_result_and_statuses_in_input_order(
     )
     assert outcome.result == expected
     assert _statuses(outcome) == [("B", "included", None), ("A", "included", None)]
+
+
+def test_the_rebalancing_reaches_the_calculator_and_the_risk_table():
+    client = _FakeDataStoreClient(
+        info={"B": USD, "A": EUR},
+        prices={"B": _prices("0.01", "0.02", "0"), "A": _prices("0.05", "-0.02", "0.01")},
+        fx={"USD": USD_FX},
+    )
+
+    outcome = _run(client, [("B", "60"), ("A", "40")], rebalance=Rebalance.MONTHLY)
+
+    expected = compute_backtest(
+        [
+            AssetInput("B", Decimal("60"), _prices("0.01", "0.02", "0"), USD_FX),
+            AssetInput("A", Decimal("40"), _prices("0.05", "-0.02", "0.01"), None),
+        ],
+        growth_period=Period.MAX,
+        rebalance=Rebalance.MONTHLY,
+    )
+    assert outcome.result == expected
+    assert outcome.risk.label == "rebalanced monthly"
 
 
 def test_whole_histories_are_fetched_from_the_epoch_to_today():

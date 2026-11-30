@@ -4,7 +4,7 @@
 {% from "partials/_term.html" import term %}
 {% from "partials/_benchmark_field.html" import benchmark_form %}
 {% from "partials/_ticker.html" import ticker, ticker_list, ticker_option %}
-{% from "partials/_labs_figures.html" import mix_leaves_out, risk_cell, measure_label, against_heading, form_kept with context %}
+{% from "partials/_labs_figures.html" import mix_leaves_out, risk_cell, measure_label, against_heading, form_kept, save_kept_inputs, rebalance_switch, held_phrase with context %}
 {% from "partials/_fold.html" import fold %}
 {% from "partials/_delete_dialog.html" import delete_dialog %}
 {% block title %}Labs — Stakehold{% endblock %}
@@ -50,12 +50,11 @@
   <h1>Labs</h1>
   {% if edited %}
   <p class="entry-subtitle">A {{ term("backtest", "backtest") }} of your mix: how it would
-    have done over each period, bought on its first day at these weights and held
-    ({{ term("buy and hold", "buy-and-hold") }}).</p>
+    have done over each period, bought on its first day at these weights {{ held_phrase() }}.</p>
   {% else %}
   <p class="entry-subtitle">A {{ term("backtest", "backtest") }} of your current holdings at
-    today's weights: how they would have done over each period, bought on its first day and
-    held ({{ term("buy and hold", "buy-and-hold") }}).</p>
+    today's weights: how they would have done over each period, bought on its first day
+    {{ held_phrase() }}.</p>
   {% endif %}
   <p class="glossary-link"><a href="/glossary">What these figures mean</a></p>
 </section>
@@ -121,9 +120,7 @@
     <input type="hidden" name="ticker" value="{{ row.ticker }}">
     <input type="hidden" name="weight" value="{{ row.weight }}">
     {% endfor %}
-    {% for key, value in save_kept %}
-    <input type="hidden" name="{{ key }}" value="{{ value }}">
-    {% endfor %}
+    {{ save_kept_inputs() }}
     <div class="field">
       <label for="lab-name">Save this mix as</label>
       <input type="text" id="lab-name" name="name" maxlength="100" required autocomplete="off" value="{{ current_lab.name if current_lab else '' }}">
@@ -176,6 +173,7 @@
   <p class="entry-empty">None of {{ "these assets" if edited else "your holdings" }} could be backtested.</p>
   {% else %}
   {% set max_period = backtest.mix.periods["Max"] %}
+  {{ rebalance_switch() }}
   <p class="as-of">Returns in euros, dividends included, to <span class="mono">{{ backtest.end_date | date }}</span>.</p>
   {# Stacks at phone width like the holdings tables (web.css, .stack-table), with the same
      explicit roles and data-labels; between phone width and the point its nine columns fit, it
@@ -240,7 +238,7 @@
     {% set risk_summary %}By window and per asset, against {{ ticker(risk.benchmark.ticker, ticker_names, focusable=false) }}{% endset %}
     {% call fold(risk_summary, open=risk_open, class_="labs-risk-fold") %}
     <p class="entry-subtitle">Historical risk of the mix and its assets, measured on the same
-      {{ term(risk.label, "buy-and-hold") }} backtest, in euros, to
+      {{ term(risk.label, "buy-and-hold" if rebalance == "none" else "rebalancing") }} backtest, in euros, to
       <span class="mono">{{ risk.end_date | date }}</span>.</p>
     {% if risk.common_start and risk.limited_by %}
     <p class="labs-note">Every window starts on or after <span class="mono">{{ risk.common_start | date }}</span>, the first day <span class="mono">{{ risk.limited_by | join(" and ") }}</span> {{ "has" if risk.limited_by | length == 1 else "have" }} a price, so every row covers the same days ({{ term("windows", "risk-windows") }}).</p>

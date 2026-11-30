@@ -26,7 +26,14 @@ The rules, as agreed for RK-8 (docs/roadmap-archive/risk.md):
   VaR's day mask removes. The levels are converted to floats once and weighted with numpy:
   per-day Decimal sums over five windows and up to 50 assets would cost seconds, and float
   rounding is far below a risk figure's sampling error. A unit test checks that the 1Y and 5Y
-  cumulative returns match Labs' Decimal ones.
+  cumulative returns match Labs' Decimal ones. With rebalancing (LF-2), the mix is split again
+  by its weights on the calculator's own `rebalance_dates` for the window, and the table's label
+  names the choice (`label_for`). Each split starts a new segment, scaled by the value the one
+  before it ended on, so both paths rebalance one mix on the same days. Labs' period table and
+  this table would otherwise describe different mixes. The weekly series, bought on the Friday
+  on or before the window's start, counts its rebalance dates from the window's start too: a
+  month-end between that Friday and the start would otherwise be a split the daily figures
+  never make.
 - **Gaps (R5).** The mix's return on a day any asset's return is NULL is a gap, None, while the
   levels stay bridged as Labs builds them. An asset's own row is its r_eur from eur_returns/
   (spec stream 1) on its own calendar, NULLs kept.
@@ -80,9 +87,11 @@ from portfolio.labs.calculator import (
     BacktestResult,
     GrowthSeries,
     Period,
+    Rebalance,
     Unavailable,
     build_series,
     growth_line,
+    rebalance_dates,
 )
 from portfolio.risk.relative import (
     BenchmarkReturns,
@@ -104,6 +113,11 @@ from portfolio.risk.weekly import friday_on_or_before, to_weekly
 from portfolio.risk.windows import StandardWindow, standard_windows, years_before
 
 LABEL = "buy & hold (drifting)"
+_REBALANCED_LABELS = {
+    Rebalance.MONTHLY: "rebalanced monthly",
+    Rebalance.QUARTERLY: "rebalanced quarterly",
+    Rebalance.YEARLY: "rebalanced yearly",
+}
 NO_OVERLAP = "the assets' histories don't overlap"
 
 # A risk-free return starting on a date uses the rate published on or before it, so the fetch
@@ -194,6 +208,11 @@ class BacktestRisk:
     drawdown: DrawdownSeries | None  # None when the mix has no growth line
 
 
+def label_for(rebalance: Rebalance) -> str:
+    """How the risk table names the mix it measured (LF-2)."""
+    return _REBALANCED_LABELS.get(rebalance, LABEL)
+
+
 def risk_free_span(result: BacktestResult) -> tuple[date, date] | None:
     """The range of risk-free rates compute_backtest_risk needs for `result`: from just before
     the common start to the end. None when no window can be covered."""
@@ -210,10 +229,12 @@ def compute_backtest_risk(
     risk_free: RiskFree | RiskFreeMissing,
     growth: GrowthSeries | None,
     benchmark: Benchmark | BenchmarkUnavailable,
+    rebalance: Rebalance = Rebalance.NONE,
 ) -> BacktestRisk | None:
     """The risk table for the assets compute_backtest was given, measured against
-    `benchmark`, and the drawdown of its `growth` series. None when no asset is available, as
-    compute_backtest has no figures then."""
+    `benchmark`, and the drawdown of its `growth` series. `rebalance` must be what
+    compute_backtest was given, so the mix here is the mix there. None when no asset is
+    available, as compute_backtest has no figures then."""
     series = [s for s in map(build_series, assets) if not isinstance(s, Unavailable)]
     if not series:
         return None
@@ -251,12 +272,13 @@ def compute_backtest_risk(
     levels = {s.ticker: _EurLevels(s) for s in series}
 
     def mix_series(window: Window) -> tuple[ReturnSeries, ReturnSeries]:
-        daily = _mix_daily(series, levels, weights, window)
+        daily = _mix_daily(series, levels, weights, window, rebalance)
         week_start = friday_on_or_before(window.start)
         if week_start == window.start or week_start < common_start:
             return daily, to_weekly(daily)
         bought_on_friday = Window(window.label, week_start, window.end)
-        return daily, to_weekly(_mix_daily(series, levels, weights, bought_on_friday))
+        weekly = _mix_daily(series, levels, weights, bought_on_friday, rebalance, window.start)
+        return daily, to_weekly(weekly)
 
     mix = row(
         None,
@@ -273,7 +295,7 @@ def compute_backtest_risk(
         )
 
     return BacktestRisk(
-        label=LABEL,
+        label=label_for(rebalance),
         end_date=end,
         common_start=common_start if overlap else None,
         limited_by=limited_by if overlap else [],
@@ -401,14 +423,37 @@ def _mix_daily(
     levels: Mapping[str, _EurLevels],
     weights: Mapping[str, float],
     window: Window,
+    rebalance: Rebalance,
+    schedule_start: date | None = None,
 ) -> ReturnSeries:
-    """The mix bought on the window's start and held, as daily returns on the union calendar."""
+    """The mix bought on the window's start, held, and split again on each of the calculator's
+    rebalance dates, as daily returns on the union calendar. Each segment is weighted from its
+    own entry and scaled by the value the one before it ended on.
+
+    `schedule_start` is the start the rebalance dates are counted from, when it isn't the
+    window's: the weekly series is bought on the Friday before the daily one, but rebalances on
+    the same days, so a month-end between that Friday and the window's start isn't one."""
     days = sorted({d for s in series for d in s.dates if window.start < d <= window.end})
     points = np.array([window.start.toordinal(), *(d.toordinal() for d in days)])
+    level = {s.ticker: levels[s.ticker].on(points) for s in series}
+    # points[0] is the start, so day k of `days` is point k + 1.
+    position = {day: k + 1 for k, day in enumerate(days)}
+    entries = [
+        0,
+        *(
+            position[d]
+            for d in rebalance_dates(days, schedule_start or window.start, window.end, rebalance)
+        ),
+    ]
     value = np.zeros(len(points))
-    for s in series:
-        level = levels[s.ticker].on(points)
-        value += weights[s.ticker] * level / level[0]
+    base = 1.0
+    for lo, hi in zip(entries, [*entries[1:], len(points) - 1]):
+        segment = np.zeros(hi - lo + 1)
+        for s in series:
+            held = level[s.ticker][lo : hi + 1]
+            segment += weights[s.ticker] * held / held[0]
+        value[lo : hi + 1] = base * segment
+        base = value[hi]
     returns = value[1:] / value[:-1] - 1.0
     gaps = {d for s in series for d in s.gap_dates}
     values = tuple(None if d in gaps else float(r) for d, r in zip(days, returns))

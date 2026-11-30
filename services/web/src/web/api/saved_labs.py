@@ -31,7 +31,7 @@ from web.portfolio_client.errors import (
     SavedLabNameTaken,
     SavedLabNotFound,
 )
-from web.saved_labs_view import back_query, mix_summary
+from web.saved_labs_view import VIEW_KEYS, back_query, mix_summary
 from web.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,6 @@ _SAVE_LEAD = "Couldn't save the lab."
 _DELETE_LEAD = "Couldn't delete."
 _SAVE_UNAVAILABLE = "Can't reach the portfolio service right now, so the lab wasn't saved."
 _DELETE_UNAVAILABLE = "Can't reach the portfolio service right now, so the lab wasn't deleted."
-_VIEW_KEYS = ("period", "risk_window", "benchmark")
 
 
 def _without_form_keys(context: dict) -> dict:
@@ -94,7 +93,7 @@ async def save_lab(
     replace = fields.get("replace") == "1"
     form = parse_mix([(k, v) for k, v in items if k in ("ticker", "weight")] or [("ticker", "")])
     rows: tuple[MixRow, ...] = form.rows
-    kept = [(k, fields[k]) for k in _VIEW_KEYS if fields.get(k)]
+    kept = [(k, fields[k]) for k in VIEW_KEYS if fields.get(k)]
 
     def render(status_code: int, **extra) -> Response:
         token = ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure)

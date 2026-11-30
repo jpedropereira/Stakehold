@@ -267,6 +267,26 @@ upstream calls) is in [`architecture.md`](architecture.md) and [`endpoints.md`](
     `?benchmark=IWDA.AS&period=Max` (the line, with and without AAPL's line on) and
     `?benchmark=NOPE.XX` (unavailable). The fake's VWCE.DE starts after Max's first day, so the
     default Max chart shows the no-line note.
+- **Rebalancing on /labs (LF-2).** portfolio's backtest takes `rebalance`: buy and hold, or the
+  mix split again by its weights at the close of the last trading day of each calendar month,
+  quarter or year (the rule is in portfolio's `labs/calculator.py`).
+  - *A switch above the returns table (agreed with the plan).* "Buy and hold · Monthly ·
+    Quarterly · Yearly", the shared segmented control, held in `?rebalance=`, buy and hold by
+    default and in place of anything else. Above the table because the table is the first thing
+    it changes. Plain links back at `#labs-returns-title`, never a section swap (UX-10): the
+    choice changes the table, the chart and the risk section, so there is no one region to
+    swap. The period links, window links, benchmark form, mix form, save form and remove's
+    redirect all keep it. *Rejected: a field in "Edit the mix"*, for the same reason as the
+    benchmark's: it would be submitted with the mix's Update.
+  - *The copy names the choice.* The intro's "bought on its first day at these weights and
+    held (buy and hold)" reads "and rebalanced to those weights at the end of each month" (quarter,
+    year), linking a new glossary entry, `#rebalancing`, which also says trading costs and
+    taxes aren't counted. The risk section's label is portfolio's ("rebalanced monthly") and
+    links to it too.
+  - *Not saved with a lab.* Like the period and the benchmark, it is a view choice; a save
+    carries it back to the page. Saving it would need a `saved_labs` schema change, deferred.
+    The form and the save route read the view's keys from one list,
+    `saved_labs_view.VIEW_KEYS`: with two copies, the save dropped the new key.
 - **The mix editor first (UX-8).** The form drives every figure on the page, but it sat at the
   bottom, after three tables and two charts. A page's main action now comes before the results
   it produces.
@@ -315,7 +335,9 @@ upstream calls) is in [`architecture.md`](architecture.md) and [`endpoints.md`](
   `#labs-risk-compare`, inside the risk fold. Their links now end with that anchor, not
   `#labs-risk`. Each swap response also carries out-of-band copies of the other switch, the
   benchmark form's hidden inputs and the mix form's (`#labs-form-kept`), which all hold both
-  choices. The regions live in `partials/_labs_growth.html` and `partials/_labs_compare.html`,
+  choices. Since LF-2 they also carry the rebalancing switch (`#labs-rebalance`), whose
+  reload links hold both, and the save form's view inputs (`#labs-save-kept`). Before that, a
+  save made after a swap brought back the period or window from before it. The regions live in `partials/_labs_growth.html` and `partials/_labs_compare.html`,
   and the macros both they and the page use in `partials/_labs_figures.html`. A failed
   backtest in a swap shows its banner in the region, since the page's own notice isn't sent.
   The pattern: "Section switches" in [`ui-architecture.md`](ui-architecture.md).

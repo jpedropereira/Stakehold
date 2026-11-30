@@ -505,7 +505,10 @@ Every route `web` serves, with what it requires and which upstream calls it make
   covered, and the risk-free status). RK-14 added `?benchmark=` (`benchmark_param.py`), sent
   with the backtest. Unlike the window it reruns a different backtest, so its form re-sends the
   rest of the query as hidden inputs; the log line adds the benchmark, whether it is available,
-  and whether it has a growth line.
+  and whether it has a growth line. LF-2 added `?rebalance=` (none, monthly, quarterly or
+  yearly; none when absent or anything else, logged), sent with the backtest. It changes the
+  table, the chart and the risk section together, so its switch is plain links that reload the
+  page, never a section swap. It is a view choice like the period, not saved with a lab.
 - `labs_risk_view.py` (RK-9) — pure: how the backtest's `risk` section is shown. The mix's
   grid of measures by window (`build_mix_grid`), the mix and its assets over one window
   (`build_comparison`), and the drawdown chart's island (`build_drawdown_payload`). It sits
