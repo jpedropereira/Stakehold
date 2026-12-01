@@ -35,10 +35,14 @@ class _FakeConnection:
         return _FakeCursor(self._pool)
 
 
+# current_schema(), then to_regclass() for each table, as the probe selects them.
+HEALTHY = ("agent", "conversations", "messages", "runs", "model_calls", "consent_changes")
+
+
 class FakePool:
     """Stands in for shared.db.aio's AsyncConnectionPool."""
 
-    def __init__(self, *, row=("agent",), error: Exception | None = None):
+    def __init__(self, *, row=HEALTHY, error: Exception | None = None):
         self.row = row
         self.error = error
         self.queries = []
@@ -117,7 +121,7 @@ def test_interactive_docs_are_not_served(env, path):
 
 
 def test_health_is_ok_when_the_schema_resolves(env):
-    pool = FakePool(row=("agent",))
+    pool = FakePool(row=HEALTHY)
 
     with TestClient(create_app(load_settings(), pool=pool)) as client:
         response = client.get("/health")
@@ -133,7 +137,16 @@ def test_health_needs_no_credential(env):
     assert response.status_code == 200
 
 
-@pytest.mark.parametrize("row", [(None,), ("public",), None])
+@pytest.mark.parametrize(
+    "row",
+    [
+        (None, None, None, None, None, None),
+        ("public", None, None, None, None, None),
+        None,
+        # The schema exists but a table doesn't: db init ran before PD-21, or failed partway.
+        ("agent", "conversations", "messages", None, "model_calls", "consent_changes"),
+    ],
+)
 def test_health_is_503_when_the_schema_is_missing(env, row, caplog):
     # current_schema() is NULL when no schema on the search_path exists, and 'public' would mean
     # the role's own schema wasn't found first: either way `agent db init` hasn't run.

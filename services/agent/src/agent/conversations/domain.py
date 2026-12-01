@@ -1,0 +1,97 @@
+"""What the conversation service hands back, and the errors it raises."""
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+from uuid import UUID
+
+from agent.models.types import Message
+
+PERSONA_MAX = 50  # conversations.persona VARCHAR(50)
+OUTCOME_MAX = 64  # runs.outcome VARCHAR(64)
+
+# runs.outcome (docs/schema.md): a closed set, plus two open-ended families. `<which>` is a budget
+# name and `<type>` an error code or exception class name, never a message, which could carry
+# content.
+_OUTCOME = re.compile(
+    r"answered|consent_required|no_permitted_model|provider_unavailable|aborted|interrupted"
+    r"|budget_exceeded:[a-z_]+|error:[A-Za-z0-9_.]+"
+)
+
+
+class RunStatus(StrEnum):
+    """How a run finished. `running` is only ever set by the database default."""
+
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+def validate_outcome(outcome: str) -> str:
+    if len(outcome) > OUTCOME_MAX or not _OUTCOME.fullmatch(outcome):
+        raise ValueError("not a documented run outcome (docs/schema.md, runs.outcome)")
+    return outcome
+
+
+@dataclass(frozen=True)
+class Conversation:
+    id: UUID
+    user_id: UUID
+    persona: str
+    title: str | None
+    history_cut_seq: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class RunStart:
+    """What the driver knows about a run when it starts it, after resolving consent and the model.
+    Every field is nullable: a run refused for consent has no model, and tracing can be off."""
+
+    consent_change_id: int | None = None
+    catalogue_model_id: str | None = None
+    adapter: str | None = None
+    prompt_hash: str | None = None
+    page_context: Mapping[str, Any] | None = None
+    trace_id: bytes | None = None
+
+
+@dataclass(frozen=True)
+class StartedRun:
+    run_id: int
+    user_message_id: int
+    seq: int
+
+
+@dataclass(frozen=True)
+class StoredMessage:
+    id: int
+    seq: int
+    message: Message
+    run_id: int | None
+    incomplete: bool
+
+
+@dataclass(frozen=True)
+class History:
+    """A conversation's messages from its cut point on, in `seq` order. `cut_seq` is None when the
+    history has never been cut."""
+
+    cut_seq: int | None
+    messages: tuple[StoredMessage, ...]
+
+
+class ConversationNotFound(LookupError):
+    """No such conversation for this user. Another user's looks the same: RLS hides it."""
+
+
+class RunAlreadyActive(Exception):
+    """The conversation already has a running run (docs/schema.md, one running run per
+    conversation)."""
+
+
+class RunNotRunning(LookupError):
+    """No running run with this id for this user: it finished already, or isn't theirs."""

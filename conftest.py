@@ -58,6 +58,10 @@ TEST_DATABASE_ENV = {
     "PORTFOLIO_DATABASE_URL": _url("portfolio", _PASSWORD, 55435, "app_test"),
     # portfolio's read-only, RLS-bypassing role for its cross-user reads; `db init` creates it.
     "PORTFOLIO_CROSS_USER_DATABASE_URL": _url("portfolio_cross_user", _PASSWORD, 55435, "app_test"),
+    # agent lives in app-postgres too, under its own role and schema; its `db init` creates both
+    # roles from these URLs.
+    "AGENT_DATABASE_URL": _url("agent", _PASSWORD, 55435, "app_test"),
+    "AGENT_CROSS_USER_DATABASE_URL": _url("agent_cross_user", _PASSWORD, 55435, "app_test"),
     "AUTH_INTERNAL_SECRET": "test-throwaway-internal-secret",  # pragma: allowlist secret
     "PORTFOLIO_INTERNAL_SECRET": (
         "test-throwaway-portfolio-internal-secret"  # pragma: allowlist secret

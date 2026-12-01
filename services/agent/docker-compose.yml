@@ -15,8 +15,8 @@
 # stakehold-net (docker-compose.stakehold-net.yml). Check it standalone with the healthcheck
 # (`docker compose ps`) or `docker exec agent-api ...`.
 #
-# db-init and api run the same image with different entry points -- one creates agent's role and
-# schema and exits, the other serves. Anchored here so their build context, image tag and DB
+# db-init and api run the same image with different entry points -- one creates agent's roles,
+# schema and tables and exits, the other serves. Anchored here so their build context, image tag and DB
 # wiring can't drift apart, same as portfolio's and auth's compose files.
 x-agent-image: &agent-image
   build:
@@ -30,12 +30,13 @@ x-agent-image: &agent-image
     # from the host) with app-postgres's address on stakehold-app-db.
     APP_POSTGRES_ADMIN_DATABASE_URL: postgresql://${APP_POSTGRES_ADMIN_USER}:${APP_POSTGRES_ADMIN_PASSWORD}@app-postgres:5432/${APP_POSTGRES_DB}
     AGENT_DATABASE_URL: postgresql://${AGENT_POSTGRES_USER}:${AGENT_POSTGRES_PASSWORD}@app-postgres:5432/${APP_POSTGRES_DB}
+    AGENT_CROSS_USER_DATABASE_URL: postgresql://${AGENT_CROSS_USER_POSTGRES_USER}:${AGENT_CROSS_USER_POSTGRES_PASSWORD}@app-postgres:5432/${APP_POSTGRES_DB}
   networks:
     - default
     - stakehold-app-db
 
 services:
-  # Creates agent's role and schema (and, from PD-21, applies db/schema.sql) and exits. A one-shot
+  # Creates agent's roles and schema, applies db/schema.sql, and exits. A one-shot
   # service rather than an api entrypoint step because the schema step is idempotent but not
   # concurrency-safe: running it once, before anything serves, keeps it that way even if `api` is
   # ever scaled past one replica.
@@ -53,7 +54,7 @@ services:
       db-init:
         condition: service_completed_successfully
     healthcheck:
-      # /health checks agent's schema, not just the process, so an api container talking to an
+      # /health checks agent's schema and tables, not just the process, so an api container talking to an
       # uninitialised database reports unhealthy instead of silently accepting traffic.
       test:
         [

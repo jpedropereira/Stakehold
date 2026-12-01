@@ -2,8 +2,8 @@
 
 Only `AGENT_DATABASE_URL` is required here, because every entry point needs it. The rest are
 checked by the entry point that needs them, as in `portfolio`: `agent db init` needs the admin
-URL and nothing else, and `create_app()` refuses to start without the internal secret and the
-JWKS URL.
+URL (and sets up the cross-user role when its URL is set), and `create_app()` refuses to start
+without the internal secret and the JWKS URL.
 
 Credentials and URLs that embed a password are left out of `repr`, so a logged or printed
 `Settings` can't leak them.
@@ -28,6 +28,10 @@ class Settings:
     # The app-postgres bootstrap superuser, shared with portfolio. Used once by `agent db init`
     # to create agent's own role and schema, never by the running app.
     admin_database_url: str | None = field(repr=False)
+    # agent_cross_user, which bypasses RLS for the two cross-user paths: the startup sweep of runs
+    # left running and `agent usage` across users (docs/schema.md, "Row-level security"). `db init`
+    # creates the role from it.
+    cross_user_database_url: str | None = field(repr=False)
     # Proves the caller is web (docs/architecture.md, "Identity and authorization").
     internal_secret: str | None = field(repr=False)
     # auth's JWKS, for verifying the delegated token that says which user a request is for.
@@ -61,6 +65,7 @@ def load_settings() -> Settings:
     return Settings(
         database_url=database_url,
         admin_database_url=_optional("APP_POSTGRES_ADMIN_DATABASE_URL"),
+        cross_user_database_url=_optional("AGENT_CROSS_USER_DATABASE_URL"),
         internal_secret=_optional("AGENT_INTERNAL_SECRET"),
         auth_jwks_url=_optional("AGENT_AUTH_JWKS_URL"),
         api_host=os.environ.get("AGENT_API_HOST", "0.0.0.0"),

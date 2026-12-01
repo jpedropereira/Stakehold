@@ -25,6 +25,17 @@ def _db_init(_args: argparse.Namespace) -> int:
         print(f"schema '{role}' created (role already existed)")
     else:
         print(f"role and schema '{role}' already present")
+    if result["tables_created"]:
+        print(f"{result['tables_created']} table(s) created")
+    else:
+        print(f"all {result['tables_total']} tables already present")
+    cross_user = result["cross_user_role"]
+    if cross_user is None:
+        print("cross-user role skipped: AGENT_CROSS_USER_DATABASE_URL is not set")
+    elif result["cross_user_created"]:
+        print(f"cross-user role '{cross_user}' created")
+    else:
+        print(f"cross-user role '{cross_user}' already present")
     return 0
 
 
@@ -45,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     db_parser = subparsers.add_parser("db", help="Database maintenance commands")
     db_subparsers = db_parser.add_subparsers(dest="db_command", required=True)
-    init_parser = db_subparsers.add_parser("init", help="Create agent's role and schema")
+    init_parser = db_subparsers.add_parser("init", help="Create agent's roles, schema and tables")
     init_parser.set_defaults(handler=_db_init)
 
     serve_parser = subparsers.add_parser("serve", help="Run the HTTP API")

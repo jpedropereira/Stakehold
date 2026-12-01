@@ -3,6 +3,7 @@ from agent.settings import SettingsError, load_settings
 
 _DB_URL = "postgresql://agent:pw@localhost:5435/app"  # pragma: allowlist secret
 _ADMIN_URL = "postgresql://admin:pw@localhost:5435/app"  # pragma: allowlist secret
+_CROSS_USER_URL = "postgresql://agent_cross_user:pw@localhost:5435/app"  # pragma: allowlist secret
 
 
 def test_requires_the_database_url():
@@ -24,6 +25,7 @@ def test_defaults_when_only_the_database_url_is_set(monkeypatch):
 
     assert settings.database_url == _DB_URL
     assert settings.admin_database_url is None
+    assert settings.cross_user_database_url is None
     assert settings.internal_secret is None
     assert settings.auth_jwks_url is None
     assert settings.api_host == "0.0.0.0"
@@ -35,6 +37,7 @@ def test_defaults_when_only_the_database_url_is_set(monkeypatch):
 def test_reads_every_variable(monkeypatch):
     monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
     monkeypatch.setenv("APP_POSTGRES_ADMIN_DATABASE_URL", _ADMIN_URL)
+    monkeypatch.setenv("AGENT_CROSS_USER_DATABASE_URL", _CROSS_USER_URL)
     monkeypatch.setenv("AGENT_INTERNAL_SECRET", "s3cret")
     monkeypatch.setenv("AGENT_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
     monkeypatch.setenv("AGENT_API_HOST", "127.0.0.1")
@@ -45,6 +48,7 @@ def test_reads_every_variable(monkeypatch):
     settings = load_settings()
 
     assert settings.admin_database_url == _ADMIN_URL
+    assert settings.cross_user_database_url == _CROSS_USER_URL
     assert settings.internal_secret == "s3cret"  # pragma: allowlist secret
     assert settings.auth_jwks_url == "http://auth-api:8001/.well-known/jwks.json"
     assert settings.api_host == "127.0.0.1"
@@ -54,7 +58,13 @@ def test_reads_every_variable(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "name", ["APP_POSTGRES_ADMIN_DATABASE_URL", "AGENT_INTERNAL_SECRET", "AGENT_AUTH_JWKS_URL"]
+    "name",
+    [
+        "APP_POSTGRES_ADMIN_DATABASE_URL",
+        "AGENT_CROSS_USER_DATABASE_URL",
+        "AGENT_INTERNAL_SECRET",
+        "AGENT_AUTH_JWKS_URL",
+    ],
 )
 def test_empty_optional_values_count_as_unset(monkeypatch, name):
     monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
@@ -63,6 +73,7 @@ def test_empty_optional_values_count_as_unset(monkeypatch, name):
     settings = load_settings()
 
     assert settings.admin_database_url is None
+    assert settings.cross_user_database_url is None
     assert settings.internal_secret is None
     assert settings.auth_jwks_url is None
 
@@ -70,6 +81,7 @@ def test_empty_optional_values_count_as_unset(monkeypatch, name):
 def test_settings_repr_hides_the_secret_and_database_passwords(monkeypatch):
     monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
     monkeypatch.setenv("APP_POSTGRES_ADMIN_DATABASE_URL", _ADMIN_URL)
+    monkeypatch.setenv("AGENT_CROSS_USER_DATABASE_URL", _CROSS_USER_URL)
     monkeypatch.setenv("AGENT_INTERNAL_SECRET", "s3cret")
 
     text = repr(load_settings())
