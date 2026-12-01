@@ -29,7 +29,7 @@ from agent.api.routing import select_model
 from agent.api.sse import encode
 from agent.consent.domain import Policy
 from agent.consent.service import ConsentService
-from agent.context.history import RecentTurnsPolicy
+from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
 from agent.context.types import Step, TurnInput
 from agent.conversations.domain import RunStart, RunStatus
@@ -222,7 +222,7 @@ class PreparedTurn:
             model_ref=self.entry.model_ref,
             registry=self.chat.registry,
             spec=self.spec,
-            assembler=LabelledContextAssembler(RecentTurnsPolicy(), history_budget_tokens=budget),
+            assembler=LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=budget),
             recorder=self.chat.recorder,
         )
 

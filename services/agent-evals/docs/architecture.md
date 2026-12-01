@@ -29,7 +29,7 @@ this package drives that service's runner directly.
 |---|---|
 | `worlds/` | The synthetic worlds, and `_shapes.py`, which builds `portfolio`'s full response shapes from a few made-up figures |
 | `types.py` | `CaseInputs`, `CaseExpectations` (a case's `metadata`) and `RunResult` |
-| `environment.py` | A world's tools, the context assembler and the synthetic identity, shared by the task and the estimate |
+| `environment.py` | A world's tools, the context assembler, the synthetic identity and `EvalConversation` (history kept as the API keeps it), shared by the task and the estimate |
 | `task.py` | The task function over `AgentRunner` |
 | `graders/` | The plain-function graders |
 | `evaluators.py` | Their `Evaluator` wrappers, and `load_suite` |
@@ -301,10 +301,21 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   instrument").
 - **Page context:** what `web` would send (route, parameters).
 - **Script:** one user message or several turns. Each later turn gets the earlier turns as
-  history, built the way `agent`'s chat API builds it (PD-22): the runner's step sink and
-  `conversations.transcript.step_messages`, so tool calls and their results are replayed, and a
-  cut-off answer's text is kept. A harness that replayed text only would grade a history that
-  doesn't ship. Preloaded results aren't history, in the API or here: each turn loads them afresh.
+  history, kept the way `agent`'s chat API keeps it:
+  - what a turn stores is built as the API builds it (PD-22): the runner's step sink and
+    `conversations.transcript.step_messages`, so tool calls and their results are replayed, and a
+    cut-off answer's text is kept. A harness that replayed text only would grade a history that
+    doesn't ship. Preloaded results aren't history, in the API or here: each turn loads them
+    afresh;
+  - how it's replayed follows PD-32: `EvalConversation` (`environment.py`) stores the cut the
+    assembler reports, loads later turns from it with its reasoning boundary, and replays each
+    user message with its page context. So a long case sees the window the API would send
+    (between half the budget and the whole of it), not one re-cut from the whole conversation
+    every turn, which would be a sliding window half the budget wide.
+
+  The task and the cost estimate both use it. The estimate stores each answer as a placeholder of
+  one call's expected output (`PLACEHOLDER_ANSWER` in `cost.py`), since it can't know the real
+  one or which tools the run will call, so its history grows and cuts about as a run's does.
   Two multi-turn cases are in the free smoke run (`test_smoke_run.py`): `follow_up`, whose second
   turn needs a figure only the first turn's tool result holds, under a call limit that leaves no
   room to fetch it again, and `injection_follow_up`, where no answer across the conversation may
@@ -487,8 +498,8 @@ Rules that make a judge trustworthy:
   It's checked twice:
   - **Before starting,** `estimate_cost` prices each turn of each case from the catalogue. It
     assembles the first request as the run would send it: the system prompt, the world's
-    preloaded holdings, the tool specs, the history and the message. That's priced as uncached
-    input, times 3 expected model calls, plus 800 expected output tokens per call. Above the
+    preloaded holdings, the tool specs, the history (earlier answers as placeholders of 800
+    tokens each) and the message. That's priced as uncached input, times 3 expected model calls, plus 800 expected output tokens per call. Above the
     ceiling, the run refuses to start. The estimate is rough on purpose: it stops a run that
     would plainly overspend. A worst-case estimate (cases × repeats × the per-turn
     `LoopPolicy.max_cost_usd`) was rejected, because it would put every smoke run over the

@@ -46,9 +46,12 @@ through the port as opaque, JSON-able data that only the adapter that produced i
 - the assembler replays it in place, and the adapter sends the payload back as received;
 - an adapter drops another provider's reasoning, since it can't read it.
 
-Two things follow. History must stay append-only, which the assembler's fixed order already gives.
-And persisted conversations must keep reasoning blocks if a later turn is to replay them. They do
-(PD-21): `messages` stores a `reasoning` block with the payload as received (`schema.md`, "The
+Two things follow. History must stay append-only, and persisted conversations must keep
+reasoning blocks if a later turn is to replay them. The assembler's fixed order alone didn't give
+the first: a sliding history window, and a live turn rendered differently from its replay, both
+edited earlier messages. PD-32 made replay append-only, with rare stored cuts that leave the kept
+turns' reasoning out (see `architecture.md`, "History replay"). The second holds since PD-21:
+`messages` stores a `reasoning` block with the payload as received (`schema.md`, "The
 `reasoning` block").
 The rejected alternative was to turn thinking off. That can't be done on Opus 5.5, and on the other
 two models it would trade answer quality for a simpler port.

@@ -1,7 +1,7 @@
 """What a turn is made of, as the context assembler sees it."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +14,13 @@ class TurnInput:
     """One user turn, as the driver hands it to the runner.
 
     Identity isn't here: it's in `ToolContext`, which the assembler never sees.
+
+    `history` is the conversation's messages from its stored cut (`conversations.history_cut_seq`)
+    on, in `seq` order and without gaps, so a message's seq is `history_first_seq` plus its index,
+    and the current message's is `history_first_seq + len(history)`. `reasoning_from_seq` is the
+    stored `history_reasoning_from_seq`: replayed messages below it go without their reasoning.
+    `history_page_contexts` holds the page context each earlier user message was sent with, by its
+    seq, so it's replayed where the model first saw it. docs/architecture.md, "History replay".
     """
 
     run_id: int
@@ -21,6 +28,22 @@ class TurnInput:
     user_message: str
     history: tuple[Message, ...] = ()
     page_context: Mapping[str, Any] | None = None
+    history_first_seq: int = 0
+    reasoning_from_seq: int | None = None
+    history_page_contexts: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class HistoryCut:
+    """Where history replay starts after a cut, for the driver to store on the conversation.
+
+    `cut_seq` is the seq of the first message still replayed (`history_cut_seq`), and
+    `reasoning_from_seq` the seq of the message that made the cut (`history_reasoning_from_seq`):
+    the kept messages before it are replayed without their reasoning from then on.
+    """
+
+    cut_seq: int
+    reasoning_from_seq: int
 
 
 @dataclass(frozen=True)

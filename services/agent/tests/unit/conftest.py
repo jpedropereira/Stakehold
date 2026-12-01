@@ -129,6 +129,9 @@ class RecordingAssembler:
         self.calls: list[dict[str, Any]] = []
         self.raises = raises
 
+    def history_cut(self, turn):
+        return None
+
     def assemble(self, *, spec, turn, preloaded, steps, tools) -> ModelRequest:
         self.calls.append(
             {"preloaded": tuple(preloaded), "steps": tuple(steps), "tools": tuple(tools)}

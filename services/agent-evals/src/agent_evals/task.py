@@ -11,9 +11,8 @@ apart from a run where Pedro did badly.
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
-from uuid import uuid4
 
-from agent.context.types import ToolOutcome, TurnInput
+from agent.context.types import ToolOutcome
 from agent.conversations.transcript import step_messages
 from agent.models.binding import ModelRef
 from agent.models.port import ChatModel
@@ -33,7 +32,12 @@ from agent.runtime import events as ev
 from agent.runtime.guard import ToolInvocation
 from agent.runtime.runner import AgentRunner
 from agent_evals.cost import CostGuard
-from agent_evals.environment import assembler, registry_for, tool_context
+from agent_evals.environment import (
+    EvalConversation,
+    assembler,
+    registry_for,
+    tool_context,
+)
 from agent_evals.types import CaseInputs, RunResult
 
 ModelFactory = Callable[[CaseInputs], ChatModel]
@@ -106,17 +110,12 @@ def make_task(
             post_hooks=(hook,),
         )
         ctx = tool_context(inputs.page_context)
-        conversation_id = uuid4()
-        history: list[Message] = []
+        conversation = EvalConversation(assembler())
         answers: list[str] = []
         events: list[ev.AgentEvent] = []
         for turn_number, message in enumerate(inputs.messages, start=1):
-            turn = TurnInput(
-                run_id=turn_number,
-                conversation_id=conversation_id,
-                user_message=message,
-                history=tuple(history),
-                page_context=inputs.page_context,
+            turn = conversation.turn(
+                run_id=turn_number, message=message, page_context=inputs.page_context
             )
             text: list[str] = []
             # What the API stores for the turn (agent's api/turns.py), so later turns replay the
@@ -139,8 +138,7 @@ def make_task(
             answers.append("".join(text))
             if pending:
                 produced.append(Message(Role.ASSISTANT, (TextBlock("".join(pending)),)))
-            history.append(Message(Role.USER, (TextBlock(message),)))
-            history.extend(produced)
+            conversation.end_turn(turn, produced)
 
         records = recorder.records
         return RunResult(
