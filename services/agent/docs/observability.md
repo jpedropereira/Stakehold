@@ -10,8 +10,8 @@ The adapter's part is built too (PD-13): the `anthropic` adapter's usage mapping
 per-attempt reports, its `model_retry` line, and the catalogue's pricing, long-context tier
 included.
 
-The SDK setup, the exporter, `record_content`, the Postgres recorder and the usage report aren't
-built yet. This document decides how every run is made visible and how its consumption is
+The SDK setup, the exporter, `record_content` and the usage report aren't built yet. The Postgres
+recorder is (PD-21, `observability/postgres_usage.py`); the startup sweep isn't. This document decides how every run is made visible and how its consumption is
 recorded and reported.
 PD-6 turns section "Fields PD-6's schema must hold" into DDL. PD-11 (runner), PD-13 (Anthropic
 adapter and catalogue), PD-21 (persistence) and PD-23 (traces and the usage report) build the
