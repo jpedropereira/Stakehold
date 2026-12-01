@@ -22,12 +22,14 @@
 - persistence (PD-21): the five tables of [`schema.md`](schema.md) applied by `agent db init`,
   with `agent_cross_user`; per-user transactions (`db/session.py`); the conversation and consent
   services (`conversations/`, `consent/`); and the Postgres `UsageRecorder`
-  (`observability/postgres_usage.py`). See "Persistence".
+  (`observability/postgres_usage.py`). See "Persistence";
+- the chat API (PD-22): the conversation routes, the turn driver that resolves consent and the
+  model and records every turn (`api/turns.py`, `api/routing.py`), SSE encoding (`api/sse.py`),
+  the request and response bodies (`api/schemas.py`), and the runner's step sink. See "The HTTP
+  API" below.
 
-Nothing drives the runner yet: the services are built, but no route calls them. There is no
-route besides `/health`. Sections below
-describe the *intended* design unless they say what's built, and each says
-plainly what's decided and what's deferred. When code lands, this document is updated in the same
+No web page calls the API yet (PD-24, PD-25). Sections below describe the *intended* design
+unless they say what's built, and each says plainly what's decided and what's deferred. When code lands, this document is updated in the same
 change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 
 The eval harness has its own document:
@@ -251,12 +253,13 @@ flowchart TB
     AD["models/adapters/<br/><i>anthropic (built), openai,<br/>openai-compatible (local)</i>"]
     CL["clients/<br/><i>PortfolioClient protocol<br/>+ HTTP impl</i>"]
     CONV["conversations/<br/><i>domain, repository, service</i>"]
-    CON["consent/<br/><i>per-user policy, model routing</i>"]
+    CON["consent/<br/><i>per-user policy</i>"]
     OBS["observability/<br/><i>run traces, spans, usage</i>"]
 
     API --> RT
     API --> CONV
     API --> CON
+    API -->|"model routing,<br/>catalogue"| MD
     RT --> CTX
     RT --> TL
     RT --> MD
@@ -266,7 +269,6 @@ flowchart TB
     CTX -.->|"ToolResult type"| TL
     TL --> CL
     MD --> AD
-    CON --> MD
 ```
 
 **Dependency rule:** arrows point inward. `runtime/` doesn't know HTTP, SSE or Postgres exist.
@@ -279,13 +281,8 @@ would be testing something other than what ships.
   Each turn holds an outbound streaming connection to a model provider for roughly 10–60
   seconds. Sync handlers run on Starlette's fixed-size threadpool, so the number of concurrent
   chats would be capped at that pool's size, with every thread blocked on a socket. The official
-  provider SDKs ship async clients, and the SSE response is natively async. Sketch of the surface,
-  not a contract:
-  - `POST /conversations` and `GET /conversations` (the user's own, from `sub`);
-  - `GET /conversations/{id}`;
-  - `POST /conversations/{id}/messages`, which returns `text/event-stream` of `AgentEvent`s;
-  - `GET /health`, which checks the schema as `portfolio`'s does (built, PD-20 and PD-21): the
-    role's own schema resolves first, and each of the five tables exists.
+  provider SDKs ship async clients, and the SSE response is natively async. See "The HTTP API"
+  below for the routes (built, PD-22).
 - **`runtime/`: `AgentRunner`** (built, PD-11). The loop: run the preloaded tools, assemble
   context, call the model (streaming), execute any tool calls, hand their results to the next
   assembly, and repeat until the model gives a final answer or a budget trips. Budgets are per
@@ -302,6 +299,10 @@ would be testing something other than what ships.
     - `run_completed`: usage, cost, and whether the answer stopped on the output limit;
     - `budget_exceeded`: which budget, and the usage and cost so far;
     - `run_failed`: a typed reason, `provider_unavailable` or `error:<type>`.
+
+  Two more terminal events never come from the runner: the driver sends `consent_required` or
+  `no_permitted_model` alone, in place of a run, when the user's consent permits no model (see
+  "Consent and model routing").
 
   `budget_exceeded` is its own event, not a flag on `run_completed`, so that no driver can mistake
   a capped turn for a normal answer by forgetting to check a field. If the driver closes the event
@@ -342,6 +343,16 @@ would be testing something other than what ships.
     own failure keeps the code it returned. Only an exception's type is logged, never its message.
   - **Names the model invented are content.** A call to an unregistered tool is logged, traced
     and sent to `web` as `unknown`, never by the name the model wrote.
+  - **The driver gets the turn's transcript through a step sink**, `run(turn, ctx, on_step=...)`,
+    not through the events. It receives each tool step with its outcomes, then the answer that
+    ended the turn as a step with no tool calls, its reasoning and text kept. Calls the model
+    asked for on its last allowed call, or before the output limit cut it off, were never run, so
+    the final step leaves them out: stored without their results, they couldn't be replayed. A
+    call that failed, or was cut short by the wall clock or an abort, hands over nothing; the
+    driver keeps the text it streamed, marked incomplete. Steps stay off the event stream because
+    events are the wire contract with `web`, and a step holds content `web` must never see
+    (reasoning, tool arguments and results). Rejected: *an internal `step_recorded` event* the
+    driver filters out, which puts a type on the union that must never be serialized.
   - **The spec is checked when the runner is built.** A spec that names an unregistered tool
     fails then, not mid-turn, and so does a model the spec's `ModelPolicy` doesn't list (unless
     it lists none), so a run's prompt hash is never recorded against a model its persona
@@ -384,8 +395,10 @@ would be testing something other than what ships.
     parses `portfolio`'s responses itself too), and it would tie `agent` to every change in a
     model it reads only a part of.
   - **`HttpPortfolioClient` takes an `httpx.AsyncClient`** that already holds the base URL and
-    timeout. The driver builds it from settings: `AGENT_PORTFOLIO_API_URL` arrives with the chat
-    API (PD-22), the first driver. Paths are constants and redirects aren't followed. Only
+    timeout. `create_app` builds it from settings (`AGENT_PORTFOLIO_API_URL`,
+    `AGENT_HTTP_TIMEOUT_SECONDS`) through `clients/http.py`'s `portfolio_http_client`, opens it
+    once and closes it with the pool. One client serves every request: the token travels per call,
+    in the turn's `ToolContext`. Paths are constants and redirects aren't followed. Only
     `clients/` may import `httpx` (`tests/unit/test_import_boundary.py`), so no tool can make a
     request of its own.
   - **Errors name the route and the kind of failure, never the token or the body:**
@@ -414,14 +427,97 @@ would be testing something other than what ships.
   `agent usage` (the consumption report, PD-23), with `shared.logging_config` for output. Only
   `AGENT_DATABASE_URL` is required by every command. `db init` checks the admin URL, and the
   cross-user URL when it's set, and
-  `create_app()` refuses to start without the internal secret or the JWKS URL. Unlike
-  `portfolio`, which still serves `web` without a JWKS URL, every `agent` route but `/health`
-  needs both, so a deployment missing either should fail at startup and not on the first request.
+  `create_app()` refuses to start without the internal secret, the JWKS URL or portfolio's URL,
+  or with a model catalogue that lacks a model a persona names. Unlike `portfolio`, which still
+  serves `web` without a JWKS URL, every `agent` route but `/health` needs the first two and every
+  run needs portfolio, so a deployment missing any of them should fail at startup and not on the
+  first request.
 - **`api/deps.py`, `authenticate` (built, PD-20):** every route but `/health` takes it, through
   `api/routes.py`'s `router`. It checks the secret first, so an unauthenticated caller never makes
   `agent` fetch `auth`'s keys. Then it verifies the token in a worker thread, because a JWKS
   refetch blocks. Unavailable keys get a 503 rather than a 401, since `auth` being down says
   nothing about the token. The `Caller` it yields keeps the token out of `repr`.
+
+## The HTTP API
+
+Built in PD-22. Every route but `/health` takes `authenticate`, and the user is always the
+token's `sub`: a body naming a user is refused (`extra="forbid"`), and row-level security hides
+every other user's rows, so another user's conversation is a 404, the same as a missing one.
+
+| Route | Answers |
+|---|---|
+| `POST /conversations` | 201, the conversation. Body optional: `{"persona": "pedro"}`, the only persona, and the default. An unknown one is a 422. |
+| `GET /conversations` | The user's conversations, most recently active first (50). |
+| `GET /conversations/{id}` | The conversation and its turns, oldest first, history cut or not: each user message with its run's `status` and `outcome`, the assistant's `reply` text (None when the run produced none), and `incomplete`. Tool calls and results stay internal. 404 if not the user's. |
+| `POST /conversations/{id}/messages` | `text/event-stream` of `AgentEvent`s. Body: `text`, 1 to 4,000 characters and not blank, and an optional `page_context`. 404 if not the user's, **409 `run_active`** while another message's run is streaming, 409 `unknown_persona` for a conversation pinned to a persona this deployment no longer has, 422 for a bad body. |
+| `GET /health` | The schema check (PD-20, PD-21). Open. |
+
+**A turn has two phases, so every refusal before the stream is an ordinary status**
+(`api/turns.py`). `prepare` finds the conversation, reads the user's consent, picks the model
+(`api/routing.py`) and saves the user's message with a `running` run in one transaction
+(`ConversationService.start_run`). A second message while a run streams fails there, on the
+conversation row lock and the partial unique index, and nothing of it is kept. Then the stream
+starts, and its `finally` saves what the run produced and closes the run, shielded from
+cancellation, whatever happened:
+
+| How the turn ended | Run status, outcome | Saved |
+|---|---|---|
+| `run_completed` | completed, `answered` | every step's messages; `incomplete` if the output limit cut the answer off |
+| `budget_exceeded` | completed, `budget_exceeded:<which>` | the steps, plus any text streamed after the last one, marked incomplete |
+| `run_failed` | failed, its reason | the finished steps, plus any partial text, marked incomplete. A run that fails before the runner exists (the model can't be built) still sends `run_started` first, so every run has one shape for `web` |
+| the client went away | failed, `aborted` | the same |
+| `consent_required`, `no_permitted_model` | completed, that outcome | nothing: no model, adapter or prompt hash on the run |
+
+A failed run leaves the user's message and its failed run visible in `GET /conversations/{id}`,
+and the next message runs normally. If saving fails at the end, it's logged
+(`run_record_failed`) and the turn stays open, so the response's `abandon` (below) tries once
+more, closing the run as `aborted` with nothing to store. That outcome can't fail validation or
+encoding, so only a database that is still down leaves the run `running`, until the startup
+sweep, which isn't built (see "Persistence"). `finish_run` writes nothing when it fails, so the
+retry can't save a turn twice. Rejected: *marking the turn closed before saving*, which made one
+transient error lock the conversation (409) for good.
+
+**SSE framing** (`api/sse.py`). One frame per event: `event: <type>` and a single `data:` line
+holding the event as JSON with its `type` repeated. JSON escapes newlines, so text never splits a
+frame. Money is a decimal string, never a float. Responses carry `Cache-Control: no-cache` and
+`X-Accel-Buffering: no`. Built on Starlette's `StreamingResponse`, with no new dependency.
+Rejected: *`sse-starlette`*, a dependency for what is a dozen lines here, with keep-alive pings
+`web`'s parser would have to skip.
+
+**A client that goes away aborts the run.** Uvicorn reports the disconnect and Starlette cancels
+the response. Two cases would skip the stream's `finally`, and `EventStreamResponse` covers both,
+shielded, after the response however it ended. If the generator was suspended at a `yield` (the
+response was blocked sending), cancelling the response doesn't reach it, so the response closes
+it. If the client went away while the response was starting, the generator never ran, and
+closing a generator that never ran doesn't run its body; the response then calls the turn's
+`abandon`, which closes the run as `aborted` unless the stream already closed it. Without it the
+run would stay `running` and the conversation would answer 409 until the startup sweep. A failure
+closing the generator is logged (`stream_close_failed`) and `abandon` still runs.
+
+Closing the generator at a `yield` raises `GeneratorExit` there, and the runner's own cleanup can
+raise in its place. The driver's `except Exception` then catches it, but yields no fallback
+`run_started`/`run_failed` frames while closing: a generator that yields while closing is left
+suspended, so its `finally`, which saves the run and its partial text, would never run. Rejected: *running the turn in a background task* that outlives the request.
+It would finish a turn nobody is reading, at full cost, and a deployment restart would still cut
+it off.
+
+**Page context is validated, then reduced** (`api/schemas.py`). It holds a route, up to 20 short
+scalar parameters (no NaN or infinity, which `runs.page_context`'s jsonb can't hold), an account
+filter and the Labs mix (tickers to positive weights, at most 50). A route not in `KNOWN_ROUTES` is passed through as `{"route": "unknown"}`, with its parameters
+dropped, since they mean nothing without a known page. What remains goes to the run
+(`runs.page_context`), the `ToolContext` and the assembler. **Sharp edge:** `KNOWN_ROUTES` is a
+copy of `web`'s page list. A page `web` adds reaches Pedro as "unknown" until it's added here.
+
+**Built once, in `create_app`, and kept on `app.state.chat`:** the conversation and consent
+services, the catalogue, the persona registry (`{"pedro": pedro_spec()}`), the tool registry over
+the one `HttpPortfolioClient`, the Postgres usage recorder, and a model factory that builds one
+`ChatModel` per catalogue entry and keeps it, so a provider client and its connection pool are
+shared rather than made per request. The lifespan closes them, and the portfolio HTTP client,
+at shutdown, and closes the clients even when the pool fails to open. Each turn builds its own `AgentRunner` and assembler, which
+are cheap. History is loaded after `start_run`, so a turn that finished just before is included,
+and the new message is left out. The history budget is 20,000 tokens, capped at a quarter of the
+model's context window: every step of the turn sends the history again, against the turn's
+input-token budget.
 
 ## Tools, loop policy and reach
 
@@ -456,11 +552,19 @@ operator makes for them.
 
 - **Per-user policy**, owned by `agent`: `off` (Pedro is unavailable), `local_only`, or
   `cloud_allowed`. The default for a user who has never chosen is `off`. Consent is opt-in.
-- **Resolved before every run**, in the request path. The persona's model list is filtered by
-  the policy against each catalogue entry's residency class. If nothing remains (e.g.
-  `local_only` and no local model configured), the turn ends with a typed
-  `consent_required` / `no_permitted_model` event, which `web` renders as an explanation and a
-  link to the setting. It's never a silent downgrade or upgrade.
+- **Resolved before every run**, in the request path (built, PD-22: `api/routing.py`'s
+  `select_model`). The persona's model list is filtered by the policy against each catalogue
+  entry's residency class (`off`: none; `local_only`: `local`; `cloud_allowed`: both), and the
+  first that remains runs. A persona that lists no model runs the catalogue's default. If
+  nothing remains, the turn ends with a typed event and no run of the model: `consent_required`
+  when the policy is `off` (no choice made counts as `off`), `no_permitted_model` (with the
+  policy) otherwise, e.g. `local_only` with no local model configured, as today. `web` renders
+  either as an explanation and a link to the setting. It's never a silent downgrade or upgrade.
+  The refused turn is still recorded: the user's message and a `completed` run with that outcome
+  and no model. A persona naming a model the catalogue lacks is a startup error, not something
+  to route around.
+- **The routing lives in `api/`, not `consent/`.** It joins the user's policy with the catalogue,
+  and `api/` is the layer that may see both; `consent/` stays the record of what the user chose.
 - **What leaves the deployment under `cloud_allowed`:** the system prompt, the conversation, the
   page context, and every tool result. The tool results include the figures from the user's
   positions, returns, risk and backtests. Account labels and ticker symbols are in there too. The
@@ -506,12 +610,12 @@ and the hash can't come from different files:
 - he runs on `anthropic:claude-sonnet-5-5`, with sampling left at its defaults. The adapter
   sends no `temperature`, and the catalogue's `default_max_output_tokens` caps output.
 
-Filtering the model list by consent and residency is the driver's job (PD-22, PD-26), so the spec
-only names the models.
+Filtering the model list by consent and residency is the driver's job (built, PD-22; per-user
+model choice is PD-26), so the spec only names the models.
 
-**Where the prompt hash is recorded today:** on the run's root span (`stakehold.prompt.hash`) and
-in the `run_started` log line. Runs aren't persisted yet: PD-21/22 copy it from the spec into
-`runs.prompt_hash`. It's not on the `run_started` event, since `web` has no use for it.
+**Where the prompt hash is recorded:** in `runs.prompt_hash`, copied from the spec when the run
+starts (PD-22), on the run's root span (`stakehold.prompt.hash`), and in the `run_started` log
+line. It's not on the `run_started` event, since `web` has no use for it.
 
 **What the model is sent:** `load_prompt` drops one leading HTML comment, which holds notes for
 maintainers. The hash still covers the whole file, as `runs.prompt_hash` is defined
@@ -819,7 +923,7 @@ stays sync.
 
 ```mermaid
 flowchart LR
-    DRV["driver<br/><i>API route (PD-22)</i>"]
+    DRV["driver<br/><i>api/turns.py (PD-22)</i>"]
     CS["conversations/service.py<br/><i>ConversationService</i>"]
     KS["consent/service.py<br/><i>ConsentService</i>"]
     UR["observability/postgres_usage.py<br/><i>PostgresUsageRecorder</i>"]
@@ -875,13 +979,21 @@ flowchart LR
   failed write with a warning (see [`observability.md`](observability.md), "Recording
   consumption").
 
-**Known gaps, left to the driver (PD-22):**
-- The runner doesn't yet give its driver the turn's transcript. Steps aren't on any event, and the
-  final answer's content is in no `Step`. So `finish_run` takes normalized `Message`s, and the
-  driver has to collect them.
+**The driver** (PD-22, see "The HTTP API") collects the turn's messages from the runner's step
+sink (`step_messages` on each step) plus any text streamed after the last one, and hands them to
+`finish_run`. `load_turns` reads a conversation back for display: each user message with its
+run's status and outcome and the assistant's text, from `list_runs` and `list_messages`, with no
+schema change.
+
+**Known gaps:**
 - The startup sweep that closes runs left `running` (`agent_cross_user`'s `UPDATE` grant exists
-  for it) isn't built.
-- The persona name is checked for length only. No persona registry exists yet to check it against.
+  for it) isn't built. A crash mid-run, or a failed `finish_run`, leaves the run `running`, and
+  its conversation refuses messages with 409 until the sweep exists.
+- `runs.trace_id` stays NULL: the runner starts the root span itself and doesn't expose its trace
+  id to the driver. The fix is for the runner to hand it over before the first event, with an
+  update of the run (the `UPDATE` policy allows `trace_id`).
+- The persona name is checked against the API's registry (`{"pedro": ...}`), which is a literal
+  in `create_app` and `api/schemas.py`. A second persona needs a registry both read.
 - Retention and deletion are undecided (see "Open questions"). No `DELETE` policy exists, and
   nothing cascades.
 
@@ -929,7 +1041,8 @@ synthetic, do record content in their spans, through a flag only the eval driver
 - **Limits.** There are per-turn budgets (above). A per-user daily token or cost budget comes
   later, and is needed before more than one trusted user has access, since every turn costs real
   money on a cloud provider. Concurrent runs per conversation: one; a second message while a run
-  is streaming is rejected.
+  is streaming is rejected with 409 `run_active` (built, PD-22). A user message is at most 4,000
+  characters.
 
 ## Security review
 
@@ -1032,6 +1145,13 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
     (the instance's admin role, shared with `portfolio`, used only by `db init`),
     `AGENT_INTERNAL_SECRET` (shared with `web`), `AGENT_AUTH_JWKS_URL`, `AGENT_API_HOST`,
     `AGENT_API_PORT`, `AGENT_POOL_MIN_SIZE` / `AGENT_POOL_MAX_SIZE`.
+  - Built (PD-22): `AGENT_PORTFOLIO_API_URL` (required by `create_app`; the stakehold-net overlay
+    points it at `portfolio-api`), `AGENT_HTTP_TIMEOUT_SECONDS` (per request to portfolio, default
+    25, above the 20 s tool timeout so the loop's own limit is the one that trips; zero, negative
+    or non-finite is refused at startup),
+    `AGENT_MODEL_CATALOGUE` (a catalogue path other than the shipped `config/models.yaml`), and
+    `ANTHROPIC_API_KEY`, read by the SDK itself. Without the key every run fails and is recorded
+    as failed; the rest of the API works.
   - Built (PD-21): `AGENT_CROSS_USER_DATABASE_URL` (optional, `agent_cross_user`'s; `db init`
     creates the role from it). A URL with neither a user nor a password counts as unset. The
     compose file always builds the URL, so without `AGENT_CROSS_USER_POSTGRES_USER` and
@@ -1040,11 +1160,10 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   - The compose file builds the three database URLs from `APP_POSTGRES_*`,
     `AGENT_POSTGRES_USER` / `AGENT_POSTGRES_PASSWORD` and `AGENT_CROSS_USER_POSTGRES_USER` /
     `AGENT_CROSS_USER_POSTGRES_PASSWORD`, pointed at `app-postgres:5432`.
-  - Planned credentials: provider API keys, and the Phoenix API key in
+  - Planned credentials: other providers' API keys, and the Phoenix API key in
     `OTEL_EXPORTER_OTLP_HEADERS`. Phoenix's own: `PHOENIX_SECRET`,
     `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD` and its database URL.
-  - Planned behaviour-changing: `AGENT_PORTFOLIO_API_URL`, `AGENT_MODEL_CATALOGUE` (path), and a
-    local-runtime base URL.
+  - Planned behaviour-changing: a local-runtime base URL.
   - Tracing, the standard OpenTelemetry variables rather than our own:
     `OTEL_EXPORTER_OTLP_ENDPOINT` (Phoenix), `OTEL_SERVICE_NAME=agent`,
     `OTEL_RESOURCE_ATTRIBUTES=openinference.project.name=agent` (the Phoenix project),
@@ -1071,7 +1190,16 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   - "identity never comes from args";
   - no token or content in any log line or span attribute.
 
-  Consent refusals come with the API (PD-22), which is where consent is checked.
+  The step sink (`test_runner_transcript.py`) and the raising frame on `error:<type>` are
+  covered too.
+- **The chat API** (built, PD-22): unit tests for SSE framing and the disconnect close
+  (`test_sse.py`), model routing by consent (`test_model_routing.py`), and the request bodies
+  (`test_chat_schemas.py`). The routes are integration tests (`tests/integration/test_chat_api.py`)
+  against the test Postgres, with the scripted model and the fake portfolio client injected
+  through `create_app`: streaming and what's recorded, history replay with tool steps, consent
+  refusals, the 409 on a second message, a failed run's visible record, and an aborted run's
+  partial text. The signer, the fake JWKS fetch and portfolio's payloads moved to
+  `tests/conftest.py` so both suites can use them.
 - **Context assembly** (built, PD-12): adversarial tests feed envelope breakouts, nested fake
   envelopes, backslash tricks, look-alike punctuation and injections in keys, values and
   instrument names through every `Source`, and check each block still parses as one object with

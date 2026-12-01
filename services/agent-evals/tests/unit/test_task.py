@@ -6,7 +6,14 @@ import anyio
 import pytest
 from agent.models.port import ProviderUnavailable
 from agent.models.scripted import ScriptedChatModel, answer, tool_step
-from agent.models.types import Role, TextBlock, ToolCall, Usage
+from agent.models.types import (
+    Role,
+    TextBlock,
+    ToolCall,
+    ToolCallBlock,
+    ToolResultBlock,
+    Usage,
+)
 from agent.tools.base import ToolStatus
 from agent_evals.cost import CeilingReached, CostGuard
 from agent_evals.task import RunErrored, make_task
@@ -82,6 +89,31 @@ def test_each_turn_sees_the_earlier_turns_as_history(spec, free_model_ref):
     ]
     assert (Role.ASSISTANT, "First answer.") in texts
     assert any(role is Role.USER and "First question" in text for role, text in texts)
+
+
+def test_a_later_turn_replays_the_earlier_turn_s_tool_call_and_result(spec, free_model_ref):
+    """The task replays what the API stores and replays (agent's api/turns.py), so multi-turn
+    evals measure the history that ships."""
+    task, models, _ = build(
+        spec,
+        free_model_ref,
+        [
+            tool_step(ToolCall("c1", "get_risk", {}), text="Let me look."),
+            answer("Volatility was 31.3%."),
+            answer("The worst fall was 24.2%."),
+        ],
+    )
+
+    anyio.run(
+        task, CaseInputs(world="concentrated_tech", messages=("How risky?", "And the worst fall?"))
+    )
+
+    second_turn = models[0].requests[2].messages
+    calls = [b for m in second_turn for b in m.content if isinstance(b, ToolCallBlock)]
+    results = [b for m in second_turn for b in m.content if isinstance(b, ToolResultBlock)]
+    assert [(c.id, c.name) for c in calls] == [("c1", "get_risk")]
+    # Only get_risk's result: the preloaded holdings aren't history, each turn loads them afresh.
+    assert [r.call_id for r in results] == ["c1"]
 
 
 def test_each_case_gets_its_own_model(spec, free_model_ref):

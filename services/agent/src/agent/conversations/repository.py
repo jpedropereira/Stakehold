@@ -154,3 +154,12 @@ async def close_run(conn: AsyncConnection, *, run_id: int, status: str, outcome:
         (status, outcome, run_id),
     )
     return cur.rowcount == 1
+
+
+async def list_runs(conn: AsyncConnection, *, conversation_id: UUID) -> list[dict[str, Any]]:
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "SELECT id, user_message_id, status, outcome FROM runs WHERE conversation_id = %s",
+            (conversation_id,),
+        )
+        return await cur.fetchall()

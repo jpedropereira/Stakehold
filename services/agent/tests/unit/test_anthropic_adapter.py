@@ -656,3 +656,20 @@ def test_an_injected_client_is_used_as_given(replay):
 
     assert model.client is r.model.client
     assert model.capabilities == entry.capabilities
+
+
+@pytest.mark.anyio
+async def test_closing_the_model_closes_its_provider_client():
+    class FakeClient:
+        closed = False
+
+        async def close(self):
+            self.closed = True
+
+    entry = load_catalogue(DEFAULT_CATALOGUE_PATH).default
+    client = FakeClient()
+    model = build_chat_model(entry, client=client)
+
+    await model.aclose()
+
+    assert client.closed is True

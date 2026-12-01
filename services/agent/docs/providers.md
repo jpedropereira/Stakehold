@@ -153,9 +153,10 @@ How it's built:
   last of two duplicate keys, so a mapping can't catch a duplicate; a list can.
 - **The loader takes a path.** `DEFAULT_CATALOGUE_PATH` is the service's own `config/models.yaml`,
   found from the source tree as data-store's config is, and it ships in the image because the
-  Dockerfile copies all of `services/agent`. Nothing loads the catalogue yet. `settings.py` gains
-  `AGENT_MODEL_CATALOGUE` (an override of that path) with the first driver that does, the chat API
-  (PD-22). Until then it stays under "Planned" in "Deployment".
+  Dockerfile copies all of `services/agent`. `create_app` loads it at startup (PD-22), from
+  `AGENT_MODEL_CATALOGUE` when that's set (a relative value is resolved against the service root,
+as the default is, not the working directory), and refuses to start if a persona names a model the
+  catalogue lacks.
 - **Long-context tier.** Claude Haiku 5.5 charges more for a prompt over 100,000 tokens, counting
   cached input, and the higher rates then cover the whole call. `Pricing.long_context` holds the
   threshold and those rates, and `cost_usd` picks the tier from the call's total input. Sonnet

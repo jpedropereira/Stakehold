@@ -32,7 +32,7 @@ class ToolContext:
 
     user_id: UUID
     token: SecretStr
-    # Schema-validated by the API (PD-22) before it gets here.
+    # Schema-validated and reduced by the API (api/schemas.py's PageContext) before it gets here.
     page_context: Mapping[str, Any] | None = None
 
 

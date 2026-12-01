@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import pytest
+from agent.models.catalogue import DEFAULT_CATALOGUE_PATH
 from agent.settings import SettingsError, load_settings
 
 _DB_URL = "postgresql://agent:pw@localhost:5435/app"  # pragma: allowlist secret
@@ -32,6 +35,9 @@ def test_defaults_when_only_the_database_url_is_set(monkeypatch):
     assert settings.api_port == 8003
     assert settings.pool_min_size == 1
     assert settings.pool_max_size == 10
+    assert settings.portfolio_api_url is None
+    assert settings.http_timeout_seconds == 25.0
+    assert settings.model_catalogue == DEFAULT_CATALOGUE_PATH
 
 
 def test_reads_every_variable(monkeypatch):
@@ -44,6 +50,9 @@ def test_reads_every_variable(monkeypatch):
     monkeypatch.setenv("AGENT_API_PORT", "9003")
     monkeypatch.setenv("AGENT_POOL_MIN_SIZE", "2")
     monkeypatch.setenv("AGENT_POOL_MAX_SIZE", "4")
+    monkeypatch.setenv("AGENT_PORTFOLIO_API_URL", "http://portfolio-api:8002/")
+    monkeypatch.setenv("AGENT_HTTP_TIMEOUT_SECONDS", "12.5")
+    monkeypatch.setenv("AGENT_MODEL_CATALOGUE", "/etc/agent/models.yaml")
 
     settings = load_settings()
 
@@ -55,6 +64,21 @@ def test_reads_every_variable(monkeypatch):
     assert settings.api_port == 9003
     assert settings.pool_min_size == 2
     assert settings.pool_max_size == 4
+    # The trailing slash is dropped, so paths join without a doubled one.
+    assert settings.portfolio_api_url == "http://portfolio-api:8002"
+    assert settings.http_timeout_seconds == 12.5
+    assert settings.model_catalogue == Path("/etc/agent/models.yaml")
+
+
+def test_a_relative_catalogue_path_is_resolved_against_the_service_root(monkeypatch, tmp_path):
+    # As the default is: not against wherever the process was started.
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("AGENT_MODEL_CATALOGUE", "config/models.local.yaml")
+    monkeypatch.chdir(tmp_path)
+
+    settings = load_settings()
+
+    assert settings.model_catalogue == DEFAULT_CATALOGUE_PATH.parent / "models.local.yaml"
 
 
 @pytest.mark.parametrize(
@@ -64,6 +88,7 @@ def test_reads_every_variable(monkeypatch):
         "AGENT_CROSS_USER_DATABASE_URL",
         "AGENT_INTERNAL_SECRET",
         "AGENT_AUTH_JWKS_URL",
+        "AGENT_PORTFOLIO_API_URL",
     ],
 )
 def test_empty_optional_values_count_as_unset(monkeypatch, name):
@@ -76,6 +101,15 @@ def test_empty_optional_values_count_as_unset(monkeypatch, name):
     assert settings.cross_user_database_url is None
     assert settings.internal_secret is None
     assert settings.auth_jwks_url is None
+    assert settings.portfolio_api_url is None
+
+
+def test_a_non_numeric_timeout_is_a_settings_error_naming_it(monkeypatch):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("AGENT_HTTP_TIMEOUT_SECONDS", "ten")
+
+    with pytest.raises(SettingsError, match="AGENT_HTTP_TIMEOUT_SECONDS must be a number"):
+        load_settings()
 
 
 def test_settings_repr_hides_the_secret_and_database_passwords(monkeypatch):
@@ -124,3 +158,12 @@ def test_a_cross_user_url_with_half_its_credentials_is_kept_for_db_init_to_refus
     monkeypatch.setenv("AGENT_CROSS_USER_DATABASE_URL", url)
 
     assert load_settings().cross_user_database_url == url
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf"])
+def test_the_timeout_must_be_a_positive_finite_number(monkeypatch, value):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("AGENT_HTTP_TIMEOUT_SECONDS", value)
+
+    with pytest.raises(SettingsError, match="AGENT_HTTP_TIMEOUT_SECONDS must be a positive"):
+        load_settings()

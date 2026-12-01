@@ -47,7 +47,7 @@ this walk-through yet. PD-27 adds it, and `scripts/stack.sh` already creates bot
 | `services/portfolio/docker-compose.stakehold-net.yml` | `api` | `DATASTORE_API_URL=http://data-store-api:8000` |
 | `services/auth/docker-compose.stakehold-net.yml` | `api` | — (auth is a callee only) |
 | `services/data-store/docker-compose.stakehold-net.yml` | `api` | — (data-store is a callee only) |
-| `services/agent/docker-compose.stakehold-net.yml` | `api` (not published to the host) | `AGENT_AUTH_JWKS_URL=http://auth-api:8001/.well-known/jwks.json` |
+| `services/agent/docker-compose.stakehold-net.yml` | `api` (not published to the host) | `AGENT_AUTH_JWKS_URL=http://auth-api:8001/.well-known/jwks.json`, `AGENT_PORTFOLIO_API_URL=http://portfolio-api:8002` |
 
 `portfolio`'s overlay also joins its `postgres` (`app-postgres`) to `stakehold-app-db`.
 

@@ -194,8 +194,8 @@ From top to bottom, the panel's body (`GET /pedro/panel`, also the body of `/ped
      the placeholder "Ask about your portfolio".
    - Send, a gold `.btn-primary`. Stop, a `.btn-secondary`, takes Send's place while a run
      streams.
-   - `maxlength` matches whatever cap `agent`'s message input sets. PD-25 reads it from there, and
-     doesn't invent one in `web`.
+   - `maxlength` matches the cap `agent`'s message input sets: 4,000 characters (PD-22,
+     `agent.api.schemas.MESSAGE_MAX`). PD-25 uses that, and doesn't invent one in `web`.
 5. **Footer.** One muted line: *"Pedro explains your figures. He doesn't give financial advice,
    and the decisions are yours."*
    - Persona.md's "Not advice" keeps disclaimers out of Pedro's replies, so the panel says it once,
@@ -218,7 +218,7 @@ as a `run_failed` reason, the state names the reason.
 | Budget exceeded | `budget_exceeded` | the answer so far, then a note | composer |
 | Incomplete | length stop, Stop pressed, stream dropped | the answer so far, marked | composer |
 | Error | `run_failed`, `provider_unavailable` | the answer so far (if any), error banner | composer |
-| Busy elsewhere | `agent` rejects a message because a run is already streaming (another tab) | warning banner | composer, once that run ends |
+| Busy elsewhere | `agent` rejects a message with `409 run_active` because a run is already streaming (another tab) | warning banner | composer, once that run ends |
 
 ### Empty
 
