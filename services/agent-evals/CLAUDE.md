@@ -48,8 +48,9 @@ uv run pytest services/agent-evals                 # free: unit tests and the fa
 ```
 
 The paid CLI is `agent-evals run --suite <name or file> --model <catalogue id>`. Don't run it
-yourself: say which suite and model, and the estimated cost, and let the user start it. It has
-no persona to run until Pedro's spec exists (PD-15), and `agent-evals compare` isn't built yet.
+yourself: say which suite and model, and the estimated cost, and let the user start it. How a
+person runs it and reads the reports is in [`README.md`](README.md); keep that file current when
+the CLI, the suites or the graders change. `agent-evals compare` isn't built yet.
 
 Worlds live in `src/agent_evals/worlds/`. A new one is built with `_shapes.py`'s helpers, and
 `tests/unit/test_worlds.py` validates it against `portfolio`'s own response models. A world that

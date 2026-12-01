@@ -14,6 +14,15 @@ def test_run_help_lists_the_options(capsys):
         assert option in out
 
 
+def test_pedro_is_registered_as_agent_ships_him():
+    from agent.personas.pedro import pedro_spec
+
+    built = personas.PERSONAS["pedro"]()
+
+    assert built == pedro_spec()
+    assert built.prompt_hash is not None
+
+
 def test_run_without_a_registered_persona_exits_saying_so(capsys, monkeypatch):
     monkeypatch.setattr(personas, "PERSONAS", {})
 

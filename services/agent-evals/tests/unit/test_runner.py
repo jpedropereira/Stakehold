@@ -157,3 +157,20 @@ def test_two_runs_started_in_the_same_second_keep_both_reports(
     assert first.json_path != second.json_path
     assert first.markdown_path != second.markdown_path
     assert len(list(tmp_path.glob("*.json"))) == 2
+
+
+def test_the_report_records_the_spec_s_prompt_hash(spec, free_model_ref, tmp_path):
+    from dataclasses import replace
+
+    hashed = replace(spec, prompt_hash="a" * 64)
+
+    result = run(
+        suite(("a", "Hi")),
+        hashed,
+        free_model_ref,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path,
+    )
+
+    assert result.metadata.prompt_hash == "a" * 64
+    assert f"prompt hash `{'a' * 64}`" in result.markdown_path.read_text()

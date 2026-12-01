@@ -35,7 +35,7 @@ def _run(args: argparse.Namespace) -> int:
     if build_spec is None:
         print(
             f"agent-evals run: no persona named {args.persona!r} is registered in "
-            "agent_evals.personas (Pedro's spec arrives with PD-15)",
+            "agent_evals.personas",
             file=sys.stderr,
         )
         return 1

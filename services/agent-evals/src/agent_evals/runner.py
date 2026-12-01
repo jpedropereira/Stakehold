@@ -135,7 +135,7 @@ async def run_suite(
         suite=suite,
         dataset_hash=_dataset_hash(dataset),
         persona=spec.name,
-        prompt_hash=prompt_hash,
+        prompt_hash=prompt_hash if prompt_hash is not None else spec.prompt_hash,
         catalogue_id=model_ref.catalogue_id,
         provider=model_ref.provider,
         provider_model=model_ref.model_name,
