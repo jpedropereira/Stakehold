@@ -98,13 +98,27 @@ def test_a_cut_never_separates_a_tool_call_from_its_result():
 
     start = AppendOnlyPolicy().select(history, budget)
 
-    assert start == len(history)
+    # Kept whole, as the newest turn that fits the whole budget, never from its result on.
+    assert history[start:] == tool_turn(3)
 
 
-def test_when_no_turn_fits_half_the_budget_everything_is_cut():
-    history = (*simple_turn(1), (user("x" * 4_000)), assistant("y"))
+def test_a_newest_turn_too_big_for_half_the_budget_is_kept_while_it_fits_the_whole():
+    # A large tool result, say. Dropping it would lose the turn the user is asking about.
+    big = (user("x" * 4_000), assistant("y"))
+    history = (*simple_turn(1), *big)
+    budget = size(history) - 1
+    assert size(big) > budget // 2
 
-    assert AppendOnlyPolicy().select(history, size(history) - 1) == len(history)
+    start = AppendOnlyPolicy().select(history, budget)
+
+    assert history[start:] == big
+
+
+def test_when_the_newest_turn_overflows_the_whole_budget_everything_is_cut():
+    big = (user("x" * 4_000), assistant("y"))
+    history = (*simple_turn(1), *big)
+
+    assert AppendOnlyPolicy().select(history, size(big) - 1) == len(history)
 
 
 def test_kept_turns_are_contiguous():
@@ -126,3 +140,18 @@ def test_a_history_that_opens_mid_turn_is_cut_to_its_first_user_text():
     history = (*orphans, *tool_turn(1))
 
     assert AppendOnlyPolicy().select(history, 100_000) == len(orphans)
+
+
+def test_an_orphan_prefix_that_is_never_replayed_does_not_cause_a_cut():
+    # The turns fit the budget but not half of it. Only the orphan, which is left out anyway,
+    # takes the history over.
+    orphans = (
+        Message(Role.USER, (ToolResultBlock("c0", "z" * 4_000),)),
+        assistant("left over"),
+    )
+    turns = tuple(m for n in range(1, 4) for m in simple_turn(n))
+    history = (*orphans, *turns)
+    budget = size(turns) + 1
+    assert size(history) > budget
+
+    assert AppendOnlyPolicy().select(history, budget) == len(orphans)

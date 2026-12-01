@@ -20,7 +20,7 @@ from decimal import Decimal
 
 from agent.context.types import ToolOutcome
 from agent.models.binding import ModelRef
-from agent.models.pricing import cost_usd, estimate_request_cost
+from agent.models.pricing import CHARS_PER_TOKEN, cost_usd, estimate_request_cost
 from agent.models.types import Usage
 from agent.observability.usage import UsageRecord
 from agent.personas.spec import AgentSpec
@@ -39,6 +39,11 @@ DEFAULT_MAX_COST_USD = Decimal("1.00")
 # A turn usually reads one or two tools, then answers.
 EXPECTED_MODEL_CALLS = 3
 EXPECTED_OUTPUT_TOKENS_PER_CALL = 800
+
+# What each answer is stored as for the later turns' history: unknown before the run, so one
+# call's expected output. Without it the history would be the user's messages alone, and the
+# estimate would cut later and price smaller prompts than the run it guards.
+PLACEHOLDER_ANSWER = "x" * (EXPECTED_OUTPUT_TOKENS_PER_CALL * CHARS_PER_TOKEN)
 
 
 class CeilingReached(Exception):
@@ -89,8 +94,7 @@ async def estimate_cost(
             )
             per_call = estimate_request_cost(request, model_ref.pricing) + output_per_call
             total += per_call * EXPECTED_MODEL_CALLS
-            # The answer is unknown before the run; its earlier messages still grow the prompt.
-            conversation.end_turn(turn, None)
+            conversation.end_turn(turn, PLACEHOLDER_ANSWER)
     return total * repeats
 
 

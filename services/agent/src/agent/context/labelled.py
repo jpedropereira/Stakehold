@@ -120,7 +120,12 @@ class LabelledContextAssembler:
             for seq, m in enumerate(turn.history, start=first)
         ]
         messages = [m for _, m in history]
-        start = self._history_policy.select(messages, self._history_budget_tokens)
+        # Measured as replayed: each user message with the page context it goes back with, so a
+        # long conversation on a page with a large context can't pass the budget N times over.
+        measured = [
+            _with_page_context(m, turn.history_page_contexts.get(seq)) for seq, m in history
+        ]
+        start = self._history_policy.select(measured, self._history_budget_tokens)
         if start <= first_turn(messages):
             # Everything fits. An orphan prefix the policy left out is the same on every turn, so
             # leaving it out isn't a cut: nothing kept loses its reasoning, and nothing is stored.
@@ -174,10 +179,7 @@ def _replay(
         if message.role is Role.USER:
             content = tuple(_replay_user_block(b, names, known) for b in message.content)
             page = page_contexts.get(seq) if seq is not None else None
-            if page is not None and any(isinstance(b, TextBlock) for b in message.content):
-                # Where the turn that sent it put it: before the user's message.
-                content = (TextBlock(page_context_block(page)), *content)
-            message = replace(message, content=content)
+            message = _with_page_context(replace(message, content=content), page)
         else:
             names.update(
                 (block.id, block.name)
@@ -188,6 +190,17 @@ def _replay(
         # they are: never wrapped, escaped or rebuilt.
         replayed.append(replace(message, cache_breakpoint=False))
     return replayed
+
+
+def _with_page_context(message: Message, page: Mapping[str, Any] | None) -> Message:
+    """The user message with its page context where the turn that sent it put it: just before
+    the user's text. Any tool results stay ahead of both, since a provider wants them first."""
+    text_at = next((i for i, b in enumerate(message.content) if isinstance(b, TextBlock)), None)
+    if page is None or message.role is not Role.USER or text_at is None:
+        return message
+    content = message.content
+    block = TextBlock(page_context_block(page))
+    return replace(message, content=(*content[:text_at], block, *content[text_at:]))
 
 
 def _close_unanswered_calls(

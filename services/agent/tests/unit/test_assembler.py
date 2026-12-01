@@ -802,3 +802,49 @@ def test_a_history_that_opens_mid_turn_but_fits_is_not_a_cut():
     assert assembler().history_cut(t) is None
     assert envelope(messages[0].content[-1])["block"] == "user_message"
     assert all(reasons(m) for m in messages if m.role is Role.ASSISTANT)
+
+
+def test_a_replayed_page_context_follows_the_messages_tool_results():
+    # A provider wants the results first in the user message after a call. A stored message can
+    # hold results and text, and a page context goes before the text, not before the results.
+    history = (
+        Message(Role.USER, (TextBlock("question"),)),
+        Message(Role.ASSISTANT, (ToolCallBlock("c1", "get_risk", {}),)),
+        Message(Role.USER, (ToolResultBlock("c1", '{"vol": 0.1}'), TextBlock("and next?"))),
+        Message(Role.ASSISTANT, (TextBlock("answer"),)),
+    )
+    t = turn(history=history, page_contexts={2: {"route": "/risk"}})
+
+    content = assemble(t=t, preloaded=()).messages[2].content
+
+    assert isinstance(content[0], ToolResultBlock)
+    assert [envelope(b)["block"] for b in content[1:]] == ["page_context", "user_message"]
+
+
+def test_a_closed_call_keeps_its_results_ahead_of_the_replayed_page_context():
+    # Closing the unanswered call merges `not_run` into a message that holds results and text.
+    history = (
+        Message(Role.USER, (TextBlock("question"),)),
+        Message(
+            Role.ASSISTANT, (ToolCallBlock("c1", "get_risk", {}), ToolCallBlock("c2", "x", {}))
+        ),
+        Message(Role.USER, (ToolResultBlock("c1", '{"vol": 0.1}'), TextBlock("and next?"))),
+        Message(Role.ASSISTANT, (TextBlock("answer"),)),
+    )
+    t = turn(history=history, page_contexts={2: {"route": "/risk"}})
+
+    content = assemble(t=t, preloaded=()).messages[2].content
+
+    assert [type(b) for b in content[:2]] == [ToolResultBlock, ToolResultBlock]
+    assert [envelope(b)["block"] for b in content[2:]] == ["page_context", "user_message"]
+
+
+def test_replayed_page_contexts_count_against_the_history_budget():
+    history = reasoned_history(10)
+    page = {"route": "/labs", "params": {"note": "p" * 400}}
+    contexts = {seq: page for seq in range(0, len(history), 2)}
+    # The raw messages fit, but not once each user message carries its page context.
+    budget = history_size(history) + 10
+    t = turn(history=history, page_contexts=contexts)
+
+    assert assembler(budget).history_cut(t) is not None

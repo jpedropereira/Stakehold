@@ -30,7 +30,8 @@ def first_turn(history: Sequence[Message]) -> int:
 
 
 class AppendOnlyPolicy:
-    """Everything while it fits, then one deep cut to the newest whole turns within half the budget.
+    """Everything while it fits, then one deep cut to the newest whole turns within half the budget,
+    or to the newest turn alone when it's over half the budget but fits the whole.
 
     A window that slid every turn would drop a message every turn, and with it the reasoning and
     the cache of every turn kept. Cutting to half the budget leaves room for many turns to append
@@ -44,16 +45,24 @@ class AppendOnlyPolicy:
     """
 
     def select(self, history: Sequence[Message], budget_tokens: int) -> int:
-        if _estimate(tuple(history)) <= budget_tokens:
-            return first_turn(history)
+        first = first_turn(history)
+        # Measured from the first turn: an orphan prefix is never replayed, so it can't overflow.
+        if _estimate(tuple(history[first:])) <= budget_tokens:
+            return first
+        turns = _turns(history)
         start = len(history)
         used = 0
-        for turn_start, turn in reversed(_turns(history)):
+        for turn_start, turn in reversed(turns):
             size = _estimate(turn)
             if used + size > budget_tokens // 2:
                 break
             start = turn_start
             used += size
+        if start == len(history) and turns and _estimate(turns[-1][1]) <= budget_tokens:
+            # The newest turn alone is over half the budget (a large tool result) but fits the
+            # whole: it's kept, since it's the turn the next question most likely follows on.
+            # The next turn appended will likely overflow and cut again.
+            start = turns[-1][0]
         return start
 
 
@@ -74,6 +83,7 @@ def _turns(history: Sequence[Message]) -> list[tuple[int, tuple[Message, ...]]]:
 
 
 def _estimate(messages: tuple[Message, ...]) -> int:
-    # The same estimate the runner budgets with. It's measured on the raw messages, a little under
-    # their labelled size: the budget should leave headroom for that.
+    # The same estimate the runner budgets with. The assembler passes the messages with each
+    # replayed page context in place, but otherwise raw: a little under their labelled size, and
+    # the budget should leave headroom for that.
     return estimate_input_tokens(ModelRequest(system=(), messages=messages))

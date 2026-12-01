@@ -679,7 +679,9 @@ owner (#168), and its shape is confirmed when PD-21 adds it to `schema.md`, whic
 - the user's text goes back in a `user_message` envelope, after the `page_context` envelope of
   the page it was sent from when there was one, exactly as the turn that sent it placed them. The
   driver reads the page context from `runs.page_context` and passes it by message `seq`
-  (`TurnInput.history_page_contexts`);
+  (`TurnInput.history_page_contexts`). When the stored message also holds tool results, the page
+  context goes after them, just before the text: a provider rejects a user message whose tool
+  results aren't first;
 - each tool result goes in a `tool_result` envelope, named by the nearest call before it with its
   `call_id`. Ids are only unique within one response, and some providers and local models reuse
   them across turns (`call_0`), so a single id-to-name map over the whole history would name an
@@ -718,14 +720,20 @@ was labelled less precisely three turns later than in the turn that fetched it.
 
 **The history policy** (`AppendOnlyPolicy`, PD-32): keep everything while it fits the budget. When
 it doesn't, cut once and deep, to the newest whole turns that fit half the budget, so many turns
-can append before the next cut. A turn runs from one user text message to the next, so a tool call
+can append before the next cut. When the newest turn alone is over half the budget (a large
+tool result) but fits the whole of it, the cut keeps that turn alone rather than dropping
+everything, since it's the turn the next question most likely follows on; the next turn then
+likely overflows and cuts again. Only a newest turn over the whole budget leaves no history.
+A turn runs from one user text message to the next, so a tool call
 and its result are always kept or dropped together. Turns are kept contiguously: once one doesn't
 fit, nothing older is kept, so there's no gap the model can't see. A history that opens before its
 first user text starts at it, so a request never opens on an orphan tool result. Leaving out that
 orphan prefix isn't a cut: it's left out the same way on every turn, so nothing kept loses its
-reasoning and nothing is stored. Only a start past the first turn is a cut. Size is the
-runner's own token estimate, taken on the raw messages, which are a little smaller than labelled
-ones. The budget is a constructor argument, which the driver derives from the model's context
+reasoning and nothing is stored, and it isn't counted when checking for overflow. Only a start
+past the first turn is a cut. Size is the runner's own token estimate, taken on the messages as
+they're replayed less their labels: each user message carries the `page_context` envelope it goes
+back with, since on a page with a large context those add up over a long conversation. Without
+the labels they're a little smaller than what's sent, and the budget leaves headroom for that. The budget is a constructor argument, which the driver derives from the model's context
 window. Summarizing what a cut drops is an open question. It's a Protocol, so swapping it touches
 nothing else.
 

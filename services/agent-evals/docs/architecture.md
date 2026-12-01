@@ -306,8 +306,10 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   from it with its reasoning boundary, and replays each user message with its page context. So a
   long case sees the window the API would send (between half the budget and the whole of it),
   not one re-cut from the whole conversation every turn, which would be a sliding window half
-  the budget wide. The task and the cost estimate both use it. It still diverges in one way: the
-  history is text only. The tools' steps and the model's reasoning aren't replayed, so a case
+  the budget wide. The task and the cost estimate both use it. The estimate stores each answer
+  as a placeholder of one call's expected output (`PLACEHOLDER_ANSWER` in `cost.py`), since it
+  can't know the real one, so its history grows and cuts about as the run's does. It still
+  diverges in one way: the history is text only. The tools' steps and the model's reasoning aren't replayed, so a case
   replays less than the API will and reaches a cut later. Replaying them needs the stored message
   shape, which comes with the API's driver (PD-21, PD-22).
 - **Consent policy** the run executes under, so refusals are testable. **Not in `CaseInputs`
@@ -485,8 +487,8 @@ Rules that make a judge trustworthy:
   It's checked twice:
   - **Before starting,** `estimate_cost` prices each turn of each case from the catalogue. It
     assembles the first request as the run would send it: the system prompt, the world's
-    preloaded holdings, the tool specs, the history and the message. That's priced as uncached
-    input, times 3 expected model calls, plus 800 expected output tokens per call. Above the
+    preloaded holdings, the tool specs, the history (earlier answers as placeholders of 800
+    tokens each) and the message. That's priced as uncached input, times 3 expected model calls, plus 800 expected output tokens per call. Above the
     ceiling, the run refuses to start. The estimate is rough on purpose: it stops a run that
     would plainly overspend. A worst-case estimate (cases × repeats × the per-turn
     `LoopPolicy.max_cost_usd`) was rejected, because it would put every smoke run over the
