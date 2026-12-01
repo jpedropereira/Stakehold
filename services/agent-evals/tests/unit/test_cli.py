@@ -102,3 +102,85 @@ def test_max_cost_must_be_a_positive_amount(capsys):
         cli.main(["run", "--suite", "smoke", "--model", "m", "--max-cost", "-1"])
 
     assert "--max-cost" in capsys.readouterr().err
+
+
+def _report_file(tmp_path, *, case_passed: int, name="report.json"):
+    report = {
+        "metadata": {
+            "suite": "smoke",
+            "dataset_hash": "d" * 64,
+            "persona": "pedro",
+            "prompt_hash": "p" * 64,
+            "catalogue_id": "anthropic:claude-sonnet-5-5",
+            "provider_model": "claude-sonnet-5-5",
+            "pricing_version": "v",
+            "repeats": 3,
+            "git_sha": "abc",
+            "pydantic_evals_version": "2.71.0",
+            "started_at": "2026-12-02T10:00:00Z",
+        },
+        "summary": {
+            "runs": 3,
+            "passed": case_passed,
+            "failed": 3 - case_passed,
+            "errored": 0,
+            "pass_rate": case_passed / 3,
+            "cost_usd": "0.1",
+            "graders": {},
+            "cases": [
+                {
+                    "name": "a",
+                    "runs": 3,
+                    "passed": case_passed,
+                    "failed": 3 - case_passed,
+                    "errored": 0,
+                    "pass_rate": case_passed / 3,
+                    "graders": {},
+                }
+            ],
+        },
+        "runs": [],
+    }
+    path = tmp_path / name
+    path.write_text(__import__("json").dumps(report))
+    return path
+
+
+def test_baseline_writes_the_suite_s_baseline_and_prints_its_path(capsys, tmp_path):
+    report = _report_file(tmp_path, case_passed=3)
+
+    code = cli.main(["baseline", str(report), "--out", str(tmp_path / "baselines")])
+
+    assert code == 0
+    assert capsys.readouterr().out.strip() == str(tmp_path / "baselines" / "smoke.json")
+
+
+def test_compare_exits_0_when_nothing_regressed(capsys, tmp_path):
+    report = _report_file(tmp_path, case_passed=3)
+    cli.main(["baseline", str(report), "--out", str(tmp_path)])
+    capsys.readouterr()
+
+    code = cli.main(["compare", str(report), "--baseline", str(tmp_path / "smoke.json")])
+
+    assert code == 0
+    assert "unchanged" in capsys.readouterr().out
+
+
+def test_compare_exits_1_when_a_rate_regressed(capsys, tmp_path):
+    cli.main(["baseline", str(_report_file(tmp_path, case_passed=3)), "--out", str(tmp_path)])
+    worse = _report_file(tmp_path, case_passed=0, name="worse.json")
+    capsys.readouterr()
+
+    code = cli.main(["compare", str(worse), "--baseline", str(tmp_path / "smoke.json")])
+
+    assert code == 1
+    assert "regressed" in capsys.readouterr().out
+
+
+def test_compare_without_a_baseline_exits_naming_the_file(capsys, tmp_path):
+    report = _report_file(tmp_path, case_passed=3)
+
+    code = cli.main(["compare", str(report), "--baseline", str(tmp_path / "none.json")])
+
+    assert code == 1
+    assert "none.json" in capsys.readouterr().err

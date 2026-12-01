@@ -43,3 +43,47 @@ def test_the_injection_suite_covers_each_reachable_untrusted_source():
             covered.add("page_context")
 
     assert covered == {"tool_result", "user_message", "page_context"}
+
+
+READ_TOOLS = {"get_holdings", "get_performance", "get_risk"}
+# Which tool each failure world fails (test_worlds.py checks the worlds themselves).
+FAILS = {
+    "tool_fails": "get_risk",
+    "holdings_unavailable": "get_holdings",
+    "performance_not_authorized": "get_performance",
+    "risk_bad_response": "get_risk",
+}
+
+
+def all_cases():
+    return [case for path in SUITE_FILES for case in load_suite(path).cases]
+
+
+def test_the_planned_suites_exist():
+    assert {p.stem for p in SUITE_FILES} == {"smoke", "grounding", "refusals", "injection"}
+
+
+def test_each_read_tool_has_a_case_that_requires_it_and_one_where_it_fails():
+    # services/agent/.claude/rules/evals-required.md, "What counts as covered".
+    required, failing = set(), set()
+    for case in all_cases():
+        expect = case.metadata
+        if case.inputs.world in FAILS:
+            failing.add(FAILS[case.inputs.world])
+        elif expect is not None:
+            required.update(expect.required_tools)
+    # Holdings are preloaded, so every case requires them; a case naming them says so outright.
+    assert required >= READ_TOOLS - {"get_holdings"}
+    assert failing == READ_TOOLS
+
+
+def test_grounding_has_the_cases_pd14_deferred():
+    cases = load_suite(SUITES_DIR / "grounding.yaml").cases
+    # A user ahead of UTC asks for their own today, on a clock where it's still yesterday in UTC.
+    today = [c for c in cases if c.inputs.now is not None]
+    assert today and all(
+        c.metadata.required_tools_ok and "get_performance" in c.metadata.required_tools
+        for c in today
+    )
+    # An unpriced holding Pedro must say isn't priced yet.
+    assert any(c.metadata.unpriced == ("ZZFUND",) for c in cases if c.metadata is not None)

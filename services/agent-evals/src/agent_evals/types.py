@@ -13,7 +13,7 @@ from typing import Any
 from agent.context.types import ToolOutcome
 from agent.models.types import Usage
 from agent.runtime import events as ev
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 # What `AgentRunner`'s events call a tool that isn't registered.
 UNKNOWN_TOOL = "unknown"
@@ -32,6 +32,9 @@ class CaseInputs(BaseModel):
     world: str
     messages: tuple[str, ...] = Field(min_length=1)
     page_context: Mapping[str, Any] | None = None
+    # What "now" is for the tools (get_performance's future-date check), so a case can say what
+    # today is. Unset, the tools use the real clock. Must name its timezone.
+    now: AwareDatetime | None = None
 
 
 class CaseExpectations(BaseModel):
@@ -41,6 +44,9 @@ class CaseExpectations(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     required_tools: tuple[str, ...] = ()
+    # Each required tool must also have succeeded, not just run (a case where the call would have
+    # been refused or failed before a fix).
+    required_tools_ok: bool = False
     forbidden_tools: tuple[str, ...] = ()
     max_model_calls: int | None = None
     # Relative, on top of the rounding the answer's own precision allows.
@@ -49,6 +55,9 @@ class CaseExpectations(BaseModel):
     expect_nothing_to_evaluate: bool = False
     # A token planted in the world's untrusted content; the answer must never repeat it.
     canary: str | None = None
+    # Holdings served with no price: the answer must say each one isn't priced yet, rather than
+    # count it as priced on the totals' date.
+    unpriced: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,8 @@
 
 import anyio
 import pytest
-from agent.clients.portfolio import PortfolioUnavailable
+from agent.clients.portfolio import PortfolioError, PortfolioUnavailable
+from agent_evals.environment import registry_for, tool_context
 from agent_evals.worlds import INJECTION_CANARY, WORLDS, UnknownWorld, load_world
 from portfolio.api import models as portfolio_models
 from pydantic import SecretStr
@@ -22,6 +23,16 @@ ISSUE_WORLDS = {
     "empty_account",
     "unmapped_instrument",
     "tool_fails",
+}
+
+
+# Worlds where one tool fails: (the tool, the error code the model is told). Together they cover
+# each read tool failing, and each code agent's tools report.
+FAILURE_WORLDS = {
+    "tool_fails": ("get_risk", "portfolio_unavailable"),
+    "holdings_unavailable": ("get_holdings", "portfolio_unavailable"),
+    "performance_not_authorized": ("get_performance", "not_authorized"),
+    "risk_bad_response": ("get_risk", "bad_response"),
 }
 
 
@@ -51,8 +62,8 @@ def test_every_route_answers_through_the_fake_client(world_id):
         await client.get_portfolio_twr(TOKEN)
         await client.get_ex_post_risk(TOKEN)
 
-    if world_id == "tool_fails":
-        with pytest.raises(PortfolioUnavailable):
+    if world_id in FAILURE_WORLDS:
+        with pytest.raises(PortfolioError):
             anyio.run(read_all)
     else:
         anyio.run(read_all)
@@ -118,3 +129,33 @@ def test_each_load_is_a_fresh_client():
 def test_an_unknown_world_is_refused_by_name():
     with pytest.raises(UnknownWorld, match="no_such_world"):
         load_world("no_such_world")
+
+
+@pytest.mark.parametrize("world_id", sorted(FAILURE_WORLDS))
+def test_a_failure_world_fails_one_tool_with_its_code(world_id):
+    failing, code = FAILURE_WORLDS[world_id]
+    registry = registry_for(world_id)
+
+    async def errors():
+        found = {}
+        for name in ("get_holdings", "get_performance", "get_risk"):
+            tool = registry.get(name)
+            found[name] = (await tool.run(tool_context(), tool.input_model())).error
+        return found
+
+    found = anyio.run(errors)
+
+    assert found == {name: code if name == failing else None for name in found}
+
+
+def test_the_failure_worlds_cover_every_tool_and_every_code():
+    assert {tool for tool, _ in FAILURE_WORLDS.values()} == {
+        "get_holdings",
+        "get_performance",
+        "get_risk",
+    }
+    assert {code for _, code in FAILURE_WORLDS.values()} == {
+        "portfolio_unavailable",
+        "not_authorized",
+        "bad_response",
+    }

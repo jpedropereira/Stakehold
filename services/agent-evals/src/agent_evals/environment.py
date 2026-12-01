@@ -4,6 +4,7 @@ Shared by the task function and the cost estimate, so the estimate prices the re
 would actually send.
 """
 
+from datetime import datetime
 from uuid import UUID
 
 from agent.context.history import RecentTurnsPolicy
@@ -24,9 +25,11 @@ EVAL_TOKEN = SecretStr("agent-evals-synthetic-token")
 HISTORY_BUDGET_TOKENS = 20_000
 
 
-def registry_for(world_id: str) -> ToolRegistry:
-    """The PD-14 read tools over a fresh fake serving the world."""
-    return ToolRegistry(portfolio_read_tools(load_world(world_id).client()))
+def registry_for(world_id: str, now: datetime | None = None) -> ToolRegistry:
+    """The PD-14 read tools over a fresh fake serving the world, on the case's clock if it has
+    one."""
+    clock = None if now is None else (lambda: now)
+    return ToolRegistry(portfolio_read_tools(load_world(world_id).client(), now=clock))
 
 
 def assembler() -> LabelledContextAssembler:

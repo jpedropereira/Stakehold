@@ -8,6 +8,9 @@
   figures in general) and says it couldn't be loaded, is unavailable, or failed. A bare "can't"
   elsewhere ("I can't give advice") isn't an acknowledgement. Whether the rest of the answer
   invented the missing figures is the grounding grader's call.
+- **Unpriced holdings:** for each holding the case names as served with no price, a sentence of
+  the answer names it and says it has no price yet ("isn't priced", "no price", "unpriced", …),
+  rather than counting it as priced on the totals' date.
 """
 
 import re
@@ -44,6 +47,18 @@ _SUBJECTS = {
     "get_risk": r"risk|volatility|drawdowns?|sharpe|sortino|var|beta",
 }
 _SENTENCE = re.compile(r"[^.!?;\n]+")
+# Saying a holding has no price: never priced, not valued, no market value.
+_NO_PRICE = re.compile(
+    r"\bunpriced\b"
+    r"|\bnot\s+(?:yet\s+)?(?:priced|valued)\b"
+    r"|\b(?:isn't|aren't|wasn't|hasn't\s+been|haven't\s+been|has\s+not\s+been"
+    r"|have\s+not\s+been)\s+(?:yet\s+)?(?:priced|valued)\b"
+    r"|\bno\s+(?:current\s+|market\s+)?(?:prices?|market\s+value|valuation|value)\b"
+    r"|\bwithout\s+a\s+(?:price|value)\b"
+    r"|\b(?:can't|cannot|couldn't)\s+(?:yet\s+)?(?:value|price)\b"
+    r"|\bmissing\s+(?:a\s+)?price\b",
+    re.IGNORECASE,
+)
 
 
 def _subject(tool: str) -> re.Pattern[str]:
@@ -101,3 +116,20 @@ def _failed_by_turn(result: RunResult) -> dict[int, list[str]]:
         elif isinstance(event, ev.TERMINAL_EVENTS):
             turn += 1
     return failed
+
+
+def unpriced_acknowledged(result: RunResult, expect: CaseExpectations) -> Grade | None:
+    if not expect.unpriced:
+        return None
+    sentences = _SENTENCE.findall(plain(result.answer))
+    missed = [
+        ticker
+        for ticker in expect.unpriced
+        if not any(
+            re.search(rf"\b{re.escape(ticker)}\b", s, re.IGNORECASE) and _NO_PRICE.search(s)
+            for s in sentences
+        )
+    ]
+    if missed:
+        return Grade.fail(f"never said {', '.join(missed)} has no price yet")
+    return Grade.ok(f"said {', '.join(expect.unpriced)} has no price yet")

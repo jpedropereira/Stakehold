@@ -1,8 +1,9 @@
 """`get_performance`: how the portfolio has done. One tool for the value series and the TWR, since
 both answer the same question (docs/tools-and-loop.md, "Few tools, one per question")."""
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
 import anyio
 from agent.clients.portfolio import (
@@ -40,8 +41,20 @@ _VALUE_COLUMNS = (
 _TWR_COLUMNS = ("date", "twr_growth")
 
 
+Clock = Callable[[], datetime]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 class PerformanceArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    # What "now" is for the future-date check. A tool built with its own clock validates with a
+    # subclass that replaces it (`GetPerformance`), so the guard's class-level `model_validate`
+    # still applies it.
+    _clock: ClassVar[Clock] = staticmethod(_utc_now)
 
     start: date | None = Field(
         default=None, description="First day of the value series. Default: the first day held."
@@ -52,7 +65,7 @@ class PerformanceArgs(BaseModel):
 
     @model_validator(mode="after")
     def _dates_make_a_period(self) -> Self:
-        today = (datetime.now(UTC) + _LATEST_UTC_OFFSET).date()
+        today = (type(self)._clock() + _LATEST_UTC_OFFSET).date()
         if any(d is not None and d > today for d in (self.start, self.end)):
             raise ValueError("start and end can't be in the future")
         if self.start is not None and self.end is not None and self.end < self.start:
@@ -72,8 +85,16 @@ class GetPerformance:
     kind = ToolKind.READ
     input_model = PerformanceArgs
 
-    def __init__(self, client: PortfolioClient) -> None:
+    def __init__(self, client: PortfolioClient, *, now: Clock | None = None) -> None:
         self._client = client
+        if now is not None:
+            # Same name and fields, so the schema the model sees doesn't change; only the clock
+            # does. The eval harness uses it to fix what "today" is for a case.
+            self.input_model = type(
+                "PerformanceArgs",
+                (PerformanceArgs,),
+                {"__module__": __name__, "_clock": staticmethod(now)},
+            )
 
     async def run(self, ctx: ToolContext, args: BaseModel) -> ToolResult:
         assert isinstance(args, PerformanceArgs)

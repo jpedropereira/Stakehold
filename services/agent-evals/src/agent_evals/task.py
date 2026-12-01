@@ -98,7 +98,7 @@ def make_task(
         runner = AgentRunner(
             model=model,
             model_ref=model_ref,
-            registry=registry_for(inputs.world),
+            registry=registry_for(inputs.world, inputs.now),
             spec=spec,
             assembler=assembler(),
             recorder=recorder,

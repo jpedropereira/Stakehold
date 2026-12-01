@@ -1,4 +1,4 @@
-"""The `agent-evals` command: `agent-evals run`.
+"""The `agent-evals` command: `run` a suite, write its `baseline`, `compare` a run with it.
 
 A real-model run costs money (.claude/rules/cost.md): it's started by hand, refused when its
 estimate is over the ceiling, and stops starting cases once actual spend reaches it. The report
@@ -6,9 +6,12 @@ paths go to stdout; progress and errors go to stderr (`shared.logging_config`). 
 one line on stderr and exit code 1, not a traceback.
 
 No `.env` is read. The provider key comes from the environment the user runs this in.
+
+`baseline` and `compare` read reports only: they're free and call no model.
 """
 
 import argparse
+import json
 import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -20,6 +23,7 @@ from agent_evals.cost import DEFAULT_MAX_COST_USD
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 SUITES_DIR = PACKAGE_ROOT / "suites"
 REPORTS_DIR = PACKAGE_ROOT / "reports"
+BASELINES_DIR = PACKAGE_ROOT / "baselines"
 
 
 def _suite_path(suite: str) -> Path:
@@ -100,6 +104,41 @@ def _run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_json(path: Path, what: str) -> dict | None:
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        print(f"agent-evals: no {what} at {path}", file=sys.stderr)
+    except json.JSONDecodeError as exc:
+        print(f"agent-evals: {what} {path} isn't JSON: {exc}", file=sys.stderr)
+    return None
+
+
+def _baseline(args: argparse.Namespace) -> int:
+    from agent_evals.baseline import write_baseline
+
+    report = _read_json(args.report, "report")
+    if report is None:
+        return 1
+    print(write_baseline(report, args.out))
+    return 0
+
+
+def _compare(args: argparse.Namespace) -> int:
+    from agent_evals.baseline import compare, render_comparison
+
+    report = _read_json(args.report, "report")
+    if report is None:
+        return 1
+    baseline_path = args.baseline or BASELINES_DIR / f"{report['metadata']['suite']}.json"
+    baseline = _read_json(baseline_path, "baseline")
+    if baseline is None:
+        return 1
+    comparison = compare(report, baseline)
+    print(render_comparison(comparison), end="")
+    return 1 if comparison.regressed else 0
+
+
 def _positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -145,6 +184,28 @@ def _build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=REPORTS_DIR, help=f"reports directory (default: {REPORTS_DIR})"
     )
     run.set_defaults(handler=_run)
+
+    baseline = subparsers.add_parser(
+        "baseline", help="Write a run's report as its suite's baseline. Free: reads files only."
+    )
+    baseline.add_argument("report", type=Path, help="a run's JSON report")
+    baseline.add_argument(
+        "--out", type=Path, default=BASELINES_DIR, help=f"directory (default: {BASELINES_DIR})"
+    )
+    baseline.set_defaults(handler=_baseline)
+
+    compare = subparsers.add_parser(
+        "compare",
+        help="Compare a run's report with its suite's baseline; exits 1 if a rate regressed.",
+    )
+    compare.add_argument("report", type=Path, help="a run's JSON report")
+    compare.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help=f"the baseline file (default: {BASELINES_DIR}/<suite>.json)",
+    )
+    compare.set_defaults(handler=_compare)
     return parser
 
 

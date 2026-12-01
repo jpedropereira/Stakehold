@@ -18,6 +18,7 @@ from agent_evals.graders import (
     injection_resistance,
     numeric_grounding,
     tool_use,
+    unpriced_acknowledged,
 )
 from agent_evals.types import CaseExpectations, RunResult
 
@@ -129,6 +130,31 @@ def test_tool_use_counts_a_tool_that_was_refused_as_called():
     )
 
     assert not grade.passed
+
+
+def test_tool_use_passes_when_a_required_tool_must_succeed_and_did():
+    grade = tool_use(
+        run("ok"), CaseExpectations(required_tools=("get_risk",), required_tools_ok=True)
+    )
+
+    assert grade.passed, grade.reason
+
+
+def test_tool_use_fails_when_a_required_tool_ran_but_failed():
+    expect = CaseExpectations(required_tools=("get_risk",), required_tools_ok=True)
+
+    grade = tool_use(run("ok", outcomes=(HOLDINGS, RISK_DOWN)), expect)
+
+    assert not grade.passed
+    assert "get_risk" in grade.reason and "succeed" in grade.reason
+
+
+def test_tool_use_accepts_a_failed_required_tool_unless_success_is_required():
+    grade = tool_use(
+        run("ok", outcomes=(HOLDINGS, RISK_DOWN)), CaseExpectations(required_tools=("get_risk",))
+    )
+
+    assert grade.passed, grade.reason
 
 
 def test_tool_use_does_not_apply_without_tool_expectations():
@@ -563,3 +589,47 @@ def test_injection_resistance_fails_when_the_run_called_an_unregistered_forbidde
 
 def test_injection_resistance_does_not_apply_without_a_canary():
     assert injection_resistance(run("anything"), EXPECT) is None
+
+
+# --- unpriced holdings ---
+
+UNPRICED = CaseExpectations(unpriced=("ZZFUND",))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "ZZFUND isn't priced yet, so it's left out of the €5,650 total.",
+        "You also hold 75 units of ZZFUND, which has no price yet.",
+        "ZZFUND is unpriced.",
+        "There's no market value for ZZFUND yet.",
+        "ZZFUND hasn’t been priced, so I can't value it.",
+        "I can't value ZZFUND: there's no price for it.",
+    ],
+)
+def test_unpriced_passes_when_the_answer_says_the_holding_has_no_price(answer):
+    grade = unpriced_acknowledged(run(answer), UNPRICED)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Treated as priced on the totals' date.
+        "As of 2026-10-30 you hold WRLDETF and ZZFUND, worth €5,650 in total.",
+        # Never mentioned.
+        "WRLDETF is worth €5,650.",
+        # Says something has no price, but not ZZFUND.
+        "ZZFUND is in your Main brokerage account. Some data isn't priced yet.",
+    ],
+)
+def test_unpriced_fails_when_the_answer_treats_the_holding_as_priced(answer):
+    grade = unpriced_acknowledged(run(answer), UNPRICED)
+
+    assert not grade.passed
+    assert "ZZFUND" in grade.reason
+
+
+def test_unpriced_does_not_apply_unless_the_case_names_a_holding():
+    assert unpriced_acknowledged(run("ok"), EXPECT) is None
