@@ -31,6 +31,7 @@ def client(monkeypatch, fetch):
     )
     monkeypatch.setenv("AGENT_INTERNAL_SECRET", _SECRET)
     monkeypatch.setenv("AGENT_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
+    monkeypatch.setenv("AGENT_PORTFOLIO_API_URL", "http://portfolio-api:8002")
     verifier = DelegatedTokenVerifier(JwksCache(fetch), audience="agent")
     app = create_app(load_settings(), token_verifier=verifier, pool=_NoopPool())
 

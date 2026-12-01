@@ -12,6 +12,7 @@ Content is never logged: log lines carry ids, counts and outcomes only.
 
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from uuid import UUID
 
 from agent.conversations import repository
@@ -33,6 +34,7 @@ from agent.conversations.domain import (
     RunStatus,
     StartedRun,
     StoredMessage,
+    Turn,
     validate_finish,
 )
 from agent.db.session import user_transaction
@@ -193,6 +195,47 @@ class ConversationService:
         )
         return History(cut_seq=cut, messages=messages)
 
+    async def load_turns(self, user_id: UUID, conversation_id: UUID) -> list[Turn]:
+        """The whole conversation as the user saw it, history cut or not, oldest first."""
+        async with user_transaction(self._pool, user_id) as conn:
+            await _conversation(conn, conversation_id)
+            rows = await repository.list_messages(conn, conversation_id=conversation_id, from_seq=0)
+            runs = await repository.list_runs(conn, conversation_id=conversation_id)
+        by_message = {run["user_message_id"]: run for run in runs}
+        replies: dict[int, list[str]] = {}
+        cut_off: set[int] = set()
+        turns: list[Turn] = []
+        for row in rows:
+            message = decode(row["role"], row["content"], row["content_version"])
+            if row["role"] == StoredRole.USER.value:
+                run = by_message.get(row["id"])
+                turns.append(
+                    Turn(
+                        user_message_id=row["id"],
+                        seq=row["seq"],
+                        text=_text(message),
+                        run_id=None if run is None else run["id"],
+                        status=None if run is None else run["status"],
+                        outcome=None if run is None else run["outcome"],
+                        reply=None,
+                        incomplete=False,
+                    )
+                )
+            elif row["role"] == StoredRole.ASSISTANT.value and row["run_id"] is not None:
+                text = _text(message)
+                if text:
+                    replies.setdefault(row["run_id"], []).append(text)
+                if row["incomplete"]:
+                    cut_off.add(row["run_id"])
+        return [
+            replace(
+                turn,
+                reply="\n\n".join(replies[turn.run_id]) if turn.run_id in replies else None,
+                incomplete=turn.run_id in cut_off,
+            )
+            for turn in turns
+        ]
+
     async def set_history_cut(self, user_id: UUID, conversation_id: UUID, seq: int) -> None:
         """Store where the replayed history now starts (PD-12, PD-32). The cut only moves
         forward: history before it is never replayed again.
@@ -212,6 +255,10 @@ class ConversationService:
                 raise ValueError("the history cut must land on a user's message")
             await repository.set_history_cut(conn, conversation_id=conversation_id, seq=seq)
         logger.info("history_cut conversation=%s seq=%d", conversation_id, seq)
+
+
+def _text(message: Message) -> str:
+    return "".join(block.text for block in message.content if isinstance(block, TextBlock))
 
 
 async def _conversation(conn, conversation_id: UUID, *, for_update: bool = False) -> Conversation:

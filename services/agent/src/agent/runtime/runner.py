@@ -117,6 +117,9 @@ class _Turn:
     call: _ModelCall | None = None
     outcome: str = "error:unfinished"
     error_type: str | None = None
+    # `module:line` of the frame that raised an unexpected exception. No content: the message
+    # might carry some, so it's never logged (docs/observability.md).
+    error_at: str | None = None
     done: bool = False
 
 
@@ -359,8 +362,9 @@ class AgentRunner:
             yield await self._failed(state, f"error:{exc.code}", exc.code)
             return
         except Exception as exc:
-            # The type only: an exception's message can carry content.
+            # The type and where it was raised only: an exception's message can carry content.
             name = type(exc).__name__
+            state.error_at = raised_at(exc)
             yield await self._failed(state, f"error:{name}", name)
             return
         if terminal is None:  # unreachable: the last allowed step always ends the loop
@@ -779,7 +783,7 @@ class AgentRunner:
         logger.log(
             level,
             "run_finished run=%s outcome=%s steps=%d calls=%d tools=%d in=%d out=%d cache_r=%d "
-            "cache_w=%d cost_usd=%s ms=%d",
+            "cache_w=%d cost_usd=%s ms=%d%s",
             state.run_id,
             state.outcome,
             state.steps,
@@ -791,7 +795,20 @@ class AgentRunner:
             state.usage.cache_write_tokens,
             f"{state.cost:.6f}",
             max(0, round((self._clock() - state.started) * 1000)),
+            "" if state.error_at is None else f" at={state.error_at}",
         )
+
+
+def raised_at(exc: BaseException) -> str:
+    """`module:line` of the innermost frame `exc` passed through, for a log line that can't carry
+    the exception's message."""
+    tb = exc.__traceback__
+    if tb is None:
+        return "unknown"
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return f"{tb.tb_frame.f_globals.get('__name__', 'unknown')}:{tb.tb_lineno}"
+
 
 
 def _flag(value: bool) -> str:

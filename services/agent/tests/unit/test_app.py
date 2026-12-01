@@ -3,7 +3,9 @@
 from contextlib import asynccontextmanager
 
 import pytest
+import yaml
 from agent.api.app import create_app
+from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, parse_catalogue
 from agent.settings import SettingsError, load_settings
 from fastapi.testclient import TestClient
 
@@ -67,6 +69,7 @@ def env(monkeypatch):
     monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
     monkeypatch.setenv("AGENT_INTERNAL_SECRET", "s3cret")
     monkeypatch.setenv("AGENT_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
+    monkeypatch.setenv("AGENT_PORTFOLIO_API_URL", "http://portfolio-api:8002")
 
 
 def test_create_app_refuses_to_start_without_the_internal_secret(env, monkeypatch):
@@ -81,6 +84,50 @@ def test_create_app_refuses_to_start_without_the_jwks_url(env, monkeypatch):
 
     with pytest.raises(SettingsError, match="AGENT_AUTH_JWKS_URL"):
         create_app(load_settings(), pool=FakePool())
+
+
+def test_create_app_refuses_to_start_without_portfolio_s_url(env, monkeypatch):
+    monkeypatch.delenv("AGENT_PORTFOLIO_API_URL")
+
+    with pytest.raises(SettingsError, match="AGENT_PORTFOLIO_API_URL"):
+        create_app(load_settings(), pool=FakePool())
+
+
+def test_create_app_refuses_a_catalogue_missing_a_persona_s_model(env):
+    data = yaml.safe_load(DEFAULT_CATALOGUE_PATH.read_text())
+    data["models"] = [m for m in data["models"] if m["id"] != "anthropic:claude-sonnet-5-5"]
+    data["default"] = data["models"][0]["id"]
+
+    with pytest.raises(SettingsError, match="anthropic:claude-sonnet-5-5"):
+        create_app(load_settings(), pool=FakePool(), catalogue=parse_catalogue(data))
+
+
+def test_the_portfolio_http_client_is_built_from_settings_and_closed_on_shutdown(
+    env, monkeypatch
+):
+    from agent.api import app as app_module
+
+    built = []
+
+    class FakeHttpClient:
+        closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    def factory(base_url, *, timeout):
+        built.append((base_url, timeout))
+        return FakeHttpClient()
+
+    monkeypatch.setattr(app_module, "portfolio_http_client", factory)
+    monkeypatch.setenv("AGENT_HTTP_TIMEOUT_SECONDS", "9")
+    app = create_app(load_settings(), pool=FakePool())
+
+    with TestClient(app):
+        assert app.state.portfolio_http.closed is False
+
+    assert built == [("http://portfolio-api:8002", 9.0)]
+    assert app.state.portfolio_http.closed is True
 
 
 def test_create_app_does_not_fetch_the_jwks_at_startup(env, monkeypatch):
