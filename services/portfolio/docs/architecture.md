@@ -188,6 +188,8 @@ here. They were extracted during the auth build, when its copy turned out near-i
 data-store's. Repository modules import `transaction`, and `jobs.py` imports `apply_schema`.
 What `db/` adds on top is genuinely portfolio's own: `schema.sql`, plus `connection.py` and
 `roles.py`, which exist only because of row-level security (see "User isolation" below).
+`roles.py` holds the cross-user role's grants. Creating the role is
+`shared.db.roles.ensure_cross_user_role`, since `agent` needs the same steps.
 `db/connection.py` wraps `shared`'s `get_connection` rather than copying it.
 
 **`jobs.py` is the seam that matters**, for the same reason as data-store's: each `run_*`/`get_*`

@@ -23,7 +23,7 @@ from portfolio.accounts.repository import Account
 from portfolio.benchmark.base import DEFAULT_BENCHMARK
 from portfolio.datastore_client.http_client import HttpDataStoreClient
 from portfolio.db.connection import cross_user_connection, user_connection
-from portfolio.db.roles import ensure_cross_user_role, grant_cross_user_reads
+from portfolio.db.roles import grant_cross_user_reads
 from portfolio.holdings import flows as holdings_flows
 from portfolio.labs import flows as labs_flows
 from portfolio.labs.calculator import BacktestResult, Period, Rebalance
@@ -34,7 +34,7 @@ from portfolio.transactions.base import TransactionQuery
 from portfolio.twr import flows as twr_flows
 from psycopg.conninfo import conninfo_to_dict
 from shared.db.connection import apply_schema, get_connection
-from shared.db.roles import ensure_role_and_schema
+from shared.db.roles import ensure_cross_user_role, ensure_role_and_schema
 from shared.logging_config import configure_logging
 
 logger = logging.getLogger(__name__)

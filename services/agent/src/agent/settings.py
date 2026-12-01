@@ -2,8 +2,8 @@
 
 Only `AGENT_DATABASE_URL` is required here, because every entry point needs it. The rest are
 checked by the entry point that needs them, as in `portfolio`: `agent db init` needs the admin
-URL and nothing else, and `create_app()` refuses to start without the internal secret and the
-JWKS URL.
+URL (and sets up the cross-user role when its URL is set), and `create_app()` refuses to start
+without the internal secret and the JWKS URL.
 
 Credentials and URLs that embed a password are left out of `repr`, so a logged or printed
 `Settings` can't leak them.
@@ -13,6 +13,8 @@ import os
 from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
+from psycopg import ProgrammingError
+from psycopg.conninfo import conninfo_to_dict
 from shared.env import int_env
 
 
@@ -28,6 +30,10 @@ class Settings:
     # The app-postgres bootstrap superuser, shared with portfolio. Used once by `agent db init`
     # to create agent's own role and schema, never by the running app.
     admin_database_url: str | None = field(repr=False)
+    # agent_cross_user, which bypasses RLS for the two cross-user paths: the startup sweep of runs
+    # left running and `agent usage` across users (docs/schema.md, "Row-level security"). `db init`
+    # creates the role from it.
+    cross_user_database_url: str | None = field(repr=False)
     # Proves the caller is web (docs/architecture.md, "Identity and authorization").
     internal_secret: str | None = field(repr=False)
     # auth's JWKS, for verifying the delegated token that says which user a request is for.
@@ -40,6 +46,26 @@ class Settings:
 
 def _optional(name: str) -> str | None:
     return os.environ.get(name) or None
+
+
+def _cross_user_url() -> str | None:
+    """`AGENT_CROSS_USER_DATABASE_URL`, or None when it names neither a user nor a password.
+
+    The compose file always builds this URL, so an operator who never set
+    `AGENT_CROSS_USER_POSTGRES_USER` / `_PASSWORD` gets `postgresql://:@app-postgres:5432/...`, not
+    an empty value. That's the setting left unset, and db init skips the role with a warning. A
+    URL with only one of the two is kept, for db init to refuse.
+    """
+    url = _optional("AGENT_CROSS_USER_DATABASE_URL")
+    if url is None:
+        return None
+    try:
+        info = conninfo_to_dict(url)
+    except ProgrammingError:
+        return url  # malformed: db init reports it
+    if not info.get("user") and not info.get("password"):
+        return None
+    return url
 
 
 def _int(name: str, default: int) -> int:
@@ -61,6 +87,7 @@ def load_settings() -> Settings:
     return Settings(
         database_url=database_url,
         admin_database_url=_optional("APP_POSTGRES_ADMIN_DATABASE_URL"),
+        cross_user_database_url=_cross_user_url(),
         internal_secret=_optional("AGENT_INTERNAL_SECRET"),
         auth_jwks_url=_optional("AGENT_AUTH_JWKS_URL"),
         api_host=os.environ.get("AGENT_API_HOST", "0.0.0.0"),
