@@ -30,6 +30,15 @@ from pydantic import BaseModel, SecretStr
 logger = logging.getLogger("agent.clients")
 
 
+def portfolio_http_client(
+    base_url: str, *, timeout: float, transport: httpx.AsyncBaseTransport | None = None
+) -> httpx.AsyncClient:
+    """The `httpx.AsyncClient` an `HttpPortfolioClient` takes, for the driver to open in its
+    lifespan. Built here because only `clients/` imports httpx (test_import_boundary.py).
+    `transport` is for tests."""
+    return httpx.AsyncClient(base_url=base_url, timeout=timeout, transport=transport)
+
+
 class HttpPortfolioClient:
     def __init__(self, http_client: httpx.AsyncClient) -> None:
         self._client = http_client
