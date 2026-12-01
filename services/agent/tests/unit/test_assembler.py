@@ -9,7 +9,7 @@ from uuid import UUID
 
 from agent.context.blocks import CONTENT_RULES
 from agent.context.history import AppendOnlyPolicy
-from agent.context.labelled import LabelledContextAssembler
+from agent.context.labelled import NO_REPLY, LabelledContextAssembler
 from agent.context.types import HistoryCut, Step, ToolOutcome, TurnInput
 from agent.models.pricing import estimate_input_tokens
 from agent.models.types import (
@@ -25,6 +25,7 @@ from agent.models.types import (
     ToolSpec,
 )
 from agent.personas.spec import AgentSpec, ModelPolicy
+from agent.runtime.guard import Refusal, RefusalReason
 from agent.tools.base import ToolResult, ToolStatus
 from agent.tools.limits import serialized
 
@@ -368,7 +369,7 @@ def test_this_turns_steps_follow_the_current_message():
         ),
     )
     failed = ToolOutcome(
-        "get_risk", "c2", ToolStatus.REFUSED, ToolResult.failure("refused", "Not allowed.")
+        "get_risk", "c2", ToolStatus.REFUSED, Refusal(RefusalReason.TOOL_BUDGET).to_result()
     )
     step = Step(
         text="Let me check.",
@@ -394,7 +395,7 @@ def test_this_turns_steps_follow_the_current_message():
         "value": INJECTION,
     }
     assert json.loads(refused.content)["status"] == "error"
-    assert json.loads(refused.content)["content"]["error"] == "refused"
+    assert json.loads(refused.content)["content"]["refused"] == "tool_budget"
 
 
 def test_a_step_replays_the_assistant_message_as_the_model_produced_it():
@@ -549,11 +550,12 @@ RISKY = ToolOutcome(
         truncated=True,
     ),
 )
+# Refusals as the runner builds them (runtime/guard.py), so the tests cover the shape it sends.
 REFUSED = ToolOutcome(
-    "get_risk", "c2", ToolStatus.REFUSED, ToolResult.failure("refused", "Not allowed.")
+    "get_risk", "c2", ToolStatus.REFUSED, Refusal(RefusalReason.TOOL_BUDGET).to_result()
 )
 INVENTED = ToolOutcome(
-    "system", "c3", ToolStatus.ERROR, ToolResult.failure("unknown_tool", "No such tool.")
+    "system", "c3", ToolStatus.REFUSED, Refusal(RefusalReason.UNKNOWN_TOOL).to_result()
 )
 
 
@@ -585,7 +587,7 @@ def test_a_live_tool_result_is_rendered_as_its_replay_will_be():
     ok, refused = (json.loads(b.content) for b in live.content)
     assert ok["block"] == "tool_result" and "preloaded" not in ok
     assert ok["truncated"] is True
-    assert refused["status"] == "error" and refused["content"]["error"] == "refused"
+    assert refused["status"] == "error" and refused["content"]["refused"] == "tool_budget"
 
 
 def test_reasoning_that_imitates_an_envelope_is_replayed_untouched():
@@ -732,3 +734,71 @@ def test_every_step_of_a_turn_sees_the_same_history():
 
     for earlier, later in zip(requests, requests[1:]):
         assert shown(later)[: len(earlier.messages)] == shown(earlier)
+
+
+def thinking_only_history():
+    # Turn 1's answer is reasoning alone: the output limit was hit while thinking, or the stream
+    # was aborted and stored incomplete.
+    return (
+        Message(Role.USER, (TextBlock("question 0"),)),
+        Message(Role.ASSISTANT, (thinking("t0"),)),
+        *reasoned_history(1, first=1),
+    )
+
+
+def assert_no_assistant_message_is_empty(messages):
+    assert all(m.content for m in messages if m.role is Role.ASSISTANT)
+
+
+def test_a_reasoning_only_answer_below_the_boundary_is_replayed_with_a_placeholder():
+    t = turn(history=thinking_only_history(), reasoning_from_seq=4)
+
+    messages = assemble(t=t, preloaded=()).messages
+
+    assert_no_assistant_message_is_empty(messages)
+    assert messages[1].content == (TextBlock(NO_REPLY),)
+
+
+def test_a_reasoning_only_answer_kept_at_a_cut_is_replayed_with_a_placeholder():
+    newest = (
+        Message(Role.USER, (TextBlock("question 10"),)),
+        Message(Role.ASSISTANT, (thinking("t10"),)),
+        *reasoned_history(2, first=11),
+    )
+    history = (*reasoned_history(10), *newest)
+    # The cut keeps the newest three turns, the reasoning-only answer's among them.
+    # Room for the newest three turns (each estimated with its own overhead), not a fourth.
+    budget = 2 * (history_size(newest) + 20)
+    t = turn(history=history)
+
+    cut = assembler(budget).history_cut(t)
+    messages = assemble(t=t, preloaded=(), budget=budget).messages
+
+    assert cut == HistoryCut(cut_seq=20, reasoning_from_seq=len(history))
+    assert_no_assistant_message_is_empty(messages)
+    assert messages[1].content == (TextBlock(NO_REPLY),)
+
+
+def test_the_placeholder_holds_the_prefix_from_one_turn_to_the_next():
+    history = thinking_only_history()
+    first = turn("next", history, reasoning_from_seq=4)
+    steps = (answer_step("now"),)
+    loaded, _ = after(first, steps)
+    second = turn("again", loaded, reasoning_from_seq=4)
+
+    one = assemble(t=first, steps=steps, preloaded=())
+    two = assemble(t=second, preloaded=())
+
+    assert shown(two)[: len(one.messages)] == shown(one)
+
+
+def test_a_history_that_opens_mid_turn_but_fits_is_not_a_cut():
+    # Loaded from a seq that isn't a turn start: it opens on the answer to an earlier question.
+    history = (Message(Role.ASSISTANT, (thinking("t"), TextBlock("orphan"))), *reasoned_history(3))
+    t = turn(history=history, first_seq=7)
+
+    messages = assemble(t=t, preloaded=()).messages
+
+    assert assembler().history_cut(t) is None
+    assert envelope(messages[0].content[-1])["block"] == "user_message"
+    assert all(reasons(m) for m in messages if m.role is Role.ASSISTANT)

@@ -29,7 +29,7 @@ this package drives that service's runner directly.
 |---|---|
 | `worlds/` | The synthetic worlds, and `_shapes.py`, which builds `portfolio`'s full response shapes from a few made-up figures |
 | `types.py` | `CaseInputs`, `CaseExpectations` (a case's `metadata`) and `RunResult` |
-| `environment.py` | A world's tools, the context assembler and the synthetic identity, shared by the task and the estimate |
+| `environment.py` | A world's tools, the context assembler, the synthetic identity and `EvalConversation` (history kept as the API keeps it), shared by the task and the estimate |
 | `task.py` | The task function over `AgentRunner` |
 | `graders/` | The plain-function graders |
 | `evaluators.py` | Their `Evaluator` wrappers, and `load_suite` |
@@ -301,11 +301,15 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   instrument").
 - **Page context:** what `web` would send (route, parameters).
 - **Script:** one user message or several turns. Each later turn gets the earlier turns'
-  messages and answers as history, as text only. The tools' steps aren't replayed yet. The
-  assembler's append-only replay is built (PD-32), but the API's driver that stores and loads
-  history isn't (PD-21, PD-22). Once it is, the task should replay what the API does: the
-  stored messages with their reasoning, and each turn's page context. Until then, a multi-turn
-  case's later turns don't see the request the API would send.
+  messages and answers as history, kept the way the API's driver will keep it (PD-32):
+  `EvalConversation` (`environment.py`) stores the cut the assembler reports, loads later turns
+  from it with its reasoning boundary, and replays each user message with its page context. So a
+  long case sees the window the API would send (between half the budget and the whole of it),
+  not one re-cut from the whole conversation every turn, which would be a sliding window half
+  the budget wide. The task and the cost estimate both use it. It still diverges in one way: the
+  history is text only. The tools' steps and the model's reasoning aren't replayed, so a case
+  replays less than the API will and reaches a cut later. Replaying them needs the stored message
+  shape, which comes with the API's driver (PD-21, PD-22).
 - **Consent policy** the run executes under, so refusals are testable. **Not in `CaseInputs`
   yet:** `agent` has no consent routing until PD-21 and PD-26, so it joins when there's something
   for it to drive.

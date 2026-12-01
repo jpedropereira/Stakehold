@@ -673,7 +673,9 @@ included.
 History holds what `messages` stores: the user's text, the assistant's message as the model
 produced it (reasoning, text and calls, in order), and each tool result as the tool's own content
 serialized as JSON, with the `untrusted_paths` its `ToolResult` listed (the `tool_result` block in
-[`schema.md`](schema.md)). On replay:
+[`schema.md`](schema.md)). **Pending PD-21:** a `reasoning` content block was agreed with the
+owner (#168), and its shape is confirmed when PD-21 adds it to `schema.md`, which lists only
+`text`, `tool_call`, `tool_result` and `action_proposal` today. On replay:
 - the user's text goes back in a `user_message` envelope, after the `page_context` envelope of
   the page it was sent from when there was one, exactly as the turn that sent it placed them. The
   driver reads the page context from `runs.page_context` and passes it by message `seq`
@@ -719,7 +721,9 @@ it doesn't, cut once and deep, to the newest whole turns that fit half the budge
 can append before the next cut. A turn runs from one user text message to the next, so a tool call
 and its result are always kept or dropped together. Turns are kept contiguously: once one doesn't
 fit, nothing older is kept, so there's no gap the model can't see. A history that opens before its
-first user text is cut to it, so a request never opens on an orphan tool result. Size is the
+first user text starts at it, so a request never opens on an orphan tool result. Leaving out that
+orphan prefix isn't a cut: it's left out the same way on every turn, so nothing kept loses its
+reasoning and nothing is stored. Only a start past the first turn is a cut. Size is the
 runner's own token estimate, taken on the raw messages, which are a little smaller than labelled
 ones. The budget is a constructor argument, which the driver derives from the model's context
 window. Summarizing what a cut drops is an open question. It's a Protocol, so swapping it touches
@@ -729,7 +733,17 @@ nothing else.
 which invalidates their reasoning. So in the request that cuts, the kept turns' reasoning is left
 out. That's "the oldest" reasoning, which the provider allows, and it stays out from then on,
 since reasoning once left out can't come back. Turns written after the cut keep theirs, and this
-turn's steps are never touched. Two values on `conversations` (PD-21, #168) record it:
+turn's steps are never touched.
+
+An answer that was reasoning alone (the output limit was hit while thinking, or a stream was
+aborted and stored incomplete) would be left empty, and a provider rejects an empty assistant
+message anywhere but last. It's replayed as one text block, `NO_REPLY` (`context/labelled.py`).
+Dropping it instead would put two user messages in a row. Whether a message gets the placeholder
+depends only on it and the boundary, so it's the same on every later turn and the prefix holds.
+
+Two values on `conversations` (PD-21, #168) record the cut. **Pending PD-21:** they were agreed
+with the owner (#168), but their DDL, and the RLS `UPDATE` column list that lets the driver write
+them, are confirmed when PD-21 updates [`schema.md`](schema.md). That file doesn't have them yet:
 - `history_cut_seq`: the `seq` of the first message still replayed. The driver loads history from
   it, so the history before it is never walked again;
 - `history_reasoning_from_seq`: the `seq` of the user message of the turn that cut. Replayed

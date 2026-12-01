@@ -12,7 +12,7 @@ from agent.context.blocks import (
     tool_result_block,
     user_message_block,
 )
-from agent.context.history import HistoryPolicy
+from agent.context.history import HistoryPolicy, first_turn
 from agent.context.types import HistoryCut, Step, ToolOutcome, TurnInput
 from agent.models.types import (
     ContentBlock,
@@ -119,9 +119,12 @@ class LabelledContextAssembler:
             (seq, _without_reasoning(m) if boundary is not None and seq < boundary else m)
             for seq, m in enumerate(turn.history, start=first)
         ]
-        start = self._history_policy.select([m for _, m in history], self._history_budget_tokens)
-        if start == 0:
-            return _Window(tuple(history), cut=None)
+        messages = [m for _, m in history]
+        start = self._history_policy.select(messages, self._history_budget_tokens)
+        if start <= first_turn(messages):
+            # Everything fits. An orphan prefix the policy left out is the same on every turn, so
+            # leaving it out isn't a cut: nothing kept loses its reasoning, and nothing is stored.
+            return _Window(tuple(history[start:]), cut=None)
         kept = tuple((seq, _without_reasoning(m)) for seq, m in history[start:])
         cut = HistoryCut(cut_seq=first + start, reasoning_from_seq=first + len(turn.history))
         return _Window(kept, cut)
@@ -135,12 +138,20 @@ class _Window:
     cut: HistoryCut | None
 
 
+# What an assistant message that held only reasoning is replayed as once its reasoning is left
+# out (a turn that hit the output limit while thinking, or a stream aborted mid-thought). A
+# provider rejects an empty assistant message anywhere but last, and dropping it would put two
+# user messages in a row.
+NO_REPLY = "(No reply: this turn ended before any text.)"
+
+
 def _without_reasoning(message: Message) -> Message:
     if not any(isinstance(b, ReasoningBlock) for b in message.content):
         return message
-    return replace(
-        message, content=tuple(b for b in message.content if not isinstance(b, ReasoningBlock))
-    )
+    rest = tuple(b for b in message.content if not isinstance(b, ReasoningBlock))
+    # Whether a message gets the placeholder depends only on it and the boundary, so it's the
+    # same on every later turn and the prefix holds.
+    return replace(message, content=rest or (TextBlock(NO_REPLY),))
 
 
 # What a call that nothing answers is closed with. A turn can end while its tools run (a

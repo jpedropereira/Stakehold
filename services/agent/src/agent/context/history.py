@@ -16,9 +16,17 @@ from agent.models.types import Message, ModelRequest, Role, TextBlock
 
 class HistoryPolicy(Protocol):
     def select(self, history: Sequence[Message], budget_tokens: int) -> int:
-        """The index of the first message to replay: 0 keeps everything, anything above it is a
-        cut. What it keeps is estimated at no more than `budget_tokens`."""
+        """The index of the first message to replay. `first_turn(history)` keeps everything (less
+        any messages before the first turn), and anything above it is a cut. What it keeps is
+        estimated at no more than `budget_tokens`."""
         ...
+
+
+def first_turn(history: Sequence[Message]) -> int:
+    """The index of the first user message with text, where the first whole turn starts, or
+    `len(history)` when there is none. Messages before it are an orphan prefix (a history loaded
+    from mid-turn): dropping them isn't a cut, since it changes nothing the budget asked for."""
+    return next((i for i, m in enumerate(history) if _starts_turn(m)), len(history))
 
 
 class AppendOnlyPolicy:
@@ -31,14 +39,13 @@ class AppendOnlyPolicy:
     A turn starts at a user message with text and runs to the next one, so a tool call and its
     result are always kept or dropped together. Kept turns are contiguous: once one doesn't fit,
     nothing older is kept either, so the model never sees a gap it can't know is there. A history
-    that opens before its first user text (mid-turn) is cut to it, so a request never opens on an
-    orphan tool result.
+    that opens before its first user text (mid-turn) starts at it, so a request never opens on an
+    orphan tool result. Leaving out that orphan prefix isn't a cut (`first_turn`).
     """
 
     def select(self, history: Sequence[Message], budget_tokens: int) -> int:
-        first_turn = next((i for i, m in enumerate(history) if _starts_turn(m)), len(history))
         if _estimate(tuple(history)) <= budget_tokens:
-            return first_turn
+            return first_turn(history)
         start = len(history)
         used = 0
         for turn_start, turn in reversed(_turns(history)):

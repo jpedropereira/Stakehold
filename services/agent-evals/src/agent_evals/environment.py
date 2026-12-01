@@ -4,10 +4,14 @@ Shared by the task function and the cost estimate, so the estimate prices the re
 would actually send.
 """
 
-from uuid import UUID
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID, uuid4
 
 from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
+from agent.context.types import TurnInput
+from agent.models.types import Message, Role, TextBlock
 from agent.tools.base import ToolContext
 from agent.tools.portfolio_read import portfolio_read_tools
 from agent.tools.registry import ToolRegistry
@@ -31,6 +35,54 @@ def registry_for(world_id: str) -> ToolRegistry:
 
 def assembler() -> LabelledContextAssembler:
     return LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=HISTORY_BUDGET_TOKENS)
+
+
+class EvalConversation:
+    """One case's conversation, kept the way the API driver keeps one (agent's
+    docs/architecture.md, "History replay"), in memory instead of in `agent`'s tables: a cut the
+    assembler reports is stored, later turns load history from it with its reasoning boundary,
+    and each user message keeps the page context it was sent with. So a long case sees the
+    history the API would send, not a window re-cut from the whole conversation on every turn.
+    """
+
+    def __init__(self, assembler: LabelledContextAssembler) -> None:
+        self._assembler = assembler
+        self.conversation_id = uuid4()
+        self._messages: list[Message] = []  # by seq: a message's seq is its index
+        self._page_contexts: dict[int, Mapping[str, Any]] = {}
+        self._cut_seq = 0
+        self._reasoning_from_seq: int | None = None
+
+    def turn(
+        self, *, run_id: int, message: str, page_context: Mapping[str, Any] | None
+    ) -> TurnInput:
+        """The next turn's input, from the stored cut on. A cut it makes is stored for the turns
+        after it, as the driver does; this turn is run on the history it was given."""
+        turn = TurnInput(
+            run_id=run_id,
+            conversation_id=self.conversation_id,
+            user_message=message,
+            history=tuple(self._messages[self._cut_seq :]),
+            page_context=page_context,
+            history_first_seq=self._cut_seq,
+            reasoning_from_seq=self._reasoning_from_seq,
+            history_page_contexts={
+                seq: page for seq, page in self._page_contexts.items() if seq >= self._cut_seq
+            },
+        )
+        cut = self._assembler.history_cut(turn)
+        if cut is not None:
+            self._cut_seq, self._reasoning_from_seq = cut.cut_seq, cut.reasoning_from_seq
+        return turn
+
+    def end_turn(self, turn: TurnInput, answer: str | None) -> None:
+        """Store the turn's message and, unless it's None, its answer. Text only: the tools'
+        steps aren't replayed into later turns yet."""
+        if turn.page_context is not None:
+            self._page_contexts[len(self._messages)] = turn.page_context
+        self._messages.append(Message(Role.USER, (TextBlock(turn.user_message),)))
+        if answer is not None:
+            self._messages.append(Message(Role.ASSISTANT, (TextBlock(answer),)))
 
 
 def tool_context(page_context=None) -> ToolContext:

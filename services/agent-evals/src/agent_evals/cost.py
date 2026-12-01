@@ -17,16 +17,20 @@ spends anything; the guard is what holds the line.
 
 from collections.abc import Sequence
 from decimal import Decimal
-from uuid import UUID
 
-from agent.context.types import ToolOutcome, TurnInput
+from agent.context.types import ToolOutcome
 from agent.models.binding import ModelRef
 from agent.models.pricing import cost_usd, estimate_request_cost
-from agent.models.types import Message, Role, TextBlock, Usage
+from agent.models.types import Usage
 from agent.observability.usage import UsageRecord
 from agent.personas.spec import AgentSpec
 from agent.tools.base import ToolStatus
-from agent_evals.environment import assembler, registry_for, tool_context
+from agent_evals.environment import (
+    EvalConversation,
+    assembler,
+    registry_for,
+    tool_context,
+)
 from agent_evals.types import CaseInputs
 
 # Sized for a `smoke` run on one cloud model. Raised only by an explicit flag, for one run.
@@ -35,8 +39,6 @@ DEFAULT_MAX_COST_USD = Decimal("1.00")
 # A turn usually reads one or two tools, then answers.
 EXPECTED_MODEL_CALLS = 3
 EXPECTED_OUTPUT_TOKENS_PER_CALL = 800
-
-_ESTIMATE_CONVERSATION = UUID(int=0)
 
 
 class CeilingReached(Exception):
@@ -75,17 +77,12 @@ async def estimate_cost(
         registry = registry_for(case.world)
         preloaded = await _preload(registry, spec, case)
         tools = registry.specs_for(spec.offered_tools)
-        history: list[Message] = []
+        conversation = EvalConversation(assembler())
         for message in case.messages:
+            turn = conversation.turn(run_id=0, message=message, page_context=case.page_context)
             request = assembler().assemble(
                 spec=spec,
-                turn=TurnInput(
-                    run_id=0,
-                    conversation_id=_ESTIMATE_CONVERSATION,
-                    user_message=message,
-                    history=tuple(history),
-                    page_context=case.page_context,
-                ),
+                turn=turn,
                 preloaded=preloaded,
                 steps=(),
                 tools=tools,
@@ -93,7 +90,7 @@ async def estimate_cost(
             per_call = estimate_request_cost(request, model_ref.pricing) + output_per_call
             total += per_call * EXPECTED_MODEL_CALLS
             # The answer is unknown before the run; its earlier messages still grow the prompt.
-            history.append(Message(Role.USER, (TextBlock(message),)))
+            conversation.end_turn(turn, None)
     return total * repeats
 
 

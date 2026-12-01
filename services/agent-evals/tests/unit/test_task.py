@@ -8,6 +8,7 @@ from agent.models.port import ProviderUnavailable
 from agent.models.scripted import ScriptedChatModel, answer, tool_step
 from agent.models.types import Role, TextBlock, ToolCall, Usage
 from agent.tools.base import ToolStatus
+from agent_evals import environment
 from agent_evals.cost import CeilingReached, CostGuard
 from agent_evals.task import RunErrored, make_task
 from agent_evals.types import CaseInputs
@@ -82,6 +83,30 @@ def test_each_turn_sees_the_earlier_turns_as_history(spec, free_model_ref):
     ]
     assert (Role.ASSISTANT, "First answer.") in texts
     assert any(role is Role.USER and "First question" in text for role, text in texts)
+
+
+def test_each_turns_request_extends_the_last_one_except_where_history_is_cut(
+    spec, free_model_ref, monkeypatch
+):
+    # As the API will: a cut is stored and later turns append to it, and each replayed message
+    # keeps its page context. Re-cutting every turn, or dropping the page context on replay,
+    # would edit history on nearly every turn.
+    monkeypatch.setattr(environment, "HISTORY_BUDGET_TOKENS", 600)
+    turns = 12
+    task, models, _ = build(spec, free_model_ref, [answer(f"a{n}") for n in range(turns)])
+
+    anyio.run(
+        task,
+        CaseInputs(
+            world="single_bond_etf",
+            messages=tuple(f"question {n} " + "x" * 200 for n in range(turns)),
+            page_context={"route": "/risk"},
+        ),
+    )
+
+    shown = [[(m.role, m.content) for m in r.messages] for r in models[0].requests]
+    edits = [i for i in range(1, turns) if shown[i][: len(shown[i - 1])] != shown[i - 1]]
+    assert 1 <= len(edits) <= 2
 
 
 def test_each_case_gets_its_own_model(spec, free_model_ref):

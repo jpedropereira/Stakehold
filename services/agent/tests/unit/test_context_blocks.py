@@ -19,6 +19,7 @@ from agent.context.blocks import (
     user_message_block,
 )
 from agent.context.types import ToolOutcome
+from agent.runtime.guard import Refusal, RefusalReason
 from agent.tools.base import ToolResult, ToolStatus, labelled_content
 from agent.tools.limits import serialized
 
@@ -300,14 +301,15 @@ def test_the_content_rules_name_every_envelope():
 
 
 def test_a_refused_call_is_an_error_whose_content_says_it_was_refused():
-    refused = ToolOutcome(
-        "get_risk", "c1", ToolStatus.REFUSED, ToolResult.failure("refused", "Not allowed.")
-    )
+    # As the runner builds it (runtime/guard.py): the reason is in the content, under "refused".
+    refusal = Refusal(RefusalReason.NOT_READ_ONLY).to_result()
+    refused = ToolOutcome("get_risk", "c1", ToolStatus.REFUSED, refusal)
 
     block = parse_one(tool_result_block(refused, KNOWN))
 
     assert block["status"] == "error"
-    assert block["content"]["error"] == "refused"
+    assert block["content"]["refused"] == "not_read_only"
+    assert block["content"]["message"] == refusal.content["message"]
 
 
 def test_a_live_result_renders_exactly_as_its_stored_replay():

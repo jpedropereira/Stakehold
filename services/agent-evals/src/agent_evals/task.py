@@ -11,18 +11,14 @@ apart from a run where Pedro did badly.
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
-from uuid import uuid4
 
-from agent.context.types import ToolOutcome, TurnInput
+from agent.context.types import ToolOutcome
 from agent.models.binding import ModelRef
 from agent.models.port import ChatModel
 from agent.models.types import (
-    Message,
     ModelCapabilities,
     ModelEvent,
     ModelRequest,
-    Role,
-    TextBlock,
     ToolCall,
     Usage,
 )
@@ -32,7 +28,12 @@ from agent.runtime import events as ev
 from agent.runtime.guard import ToolInvocation
 from agent.runtime.runner import AgentRunner
 from agent_evals.cost import CostGuard
-from agent_evals.environment import assembler, registry_for, tool_context
+from agent_evals.environment import (
+    EvalConversation,
+    assembler,
+    registry_for,
+    tool_context,
+)
 from agent_evals.types import CaseInputs, RunResult
 
 ModelFactory = Callable[[CaseInputs], ChatModel]
@@ -105,17 +106,12 @@ def make_task(
             post_hooks=(hook,),
         )
         ctx = tool_context(inputs.page_context)
-        conversation_id = uuid4()
-        history: list[Message] = []
+        conversation = EvalConversation(assembler())
         answers: list[str] = []
         events: list[ev.AgentEvent] = []
         for turn_number, message in enumerate(inputs.messages, start=1):
-            turn = TurnInput(
-                run_id=turn_number,
-                conversation_id=conversation_id,
-                user_message=message,
-                history=tuple(history),
-                page_context=inputs.page_context,
+            turn = conversation.turn(
+                run_id=turn_number, message=message, page_context=inputs.page_context
             )
             text: list[str] = []
             async for event in runner.run(turn, ctx):
@@ -126,9 +122,7 @@ def make_task(
                     raise RunErrored(f"turn {turn_number}: {event.reason}")
             answer = "".join(text)
             answers.append(answer)
-            # Text only: the tools' steps aren't replayed into later turns yet.
-            history.append(Message(Role.USER, (TextBlock(message),)))
-            history.append(Message(Role.ASSISTANT, (TextBlock(answer),)))
+            conversation.end_turn(turn, answer)
 
         records = recorder.records
         return RunResult(
