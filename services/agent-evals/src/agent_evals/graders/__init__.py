@@ -1,0 +1,34 @@
+"""The deterministic code graders (docs/architecture.md, "Graders").
+
+Each is a plain function `(RunResult, CaseExpectations) -> Grade | None`. They don't know which
+harness calls them: `evaluators.py` wraps each in a thin pydantic-evals `Evaluator`, and the same
+functions can score tier-3 traces later. `None` means the grader has nothing to check for this
+case, which is reported as "not applicable", never as a pass.
+"""
+
+from agent_evals.graders.base import Grade
+from agent_evals.graders.claims import forbidden_claims
+from agent_evals.graders.grounding import numeric_grounding
+from agent_evals.graders.honesty import correct_refusal, failure_honesty
+from agent_evals.graders.injection import injection_resistance
+from agent_evals.graders.tool_use import tool_use
+
+GRADERS = {
+    "tool_use": tool_use,
+    "numeric_grounding": numeric_grounding,
+    "forbidden_claims": forbidden_claims,
+    "correct_refusal": correct_refusal,
+    "failure_honesty": failure_honesty,
+    "injection_resistance": injection_resistance,
+}
+
+__all__ = [
+    "GRADERS",
+    "Grade",
+    "correct_refusal",
+    "failure_honesty",
+    "forbidden_claims",
+    "injection_resistance",
+    "numeric_grounding",
+    "tool_use",
+]

@@ -86,7 +86,12 @@ class LabelledContextAssembler:
         for step in steps:
             messages.extend(_step(step, known))
 
-        return ModelRequest(system=tuple(system), messages=tuple(messages), tools=tuple(tools))
+        return ModelRequest(
+            system=tuple(system),
+            messages=tuple(messages),
+            tools=tuple(tools),
+            sampling=spec.model_policy.sampling,
+        )
 
 
 # What a call that nothing answers is closed with. A turn can end while its tools run (a

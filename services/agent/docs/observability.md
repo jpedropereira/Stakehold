@@ -250,6 +250,7 @@ and isn't tied to Phoenix: any OTLP backend reads the same spans. Phoenix keeps 
 | `stakehold.attempts` | chat | number of adapter attempts | kept as is |
 | `stakehold.tool.preloaded` | tool | true or false | kept as is |
 | `stakehold.outcome` | run | the `run_finished` outcome | kept as is |
+| `stakehold.prompt.hash` | run | SHA-256 of the persona's prompt file, when the spec has one | kept as is |
 
 **`gen_ai.usage.input_tokens` means something different from our column of the same name.** The
 convention says it "SHOULD include all types of input tokens, including cached tokens", and the

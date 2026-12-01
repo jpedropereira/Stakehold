@@ -69,6 +69,21 @@ async def test_the_root_span_names_the_run_and_its_outcome(harness, fake_tool, s
     assert attrs[sc.STAKEHOLD_RUN_ID] == 42
     assert attrs[sc.STAKEHOLD_CATALOGUE_MODEL_ID] == "anthropic:test-model"
     assert attrs[sc.STAKEHOLD_OUTCOME] == "answered"
+    assert sc.STAKEHOLD_PROMPT_HASH not in attrs
+
+
+async def test_the_root_span_names_the_prompt_that_ran(harness, fake_tool, spans):
+    spec = AgentSpec(
+        name="pedro",
+        offered_tools=("get_risk",),
+        preloaded_tools=("get_holdings",),
+        prompt_hash="ab" * 32,
+    )
+
+    await run(harness, fake_tool, spans, spec=spec)
+
+    attrs = spans.named("invoke_agent pedro")[0].attributes
+    assert attrs[sc.STAKEHOLD_PROMPT_HASH] == "ab" * 32
 
 
 async def test_a_chat_span_carries_usage_cost_and_the_stop(harness, fake_tool, spans):

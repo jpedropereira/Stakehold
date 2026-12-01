@@ -30,12 +30,16 @@ possible improvements. It's a uv workspace containing five services plus two lib
   `db init`, `/health`, the internal-secret and delegated-token check, its containers), the
   runtime core (model port, tool protocol, `AgentRunner`), the `anthropic` adapter and the model
   catalogue, the context assembler that labels untrusted content, slice 1 of Pedro's read tools
-  over a `PortfolioClient`, and persistence (conversations, runs, consent and per-call usage in
-  `app-postgres`, under row-level security), with no chat API yet. See
+  over a `PortfolioClient`, Pedro's `AgentSpec` (versioned prompt and its hash, tools, model
+  policy), and persistence (conversations, runs, consent and per-call usage in `app-postgres`,
+  under row-level security), with no chat API yet. See
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
   rules under `services/agent/.claude/rules/` and its own `services/agent/CLAUDE.md`.
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness
-  for `agent` (depends on `agent`, never the reverse). Design only, empty skeleton: see
+  for `agent` (depends on `agent`, never the reverse). Partly built: the pydantic-evals harness
+  (synthetic worlds, the task over `AgentRunner`, code graders, cost guard, reports, the
+  `agent-evals run` CLI and a free fake-model smoke run), with no suites or baselines yet. It's
+  the root `evals` extra, so service images don't install it. See
   [`services/agent-evals/docs/architecture.md`](services/agent-evals/docs/architecture.md). Has its
   own scoped rules under `services/agent-evals/.claude/rules/` and its own
   `services/agent-evals/CLAUDE.md`.

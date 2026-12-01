@@ -5,8 +5,9 @@ user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: 
 skeleton (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
 containers), the runtime core (the `ChatModel` port, the `Tool` protocol and registry, the
 context and usage ports, and `AgentRunner`), the `anthropic` adapter, the model catalogue
-(`config/models.yaml`), the context assembler that labels outside content, and slice 1 of Pedro's
+(`config/models.yaml`), the context assembler that labels outside content, slice 1 of Pedro's
 read tools over the `PortfolioClient` port (`clients/`: the HTTP client and an in-package fake),
+Pedro's `AgentSpec` (`personas/`: the versioned prompt, its hash, his tools and model policy),
 and persistence (`db/`, `conversations/`, `consent/` and the Postgres `UsageRecorder`; see
 [`docs/schema.md`](docs/schema.md)). No chat route exists yet, so nothing drives the runner. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
@@ -32,6 +33,7 @@ api/ -> runtime/ -> context/ -> personas/
 api/ -> conversations/, consent/
 context/ -> tools/          (tools/base.py's result types only: ToolResult, ToolStatus, and
                             labelled_content)
+personas/ -> models/        (models/types.py's Sampling only)
 ```
 
 Arrows point inward. `runtime/` (`AgentRunner`) doesn't know HTTP, SSE or Postgres exist: it

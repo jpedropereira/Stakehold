@@ -53,7 +53,7 @@ async def test_an_answered_run_logs_start_each_call_and_a_summary(harness, fake_
     assert lines[0] == (
         "run_started run=42 conversation=00000000-0000-4000-8000-0000000000c1 "
         "user=00000000-0000-4000-8000-000000000001 persona=pedro model=anthropic:test-model "
-        "route=/portfolio preload=1"
+        "prompt=none route=/portfolio preload=1"
     )
     assert lines[1].startswith(
         "tool_call run=42 step=0 tool=get_holdings preloaded=true status=ok "
@@ -69,6 +69,24 @@ async def test_an_answered_run_logs_start_each_call_and_a_summary(harness, fake_
         "run_finished run=42 outcome=answered steps=2 calls=2 tools=2 "
         "in=1722 out=1028 cache_r=10240 cache_w=0 cost_usd=0.023658 ms="
     )
+
+
+async def test_run_started_names_the_prompt_by_its_hash(harness, fake_tool, caplog):
+    caplog.set_level(logging.INFO, logger="agent.runtime")
+    spec = AgentSpec(
+        name="pedro",
+        offered_tools=("get_risk",),
+        preloaded_tools=("get_holdings",),
+        prompt_hash="cd" * 32,
+    )
+    tools = [fake_tool("get_holdings"), fake_tool("get_risk")]
+    h = harness(ScriptedChatModel([answer("ok")]), tools=tools, spec=spec)
+
+    await h.run()
+
+    started = runtime_lines(caplog)[0].getMessage()
+    assert started.startswith("run_started ")
+    assert f" prompt={'cd' * 32} " in started
 
 
 async def test_an_answered_run_logs_at_info(harness, fake_tool, caplog):

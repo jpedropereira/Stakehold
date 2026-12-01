@@ -245,8 +245,8 @@ traces.
     real usage is checked after every call. If it trips turns it shouldn't, a provider
     token-count call is the fix.
 
-These defaults live in `LoopPolicy` (`personas/spec.py`, built). PD-15 sets Pedro's values in his
-spec.
+These defaults live in `LoopPolicy` (`personas/spec.py`, built). Pedro's spec (`personas/pedro.py`,
+PD-15) uses them unchanged.
 
 ## Pre-tool guard
 

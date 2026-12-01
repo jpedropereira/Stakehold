@@ -34,6 +34,8 @@ STAKEHOLD_PRICING_VERSION = "stakehold.pricing_version"
 STAKEHOLD_ATTEMPTS = "stakehold.attempts"
 STAKEHOLD_TOOL_PRELOADED = "stakehold.tool.preloaded"
 STAKEHOLD_OUTCOME = "stakehold.outcome"
+# SHA-256 of the persona prompt file the run used (docs/architecture.md, "Personas").
+STAKEHOLD_PROMPT_HASH = "stakehold.prompt.hash"
 
 OPERATION_INVOKE_AGENT = "invoke_agent"
 OPERATION_CHAT = "chat"
