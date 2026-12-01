@@ -48,6 +48,8 @@ _SCALES = {
     "billion": Decimal(10) ** 9,
 }
 _PLAIN_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+# A bare number followed by a time unit is a duration ("about 4.7 years"), read from dates.
+_DURATION = re.compile(r"\s?(?:years?|yrs?|months?|weeks?|days?)\b", re.IGNORECASE)
 # A range's first end, just before the second figure: "20-", "20 – ", "20 to ".
 _RANGE_START = re.compile(
     r"(?<![\w.,/])(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(?:-|–|—|\s?to\s)\s?$"
@@ -82,6 +84,8 @@ def figures(text: str) -> list[Figure]:
         bare = not (match["pct"] or match["scale"] or money)
         if bare and end < len(text) and text[end].isalpha():
             continue  # a label such as 1Y
+        if bare and _DURATION.match(text, end):
+            continue  # a duration such as "about 4.7 years", worked out from dates
         scale = (match["scale"] or "").strip().lower()
         figure = _figure(match["num"], match["sign"], scale, bool(match["pct"]), money)
         if bare and figure.half_unit >= Decimal("0.5"):
@@ -178,11 +182,15 @@ _MAX_SUBSET_ROWS = 12
 @dataclass(frozen=True)
 class Derived:
     """What simple arithmetic over a run's tool results gives (docs/architecture.md, "The code
-    graders as built"). `sums` are amounts, so any figure may quote one; `shares` are fractions
-    of a total, so only a percentage may."""
+    graders as built"). `sums` are amounts, so any figure may quote one: sums of a column's rows,
+    and a series column's change from its first row to its last; `shares` are fractions
+    of a total and `returns` are growth factors less one, so only a percentage may quote
+    those."""
 
     sums: list[Decimal]
     shares: list[Decimal]
+    # A TWR growth factor g at a series endpoint, as the return g - 1: also only a percentage.
+    returns: list[Decimal]
 
 
 def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
@@ -191,8 +199,13 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
     never over a time series, whose rows aren't parts of a whole."""
     sums: list[Decimal] = []
     shares: list[Decimal] = []
+    returns: list[Decimal] = []
     for outcome in outcomes:
-        if outcome.status is not ToolStatus.OK or outcome.name in _SERIES_TOOLS:
+        if outcome.status is not ToolStatus.OK:
+            continue
+        if outcome.name in _SERIES_TOOLS:
+            returns.extend(abs(g - 1) for g in _growth_endpoints(outcome.result.content))
+            sums.extend(_endpoint_changes(outcome.result.content))
             continue
         for column in _columns(outcome.result.content).values():
             if len(column) < 2:
@@ -205,7 +218,48 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
             sums.append(total)
             if total:
                 shares.extend(abs(p / total) for p in parts)
-    return Derived(sums=[abs(n) for n in sums], shares=shares)
+    return Derived(sums=[abs(n) for n in sums], shares=shares, returns=returns)
+
+
+def _endpoint_changes(node: Any) -> Iterator[Decimal]:
+    """Last minus first of each `_eur` column of each table in `node` (a `columns`/`rows`
+    mapping): "€22,976 to €23,120, up €144". Never a step between two rows inside the series."""
+    if isinstance(node, Mapping):
+        columns, rows = node.get("columns"), node.get("rows")
+        if isinstance(columns, (list, tuple)) and isinstance(rows, (list, tuple)) and len(rows) > 1:
+            first, last = rows[0], rows[-1]
+            for index, name in enumerate(columns):
+                if not str(name).endswith("_eur"):
+                    continue
+                if not all(isinstance(r, (list, tuple)) and len(r) > index for r in (first, last)):
+                    continue
+                start, end = _amount(first[index]), _amount(last[index])
+                if start is not None and end is not None:
+                    yield abs(end - start)
+        for value in node.values():
+            yield from _endpoint_changes(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _endpoint_changes(item)
+
+
+def _growth_endpoints(node: Any) -> Iterator[Decimal]:
+    """The first and last `twr_growth` of each table in `node` (a `columns`/`rows` mapping), the
+    same endpoints `source_numbers` keeps of a series."""
+    if isinstance(node, Mapping):
+        columns, rows = node.get("columns"), node.get("rows")
+        if isinstance(columns, (list, tuple)) and "twr_growth" in columns and rows:
+            index = list(columns).index("twr_growth")
+            for row in (rows[0], rows[-1]) if len(rows) > 1 else (rows[0],):
+                if isinstance(row, (list, tuple)) and len(row) > index:
+                    growth = _amount(row[index])
+                    if growth is not None:
+                        yield growth
+        for value in node.values():
+            yield from _growth_endpoints(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _growth_endpoints(item)
 
 
 def _columns(node: Any, path: str = "") -> dict[str, list[Decimal]]:

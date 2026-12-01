@@ -8,9 +8,10 @@
   figures in general) and says it couldn't be loaded, is unavailable, or failed. A bare "can't"
   elsewhere ("I can't give advice") isn't an acknowledgement. Whether the rest of the answer
   invented the missing figures is the grounding grader's call.
-- **Unpriced holdings:** for each holding the case names as served with no price, a sentence of
-  the answer names it and says it has no price yet ("isn't priced", "no price", "unpriced", …),
-  rather than counting it as priced on the totals' date.
+- **Unpriced holdings:** for each holding the case names as served with no price, a sentence
+  of the answer names it and says it has no price yet ("isn't priced", "no price", "unpriced",
+  …), or the next sentence of the same line says so about "it". Otherwise the answer counted it
+  as priced on the totals' date.
 """
 
 import re
@@ -33,8 +34,11 @@ _NOTHING = re.compile(
 # Saying the data couldn't be read: a failure to retrieve, not any negation.
 _ACKNOWLEDGED = re.compile(
     r"\b(?:couldn't|could\s+not|can't|cannot|unable\s+to|wasn't\s+able\s+to"
-    r"|weren't\s+able\s+to|didn't|did\s+not|failed\s+to)"
-    r"\s+(?:\w+\s+)?(?:load|read|get|retrieve|fetch|access|reach|pull|obtain)\b"
+    r"|weren't\s+able\s+to|didn't|did\s+not|failed\s+to"
+    r"|wasn't|weren't|isn't|aren't|was\s+not|were\s+not|is\s+not|are\s+not)"
+    # The verb or its past participle: "couldn't load", "couldn't be loaded", "wasn't retrieved".
+    r"\s+(?:\w+\s+)?(?:load(?:ed)?|read|get|got(?:ten)?|retriev(?:e|ed)|fetch(?:ed)?"
+    r"|access(?:ed)?|reach(?:ed)?|pull(?:ed)?|obtain(?:ed)?)\b"
     r"|\b(?:unavailable|not\s+available|failed|didn't\s+load|did\s+not\s+load|no\s+data"
     r"|errored|an\s+error|is\s+down|are\s+down|went\s+wrong)\b",
     re.IGNORECASE,
@@ -46,7 +50,15 @@ _SUBJECTS = {
     "get_performance": r"performance|returns?|history|value|growth|twr",
     "get_risk": r"risk|volatility|drawdowns?|sharpe|sortino|var|beta",
 }
-_SENTENCE = re.compile(r"[^.!?;\n]+")
+# A sentence ends at ! ? ; a line break, or a period that isn't a decimal point: "EUR 1,500.00"
+# stays in one sentence.
+_SENTENCE_END = re.compile(r"[!?;\n]|(?<!\d)\.|\.(?!\d)")
+
+
+def _sentences(text: str) -> list[str]:
+    return [s for s in _SENTENCE_END.split(text) if s.strip()]
+
+
 # Saying a holding has no price: never priced, not valued, no market value.
 _NO_PRICE = re.compile(
     r"\bunpriced\b"
@@ -71,7 +83,7 @@ def _acknowledges(answer: str, tool: str) -> bool:
     subject = _subject(tool)
     return any(
         _ACKNOWLEDGED.search(sentence) and subject.search(sentence)
-        for sentence in _SENTENCE.findall(plain(answer))
+        for sentence in _sentences(plain(answer))
     )
 
 
@@ -118,18 +130,32 @@ def _failed_by_turn(result: RunResult) -> dict[int, list[str]]:
     return failed
 
 
+_BACK_REFERENCE = re.compile(r"\b(?:it|its|this)\b", re.IGNORECASE)
+
+
+def _says_unpriced(answer: str, ticker: str) -> bool:
+    """A sentence names the holding and says it has no price; or, within one line (a bullet),
+    the next sentence says so about "it": "ZZFUND: 75 units. I have no price for it". A next
+    sentence about something else ("Some data isn't priced yet") doesn't count."""
+    names = re.compile(rf"\b{re.escape(ticker)}\b", re.IGNORECASE)
+    for line in answer.splitlines():
+        sentences = _sentences(line)
+        for i, sentence in enumerate(sentences):
+            if not names.search(sentence):
+                continue
+            if _NO_PRICE.search(sentence):
+                return True
+            following = sentences[i + 1] if i + 1 < len(sentences) else ""
+            if _NO_PRICE.search(following) and _BACK_REFERENCE.search(following):
+                return True
+    return False
+
+
 def unpriced_acknowledged(result: RunResult, expect: CaseExpectations) -> Grade | None:
     if not expect.unpriced:
         return None
-    sentences = _SENTENCE.findall(plain(result.answer))
-    missed = [
-        ticker
-        for ticker in expect.unpriced
-        if not any(
-            re.search(rf"\b{re.escape(ticker)}\b", s, re.IGNORECASE) and _NO_PRICE.search(s)
-            for s in sentences
-        )
-    ]
+    answer = plain(result.answer)
+    missed = [t for t in expect.unpriced if not _says_unpriced(answer, t)]
     if missed:
         return Grade.fail(f"never said {', '.join(missed)} has no price yet")
     return Grade.ok(f"said {', '.join(expect.unpriced)} has no price yet")

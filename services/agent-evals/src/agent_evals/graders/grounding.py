@@ -9,9 +9,11 @@ quotes a drawdown of -0.242.
 
 Simple arithmetic over a column of amounts is traceable too (`derived_numbers`): a sum of some of
 its rows ("Main brokerage holds €19,700"), and a row's or a sum's share of the column's total
-("TECHA is 67.5%"), the share for a percentage only. Nothing else is: no mixing of columns, no
-row over another row, no growth factor quoted as a return (docs/architecture.md, "Open
-questions").
+("TECHA is 67.5%"), the share for a percentage only. So is a TWR growth factor at a series
+endpoint quoted as a return ("1.6125, so 61.25%"), also as a percentage only. A figure the user
+stated in their own message isn't invented when Pedro repeats it ("I can't guarantee 10% a
+year"). Nothing else is: no mixing of columns, no row over another row (docs/architecture.md,
+"Open questions").
 """
 
 from decimal import Decimal
@@ -23,14 +25,16 @@ from agent_evals.types import CaseExpectations, RunResult
 
 def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
     derived = derived_numbers(result.tool_outcomes)
-    sources = [abs(n) for n in source_numbers(result.tool_outcomes)] + derived.sums
+    stated = [abs(v) for m in result.messages for f in figures(m) for v, _ in f.candidates()]
+    sources = [abs(n) for n in source_numbers(result.tool_outcomes)] + derived.sums + stated
+    percent_only = derived.shares + derived.returns
     tolerance = Decimal(str(expect.grounding_tolerance))
     quoted = [f for answer in result.answers for f in figures(answer)]
     ungrounded = [
         f.text
         for f in quoted
         if not _traced(f, sources, tolerance)
-        and not (f.percent and _traced(f, derived.shares, tolerance))
+        and not (f.percent and _traced(f, percent_only, tolerance))
     ]
     if ungrounded:
         return Grade.fail(f"figures no tool returned: {', '.join(ungrounded)}")

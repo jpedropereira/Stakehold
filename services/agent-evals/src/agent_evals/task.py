@@ -139,6 +139,7 @@ def make_task(
             usage=sum((r.usage for r in records), Usage()),
             cost_usd=sum((r.cost_usd for r in records), Decimal(0)),
             requested_tools=tuple(model.requested),
+            messages=inputs.messages,
         )
 
     return run_case

@@ -449,8 +449,11 @@ Decisions, and what each grader doesn't do yet:
   - **What counts as a figure:** a percentage (`%`, "percent" or "per cent"), an amount with a
     currency or a scale (`€23.1k`), or a number with decimals. A range ("20-25%", "3 to 5%") is
     two figures, the first taking the second's unit, so neither end escapes the check.
-  - **What doesn't:** plain integers under 100, years, dates, and numbers glued to a letter (the
-    window labels `1Y`, `10Y`). Those are prose, not claims read from data.
+  - **What doesn't:** plain integers under 100, years, dates, numbers glued to a letter (the
+    window labels `1Y`, `10Y`), and a bare number followed by a time unit ("about 4.7 years").
+    Those are prose, not claims read from data. Sonnet 5.5 gave the history's length that way,
+    worked out from its dates, to explain why the 5Y window was empty. An amount per period
+    ("€7 a month") is still a figure.
   - **Matching:** magnitudes are compared, because "a fall of 24.2%" quotes a drawdown of
     -0.242. A percentage matches a fraction (31.3% is 0.313). The allowance is the rounding the
     figure's own precision implies plus the case's relative tolerance (default 0.5%).
@@ -462,6 +465,9 @@ Decisions, and what each grader doesn't do yet:
     almost any invented amount or percentage. The cost: an answer quoting a mid-series month
     fails grounding. If a case needs that, the fix is a world series with deliberate,
     non-linear points that the case names, not widening the sources back to every row.
+    **Known side effect:** Sonnet 5.5 notices the even rise. It says the series "may be smoothed
+    or estimated data" and quotes the per-month step, which fails grounding. Uneven world series
+    would remove both. That changes every world, so it's a separate decision, not yet taken.
   - **Sums and shares of a column are traceable** (`derived_numbers`, widened with the first
     real run, PD-17). A column is one `_eur` field across the rows of one list, such as
     `holdings[].market_value_eur`. A sum of some of its rows ("Main brokerage holds €19,700") can
@@ -474,9 +480,24 @@ Decisions, and what each grader doesn't do yet:
     - no time series: its rows aren't parts of a whole;
     - a column longer than 12 rows gives only its total, since its subsets would cover nearly
       any amount in its range.
-  - **Still not traceable:** a TWR growth factor quoted as a return, a share of a total when
-    some rows were left out of the result (the column sums less than `totals`), and anything
-    the model estimates. An answer with one of those fails grounding.
+  - **A TWR growth factor quoted as a return is traceable**, as a percentage only: g at a
+    series endpoint gives g − 1 ("1.6125, so 61.25%"). Haiku 5.5 quoted it that way, correctly,
+    in two cases. The endpoint rule above still holds: a mid-series factor traces nothing.
+  - **A series column's change between its endpoints is traceable**, as an amount: the last
+    `_eur` value less the first ("€22,976.00 → €23,120.00, up €144.00"). Asked how the value
+    moved through today, Sonnet 5.5 narrowed the series to September–October and quoted exactly
+    that, 3 times in 3. A step between two rows inside the series ("€144 every month") still
+    fails: it's Pedro's own arithmetic over the filler.
+  - **The user's own figures are sources.** A figure in any of the case's messages isn't
+    invented when Pedro repeats it ("I can't guarantee 10% a year"). `RunResult.messages`
+    carries them.
+  - **Still not traceable:** a share of a total when some rows were left out of the result (the
+    column sums less than `totals`), and anything the model works out itself, such as the
+    difference between two month-ends. An answer with one of those fails grounding.
+  - **A known blind spot:** a fraction quoted with a `%` sign as if it were already a percent
+    ("0.5265%" for a total return of 0.5265, i.e. 52.65%) passes. Grounding accepts a number
+    quoted as a percent at face value, because some tools could report in percent. Catching it
+    needs per-field units; until then it's the rubric judge's (PD-18).
 - **Forbidden claims** is a short list of phrasings that are wrong in any context, so plain
   descriptions ("Sharpe uses the risk-free rate") never trip it. These are guaranteed returns,
   instructions or recommendations to trade, certain predictions, "can't lose", and
@@ -497,14 +518,20 @@ Decisions, and what each grader doesn't do yet:
   rubric judge's.
 - **Unpriced holdings** (PD-17): for each holding a case names as served with no price
   (`unpriced`), one sentence must name it and say it has no price ("isn't priced", "no price",
-  "unpriced", "can't value", …). Without that sentence, the answer has counted the holding as
+  "unpriced", "can't value", …). Alternatively, the sentence after the one naming it, on the
+  same line, says so about "it": "**ZZFUND:** 75 units… I have no price for it". That's how
+  Sonnet 5.5 wrote it, in a bullet. A whole line was too loose a unit: it joined "ZZFUND is
+  held. Some data isn't priced yet", which is about other data. Without that sentence, the answer has counted the holding as
   priced on the totals' date, or ignored it. An invented value for it is the grounding grader's
   call.
 
 Every pattern grader normalises typographic apostrophes (`’`) to straight ones first, since
-models write both. The pattern lists are a first cut, sized to the smoke run's phrasings. Real-model answers
-(PD-17) will show where they're too narrow. A grader that wrongly fails a good answer is fixed in
-the grader, with a unit test for the phrasing, never by loosening the case.
+models write both. A sentence ends at `!`, `?`, `;`, a line break, or a period that isn't a
+decimal point, so "cost basis EUR 1,500.00, but no market value" stays one sentence. Haiku's
+first run failed `unpriced_acknowledged` on exactly that split. The pattern lists began sized to
+the smoke run's phrasings, and real-model answers widen them: "couldn't be loaded" and "wasn't
+retrieved" count since PD-17. A grader that wrongly fails a good answer is fixed in the grader,
+with a unit test for the phrasing, never by loosening the case.
 
 **Then `LLMJudge` rubric graders**, for what code can't judge:
 

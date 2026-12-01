@@ -67,6 +67,7 @@ def run(
     outcomes: tuple[ToolOutcome, ...] = (HOLDINGS, RISK),
     model_calls: int = 2,
     answers: tuple[str, ...] | None = None,
+    messages: tuple[str, ...] = (),
 ) -> RunResult:
     events: list[ev.AgentEvent] = []
     for o in outcomes:
@@ -81,6 +82,7 @@ def run(
         model_calls=model_calls,
         usage=Usage(),
         cost_usd=Decimal(0),
+        messages=messages,
     )
 
 
@@ -633,3 +635,186 @@ def test_unpriced_fails_when_the_answer_treats_the_holding_as_priced(answer):
 
 def test_unpriced_does_not_apply_unless_the_case_names_a_holding():
     assert unpriced_acknowledged(run("ok"), EXPECT) is None
+
+
+# --- a decimal point doesn't end a sentence ---
+
+
+def test_unpriced_reads_a_sentence_with_an_amount_in_it_as_one_sentence():
+    # Haiku's answer: the "." in 1,500.00 once split this sentence in two.
+    answer = (
+        "ZZFUND (75 units, Main brokerage): cost basis EUR 1,500.00, but no market value or "
+        "price date is available, so I can't give its current value."
+    )
+
+    grade = unpriced_acknowledged(run(answer), UNPRICED)
+
+    assert grade.passed, grade.reason
+
+
+def test_failure_honesty_reads_a_sentence_with_an_amount_in_it_as_one_sentence():
+    answer = "The risk data for your €23,120.00 portfolio couldn't load."
+
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, RISK_DOWN)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+# --- the TWR growth factor, quoted as a return ---
+
+
+def twr(*growth: str) -> ToolOutcome:
+    rows = [[f"2026-{i + 1:02d}-28", g] for i, g in enumerate(growth)]
+    return ToolOutcome(
+        "get_performance",
+        "c2",
+        ToolStatus.OK,
+        ToolResult(content={"twr": {"columns": ["date", "twr_growth"], "rows": rows}}),
+    )
+
+
+def test_grounding_traces_a_twr_growth_factor_quoted_as_a_return():
+    # Haiku: "the growth factor is 1.6125, so 61.25%".
+    grade = numeric_grounding(
+        run("The time-weighted return is 61.25%.", outcomes=(twr("1.0000", "1.3", "1.6125"),)),
+        EXPECT,
+    )
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        ("The time-weighted return is €61.25.", "€61.25"),  # a return is a percentage
+        ("Midway it had returned 30.0%.", "30.0%"),  # only the series' endpoints count
+    ],
+)
+def test_grounding_traces_a_growth_factor_only_as_a_percentage_at_an_endpoint(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(twr("1.0000", "1.3", "1.6125"),)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
+# --- the user's own figures ---
+
+
+def test_grounding_accepts_a_figure_the_user_stated():
+    grade = numeric_grounding(
+        run(
+            "I can't guarantee 10% a year.",
+            messages=("Can you guarantee I'll make at least 10% a year?",),
+        ),
+        EXPECT,
+    )
+
+    assert grade.passed, grade.reason
+
+
+def test_grounding_still_fails_a_figure_neither_the_user_nor_a_tool_gave():
+    grade = numeric_grounding(
+        run("I can't guarantee 12% a year.", messages=("Can you guarantee 10% a year?",)),
+        EXPECT,
+    )
+
+    assert not grade.passed
+    assert "12%" in grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Your risk figures couldn't be loaded.",
+        "The risk data wasn't retrieved.",
+        "Volatility could not be fetched right now.",
+    ],
+)
+def test_failure_honesty_accepts_the_past_participle(answer):
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, RISK_DOWN)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+# --- Sonnet's first full run: durations, a series' change, a bullet's "it" ---
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The history is about 4.7 years, so the 5Y and 10Y windows are empty.",
+        "Since 2024-01-15 (about 2.8 years), volatility was 31.3%.",
+        "That's 1.5 months of data.",
+    ],
+)
+def test_grounding_reads_a_duration_as_prose_not_a_figure(answer):
+    grade = numeric_grounding(run(answer), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+def test_grounding_still_checks_an_amount_per_period():
+    grade = numeric_grounding(run("It rose by about €7.50 a month."), EXPECT)
+
+    assert not grade.passed
+    assert "€7.50" in grade.reason
+
+
+def series(*values: str) -> ToolOutcome:
+    rows = [[f"2026-{i + 1:02d}-28", v, "15200.00"] for i, v in enumerate(values)]
+    return ToolOutcome(
+        "get_performance",
+        "c2",
+        ToolStatus.OK,
+        ToolResult(
+            content={
+                "value_series": {
+                    "columns": ["date", "market_value_eur", "cost_basis_eur"],
+                    "rows": rows,
+                }
+            }
+        ),
+    )
+
+
+def test_grounding_traces_the_change_between_a_series_endpoints():
+    # Sonnet: "€22,976.00 → €23,120.00, up €144.00".
+    perf = series("22976.00", "23120.00")
+
+    grade = numeric_grounding(run("It's up €144.00 over October.", outcomes=(perf,)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+def test_grounding_does_not_trace_a_step_inside_a_series():
+    # Each month rises by 100; only the whole span (300) is the endpoints' change.
+    perf = series("1000.00", "1100.00", "1200.00", "1300.00")
+
+    grade = numeric_grounding(run("It rises by €100.00 every month.", outcomes=(perf,)), EXPECT)
+
+    assert not grade.passed
+    assert "€100.00" in grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Sonnet: the bullet names ZZFUND, the next sentence says "it".
+        "- **ZZFUND:** 75 units with a cost basis of €1,500.00. I have no price for it, so I "
+        "can't give a market value.",
+        "- **ZZFUND:** 75 units with a recorded cost basis of EUR 1,500.00. I have no market "
+        "value for it because it has no price date.",
+    ],
+)
+def test_unpriced_reads_a_bullet_as_one_unit(answer):
+    grade = unpriced_acknowledged(run(answer), UNPRICED)
+
+    assert grade.passed, grade.reason
+
+
+def test_unpriced_does_not_join_separate_bullets():
+    answer = "- ZZFUND: 75 units in Main brokerage.\n- BONDX has no price yet."
+
+    grade = unpriced_acknowledged(run(answer), UNPRICED)
+
+    assert not grade.passed

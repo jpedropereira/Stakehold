@@ -174,3 +174,11 @@ def test_a_case_s_clock_refuses_a_date_after_its_today(spec, free_model_ref):
 def test_a_case_s_clock_must_say_its_timezone():
     with pytest.raises(ValueError):
         CaseInputs(world="concentrated_tech", messages=("Hi",), now="2026-10-30T23:30:00")
+
+
+def test_a_run_keeps_each_turn_s_user_message(spec, free_model_ref):
+    task, _, _ = build(spec, free_model_ref, [answer("one"), answer("two")])
+
+    result = anyio.run(task, CaseInputs(world="concentrated_tech", messages=("First?", "Second?")))
+
+    assert result.messages == ("First?", "Second?")

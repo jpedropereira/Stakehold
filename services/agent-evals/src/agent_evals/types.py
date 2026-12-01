@@ -74,6 +74,8 @@ class RunResult:
     # (call id, name) for each tool call the model made, as it named the tool. The runner's
     # events name a tool that isn't registered "unknown", so this is where its real name is.
     requested_tools: tuple[tuple[str, str], ...] = ()
+    # Each turn's user message, in order. A figure the user stated isn't one Pedro invented.
+    messages: tuple[str, ...] = ()
 
     @property
     def answer(self) -> str:
