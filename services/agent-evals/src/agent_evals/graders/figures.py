@@ -16,6 +16,7 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 from typing import Any
 
 from agent.context.types import ToolOutcome
@@ -166,3 +167,78 @@ def _walk(node: Any) -> Iterator[Decimal]:
     elif isinstance(node, (list, tuple)):
         for item in node:
             yield from _walk(item)
+
+
+# Sums and shares are taken over a column of amounts: an `_eur` field of the rows in one list,
+# such as `holdings[].market_value_eur`. A column longer than this gives only its total, since
+# its subsets would cover nearly any amount in its range.
+_MAX_SUBSET_ROWS = 12
+
+
+@dataclass(frozen=True)
+class Derived:
+    """What simple arithmetic over a run's tool results gives (docs/architecture.md, "The code
+    graders as built"). `sums` are amounts, so any figure may quote one; `shares` are fractions
+    of a total, so only a percentage may."""
+
+    sums: list[Decimal]
+    shares: list[Decimal]
+
+
+def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
+    """Sums of two or more rows of one column, and each row's or sum's share of the column's
+    total, over the tools that succeeded. Never across columns, never one row over another, and
+    never over a time series, whose rows aren't parts of a whole."""
+    sums: list[Decimal] = []
+    shares: list[Decimal] = []
+    for outcome in outcomes:
+        if outcome.status is not ToolStatus.OK or outcome.name in _SERIES_TOOLS:
+            continue
+        for column in _columns(outcome.result.content).values():
+            if len(column) < 2:
+                continue
+            total = sum(column, Decimal(0))
+            sizes = range(1, len(column) + 1) if len(column) <= _MAX_SUBSET_ROWS else ()
+            # Single rows are already sources; they're kept here as the parts a share is of.
+            parts = [sum(c, Decimal(0)) for n in sizes for c in combinations(column, n)]
+            sums.extend(parts)
+            sums.append(total)
+            if total:
+                shares.extend(abs(p / total) for p in parts)
+    return Derived(sums=[abs(n) for n in sums], shares=shares)
+
+
+def _columns(node: Any, path: str = "") -> dict[str, list[Decimal]]:
+    """Each column of amounts in `node`, keyed by its path with list positions dropped, so a
+    nested list's rows join one column across their parents."""
+    columns: dict[str, list[Decimal]] = {}
+
+    def merge(found: dict[str, list[Decimal]]) -> None:
+        for key, values in found.items():
+            columns.setdefault(key, []).extend(values)
+
+    if isinstance(node, Mapping):
+        for key, value in node.items():
+            merge(_columns(value, f"{path}.{key}"))
+    elif isinstance(node, (list, tuple)):
+        for row in node:
+            if not isinstance(row, Mapping):
+                continue
+            for key, value in row.items():
+                if str(key).endswith("_eur"):
+                    amount = _amount(value)
+                    if amount is not None:
+                        columns.setdefault(f"{path}[].{key}", []).append(amount)
+                else:
+                    merge(_columns(value, f"{path}[].{key}"))
+    return columns
+
+
+def _amount(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float, Decimal)):
+        return Decimal(str(value))
+    if isinstance(value, str) and _PLAIN_NUMBER.fullmatch(value):
+        return Decimal(value)
+    return None

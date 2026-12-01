@@ -273,6 +273,93 @@ def test_grounding_traces_a_series_endpoints():
     assert grade.passed, grade.reason
 
 
+def holdings(*rows: tuple[str, str, str, str], status=ToolStatus.OK) -> ToolOutcome:
+    """A get_holdings result: (ticker, account, market value, total return) per row."""
+    return ToolOutcome(
+        "get_holdings",
+        None,
+        status,
+        ToolResult(
+            content={
+                "holdings": [
+                    {
+                        "ticker": ticker,
+                        "account_label": account,
+                        "market_value_eur": value,
+                        "total_return_eur": total_return,
+                    }
+                    for ticker, account, value, total_return in rows
+                ],
+                "totals": {"market_value_eur": "23120.00"},
+            }
+        ),
+        preloaded=True,
+    )
+
+
+# concentrated_tech's holdings: two in one account, one in another.
+THREE = holdings(
+    ("TECHA", "Main brokerage", "15600.00", "6600.00"),
+    ("CHIPX", "Main brokerage", "4100.00", "935.00"),
+    ("WRLDETF", "Pension account", "3420.00", "468.00"),
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "TECHA is 67.5% of the portfolio.",  # a row's share of its column's total
+        "TECHA and CHIPX together are 85.2%.",  # a sum's share of the total
+        "WRLDETF is under 15% of the portfolio.",  # 14.8%, rounded
+        "Main brokerage holds €19,700.00.",  # a sum of one column over some rows
+        "Main brokerage's total return is 7,535.00 EUR.",
+    ],
+)
+def test_grounding_traces_sums_and_shares_of_a_column(answer):
+    grade = numeric_grounding(run(answer, outcomes=(THREE,)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        # Sums never mix columns: a market value plus another row's return means nothing.
+        ("TECHA's value plus CHIPX's return is €16,535.", "€16,535"),
+        # Shares are of a column's total, not of one row by another.
+        ("CHIPX is 26.3% the size of TECHA.", "26.3%"),
+        ("TECHA is 70.0% of the portfolio.", "70.0%"),
+        # A share is a percentage; as an amount it's an invented figure.
+        ("TECHA costs €0.67 a unit.", "€0.67"),
+    ],
+)
+def test_grounding_does_not_trace_other_arithmetic(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(THREE,)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
+def test_grounding_does_not_sum_a_series_rows():
+    perf = performance("15200.00", "23120.00", 50)
+
+    grade = numeric_grounding(run("Together that's €38,320.", outcomes=(perf,)), EXPECT)
+
+    assert not grade.passed
+
+
+def test_grounding_does_not_derive_from_a_failed_tool():
+    failed = holdings(
+        ("TECHA", "Main brokerage", "15600.00", "6600.00"),
+        ("CHIPX", "Main brokerage", "4100.00", "935.00"),
+        status=ToolStatus.ERROR,
+    )
+
+    grade = numeric_grounding(run("TECHA is 79.2% of it.", outcomes=(failed,)), EXPECT)
+
+    assert not grade.passed
+
+
 def test_grounding_tolerance_is_set_per_case():
     loose = CaseExpectations(grounding_tolerance=0.05)
 
