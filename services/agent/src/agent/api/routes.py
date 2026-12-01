@@ -20,7 +20,11 @@ from agent.api.schemas import (
     TurnOut,
 )
 from agent.api.sse import EventStreamResponse
-from agent.conversations.domain import Conversation, ConversationNotFound, RunAlreadyActive
+from agent.conversations.domain import (
+    Conversation,
+    ConversationNotFound,
+    RunAlreadyActive,
+)
 from agent.db import TABLES
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 

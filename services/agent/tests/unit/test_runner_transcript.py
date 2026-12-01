@@ -67,7 +67,9 @@ async def test_tool_steps_come_before_the_final_answer_in_order(harness, fake_to
 
 
 async def test_the_answer_on_the_last_allowed_call_is_handed_over(harness, fake_tool):
-    model = ScriptedChatModel([tool_step(ToolCall("c1", "get_risk", {})), answer("From what I have")])
+    model = ScriptedChatModel(
+        [tool_step(ToolCall("c1", "get_risk", {})), answer("From what I have")]
+    )
     h = harness(model, tools=[fake_tool("get_risk")], spec=spec(max_model_calls=2))
 
     events, steps = await run_collecting(h)

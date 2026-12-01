@@ -27,7 +27,12 @@ from agent.clients.portfolio import PortfolioClient
 from agent.consent.service import ConsentService
 from agent.conversations.service import ConversationService
 from agent.models.adapters import build_chat_model
-from agent.models.catalogue import Catalogue, CatalogueEntry, UnknownModel, load_catalogue
+from agent.models.catalogue import (
+    Catalogue,
+    CatalogueEntry,
+    UnknownModel,
+    load_catalogue,
+)
 from agent.models.port import ChatModel
 from agent.observability.postgres_usage import PostgresUsageRecorder
 from agent.personas.pedro import pedro_spec

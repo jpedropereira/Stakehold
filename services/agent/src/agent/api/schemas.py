@@ -105,5 +105,3 @@ class TurnOut(BaseModel):
 
 class ConversationDetail(ConversationOut):
     turns: list[TurnOut]
-
-

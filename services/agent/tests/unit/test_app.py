@@ -102,9 +102,7 @@ def test_create_app_refuses_a_catalogue_missing_a_persona_s_model(env):
         create_app(load_settings(), pool=FakePool(), catalogue=parse_catalogue(data))
 
 
-def test_the_portfolio_http_client_is_built_from_settings_and_closed_on_shutdown(
-    env, monkeypatch
-):
+def test_the_portfolio_http_client_is_built_from_settings_and_closed_on_shutdown(env, monkeypatch):
     from agent.api import app as app_module
 
     built = []

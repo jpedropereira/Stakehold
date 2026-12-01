@@ -810,7 +810,6 @@ def raised_at(exc: BaseException) -> str:
     return f"{tb.tb_frame.f_globals.get('__name__', 'unknown')}:{tb.tb_lineno}"
 
 
-
 def _flag(value: bool) -> str:
     return "true" if value else "false"
 

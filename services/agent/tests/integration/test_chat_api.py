@@ -249,9 +249,7 @@ async def test_a_tool_step_is_stored_and_replayed_in_the_next_turn(
     assert roles == ["user", "assistant", "tool", "assistant", "user", "assistant"]
     # The second turn's model saw the first turn, tool call and result included.
     replayed = models.last.requests[0].messages
-    assert any(
-        getattr(block, "call_id", None) == "c1" for m in replayed for block in m.content
-    )
+    assert any(getattr(block, "call_id", None) == "c1" for m in replayed for block in m.content)
     detail = (await client.get(f"/conversations/{conversation_id}", headers=headers)).json()
     assert [t["reply"] for t in detail["turns"]] == [
         "Let me check.\n\nVolatility is moderate.",
@@ -327,9 +325,7 @@ async def test_consent_switched_off_again_refuses_the_turn(
 async def test_local_only_with_no_local_model_ends_with_no_permitted_model(
     client, headers, models, consent, user_id, pg_connect
 ):
-    change = await consent.record_change(
-        user_id, Policy.LOCAL_ONLY, text_version=_CONSENT_TEXT
-    )
+    change = await consent.record_change(user_id, Policy.LOCAL_ONLY, text_version=_CONSENT_TEXT)
     conversation_id = await new_conversation(client, headers)
 
     got = events(await send(client, headers, conversation_id))
