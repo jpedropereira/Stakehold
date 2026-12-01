@@ -70,6 +70,17 @@ def test_reads_every_variable(monkeypatch):
     assert settings.model_catalogue == Path("/etc/agent/models.yaml")
 
 
+def test_a_relative_catalogue_path_is_resolved_against_the_service_root(monkeypatch, tmp_path):
+    # As the default is: not against wherever the process was started.
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("AGENT_MODEL_CATALOGUE", "config/models.local.yaml")
+    monkeypatch.chdir(tmp_path)
+
+    settings = load_settings()
+
+    assert settings.model_catalogue == DEFAULT_CATALOGUE_PATH.parent / "models.local.yaml"
+
+
 @pytest.mark.parametrize(
     "name",
     [

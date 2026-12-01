@@ -180,6 +180,44 @@ def test_the_models_built_for_runs_are_closed_on_shutdown(env, monkeypatch):
     assert [m.closed for m in built] == [True]
 
 
+class _FailsToClose:
+    async def aclose(self):
+        raise OSError("connection reset")
+
+
+def test_a_model_that_fails_to_close_does_not_leave_the_others_open(env, monkeypatch, caplog):
+    from agent.api import app as app_module
+
+    built = []
+
+    def build(entry):
+        model = _FailsToClose() if not built else _Closeable()
+        built.append(model)
+        return model
+
+    monkeypatch.setattr(app_module, "build_chat_model", build)
+    app = create_app(load_settings(), pool=FakePool())
+    first, second = list(app.state.chat.catalogue.entries.values())[:2]
+
+    with TestClient(app):
+        app.state.chat.model_factory(first)
+        app.state.chat.model_factory(second)
+
+    assert built[1].closed is True
+    assert f"closing model {first.id} failed: OSError" in caplog.text
+
+
+def test_the_portfolio_url_is_logged_only_when_the_client_is_built_from_it(env, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="agent.api.app")
+    create_app(load_settings(), pool=FakePool(), portfolio_client=object())
+    assert "portfolio read at" not in caplog.text
+
+    create_app(load_settings(), pool=FakePool(), model_factory=lambda entry: None)
+    assert "portfolio read at http://portfolio-api:8002." in caplog.text
+
+
 def test_create_app_does_not_fetch_the_jwks_at_startup(env, monkeypatch):
     # A fetch at startup would make agent need auth up before it could start.
     from agent.api import app as app_module

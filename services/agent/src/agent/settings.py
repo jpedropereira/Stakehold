@@ -14,7 +14,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent.models.catalogue import DEFAULT_CATALOGUE_PATH
+from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, SERVICE_ROOT
 from dotenv import load_dotenv
 from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
@@ -51,7 +51,8 @@ class Settings:
     # Per request to portfolio. Above the tool timeout (LoopPolicy.tool_timeout_seconds, 20 s), so
     # the loop's own limit is the one a slow portfolio trips.
     http_timeout_seconds: float
-    # The model catalogue file (docs/providers.md). Defaults to the shipped config/models.yaml.
+    # The model catalogue file (docs/providers.md). Defaults to the shipped config/models.yaml; a
+    # relative AGENT_MODEL_CATALOGUE is resolved against the service root.
     model_catalogue: Path
 
 
@@ -118,5 +119,7 @@ def load_settings() -> Settings:
         pool_max_size=_int("AGENT_POOL_MAX_SIZE", 10),
         portfolio_api_url=(_optional("AGENT_PORTFOLIO_API_URL") or "").rstrip("/") or None,
         http_timeout_seconds=_positive_float("AGENT_HTTP_TIMEOUT_SECONDS", 25.0),
-        model_catalogue=Path(_optional("AGENT_MODEL_CATALOGUE") or DEFAULT_CATALOGUE_PATH),
+        # An absolute path stays as it is: joining one onto SERVICE_ROOT returns it unchanged.
+        model_catalogue=SERVICE_ROOT
+        / (_optional("AGENT_MODEL_CATALOGUE") or DEFAULT_CATALOGUE_PATH),
     )

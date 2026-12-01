@@ -470,8 +470,12 @@ cancellation, whatever happened:
 
 A failed run leaves the user's message and its failed run visible in `GET /conversations/{id}`,
 and the next message runs normally. If saving fails at the end, it's logged
-(`run_record_failed`) and the run stays `running` until the startup sweep, which isn't built
-(see "Persistence").
+(`run_record_failed`) and the turn stays open, so the response's `abandon` (below) tries once
+more, closing the run as `aborted` with nothing to store. That outcome can't fail validation or
+encoding, so only a database that is still down leaves the run `running`, until the startup
+sweep, which isn't built (see "Persistence"). `finish_run` writes nothing when it fails, so the
+retry can't save a turn twice. Rejected: *marking the turn closed before saving*, which made one
+transient error lock the conversation (409) for good.
 
 **SSE framing** (`api/sse.py`). One frame per event: `event: <type>` and a single `data:` line
 holding the event as JSON with its `type` repeated. JSON escapes newlines, so text never splits a
@@ -487,7 +491,13 @@ response was blocked sending), cancelling the response doesn't reach it, so the 
 it. If the client went away while the response was starting, the generator never ran, and
 closing a generator that never ran doesn't run its body; the response then calls the turn's
 `abandon`, which closes the run as `aborted` unless the stream already closed it. Without it the
-run would stay `running` and the conversation would answer 409 until the startup sweep. Rejected: *running the turn in a background task* that outlives the request.
+run would stay `running` and the conversation would answer 409 until the startup sweep. A failure
+closing the generator is logged (`stream_close_failed`) and `abandon` still runs.
+
+Closing the generator at a `yield` raises `GeneratorExit` there, and the runner's own cleanup can
+raise in its place. The driver's `except Exception` then catches it, but yields no fallback
+`run_started`/`run_failed` frames while closing: a generator that yields while closing is left
+suspended, so its `finally`, which saves the run and its partial text, would never run. Rejected: *running the turn in a background task* that outlives the request.
 It would finish a turn nobody is reading, at full cost, and a deployment restart would still cut
 it off.
 

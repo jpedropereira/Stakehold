@@ -171,6 +171,11 @@ class PreparedTurn:
         terminal: ev.AgentEvent | None = None
         started = False
         error: str | None = None
+        # Set when the response closes this generator at a `yield` (the client went away). The
+        # runner's cleanup can then raise, and `except Exception` below catches it: it must not
+        # yield then, since a generator that yields while closing is left suspended and its
+        # `finally`, which saves the run, never runs.
+        closing = False
         try:
             async with aclosing(self._runner().run(self._turn(), self.ctx, on_step=on_step)) as run:
                 async for event in run:
@@ -180,14 +185,18 @@ class PreparedTurn:
                         pending.append(event.text)
                     elif isinstance(event, ev.TERMINAL_EVENTS):
                         terminal = event
-                    yield encode(event)
+                    try:
+                        yield encode(event)
+                    except GeneratorExit:
+                        closing = True
+                        raise
         except Exception as exc:
             # The runner turns failures into RunFailed itself, so this is a bug in the driver's
             # path or the runner's own bookkeeping. Type and frame only: the message may carry
             # content.
             error = f"error:{type(exc).__name__}"
             logger.error("turn_failed run=%s error=%s at=%s", self.run_id, error, raised_at(exc))
-            if terminal is None:
+            if terminal is None and not closing:
                 if not started:
                     # Failed before the runner said so, e.g. building the model: every run
                     # still starts with run_started, so web's handling has one shape.
@@ -265,10 +274,11 @@ class PreparedTurn:
         incomplete: bool = False,
     ) -> None:
         """Save what the run produced and close it. A failure here is logged, never raised: the
-        response is already streaming, and the run stays `running` for the startup sweep."""
+        response is already streaming. The run stays `running` and the turn stays open, so
+        `abandon` tries again, closing it as `aborted` with nothing to store; only if that fails
+        too is it left for the startup sweep."""
         if self.closed:
             return
-        self.closed = True
         try:
             await self.chat.conversations.finish_run(
                 self.user_id,
@@ -287,6 +297,7 @@ class PreparedTurn:
                 raised_at(exc),
             )
             return
+        self.closed = True
         if self.refusal is not None:
             # The runner never ran, so this is the turn's run_finished line
             # (docs/observability.md): a consent refusal is a warning.

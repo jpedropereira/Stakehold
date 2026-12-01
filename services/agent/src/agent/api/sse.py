@@ -7,6 +7,7 @@ a frame. Money is a decimal string, never a float. `agent` never sends HTML: `we
 """
 
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from decimal import Decimal
@@ -16,6 +17,8 @@ from uuid import UUID
 import anyio
 from agent.runtime.events import AgentEvent
 from starlette.responses import StreamingResponse
+
+logger = logging.getLogger(__name__)
 
 MEDIA_TYPE = "text/event-stream"
 
@@ -50,7 +53,8 @@ class EventStreamResponse(StreamingResponse):
       Closing a generator that never ran doesn't run its body, `finally` included. `on_close`
       covers that: the turn's `abandon`, which closes the run unless the stream already did.
 
-    Both run shielded, after the response, however it ended.
+    Both run shielded, after the response, however it ended. A failure closing the stream is
+    logged, not raised, so it can't skip `on_close`.
     """
 
     def __init__(
@@ -70,6 +74,9 @@ class EventStreamResponse(StreamingResponse):
             with anyio.CancelScope(shield=True):
                 aclose = getattr(self.body_iterator, "aclose", None)
                 if aclose is not None:
-                    await aclose()
+                    try:
+                        await aclose()
+                    except Exception as exc:
+                        logger.error("stream_close_failed error=%s", type(exc).__name__)
                 if self._on_close is not None:
                     await self._on_close()

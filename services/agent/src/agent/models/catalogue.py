@@ -30,8 +30,11 @@ from pydantic import (
     model_validator,
 )
 
-# Service-root-relative, as data-store's config is. AGENT_MODEL_CATALOGUE overrides it.
-DEFAULT_CATALOGUE_PATH = Path(__file__).resolve().parents[3] / "config" / "models.yaml"
+# Service-root-relative, as data-store's config is. AGENT_MODEL_CATALOGUE overrides it, and a
+# relative value is resolved against the service root too (`settings.py`), not the working
+# directory, so it means the same file wherever `agent serve` starts.
+SERVICE_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_CATALOGUE_PATH = SERVICE_ROOT / "config" / "models.yaml"
 
 
 class CatalogueError(ValueError):

@@ -173,3 +173,39 @@ async def test_on_close_runs_after_a_stream_that_finished():
     await EventStreamResponse(body(), on_close=on_close)(scope, receive, send)
 
     assert order == ["generator", "on_close"]
+
+
+@pytest.mark.anyio
+async def test_on_close_runs_even_when_closing_the_stream_raises(caplog):
+    """`on_close` is the turn's last chance to close its run. A stream whose close raises (a
+    generator that ignored GeneratorExit) must not skip it."""
+    from agent.api.sse import EventStreamResponse
+
+    calls = []
+
+    class Body:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+        async def aclose(self):
+            raise RuntimeError("async generator ignored GeneratorExit")
+
+    async def on_close():
+        calls.append("closed")
+
+    async def send(message):
+        pass
+
+    async def receive():
+        import anyio
+
+        await anyio.sleep_forever()
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}}
+    await EventStreamResponse(Body(), on_close=on_close)(scope, receive, send)
+
+    assert calls == ["closed"]
+    assert "stream_close_failed error=RuntimeError" in caplog.text

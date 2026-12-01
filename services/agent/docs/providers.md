@@ -154,7 +154,8 @@ How it's built:
 - **The loader takes a path.** `DEFAULT_CATALOGUE_PATH` is the service's own `config/models.yaml`,
   found from the source tree as data-store's config is, and it ships in the image because the
   Dockerfile copies all of `services/agent`. `create_app` loads it at startup (PD-22), from
-  `AGENT_MODEL_CATALOGUE` when that's set, and refuses to start if a persona names a model the
+  `AGENT_MODEL_CATALOGUE` when that's set (a relative value is resolved against the service root,
+as the default is, not the working directory), and refuses to start if a persona names a model the
   catalogue lacks.
 - **Long-context tier.** Claude Haiku 5.5 charges more for a prompt over 100,000 tokens, counting
   cached input, and the higher rates then cover the whole call. `Pricing.long_context` holds the

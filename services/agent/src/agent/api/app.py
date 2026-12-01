@@ -133,11 +133,11 @@ def create_app(
         )
         portfolio_client = HttpPortfolioClient(http_client)
         closers.append(http_client.aclose)
+        logger.info("agent api: portfolio read at %s.", settings.portfolio_api_url)
     if model_factory is None:
         cache = _ModelCache(build_chat_model)
         closers.append(cache.aclose)
         model_factory = cache
-        logger.info("agent api: portfolio read at %s.", settings.portfolio_api_url)
 
     chat = Chat(
         conversations=ConversationService(pool),
@@ -195,7 +195,14 @@ class _ModelCache:
         return self._models[entry.id]
 
     async def aclose(self) -> None:
-        for model in self._models.values():
+        """Closes every model, even when one fails, and names the one that did."""
+        for model_id, model in self._models.items():
             aclose = getattr(model, "aclose", None)
-            if aclose is not None:
+            if aclose is None:
+                continue
+            try:
                 await aclose()
+            except Exception as exc:
+                logger.warning(
+                    "agent api: closing model %s failed: %s.", model_id, type(exc).__name__
+                )
