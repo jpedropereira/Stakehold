@@ -13,7 +13,7 @@ def play(conversation, messages, page_context=None):
     for n, message in enumerate(messages):
         turn = conversation.turn(run_id=n, message=message, page_context=page_context)
         turns.append(turn)
-        conversation.end_turn(turn, f"answer {n}")
+        conversation.end_turn(turn, (Message(Role.ASSISTANT, (TextBlock(f"answer {n}"),)),))
     return turns
 
 
@@ -55,10 +55,10 @@ def test_a_cut_is_stored_and_later_turns_load_history_from_it(monkeypatch):
     assert assembler().history_cut(following) is None
 
 
-def test_a_turn_with_no_answer_keeps_only_its_message():
+def test_a_turn_that_produced_nothing_keeps_only_its_message():
     conversation = EvalConversation(assembler())
     turn = conversation.turn(run_id=0, message="q1", page_context=None)
-    conversation.end_turn(turn, None)
+    conversation.end_turn(turn, ())
 
     second = conversation.turn(run_id=1, message="q2", page_context=None)
 

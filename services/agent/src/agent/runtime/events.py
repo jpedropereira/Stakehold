@@ -1,8 +1,10 @@
 """The closed set of events a run yields to its driver.
 
 Every run starts with `RunStarted` and ends with exactly one of `RunCompleted`, `BudgetExceeded`
-or `RunFailed`. Tool events carry a name and a status only: arguments and results stay
-server-side.
+or `RunFailed`. A turn the user's consent refuses never reaches the runner: the driver ends it
+with `ConsentRequired` or `NoPermittedModel` alone, with no `RunStarted` before it.
+
+Tool events carry a name and a status only: arguments and results stay server-side.
 """
 
 from collections.abc import Mapping
@@ -93,6 +95,23 @@ class RunFailed:
     reason: str
 
 
+@dataclass(frozen=True)
+class ConsentRequired:
+    """The user hasn't allowed AI processing (their policy is `off`, the default). Sent by the
+    driver instead of a run (docs/architecture.md, "Consent and model routing")."""
+
+    type: ClassVar[str] = "consent_required"
+
+
+@dataclass(frozen=True)
+class NoPermittedModel:
+    """The user's policy permits none of the persona's models, e.g. `local_only` with no local
+    model configured. Sent by the driver instead of a run, never a silent switch of model."""
+
+    type: ClassVar[str] = "no_permitted_model"
+    policy: str
+
+
 AgentEvent = (
     RunStarted
     | TextDelta
@@ -102,6 +121,8 @@ AgentEvent = (
     | RunCompleted
     | BudgetExceeded
     | RunFailed
+    | ConsentRequired
+    | NoPermittedModel
 )
 
-TERMINAL_EVENTS = (RunCompleted, BudgetExceeded, RunFailed)
+TERMINAL_EVENTS = (RunCompleted, BudgetExceeded, RunFailed, ConsentRequired, NoPermittedModel)

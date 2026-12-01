@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from agent.clients.http import HttpPortfolioClient
+from agent.clients.http import HttpPortfolioClient, portfolio_http_client
 from agent.clients.portfolio import (
     PortfolioBadResponse,
     PortfolioRejected,
@@ -185,3 +185,18 @@ async def test_a_failed_call_is_logged_as_a_warning(caplog):
     (record,) = [r for r in caplog.records if r.name == "agent.clients"]
     assert record.levelno == logging.WARNING
     assert "status=503" in record.getMessage()
+
+
+async def test_the_http_client_factory_sets_portfolio_s_address_and_the_timeout(payloads):
+    captured: list[httpx.Request] = []
+    http_client = portfolio_http_client(
+        "http://portfolio-api:8002",
+        timeout=7.5,
+        transport=httpx.MockTransport(_serving(payloads.holdings(), captured)),
+    )
+
+    async with http_client:
+        await HttpPortfolioClient(http_client).get_holdings(SecretStr(TOKEN))
+
+    assert http_client.timeout == httpx.Timeout(7.5)
+    assert str(captured[0].url) == "http://portfolio-api:8002/holdings"

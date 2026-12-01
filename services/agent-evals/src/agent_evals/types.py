@@ -22,9 +22,9 @@ UNKNOWN_TOOL = "unknown"
 class CaseInputs(BaseModel):
     """One scenario: a synthetic world, the page the user is on, and what they say.
 
-    Several messages make a multi-turn case: each is one turn, and the earlier turns' messages
-    and answers are its history. The consent policy a case runs under joins these inputs when
-    `agent` has one (PD-21).
+    Several messages make a multi-turn case: each is one turn, and the earlier turns are its
+    history, replayed as the API replays them: tool calls and results included. The consent
+    policy a case runs under joins these inputs when `agent` has one (PD-21).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

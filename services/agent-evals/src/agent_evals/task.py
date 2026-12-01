@@ -13,12 +13,16 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
 
 from agent.context.types import ToolOutcome
+from agent.conversations.transcript import step_messages
 from agent.models.binding import ModelRef
 from agent.models.port import ChatModel
 from agent.models.types import (
+    Message,
     ModelCapabilities,
     ModelEvent,
     ModelRequest,
+    Role,
+    TextBlock,
     ToolCall,
     Usage,
 )
@@ -114,15 +118,27 @@ def make_task(
                 run_id=turn_number, message=message, page_context=inputs.page_context
             )
             text: list[str] = []
-            async for event in runner.run(turn, ctx):
+            # What the API stores for the turn (agent's api/turns.py), so later turns replay the
+            # history that ships: each step's messages, tool calls and results included, then
+            # any text streamed after the last step, as the API keeps a cut-off answer.
+            produced: list[Message] = []
+            pending: list[str] = []
+
+            def on_step(step, produced=produced, pending=pending) -> None:
+                produced.extend(m for m in step_messages(step) if m.content)
+                pending.clear()
+
+            async for event in runner.run(turn, ctx, on_step=on_step):
                 events.append(event)
                 if isinstance(event, ev.TextDelta):
                     text.append(event.text)
+                    pending.append(event.text)
                 elif isinstance(event, ev.RunFailed):
                     raise RunErrored(f"turn {turn_number}: {event.reason}")
-            answer = "".join(text)
-            answers.append(answer)
-            conversation.end_turn(turn, answer)
+            answers.append("".join(text))
+            if pending:
+                produced.append(Message(Role.ASSISTANT, (TextBlock("".join(pending)),)))
+            conversation.end_turn(turn, produced)
 
         records = recorder.records
         return RunResult(

@@ -247,6 +247,10 @@ class AnthropicChatModel:
         self._sleep = sleep
         self._jitter = jitter
 
+    async def aclose(self) -> None:
+        """Close the provider client and its connection pool, at the driver's shutdown."""
+        await self.client.close()
+
     @property
     def capabilities(self) -> ModelCapabilities:
         return self._capabilities

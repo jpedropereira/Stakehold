@@ -8,8 +8,9 @@ context and usage ports, and `AgentRunner`), the `anthropic` adapter, the model 
 (`config/models.yaml`), the context assembler that labels outside content, slice 1 of Pedro's
 read tools over the `PortfolioClient` port (`clients/`: the HTTP client and an in-package fake),
 Pedro's `AgentSpec` (`personas/`: the versioned prompt, its hash, his tools and model policy),
-and persistence (`db/`, `conversations/`, `consent/` and the Postgres `UsageRecorder`; see
-[`docs/schema.md`](docs/schema.md)). No chat route exists yet, so nothing drives the runner. Read
+persistence (`db/`, `conversations/`, `consent/` and the Postgres `UsageRecorder`; see
+[`docs/schema.md`](docs/schema.md)), and the chat API (`api/`: the conversation routes, SSE, and
+the turn driver that resolves consent and records every turn). No web page calls it yet. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
 pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md). The model port, the
@@ -30,7 +31,7 @@ api/ -> runtime/ -> context/ -> personas/
                  -> tools/ -> clients/
                  -> models/ -> models/adapters/
                  -> observability/
-api/ -> conversations/, consent/
+api/ -> conversations/, consent/, models/ (the catalogue, for routing by consent)
 context/ -> tools/          (tools/base.py's result types only: ToolResult, ToolStatus, and
                             labelled_content)
 personas/ -> models/        (models/types.py's Sampling only)

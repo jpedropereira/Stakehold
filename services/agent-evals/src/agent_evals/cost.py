@@ -21,7 +21,7 @@ from decimal import Decimal
 from agent.context.types import ToolOutcome
 from agent.models.binding import ModelRef
 from agent.models.pricing import CHARS_PER_TOKEN, cost_usd, estimate_request_cost
-from agent.models.types import Usage
+from agent.models.types import Message, Role, TextBlock, Usage
 from agent.observability.usage import UsageRecord
 from agent.personas.spec import AgentSpec
 from agent.tools.base import ToolStatus
@@ -94,7 +94,9 @@ async def estimate_cost(
             )
             per_call = estimate_request_cost(request, model_ref.pricing) + output_per_call
             total += per_call * EXPECTED_MODEL_CALLS
-            conversation.end_turn(turn, PLACEHOLDER_ANSWER)
+            conversation.end_turn(
+                turn, (Message(Role.ASSISTANT, (TextBlock(PLACEHOLDER_ANSWER),)),)
+            )
     return total * repeats
 
 

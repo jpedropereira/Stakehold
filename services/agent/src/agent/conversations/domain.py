@@ -97,6 +97,22 @@ class History:
     messages: tuple[StoredMessage, ...]
 
 
+@dataclass(frozen=True)
+class Turn:
+    """A user's message and the run that answered it, for showing a conversation. `reply` is the
+    assistant's text across the run's messages, None when it produced none. Tool calls and results
+    stay out: they're the run's working, not what the user was told."""
+
+    user_message_id: int
+    seq: int
+    text: str
+    run_id: int | None
+    status: str | None
+    outcome: str | None
+    reply: str | None
+    incomplete: bool
+
+
 class ConversationNotFound(LookupError):
     """No such conversation for this user. Another user's looks the same: RLS hides it."""
 

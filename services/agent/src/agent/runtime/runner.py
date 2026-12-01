@@ -117,6 +117,9 @@ class _Turn:
     call: _ModelCall | None = None
     outcome: str = "error:unfinished"
     error_type: str | None = None
+    # `module:line` of the frame that raised an unexpected exception. No content: the message
+    # might carry some, so it's never logged (docs/observability.md).
+    error_at: str | None = None
     done: bool = False
 
 
@@ -156,6 +159,14 @@ def _append_text(content: list[m.ContentBlock], text: str) -> None:
         content[-1] = m.TextBlock(content[-1].text + text)
     else:
         content.append(m.TextBlock(text))
+
+
+def _final_step(call: _ModelCall) -> Step:
+    """The call that ended the turn, as a step with no tool calls. Calls it asked for anyway (on
+    the last allowed call, or cut off by the output limit) were never run, and a call stored
+    without its result can't be replayed, so they're left out."""
+    content = tuple(b for b in call.content if not isinstance(b, m.ToolCallBlock))
+    return Step("".join(call.text), (), (), content)
 
 
 @asynccontextmanager
@@ -208,9 +219,22 @@ class AgentRunner:
         self._offered = registry.specs_for(spec.offered_tools)
         registry.specs_for(spec.preloaded_tools)
 
-    async def run(self, turn: TurnInput, ctx: ToolContext) -> AsyncIterator[ev.AgentEvent]:
+    async def run(
+        self,
+        turn: TurnInput,
+        ctx: ToolContext,
+        *,
+        on_step: Callable[[Step], None] | None = None,
+    ) -> AsyncIterator[ev.AgentEvent]:
         """Run one turn. Closing the iterator early (the client went away) aborts the run: the
-        attempt in progress is recorded as `aborted` and no terminal event is sent."""
+        attempt in progress is recorded as `aborted` and no terminal event is sent.
+
+        `on_step` receives each finished step, in order, so the driver can save the turn's
+        transcript: every tool step with its outcomes, then the answer that ended the turn as a
+        step with no tool calls. A call that failed or was cut short by the wall clock or an abort
+        hands over nothing; the driver keeps the text it streamed instead.
+        """
+        sink = on_step or (lambda _step: None)
         state = _Turn(run_id=turn.run_id, user_id=ctx.user_id, started=self._clock())
         root = self._tracer.start_span(
             f"{sc.OPERATION_INVOKE_AGENT} {self._spec.name}",
@@ -228,7 +252,7 @@ class AgentRunner:
         parent = trace.set_span_in_context(root)
         self._log_started(turn, ctx)
         try:
-            async with _closing(self._turn(turn, ctx, state, parent)) as body:
+            async with _closing(self._turn(turn, ctx, state, parent, sink)) as body:
                 async for event in body:
                     if isinstance(event, ev.TERMINAL_EVENTS):
                         state.done = True
@@ -244,7 +268,12 @@ class AgentRunner:
             self._log_finished(state)
 
     async def _turn(
-        self, turn: TurnInput, ctx: ToolContext, state: _Turn, parent: Context
+        self,
+        turn: TurnInput,
+        ctx: ToolContext,
+        state: _Turn,
+        parent: Context,
+        sink: Callable[[Step], None],
     ) -> AsyncIterator[ev.AgentEvent]:
         yield ev.RunStarted(
             run_id=turn.run_id,
@@ -299,12 +328,15 @@ class AgentRunner:
                 )
 
                 if last:
+                    sink(_final_step(call))
                     terminal = self._budget_exceeded(state, ev.Budget.STEPS)
                     break
                 if call.stop is not None and call.stop.reason is m.StopReason.MAX_TOKENS:
+                    sink(_final_step(call))
                     terminal = self._completed(state, incomplete=True)
                     break
                 if not call.calls:
+                    sink(_final_step(call))
                     terminal = self._completed(state, incomplete=False)
                     break
                 if self._remaining(state) <= 0:
@@ -322,6 +354,7 @@ class AgentRunner:
                 steps.append(
                     Step("".join(call.text), tuple(call.calls), outcomes, tuple(call.content))
                 )
+                sink(steps[-1])
         except ProviderUnavailable:
             yield await self._failed(state, "provider_unavailable", "provider_unavailable")
             return
@@ -329,8 +362,9 @@ class AgentRunner:
             yield await self._failed(state, f"error:{exc.code}", exc.code)
             return
         except Exception as exc:
-            # The type only: an exception's message can carry content.
+            # The type and where it was raised only: an exception's message can carry content.
             name = type(exc).__name__
+            state.error_at = raised_at(exc)
             yield await self._failed(state, f"error:{name}", name)
             return
         if terminal is None:  # unreachable: the last allowed step always ends the loop
@@ -749,7 +783,7 @@ class AgentRunner:
         logger.log(
             level,
             "run_finished run=%s outcome=%s steps=%d calls=%d tools=%d in=%d out=%d cache_r=%d "
-            "cache_w=%d cost_usd=%s ms=%d",
+            "cache_w=%d cost_usd=%s ms=%d%s",
             state.run_id,
             state.outcome,
             state.steps,
@@ -761,7 +795,19 @@ class AgentRunner:
             state.usage.cache_write_tokens,
             f"{state.cost:.6f}",
             max(0, round((self._clock() - state.started) * 1000)),
+            "" if state.error_at is None else f" at={state.error_at}",
         )
+
+
+def raised_at(exc: BaseException) -> str:
+    """`module:line` of the innermost frame `exc` passed through, for a log line that can't carry
+    the exception's message."""
+    tb = exc.__traceback__
+    if tb is None:
+        return "unknown"
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return f"{tb.tb_frame.f_globals.get('__name__', 'unknown')}:{tb.tb_lineno}"
 
 
 def _flag(value: bool) -> str:

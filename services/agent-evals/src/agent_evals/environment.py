@@ -4,7 +4,7 @@ Shared by the task function and the cost estimate, so the estimate prices the re
 would actually send.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -75,14 +75,13 @@ class EvalConversation:
             self._cut_seq, self._reasoning_from_seq = cut.cut_seq, cut.reasoning_from_seq
         return turn
 
-    def end_turn(self, turn: TurnInput, answer: str | None) -> None:
-        """Store the turn's message and, unless it's None, its answer. Text only: the tools'
-        steps aren't replayed into later turns yet."""
+    def end_turn(self, turn: TurnInput, produced: Sequence[Message]) -> None:
+        """Store the turn's message, then what the turn produced, as the API stores it: each
+        step's messages, tool calls and results included, and any text after the last step."""
         if turn.page_context is not None:
             self._page_contexts[len(self._messages)] = turn.page_context
         self._messages.append(Message(Role.USER, (TextBlock(turn.user_message),)))
-        if answer is not None:
-            self._messages.append(Message(Role.ASSISTANT, (TextBlock(answer),)))
+        self._messages.extend(produced)
 
 
 def tool_context(page_context=None) -> ToolContext:

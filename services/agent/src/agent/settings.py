@@ -3,19 +3,22 @@
 Only `AGENT_DATABASE_URL` is required here, because every entry point needs it. The rest are
 checked by the entry point that needs them, as in `portfolio`: `agent db init` needs the admin
 URL (and sets up the cross-user role when its URL is set), and `create_app()` refuses to start
-without the internal secret and the JWKS URL.
+without the internal secret, the JWKS URL and portfolio's URL.
 
 Credentials and URLs that embed a password are left out of `repr`, so a logged or printed
 `Settings` can't leak them.
 """
 
+import math
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, SERVICE_ROOT
 from dotenv import load_dotenv
 from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
-from shared.env import int_env
+from shared.env import float_env, int_env
 
 
 class SettingsError(Exception):
@@ -42,6 +45,15 @@ class Settings:
     api_port: int
     pool_min_size: int
     pool_max_size: int
+    # portfolio's API, which Pedro's tools read as the user with the delegated token. Required by
+    # create_app(). No trailing slash.
+    portfolio_api_url: str | None
+    # Per request to portfolio. Above the tool timeout (LoopPolicy.tool_timeout_seconds, 20 s), so
+    # the loop's own limit is the one a slow portfolio trips.
+    http_timeout_seconds: float
+    # The model catalogue file (docs/providers.md). Defaults to the shipped config/models.yaml; a
+    # relative AGENT_MODEL_CATALOGUE is resolved against the service root.
+    model_catalogue: Path
 
 
 def _optional(name: str) -> str | None:
@@ -77,6 +89,16 @@ def _int(name: str, default: int) -> int:
         raise SettingsError(f"{name} must be an integer") from None
 
 
+def _positive_float(name: str, default: float) -> float:
+    try:
+        value = float_env(name, default)
+    except ValueError:
+        raise SettingsError(f"{name} must be a number") from None
+    if not math.isfinite(value) or value <= 0:
+        raise SettingsError(f"{name} must be a positive number")
+    return value
+
+
 def load_settings() -> Settings:
     load_dotenv()
 
@@ -95,4 +117,9 @@ def load_settings() -> Settings:
         api_port=_int("AGENT_API_PORT", 8003),
         pool_min_size=_int("AGENT_POOL_MIN_SIZE", 1),
         pool_max_size=_int("AGENT_POOL_MAX_SIZE", 10),
+        portfolio_api_url=(_optional("AGENT_PORTFOLIO_API_URL") or "").rstrip("/") or None,
+        http_timeout_seconds=_positive_float("AGENT_HTTP_TIMEOUT_SECONDS", 25.0),
+        # An absolute path stays as it is: joining one onto SERVICE_ROOT returns it unchanged.
+        model_catalogue=SERVICE_ROOT
+        / (_optional("AGENT_MODEL_CATALOGUE") or DEFAULT_CATALOGUE_PATH),
     )

@@ -156,3 +156,23 @@ async def test_an_unexpected_route_is_not_logged_verbatim(harness, caplog):
     await h.run()
 
     assert "route=other " in runtime_lines(caplog)[0].getMessage()
+
+
+async def test_an_unexpected_error_logs_where_it_was_raised_but_not_its_message(harness, caplog):
+    caplog.set_level(logging.INFO, logger="agent.runtime")
+    model = ScriptedChatModel([[RuntimeError("SENTINEL-ERROR-MESSAGE")]])
+
+    await harness(model).run()
+
+    (finished,) = [r for r in runtime_lines(caplog) if "run_finished" in r.getMessage()]
+    assert "outcome=error:RuntimeError" in finished.getMessage()
+    # The innermost frame: the scripted model raised it. Module and line only, no content.
+    assert "at=agent.models.scripted:" in finished.getMessage()
+    assert "SENTINEL-ERROR-MESSAGE" not in caplog.text
+
+
+async def test_an_answered_run_logs_no_raising_frame(harness, fake_tool, caplog):
+    lines = await run_answered(harness, fake_tool, caplog)
+
+    (finished,) = [r for r in lines if "run_finished" in r.getMessage()]
+    assert " at=" not in finished.getMessage()

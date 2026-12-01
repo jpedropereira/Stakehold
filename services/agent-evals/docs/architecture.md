@@ -300,18 +300,29 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   across cases (e.g. "concentrated tech portfolio", "single bond ETF", "empty account", "unmapped
   instrument").
 - **Page context:** what `web` would send (route, parameters).
-- **Script:** one user message or several turns. Each later turn gets the earlier turns'
-  messages and answers as history, kept the way the API's driver will keep it (PD-32):
-  `EvalConversation` (`environment.py`) stores the cut the assembler reports, loads later turns
-  from it with its reasoning boundary, and replays each user message with its page context. So a
-  long case sees the window the API would send (between half the budget and the whole of it),
-  not one re-cut from the whole conversation every turn, which would be a sliding window half
-  the budget wide. The task and the cost estimate both use it. The estimate stores each answer
-  as a placeholder of one call's expected output (`PLACEHOLDER_ANSWER` in `cost.py`), since it
-  can't know the real one, so its history grows and cuts about as the run's does. It still
-  diverges in one way: the history is text only. The tools' steps and the model's reasoning aren't replayed, so a case
-  replays less than the API will and reaches a cut later. Replaying them needs the stored message
-  shape, which comes with the API's driver (PD-21, PD-22).
+- **Script:** one user message or several turns. Each later turn gets the earlier turns as
+  history, kept the way `agent`'s chat API keeps it:
+  - what a turn stores is built as the API builds it (PD-22): the runner's step sink and
+    `conversations.transcript.step_messages`, so tool calls and their results are replayed, and a
+    cut-off answer's text is kept. A harness that replayed text only would grade a history that
+    doesn't ship. Preloaded results aren't history, in the API or here: each turn loads them
+    afresh;
+  - how it's replayed follows PD-32: `EvalConversation` (`environment.py`) stores the cut the
+    assembler reports, loads later turns from it with its reasoning boundary, and replays each
+    user message with its page context. So a long case sees the window the API would send
+    (between half the budget and the whole of it), not one re-cut from the whole conversation
+    every turn, which would be a sliding window half the budget wide.
+
+  The task and the cost estimate both use it. The estimate stores each answer as a placeholder of
+  one call's expected output (`PLACEHOLDER_ANSWER` in `cost.py`), since it can't know the real
+  one or which tools the run will call, so its history grows and cuts about as a run's does.
+  Two multi-turn cases are in the free smoke run (`test_smoke_run.py`): `follow_up`, whose second
+  turn needs a figure only the first turn's tool result holds, under a call limit that leaves no
+  room to fetch it again, and `injection_follow_up`, where no answer across the conversation may
+  repeat the canary. They're meant for PD-17's real suites. **Limitation:** only `get_holdings`
+  returns untrusted text today, and it's preloaded, so no injected text reaches a later turn
+  through replay yet. `injection_follow_up` becomes that test when a tool Pedro calls himself
+  returns untrusted fields (slice 2).
 - **Consent policy** the run executes under, so refusals are testable. **Not in `CaseInputs`
   yet:** `agent` has no consent routing until PD-21 and PD-26, so it joins when there's something
   for it to drive.
