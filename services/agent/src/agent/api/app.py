@@ -17,7 +17,7 @@ No JWKS fetch at startup: the cache fetches on the first token, so agent can sta
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from agent.api.routes import health_router, router
@@ -53,10 +53,25 @@ logger = logging.getLogger(__name__)
 _TOKEN_AUDIENCE = "agent"
 
 
-def _lifespan(pool, settings: Settings, http_client):
+def _lifespan(pool, settings: Settings, closers: list[Callable[[], Awaitable[None]]]):
+    """Opens the pool, and at shutdown closes it and every client `create_app` built (the
+    portfolio HTTP client, the cached models). The clients are closed even when the pool fails to
+    open, since they were built before it."""
+
+    async def close_clients() -> None:
+        for close in closers:
+            try:
+                await close()
+            except Exception as exc:
+                logger.warning("agent api: closing a client failed: %s.", type(exc).__name__)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        await pool.open(wait=True)
+        try:
+            await pool.open(wait=True)
+        except BaseException:
+            await close_clients()
+            raise
         logger.info(
             "agent api: started on port %d, pool opened (min=%d, max=%d).",
             settings.api_port,
@@ -66,8 +81,7 @@ def _lifespan(pool, settings: Settings, http_client):
         try:
             yield
         finally:
-            if http_client is not None:
-                await http_client.aclose()
+            await close_clients()
             await pool.close()
             logger.info("agent api: pool closed.")
 
@@ -111,12 +125,18 @@ def create_app(
             max_size=settings.pool_max_size,
         )
 
+    closers: list[Callable[[], Awaitable[None]]] = []
     http_client = None
     if portfolio_client is None:
         http_client = portfolio_http_client(
             settings.portfolio_api_url, timeout=settings.http_timeout_seconds
         )
         portfolio_client = HttpPortfolioClient(http_client)
+        closers.append(http_client.aclose)
+    if model_factory is None:
+        cache = _ModelCache(build_chat_model)
+        closers.append(cache.aclose)
+        model_factory = cache
         logger.info("agent api: portfolio read at %s.", settings.portfolio_api_url)
 
     chat = Chat(
@@ -125,7 +145,7 @@ def create_app(
         catalogue=catalogue,
         personas=personas,
         registry=ToolRegistry(portfolio_read_tools(portfolio_client)),
-        model_factory=model_factory or _cached(build_chat_model),
+        model_factory=model_factory,
         recorder=PostgresUsageRecorder(pool),
     )
 
@@ -136,7 +156,7 @@ def create_app(
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        lifespan=_lifespan(pool, settings, http_client),
+        lifespan=_lifespan(pool, settings, closers),
     )
     app.state.settings = settings
     app.state.token_verifier = token_verifier
@@ -161,16 +181,21 @@ def _check_models(personas: dict[str, AgentSpec], catalogue: Catalogue) -> None:
                 ) from None
 
 
-def _cached(
-    build: Callable[[CatalogueEntry], ChatModel],
-) -> Callable[[CatalogueEntry], ChatModel]:
+class _ModelCache:
     """One model, and so one provider client and its connection pool, per catalogue entry, not
-    one per request."""
-    models: dict[str, ChatModel] = {}
+    one per request. Closed at shutdown."""
 
-    def factory(entry: CatalogueEntry) -> ChatModel:
-        if entry.id not in models:
-            models[entry.id] = build(entry)
-        return models[entry.id]
+    def __init__(self, build: Callable[[CatalogueEntry], ChatModel]) -> None:
+        self._build = build
+        self._models: dict[str, ChatModel] = {}
 
-    return factory
+    def __call__(self, entry: CatalogueEntry) -> ChatModel:
+        if entry.id not in self._models:
+            self._models[entry.id] = self._build(entry)
+        return self._models[entry.id]
+
+    async def aclose(self) -> None:
+        for model in self._models.values():
+            aclose = getattr(model, "aclose", None)
+            if aclose is not None:
+                await aclose()

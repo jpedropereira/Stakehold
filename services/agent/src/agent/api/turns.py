@@ -169,11 +169,14 @@ class PreparedTurn:
             pending.clear()
 
         terminal: ev.AgentEvent | None = None
+        started = False
         error: str | None = None
         try:
             async with aclosing(self._runner().run(self._turn(), self.ctx, on_step=on_step)) as run:
                 async for event in run:
-                    if isinstance(event, ev.TextDelta):
+                    if isinstance(event, ev.RunStarted):
+                        started = True
+                    elif isinstance(event, ev.TextDelta):
                         pending.append(event.text)
                     elif isinstance(event, ev.TERMINAL_EVENTS):
                         terminal = event
@@ -185,6 +188,17 @@ class PreparedTurn:
             error = f"error:{type(exc).__name__}"
             logger.error("turn_failed run=%s error=%s at=%s", self.run_id, error, raised_at(exc))
             if terminal is None:
+                if not started:
+                    # Failed before the runner said so, e.g. building the model: every run
+                    # still starts with run_started, so web's handling has one shape.
+                    yield encode(
+                        ev.RunStarted(
+                            run_id=self.run_id,
+                            conversation_id=self.conversation_id,
+                            persona=self.spec.name,
+                            model=self.entry.id,
+                        )
+                    )
                 terminal = ev.RunFailed(reason=error)
                 yield encode(terminal)
         finally:
@@ -192,7 +206,6 @@ class PreparedTurn:
                 await self._finish(terminal, error, messages, "".join(pending))
 
     def _runner(self) -> AgentRunner:
-        assert self.entry is not None
         model = self.chat.model_factory(self.entry)
         budget = min(HISTORY_BUDGET_TOKENS, model.capabilities.context_window // 4)
         return AgentRunner(
@@ -236,6 +249,12 @@ class PreparedTurn:
             status, outcome = RunStatus.FAILED, "aborted"
             incomplete = bool(partial)
         await self.close(status, outcome, messages=messages, incomplete=incomplete)
+
+    async def abandon(self) -> None:
+        """Close the run as `aborted` unless the stream already closed it. The response calls this
+        after streaming, so a client that went away before the stream started still leaves a
+        closed run, not one `running` that would refuse every later message (409)."""
+        await self.close(RunStatus.FAILED, "aborted")
 
     async def close(
         self,

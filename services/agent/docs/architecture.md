@@ -449,7 +449,7 @@ every other user's rows, so another user's conversation is a 404, the same as a 
 | `POST /conversations` | 201, the conversation. Body optional: `{"persona": "pedro"}`, the only persona, and the default. An unknown one is a 422. |
 | `GET /conversations` | The user's conversations, most recently active first (50). |
 | `GET /conversations/{id}` | The conversation and its turns, oldest first, history cut or not: each user message with its run's `status` and `outcome`, the assistant's `reply` text (None when the run produced none), and `incomplete`. Tool calls and results stay internal. 404 if not the user's. |
-| `POST /conversations/{id}/messages` | `text/event-stream` of `AgentEvent`s. Body: `text`, 1 to 4,000 characters and not blank, and an optional `page_context`. 404 if not the user's, **409 `run_active`** while another message's run is streaming, 422 for a bad body. |
+| `POST /conversations/{id}/messages` | `text/event-stream` of `AgentEvent`s. Body: `text`, 1 to 4,000 characters and not blank, and an optional `page_context`. 404 if not the user's, **409 `run_active`** while another message's run is streaming, 409 `unknown_persona` for a conversation pinned to a persona this deployment no longer has, 422 for a bad body. |
 | `GET /health` | The schema check (PD-20, PD-21). Open. |
 
 **A turn has two phases, so every refusal before the stream is an ordinary status**
@@ -464,7 +464,7 @@ cancellation, whatever happened:
 |---|---|---|
 | `run_completed` | completed, `answered` | every step's messages; `incomplete` if the output limit cut the answer off |
 | `budget_exceeded` | completed, `budget_exceeded:<which>` | the steps, plus any text streamed after the last one, marked incomplete |
-| `run_failed` | failed, its reason | the finished steps, plus any partial text, marked incomplete |
+| `run_failed` | failed, its reason | the finished steps, plus any partial text, marked incomplete. A run that fails before the runner exists (the model can't be built) still sends `run_started` first, so every run has one shape for `web` |
 | the client went away | failed, `aborted` | the same |
 | `consent_required`, `no_permitted_model` | completed, that outcome | nothing: no model, adapter or prompt hash on the run |
 
@@ -481,16 +481,19 @@ Rejected: *`sse-starlette`*, a dependency for what is a dozen lines here, with k
 `web`'s parser would have to skip.
 
 **A client that goes away aborts the run.** Uvicorn reports the disconnect and Starlette cancels
-the response. If the generator was suspended at a `yield` (the response was blocked sending),
-cancelling the response doesn't reach it, and its `finally` would wait for garbage collection.
-`EventStreamResponse` closes the body iterator itself, shielded, so the run is recorded as
-`aborted` at once. Rejected: *running the turn in a background task* that outlives the request.
+the response. Two cases would skip the stream's `finally`, and `EventStreamResponse` covers both,
+shielded, after the response however it ended. If the generator was suspended at a `yield` (the
+response was blocked sending), cancelling the response doesn't reach it, so the response closes
+it. If the client went away while the response was starting, the generator never ran, and
+closing a generator that never ran doesn't run its body; the response then calls the turn's
+`abandon`, which closes the run as `aborted` unless the stream already closed it. Without it the
+run would stay `running` and the conversation would answer 409 until the startup sweep. Rejected: *running the turn in a background task* that outlives the request.
 It would finish a turn nobody is reading, at full cost, and a deployment restart would still cut
 it off.
 
 **Page context is validated, then reduced** (`api/schemas.py`). It holds a route, up to 20 short
-scalar parameters, an account filter and the Labs mix (tickers to positive weights, at most 50).
-A route not in `KNOWN_ROUTES` is passed through as `{"route": "unknown"}`, with its parameters
+scalar parameters (no NaN or infinity, which `runs.page_context`'s jsonb can't hold), an account
+filter and the Labs mix (tickers to positive weights, at most 50). A route not in `KNOWN_ROUTES` is passed through as `{"route": "unknown"}`, with its parameters
 dropped, since they mean nothing without a known page. What remains goes to the run
 (`runs.page_context`), the `ToolContext` and the assembler. **Sharp edge:** `KNOWN_ROUTES` is a
 copy of `web`'s page list. A page `web` adds reaches Pedro as "unknown" until it's added here.
@@ -499,7 +502,8 @@ copy of `web`'s page list. A page `web` adds reaches Pedro as "unknown" until it
 services, the catalogue, the persona registry (`{"pedro": pedro_spec()}`), the tool registry over
 the one `HttpPortfolioClient`, the Postgres usage recorder, and a model factory that builds one
 `ChatModel` per catalogue entry and keeps it, so a provider client and its connection pool are
-shared rather than made per request. Each turn builds its own `AgentRunner` and assembler, which
+shared rather than made per request. The lifespan closes them, and the portfolio HTTP client,
+at shutdown, and closes the clients even when the pool fails to open. Each turn builds its own `AgentRunner` and assembler, which
 are cheap. History is loaded after `start_run`, so a turn that finished just before is included,
 and the new message is left out. The history budget is 20,000 tokens, capped at a quarter of the
 model's context window: every step of the turn sends the history again, against the turn's
@@ -1133,7 +1137,8 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
     `AGENT_API_PORT`, `AGENT_POOL_MIN_SIZE` / `AGENT_POOL_MAX_SIZE`.
   - Built (PD-22): `AGENT_PORTFOLIO_API_URL` (required by `create_app`; the stakehold-net overlay
     points it at `portfolio-api`), `AGENT_HTTP_TIMEOUT_SECONDS` (per request to portfolio, default
-    25, above the 20 s tool timeout so the loop's own limit is the one that trips),
+    25, above the 20 s tool timeout so the loop's own limit is the one that trips; zero, negative
+    or non-finite is refused at startup),
     `AGENT_MODEL_CATALOGUE` (a catalogue path other than the shipped `config/models.yaml`), and
     `ANTHROPIC_API_KEY`, read by the SDK itself. Without the key every run fails and is recorded
     as failed; the rest of the API works.

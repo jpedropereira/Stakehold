@@ -44,7 +44,14 @@ HEALTHY = ("agent", "conversations", "messages", "runs", "model_calls", "consent
 class FakePool:
     """Stands in for shared.db.aio's AsyncConnectionPool."""
 
-    def __init__(self, *, row=HEALTHY, error: Exception | None = None):
+    def __init__(
+        self,
+        *,
+        row=HEALTHY,
+        error: Exception | None = None,
+        open_error: Exception | None = None,
+    ):
+        self.open_error = open_error
         self.row = row
         self.error = error
         self.queries = []
@@ -52,6 +59,8 @@ class FakePool:
         self.closed = False
 
     async def open(self, wait=False):
+        if self.open_error is not None:
+            raise self.open_error
         self.opened = True
 
     async def close(self):
@@ -126,6 +135,49 @@ def test_the_portfolio_http_client_is_built_from_settings_and_closed_on_shutdown
 
     assert built == [("http://portfolio-api:8002", 9.0)]
     assert app.state.portfolio_http.closed is True
+
+
+class _Closeable:
+    closed = False
+
+    async def aclose(self):
+        self.closed = True
+
+
+def test_the_portfolio_http_client_is_closed_when_the_pool_fails_to_open(env, monkeypatch):
+    from agent.api import app as app_module
+
+    http = _Closeable()
+    monkeypatch.setattr(app_module, "portfolio_http_client", lambda url, *, timeout: http)
+    app = create_app(load_settings(), pool=FakePool(open_error=OSError("db down")))
+
+    with pytest.raises(OSError):
+        with TestClient(app):
+            pass
+
+    assert http.closed is True
+
+
+def test_the_models_built_for_runs_are_closed_on_shutdown(env, monkeypatch):
+    from agent.api import app as app_module
+
+    built = []
+
+    def build(entry):
+        model = _Closeable()
+        built.append(model)
+        return model
+
+    monkeypatch.setattr(app_module, "build_chat_model", build)
+    app = create_app(load_settings(), pool=FakePool())
+
+    with TestClient(app):
+        entry = app.state.chat.catalogue.default
+        # One model per catalogue entry, however many runs use it.
+        assert app.state.chat.model_factory(entry) is app.state.chat.model_factory(entry)
+        assert built[0].closed is False
+
+    assert [m.closed for m in built] == [True]
 
 
 def test_create_app_does_not_fetch_the_jwks_at_startup(env, monkeypatch):

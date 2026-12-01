@@ -147,3 +147,12 @@ def test_a_cross_user_url_with_half_its_credentials_is_kept_for_db_init_to_refus
     monkeypatch.setenv("AGENT_CROSS_USER_DATABASE_URL", url)
 
     assert load_settings().cross_user_database_url == url
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf"])
+def test_the_timeout_must_be_a_positive_finite_number(monkeypatch, value):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("AGENT_HTTP_TIMEOUT_SECONDS", value)
+
+    with pytest.raises(SettingsError, match="AGENT_HTTP_TIMEOUT_SECONDS must be a positive"):
+        load_settings()

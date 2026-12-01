@@ -78,6 +78,10 @@ def test_a_mix_needs_tickers_positive_weights_and_at_most_fifty_assets(mix):
         {"Bad Key": "v"},
         {"period": "x" * 101},
         {"nested": {"a": 1}},
+        # Postgres jsonb has no NaN or infinity, so they'd fail when the run is saved.
+        {"x": float("nan")},
+        {"x": float("inf")},
+        {"x": float("-inf")},
     ],
 )
 def test_parameters_are_few_short_scalars(params):

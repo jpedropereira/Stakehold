@@ -32,7 +32,13 @@ KNOWN_ROUTES = frozenset(
 UNKNOWN_ROUTE = "unknown"
 
 _ParamKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
-_ParamValue = Annotated[str, StringConstraints(max_length=100)] | int | float | bool
+# No NaN or infinity: Python's JSON parser accepts them, Postgres jsonb (runs.page_context) doesn't.
+_ParamValue = (
+    Annotated[str, StringConstraints(max_length=100)]
+    | int
+    | Annotated[float, Field(allow_inf_nan=False)]
+    | bool
+)
 _Ticker = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")]
 _Weight = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 

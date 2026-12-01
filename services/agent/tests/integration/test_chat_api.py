@@ -36,9 +36,12 @@ class Models:
         self.scripts: list[list] = []
         self.built: list[str] = []
         self.last: ScriptedChatModel | None = None
+        self.error: Exception | None = None
 
     def __call__(self, entry):
         self.built.append(entry.id)
+        if self.error is not None:
+            raise self.error
         self.last = ScriptedChatModel(self.scripts.pop(0))
         return self.last
 
@@ -175,6 +178,20 @@ async def test_every_chat_route_needs_the_secret_and_the_token(client, headers, 
 
     assert (await client.post("/conversations", headers=partial)).status_code == 401
     assert (await client.get("/conversations", headers=partial)).status_code == 401
+
+
+async def test_a_conversation_whose_persona_is_gone_refuses_messages_and_keeps_nothing(
+    client, headers, conversations, user_id, pg_connect, models
+):
+    # A persona this deployment no longer has, as a conversation started before it was retired.
+    retired = await conversations.create_conversation(user_id, persona="retired")
+
+    response = await send(client, headers, retired.id)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "unknown_persona"}
+    assert message_rows(pg_connect, retired.id) == []
+    assert models.built == []
 
 
 async def test_an_unknown_persona_is_refused(client, headers):
@@ -413,6 +430,41 @@ async def test_text_streamed_before_a_failure_is_kept_as_incomplete(
     (turn,) = detail["turns"]
     assert (turn["reply"], turn["incomplete"]) == ("Your portfolio is", True)
     assert (turn["status"], turn["outcome"]) == ("failed", "error:RuntimeError")
+
+
+async def test_a_model_that_can_t_be_built_ends_the_run_failed_after_run_started(
+    client, headers, models, allowed, pg_connect
+):
+    conversation_id = await new_conversation(client, headers)
+    models.error = RuntimeError("misconfigured adapter")
+
+    got = events(await send(client, headers, conversation_id))
+
+    # Every run starts with run_started, even one that fails before the runner exists.
+    assert [name for name, _ in got] == ["run_started", "run_failed"]
+    assert got[0][1]["model"] == "anthropic:claude-sonnet-5-5"
+    assert got[1][1]["reason"] == "error:RuntimeError"
+    assert run_row(pg_connect, got[0][1]["run_id"])[:2] == ("failed", "error:RuntimeError")
+
+
+async def test_a_turn_abandoned_before_its_stream_starts_is_closed_as_aborted(
+    app, client, headers, models, allowed, user_id, signer, pg_connect
+):
+    """What the response does when the client goes away before the first frame: the generator
+    never ran, so `abandon` closes the run instead."""
+    conversation_id = await new_conversation(client, headers)
+    caller = Caller(user_id=user_id, token=signer.mint())
+
+    turn = await turns.prepare(
+        app.state.chat, caller, uuid.UUID(conversation_id), text="Hello?", page_context=None
+    )
+    await turn.abandon()
+    await turn.abandon()  # closing twice is harmless
+
+    assert run_row(pg_connect, turn.run_id)[:2] == ("failed", "aborted")
+    assert models.built == []
+    models.run(answer("Here it is."))
+    assert events(await send(client, headers, conversation_id))[-1][0] == "run_completed"
 
 
 async def test_a_client_that_goes_away_leaves_an_aborted_run_with_its_partial_text(

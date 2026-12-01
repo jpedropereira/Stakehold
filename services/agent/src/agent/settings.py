@@ -9,6 +9,7 @@ Credentials and URLs that embed a password are left out of `repr`, so a logged o
 `Settings` can't leak them.
 """
 
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,11 +88,14 @@ def _int(name: str, default: int) -> int:
         raise SettingsError(f"{name} must be an integer") from None
 
 
-def _float(name: str, default: float) -> float:
+def _positive_float(name: str, default: float) -> float:
     try:
-        return float_env(name, default)
+        value = float_env(name, default)
     except ValueError:
         raise SettingsError(f"{name} must be a number") from None
+    if not math.isfinite(value) or value <= 0:
+        raise SettingsError(f"{name} must be a positive number")
+    return value
 
 
 def load_settings() -> Settings:
@@ -113,6 +117,6 @@ def load_settings() -> Settings:
         pool_min_size=_int("AGENT_POOL_MIN_SIZE", 1),
         pool_max_size=_int("AGENT_POOL_MAX_SIZE", 10),
         portfolio_api_url=(_optional("AGENT_PORTFOLIO_API_URL") or "").rstrip("/") or None,
-        http_timeout_seconds=_float("AGENT_HTTP_TIMEOUT_SECONDS", 25.0),
+        http_timeout_seconds=_positive_float("AGENT_HTTP_TIMEOUT_SECONDS", 25.0),
         model_catalogue=Path(_optional("AGENT_MODEL_CATALOGUE") or DEFAULT_CATALOGUE_PATH),
     )

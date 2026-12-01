@@ -7,6 +7,7 @@ a frame. Money is a decimal string, never a float. `agent` never sends HTML: `we
 """
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from decimal import Decimal
 from typing import Any
@@ -38,22 +39,37 @@ def encode(event: AgentEvent) -> bytes:
 
 
 class EventStreamResponse(StreamingResponse):
-    """A `StreamingResponse` that always closes its body iterator.
+    """A `StreamingResponse` that always closes its stream, and then calls `on_close`.
 
-    Starlette cancels the response when the client disconnects. If that happens while the
-    generator is suspended at a `yield` (the response was sending), nothing else closes it, and its
-    `finally`, which records the run, would wait for garbage collection. Closing it here, shielded,
-    makes the abort path run at once.
+    Starlette cancels the response when the client disconnects, and two cases would otherwise
+    skip the turn's `finally`, which records the run:
+
+    - the generator is suspended at a `yield` (the response was blocked sending). Nothing else
+      closes it, so its `finally` would wait for garbage collection. It's closed here.
+    - the generator never started (the client went away while the response was starting).
+      Closing a generator that never ran doesn't run its body, `finally` included. `on_close`
+      covers that: the turn's `abandon`, which closes the run unless the stream already did.
+
+    Both run shielded, after the response, however it ended.
     """
 
-    def __init__(self, content, **kwargs) -> None:
+    def __init__(
+        self,
+        content,
+        *,
+        on_close: Callable[[], Awaitable[None]] | None = None,
+        **kwargs,
+    ) -> None:
         super().__init__(content, media_type=MEDIA_TYPE, headers=HEADERS, **kwargs)
+        self._on_close = on_close
 
-    async def stream_response(self, send) -> None:
+    async def __call__(self, scope, receive, send) -> None:
         try:
-            await super().stream_response(send)
+            await super().__call__(scope, receive, send)
         finally:
-            aclose = getattr(self.body_iterator, "aclose", None)
-            if aclose is not None:
-                with anyio.CancelScope(shield=True):
+            with anyio.CancelScope(shield=True):
+                aclose = getattr(self.body_iterator, "aclose", None)
+                if aclose is not None:
                     await aclose()
+                if self._on_close is not None:
+                    await self._on_close()

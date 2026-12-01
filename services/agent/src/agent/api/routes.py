@@ -141,7 +141,8 @@ async def post_message(
 ) -> EventStreamResponse:
     """Streams `text/event-stream` of `AgentEvent`s. Refusals that come before the stream are
     plain statuses: 404 for no such conversation, 409 `run_active` while another message's run
-    is streaming (one run per conversation; nothing of the refused message is kept)."""
+    is streaming (one run per conversation), 409 `unknown_persona` for a conversation pinned to a
+    persona this deployment no longer has. Nothing of a refused message is kept."""
     chat: turns.Chat = request.app.state.chat
     page_context = None if body.page_context is None else body.page_context.as_context()
     try:
@@ -152,4 +153,6 @@ async def post_message(
         raise _not_found() from None
     except RunAlreadyActive:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="run_active") from None
-    return EventStreamResponse(turn.stream())
+    except turns.UnknownPersona:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="unknown_persona") from None
+    return EventStreamResponse(turn.stream(), on_close=turn.abandon)

@@ -115,3 +115,61 @@ async def test_a_client_disconnect_closes_the_stream_even_while_it_is_sending():
     with anyio.fail_after(2):
         await EventStreamResponse(body())(scope, receive, send)
         await closed.wait()
+
+
+@pytest.mark.anyio
+async def test_a_stream_that_never_started_still_runs_its_on_close():
+    """A disconnect while the response is starting cancels it before the generator's first step.
+    Closing a generator that never started skips its `finally`, so the response calls `on_close`
+    itself: the run must be closed even then."""
+    import anyio
+    from agent.api.sse import EventStreamResponse
+
+    calls = []
+
+    async def body():
+        yield b"never sent"
+
+    async def on_close():
+        calls.append("closed")
+
+    async def send(message):
+        await anyio.sleep_forever()  # blocked sending the response start
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}}
+    with anyio.fail_after(2):
+        await EventStreamResponse(body(), on_close=on_close)(scope, receive, send)
+
+    assert calls == ["closed"]
+
+
+@pytest.mark.anyio
+async def test_on_close_runs_after_a_stream_that_finished():
+    from agent.api.sse import EventStreamResponse
+
+    order = []
+
+    async def body():
+        try:
+            yield b"one"
+        finally:
+            order.append("generator")
+
+    async def on_close():
+        order.append("on_close")
+
+    async def send(message):
+        pass
+
+    async def receive():
+        import anyio
+
+        await anyio.sleep_forever()
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}}
+    await EventStreamResponse(body(), on_close=on_close)(scope, receive, send)
+
+    assert order == ["generator", "on_close"]
