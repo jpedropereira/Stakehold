@@ -760,9 +760,9 @@ Two values on `conversations` (#168) record the cut:
 - `history_reasoning_from_seq`: the `seq` of the user message of the turn that cut. Replayed
   messages below it go without their reasoning. **Not in the schema yet:** it was agreed with the
   owner on #168 to land in PD-21, but PD-21 merged without it, so `schema.sql`, `schema.md`, the
-  RLS `UPDATE` column list and `set_history_cut` have only `history_cut_seq`. Until it's added,
-  the driver (PD-22) can't store the boundary, and a later turn would replay the kept turns'
-  reasoning after a cut dropped it, which Anthropic rejects.
+  RLS `UPDATE` column list and `set_history_cut` have only `history_cut_seq`. Without it the
+  driver can't store the boundary, and a later turn would replay the kept turns' reasoning after
+  a cut dropped it, which Anthropic rejects. PD-22 (#169), the first task to write a cut, adds it.
 
 Both are `NULL` until the first cut. The assembler's `history_cut(turn)` returns
 `HistoryCut(cut_seq, reasoning_from_seq)` when this turn's history overflows, else `None`. The
