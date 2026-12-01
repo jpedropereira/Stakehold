@@ -45,13 +45,28 @@ One command runs one suite on one model.
 | `--max-cost` | The run's cost cap in USD | 1.00 |
 | `--max-concurrency` | How many cases run at once | 1 |
 | `--persona` | The agent to evaluate | `pedro` |
+| `--off-policy-model` | Run on a model the persona's policy doesn't list (see "Models") | off |
 | `--out` | Where the reports go | `services/agent-evals/reports/` |
 
 ### Models
 
-Pedro runs only on the models his spec allows, and today that's just
-`anthropic:claude-sonnet-5-5`. On any other model every case ends as **errored** ("not in pedro's
-model policy"). The model is never called, so that costs nothing.
+Pedro ships on `anthropic:claude-sonnet-5-5` only, and the command refuses another model before
+calling anything. To evaluate him on another catalogue model anyway, for example to check the
+suites cheaply on Haiku, add `--off-policy-model`:
+
+```bash
+uv run agent-evals run --suite smoke --model anthropic:claude-haiku-5-5 --off-policy-model
+```
+
+The report then says the run was off policy, since its rates aren't Pedro's as shipped, and
+`compare` warns when either side was. Don't write a baseline from an off-policy run: baselines
+are for the model Pedro ships on.
+
+| Model | All four suites at 3 repeats, estimated |
+|---|---|
+| `anthropic:claude-haiku-5-5` | about $0.11 |
+| `anthropic:claude-sonnet-5-5` | about $2.25 |
+| `anthropic:claude-opus-5-5` | about $4.50 |
 
 ### Suites
 

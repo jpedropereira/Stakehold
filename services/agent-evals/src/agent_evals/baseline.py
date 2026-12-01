@@ -32,6 +32,7 @@ _METADATA = (
     "git_sha",
     "pydantic_evals_version",
     "started_at",
+    "off_policy_model",
 )
 # A difference here means the two runs didn't measure the same thing.
 _LIKE_FOR_LIKE = {
@@ -39,6 +40,7 @@ _LIKE_FOR_LIKE = {
     "prompt_hash": "prompt hash",
     "catalogue_id": "model",
     "repeats": "repeats",
+    "off_policy_model": "off-policy model",
 }
 
 
@@ -166,10 +168,15 @@ def _value(rate: _Rate) -> float | None:
 
 
 def _warnings(now: Mapping[str, Any], before: Mapping[str, Any]) -> list[str]:
+    def get(metadata: Mapping[str, Any], key: str) -> Any:
+        value = metadata.get(key)
+        # Reports from before the flag existed ran on policy.
+        return bool(value) if key == "off_policy_model" else value
+
     return [
-        f"{label} differs ({before.get(key)!r} in the baseline, {now.get(key)!r} now)"
+        f"{label} differs ({get(before, key)!r} in the baseline, {get(now, key)!r} now)"
         for key, label in _LIKE_FOR_LIKE.items()
-        if now.get(key) != before.get(key)
+        if get(now, key) != get(before, key)
     ]
 
 

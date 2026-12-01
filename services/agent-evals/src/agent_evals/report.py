@@ -168,6 +168,8 @@ class RunMetadata:
     pydantic_evals_version: str
     started_at: str
     wall_seconds: float
+    # The model ran outside the persona's model policy (`--off-policy-model`).
+    off_policy_model: bool = False
 
 
 def write_reports(
@@ -216,6 +218,14 @@ def render_markdown(metadata: RunMetadata, summary: SuiteSummary) -> str:
         f"- Model: `{metadata.catalogue_id}` ({metadata.provider_model}, pricing "
         f"`{metadata.pricing_version}`)",
         f"- Persona: `{metadata.persona}`, prompt hash `{metadata.prompt_hash or 'n/a'}`",
+        *(
+            [
+                f"- **Off policy:** the model is outside {metadata.persona}'s model policy, so "
+                f"these rates aren't {metadata.persona}'s as shipped"
+            ]
+            if metadata.off_policy_model
+            else []
+        ),
         f"- Dataset hash: `{metadata.dataset_hash[:12]}`, git `{metadata.git_sha or 'unknown'}`",
         f"- Repeats: {metadata.repeats}, concurrency {metadata.max_concurrency}",
         f"- Cost: ${summary.cost_usd:.4f} (estimated ${metadata.estimated_cost_usd:.4f}, "

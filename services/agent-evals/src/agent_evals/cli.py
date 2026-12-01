@@ -73,13 +73,26 @@ def _run(args: argparse.Namespace) -> int:
         print(f"agent-evals run: the model catalogue is invalid: {exc}", file=sys.stderr)
         return 1
 
+    spec = build_spec()
+    listed = spec.model_policy.models
+    if listed and entry.id not in listed and not args.off_policy_model:
+        # Refused here, before any model is built: the runner would refuse every case anyway.
+        print(
+            f"agent-evals run: {entry.id} is not in {spec.name}'s model policy "
+            f"({', '.join(listed)}); pass --off-policy-model to evaluate {spec.name} on it "
+            "anyway, recorded as off policy",
+            file=sys.stderr,
+        )
+        return 1
+
     # One client for the whole run: the adapter holds no per-conversation state.
     model = build_chat_model(entry)
 
     async def run():
         return await run_suite(
             dataset,
-            spec=build_spec(),
+            spec=spec,
+            off_policy_model=args.off_policy_model,
             model_factory=lambda _inputs: model,
             model_ref=entry.model_ref,
             out_dir=args.out,
@@ -167,6 +180,11 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--suite", required=True, help="a suite name in suites/, or a suite file")
     run.add_argument("--model", required=True, help="a catalogue id, e.g. anthropic:<model>")
     run.add_argument("--persona", default="pedro", help="the persona to evaluate (default: pedro)")
+    run.add_argument(
+        "--off-policy-model",
+        action="store_true",
+        help="run the persona on a model its policy doesn't list; reports and baselines say so",
+    )
     run.add_argument("--repeats", type=_positive_int, default=1, help="runs per case (default: 1)")
     run.add_argument(
         "--max-cost",

@@ -54,8 +54,9 @@ person runs it and reads the reports is in [`README.md`](README.md); keep that f
 the CLI, the suites or the graders change. `agent-evals baseline` and `agent-evals compare`
 read reports only and are free to run.
 
-Pedro's model policy allows only `anthropic:claude-sonnet-5-5`; a run on another model ends
-with every case errored. A suite's cases are held to `tests/unit/test_suites.py`: each read
+Pedro's model policy allows only `anthropic:claude-sonnet-5-5`. `run` refuses another model
+unless given `--off-policy-model`, which records the run as off policy. Baselines are for the
+model Pedro ships on, so don't write one from an off-policy run. A suite's cases are held to `tests/unit/test_suites.py`: each read
 tool needs a case that requires it and one where it fails, and the injection suite one case per
 untrusted source the harness can reach. A new tool or data source extends those, per `agent`'s
 `evals-required.md`.

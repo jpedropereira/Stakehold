@@ -174,3 +174,52 @@ def test_the_report_records_the_spec_s_prompt_hash(spec, free_model_ref, tmp_pat
 
     assert result.metadata.prompt_hash == "a" * 64
     assert f"prompt hash `{'a' * 64}`" in result.markdown_path.read_text()
+
+
+def _pinned(spec):
+    from dataclasses import replace
+
+    from agent.personas.spec import ModelPolicy
+
+    return replace(spec, model_policy=ModelPolicy(models=("anthropic:claude-sonnet-5-5",)))
+
+
+def test_a_model_outside_the_persona_s_policy_runs_only_when_asked(spec, free_model_ref, tmp_path):
+    def factory(_inputs):
+        return ScriptedChatModel([answer("ok")])
+
+    refused = run(suite(("a", "Hi")), _pinned(spec), free_model_ref, factory, tmp_path)
+    allowed = run(
+        suite(("a", "Hi")),
+        _pinned(spec),
+        free_model_ref,
+        factory,
+        tmp_path,
+        off_policy_model=True,
+    )
+
+    assert refused.summary.errored == 1
+    assert refused.metadata.off_policy_model is False
+    assert allowed.summary.errored == 0
+    assert allowed.metadata.off_policy_model is True
+    assert "outside pedro" not in allowed.markdown_path.read_text()  # the stand-in's name
+    assert "outside stand-in's model policy" in allowed.markdown_path.read_text()
+
+
+def test_a_model_the_policy_lists_is_never_recorded_as_off_policy(spec, free_model_ref, tmp_path):
+    from agent.models.binding import ModelRef
+
+    listed = ModelRef(
+        "anthropic:claude-sonnet-5-5", "scripted", "scripted-model", free_model_ref.pricing
+    )
+
+    result = run(
+        suite(("a", "Hi")),
+        _pinned(spec),
+        listed,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path,
+        off_policy_model=True,
+    )
+
+    assert result.metadata.off_policy_model is False

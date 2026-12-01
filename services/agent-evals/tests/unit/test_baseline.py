@@ -148,6 +148,15 @@ def test_a_comparison_that_is_not_like_for_like_says_so():
         assert differs in warnings
 
 
+def test_a_comparison_with_an_off_policy_run_says_so():
+    off_policy = report(cases={"a": (3, 3), "b": (2, 3)})
+    off_policy["metadata"]["off_policy_model"] = True
+
+    warnings = " ".join(compare(off_policy, baseline_of(BASE)).warnings)
+
+    assert "off-policy model" in warnings
+
+
 def test_the_rendered_comparison_names_each_row_and_the_verdict():
     now = report(cases={"a": (0, 3), "b": (2, 3)})
 

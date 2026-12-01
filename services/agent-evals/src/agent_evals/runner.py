@@ -69,6 +69,7 @@ async def run_suite(
     max_cost_usd: Decimal = DEFAULT_MAX_COST_USD,
     max_concurrency: int = 1,
     prompt_hash: str | None = None,
+    off_policy_model: bool = False,
     clock: Callable[[], float] = time.monotonic,
 ) -> SuiteRun:
     suite = dataset.name
@@ -76,6 +77,16 @@ async def run_suite(
     if not cases:
         logger.warning("eval_done suite=%s: no cases, nothing run", suite)
         return SuiteRun(SuiteSummary([], {}, Decimal(0)), [], None, None, None)
+
+    # A model the persona's policy doesn't list runs only when asked, for this run alone: the
+    # policy is narrowed to it, and the reports say so, so its rates never pass for the persona's
+    # as shipped. Without the flag the runner refuses it, and every case ends errored.
+    listed = spec.model_policy.models
+    off_policy = off_policy_model and bool(listed) and model_ref.catalogue_id not in listed
+    if off_policy:
+        spec = replace(
+            spec, model_policy=replace(spec.model_policy, models=(model_ref.catalogue_id,))
+        )
 
     estimate = await estimate_cost(cases, repeats=repeats, spec=spec, model_ref=model_ref)
     if estimate > max_cost_usd:
@@ -148,6 +159,7 @@ async def run_suite(
         pydantic_evals_version=version("pydantic-evals"),
         started_at=started_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         wall_seconds=round(clock() - start, 3),
+        off_policy_model=off_policy,
     )
     json_path, markdown_path = write_reports(metadata, summary, records, out_dir)
     logger.info(

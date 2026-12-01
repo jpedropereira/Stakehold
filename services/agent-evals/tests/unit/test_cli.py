@@ -184,3 +184,25 @@ def test_compare_without_a_baseline_exits_naming_the_file(capsys, tmp_path):
 
     assert code == 1
     assert "none.json" in capsys.readouterr().err
+
+
+def test_run_on_a_model_outside_pedro_s_policy_exits_before_any_model_call(
+    capsys, monkeypatch, tmp_path
+):
+    import agent.models.adapters as adapters
+
+    def no_model(_entry):
+        raise AssertionError("no model is built for a run that's refused")
+
+    monkeypatch.setattr(adapters, "build_chat_model", no_model)
+    suite = tmp_path / "s.yaml"
+    suite.write_text(
+        "name: s\ncases:\n  - name: a\n    inputs: {world: concentrated_tech, messages: [Hi]}\n"
+    )
+
+    code = cli.main(["run", "--suite", str(suite), "--model", "anthropic:claude-haiku-5-5"])
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "anthropic:claude-haiku-5-5" in err
+    assert "--off-policy-model" in err
