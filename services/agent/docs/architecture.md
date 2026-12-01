@@ -991,7 +991,10 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
     `AGENT_INTERNAL_SECRET` (shared with `web`), `AGENT_AUTH_JWKS_URL`, `AGENT_API_HOST`,
     `AGENT_API_PORT`, `AGENT_POOL_MIN_SIZE` / `AGENT_POOL_MAX_SIZE`.
   - Built (PD-21): `AGENT_CROSS_USER_DATABASE_URL` (optional, `agent_cross_user`'s; `db init`
-    creates the role from it).
+    creates the role from it). A URL with neither a user nor a password counts as unset. The
+    compose file always builds the URL, so without `AGENT_CROSS_USER_POSTGRES_USER` and
+    `_PASSWORD` it gets `postgresql://:@app-postgres:5432/...`, and an `.env` from before PD-21
+    must not stop `api` from starting. A URL with only one of the two is still refused.
   - The compose file builds the three database URLs from `APP_POSTGRES_*`,
     `AGENT_POSTGRES_USER` / `AGENT_POSTGRES_PASSWORD` and `AGENT_CROSS_USER_POSTGRES_USER` /
     `AGENT_CROSS_USER_POSTGRES_PASSWORD`, pointed at `app-postgres:5432`.

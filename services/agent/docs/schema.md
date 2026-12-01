@@ -71,6 +71,9 @@ same message until the next overflow (PD-32, #228). Storing the cut means a turn
 than walking the whole history to recompute it. It's a `seq`, not a `messages.id`, because replay
 is ordered by `seq`. It points at a message the driver has already written, but there's no foreign
 key: `(conversation_id, seq)` isn't the target of one, and the cut only ever moves forward.
+The service only accepts a cut on a `user` row. A cut on a `tool` row would replay a tool result
+without the tool call it answers, which the provider refuses. A cut past the last message would
+empty the history for good, since the cut can't move back.
 
 **Persona is stored here, not on each run.** A conversation is pinned to its persona, so a copy on
 `runs` could never differ. `observability.md`'s field list had persona on `runs`. This proposal
@@ -137,11 +140,12 @@ message has one.
 **Writing order, which avoids a circular foreign key:**
 
 1. In one transaction: the user message (`run_id NULL`), then the run (`user_message_id` → it),
-   with status `running`.
-
-`schema.sql` creates `messages` first and adds its `run_id` foreign key once `runs` exists.
+   with status `running`. The message can't be empty or only whitespace: the provider refuses an
+   empty text block, so one stored row would break every later replay of the conversation.
 2. As the run ends: the assistant and tool messages, each with `run_id`, and the run's final
    status.
+
+`schema.sql` creates `messages` first and adds its `run_id` foreign key once `runs` exists.
 
 **JSONB, not a `message_blocks` child table** (decided with the owner). A message is always read
 and written whole, and history replay hands it straight to the `Message` type. A child table would
@@ -164,7 +168,7 @@ One per user turn, written when the user's message is saved and updated when the
 | `prompt_hash` | `CHAR(64)` | SHA-256 hex of the persona prompt file's content (`architecture.md`, "Personas"). `NULL` only when the run ended before a prompt was assembled. |
 | `page_context` | `JSONB` | The schema-validated page description `web` sent with the message (route, parameters, account filter). Kept so an answer about "this backtest" can be explained later. It's descriptive, holds no figures, and is `NULL` when `web` sent none. |
 | `trace_id` | `BYTEA CHECK (octet_length(trace_id) = 16)` | The run's OpenTelemetry trace id, the link to Phoenix. A plain reference with no foreign key. `NULL` when tracing is off (`OTEL_SDK_DISABLED`), because the API's invalid all-zero id would link to nothing. |
-| `status` | `VARCHAR(20) NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'completed', 'failed'))` | A consent refusal or a tripped budget is `completed`: the run ended as designed, and `outcome` says how. |
+| `status` | `VARCHAR(20) NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'completed', 'failed'))` | A consent refusal or a tripped budget is `completed`: the run ended as designed, and `outcome` says how. The outcome fixes the status, checked in code: `answered`, `consent_required`, `no_permitted_model` and `budget_exceeded:<which>` are `completed`, and `provider_unavailable`, `aborted`, `error:<type>` and `interrupted` are `failed`. |
 | `outcome` | `VARCHAR(64)` | The `run_finished` outcome (`observability.md`, "Log lines"): `answered`, `budget_exceeded:<which>`, `consent_required`, `no_permitted_model`, `provider_unavailable`, `aborted`, `error:<type>`, and `interrupted` from the startup sweep. Validated in code, because `<which>` and `<type>` are open-ended. |
 | `started_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | |
 | `finished_at` | `TIMESTAMPTZ` | |
@@ -255,8 +259,8 @@ The same mechanism as `portfolio`'s (TA-6, [`../../portfolio/docs/schema.md`](..
 | Table | Rule | Commands |
 |---|---|---|
 | `conversations` | `user_id = <current>` | `SELECT`, `INSERT`, `UPDATE` (title, `history_cut_seq`, `updated_at`) |
-| `messages` | `conversation_id IN (SELECT id FROM conversations WHERE user_id = <current>)` | `SELECT`, `INSERT` |
-| `runs` | the same as `messages` | `SELECT`, `INSERT`, `UPDATE` (status, outcome, finished_at, trace_id) |
+| `messages` | `conversation_id IN (SELECT id FROM conversations WHERE user_id = <current>)`; on `INSERT`, also a non-null `run_id` is a run of the same conversation | `SELECT`, `INSERT` |
+| `runs` | the same as `messages`; on `INSERT`, also `user_message_id` is a message of the same conversation | `SELECT`, `INSERT`, `UPDATE` (status, outcome, finished_at, trace_id) |
 | `model_calls` | `user_id = <current> AND run_id IN (SELECT id FROM runs)` | `SELECT`, `INSERT` |
 | `consent_changes` | `user_id = <current>` | `SELECT`, `INSERT` |
 
@@ -265,6 +269,10 @@ The same mechanism as `portfolio`'s (TA-6, [`../../portfolio/docs/schema.md`](..
 - **`model_calls` checks both.** Its own `user_id` serves the budget query. The `run_id IN (SELECT
   id FROM runs)` part (itself filtered by `runs`' policy) stops a row from claiming the user's id
   under another user's run, since a foreign-key check alone ignores RLS.
+- **`runs` and `messages` check their cross-references the same way.** A run's `user_message_id`
+  must be a message of the run's own conversation, and a message's `run_id` a run of its own
+  conversation. Without that, a run could point at another user's message. Since
+  `user_message_id` is `UNIQUE`, that would also block that user's own run from being written.
 - **The columns listed under `UPDATE` are kept by the service, not the database.** A policy
   restricts rows, not columns, and the `agent` role owns the tables, so a column-level grant
   wouldn't bind it. The policies still stop an update from moving a row to another user.

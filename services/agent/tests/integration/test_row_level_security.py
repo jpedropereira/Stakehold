@@ -106,6 +106,61 @@ async def test_a_user_cant_claim_another_users_run_for_spend(pool, alice, bob):
             )
 
 
+async def test_a_run_cant_answer_another_users_message(pool, alice, bob):
+    # The foreign key ignores RLS, and user_message_id is UNIQUE: without the policy's check, bob
+    # could claim alice's message and so block her own run from being written.
+    _, alice_message_id, _ = await _seed(pool, alice)
+    bob_conversation_id, _, _ = await _seed(pool, bob)
+
+    with pytest.raises(errors.InsufficientPrivilege):
+        async with user_transaction(pool, bob) as conn:
+            await conn.execute(
+                "INSERT INTO runs (conversation_id, user_message_id) VALUES (%s, %s)",
+                (bob_conversation_id, alice_message_id),
+            )
+
+
+async def test_a_run_cant_answer_a_message_from_another_of_the_users_conversations(pool, alice):
+    _, first_message_id, _ = await _seed(pool, alice)
+    second_conversation_id, _, _ = await _seed(pool, alice)
+
+    with pytest.raises(errors.InsufficientPrivilege):
+        async with user_transaction(pool, alice) as conn:
+            await conn.execute(
+                "INSERT INTO runs (conversation_id, user_message_id) VALUES (%s, %s)",
+                (second_conversation_id, first_message_id),
+            )
+
+
+async def test_a_message_cant_belong_to_another_conversations_run(pool, alice, bob):
+    _, _, alice_run_id = await _seed(pool, alice)
+    bob_conversation_id, _, _ = await _seed(pool, bob)
+    other_conversation_id, _, _ = await _seed(pool, alice)
+
+    for user, conversation_id in ((bob, bob_conversation_id), (alice, other_conversation_id)):
+        with pytest.raises(errors.InsufficientPrivilege):
+            async with user_transaction(pool, user) as conn:
+                await conn.execute(
+                    "INSERT INTO messages "
+                    "(conversation_id, seq, role, content, content_version, run_id) "
+                    "VALUES (%s, 1, 'assistant', '[]', 1, %s)",
+                    (conversation_id, alice_run_id),
+                )
+
+
+async def test_a_message_can_belong_to_its_own_conversations_run(pool, alice):
+    conversation_id, _, run_id = await _seed(pool, alice)
+
+    async with user_transaction(pool, alice) as conn:
+        await conn.execute(
+            "INSERT INTO messages (conversation_id, seq, role, content, content_version, run_id) "
+            "VALUES (%s, 1, 'assistant', '[]', 1, %s)",
+            (conversation_id, run_id),
+        )
+
+    assert await _count(pool, alice, "messages") == 2
+
+
 async def test_a_user_cant_insert_a_row_in_another_users_name(pool, alice, bob):
     with pytest.raises(errors.InsufficientPrivilege):
         async with user_transaction(pool, bob) as conn:

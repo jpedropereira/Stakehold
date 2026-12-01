@@ -74,6 +74,16 @@ async def next_seq(conn: AsyncConnection, *, conversation_id: UUID) -> int:
     return (await cur.fetchone())[0]
 
 
+async def message_role(conn: AsyncConnection, *, conversation_id: UUID, seq: int) -> str | None:
+    """The role of the conversation's message at `seq`, or None when there's none."""
+    cur = await conn.execute(
+        "SELECT role FROM messages WHERE conversation_id = %s AND seq = %s",
+        (conversation_id, seq),
+    )
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
 async def insert_message(
     conn: AsyncConnection,
     *,

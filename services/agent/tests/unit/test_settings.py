@@ -97,3 +97,30 @@ def test_a_non_numeric_integer_setting_is_a_settings_error_naming_it(monkeypatch
 
     with pytest.raises(SettingsError, match=f"{name} must be an integer"):
         load_settings()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["postgresql://:@app-postgres:5432/app", "postgresql://@app-postgres:5432/app"],
+)
+def test_a_cross_user_url_with_no_credentials_counts_as_unset(monkeypatch, url):
+    # What the compose file builds when AGENT_CROSS_USER_POSTGRES_USER and _PASSWORD aren't set.
+    # The URL is optional, so this must read as unset, not reach db init as a URL with no user.
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("AGENT_CROSS_USER_DATABASE_URL", url)
+
+    assert load_settings().cross_user_database_url is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://agent_cross_user:@app-postgres:5432/app",
+        "postgresql://:pw@app-postgres:5432/app",  # pragma: allowlist secret
+    ],
+)
+def test_a_cross_user_url_with_half_its_credentials_is_kept_for_db_init_to_refuse(monkeypatch, url):
+    monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
+    monkeypatch.setenv("AGENT_CROSS_USER_DATABASE_URL", url)
+
+    assert load_settings().cross_user_database_url == url

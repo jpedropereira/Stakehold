@@ -33,7 +33,7 @@ from agent.conversations.domain import (
     RunStatus,
     StartedRun,
     StoredMessage,
-    validate_outcome,
+    validate_finish,
 )
 from agent.db.session import user_transaction
 from agent.models.types import Message, Role, TextBlock
@@ -80,9 +80,12 @@ class ConversationService:
     ) -> StartedRun:
         """Save the user's message, then a `running` run answering it.
 
-        Raises `RunAlreadyActive` when the conversation already has a running run; nothing of the
-        refused turn is kept.
+        Raises `RunAlreadyActive` when the conversation already has a running run, and
+        `ValueError` for an empty or whitespace-only message, which the provider would refuse on
+        every later replay. Nothing of a refused turn is kept.
         """
+        if not user_message.strip():
+            raise ValueError("a user message can't be empty")
         role, content = encode(Message(Role.USER, (TextBlock(user_message),)))
         try:
             async with user_transaction(self._pool, user_id) as conn:
@@ -125,10 +128,11 @@ class ConversationService:
 
         `incomplete` marks the last assistant message as cut off. Raises `RunNotRunning` when the
         run isn't this user's or has already finished, `ValueError` for an undocumented outcome
-        and `ContentError` for a message a run can't store; in each case nothing is written.
+        or a status that contradicts it, and `ContentError` for a message a run can't store; in
+        each case nothing is written.
         """
         status = RunStatus(status)
-        validate_outcome(outcome)
+        validate_finish(status, outcome)
         encoded = [encode(message) for message in messages]
         if any(role is StoredRole.USER for role, _ in encoded):
             raise ContentError("a run stores assistant and tool messages only")
@@ -191,13 +195,21 @@ class ConversationService:
 
     async def set_history_cut(self, user_id: UUID, conversation_id: UUID, seq: int) -> None:
         """Store where the replayed history now starts (PD-12, PD-32). The cut only moves
-        forward: history before it is never replayed again."""
+        forward: history before it is never replayed again.
+
+        It must land on a message the user typed. A cut on a tool result would replay it without
+        the tool call it answers, which the provider refuses, and a cut past the last message
+        would empty the history for good, since the cut can't move back.
+        """
         if seq < 0:
             raise ValueError("history_cut_seq can't be negative")
         async with user_transaction(self._pool, user_id) as conn:
             conversation = await _conversation(conn, conversation_id, for_update=True)
             if conversation.history_cut_seq is not None and seq < conversation.history_cut_seq:
                 raise ValueError("the history cut only moves forward")
+            role = await repository.message_role(conn, conversation_id=conversation_id, seq=seq)
+            if role != StoredRole.USER.value:
+                raise ValueError("the history cut must land on a user's message")
             await repository.set_history_cut(conn, conversation_id=conversation_id, seq=seq)
         logger.info("history_cut conversation=%s seq=%d", conversation_id, seq)
 

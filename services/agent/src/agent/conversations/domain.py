@@ -35,6 +35,19 @@ def validate_outcome(outcome: str) -> str:
     return outcome
 
 
+# A run that ended as designed is `completed`, whatever the outcome says about how: a consent
+# refusal or a tripped budget included (docs/schema.md, runs.status). Anything else is `failed`.
+_COMPLETED_OUTCOME = re.compile(r"answered|consent_required|no_permitted_model|budget_exceeded:.+")
+
+
+def validate_finish(status: "RunStatus", outcome: str) -> None:
+    """Check that `outcome` is documented and that `status` is the one it implies."""
+    validate_outcome(outcome)
+    expected = RunStatus.COMPLETED if _COMPLETED_OUTCOME.fullmatch(outcome) else RunStatus.FAILED
+    if RunStatus(status) is not expected:
+        raise ValueError(f"outcome {outcome!r} needs run status {expected.value!r}")
+
+
 @dataclass(frozen=True)
 class Conversation:
     id: UUID

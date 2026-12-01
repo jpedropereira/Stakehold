@@ -164,10 +164,14 @@ CREATE POLICY messages_select ON messages FOR SELECT
         SELECT id FROM conversations
         WHERE user_id = NULLIF(current_setting('app.user_id', true), '')::uuid));
 DROP POLICY IF EXISTS messages_insert ON messages;
+-- run_id must be a run of the same conversation: the foreign key alone ignores RLS.
 CREATE POLICY messages_insert ON messages FOR INSERT
     WITH CHECK (conversation_id IN (
         SELECT id FROM conversations
-        WHERE user_id = NULLIF(current_setting('app.user_id', true), '')::uuid));
+        WHERE user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
+        AND (run_id IS NULL
+             OR run_id IN (
+                 SELECT id FROM runs WHERE runs.conversation_id = messages.conversation_id)));
 
 ALTER TABLE runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE runs FORCE ROW LEVEL SECURITY;
@@ -177,10 +181,15 @@ CREATE POLICY runs_select ON runs FOR SELECT
         SELECT id FROM conversations
         WHERE user_id = NULLIF(current_setting('app.user_id', true), '')::uuid));
 DROP POLICY IF EXISTS runs_insert ON runs;
+-- user_message_id must be a message of the same conversation: the foreign key alone ignores RLS,
+-- and since the column is UNIQUE, a run claiming another conversation's message would also block
+-- that conversation's own run.
 CREATE POLICY runs_insert ON runs FOR INSERT
     WITH CHECK (conversation_id IN (
         SELECT id FROM conversations
-        WHERE user_id = NULLIF(current_setting('app.user_id', true), '')::uuid));
+        WHERE user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
+        AND user_message_id IN (
+            SELECT id FROM messages WHERE messages.conversation_id = runs.conversation_id));
 DROP POLICY IF EXISTS runs_update ON runs;
 CREATE POLICY runs_update ON runs FOR UPDATE
     USING (conversation_id IN (

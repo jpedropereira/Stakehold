@@ -312,6 +312,44 @@ async def test_an_undocumented_outcome_is_refused_and_the_run_stays_open(
     ]
 
 
+@pytest.mark.parametrize(
+    "status, outcome",
+    [(RunStatus.COMPLETED, "error:TimeoutError"), (RunStatus.FAILED, "answered")],
+)
+async def test_a_status_that_contradicts_the_outcome_is_refused_and_the_run_stays_open(
+    conversations, pg_connect, alice, status, outcome
+):
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+    started = await conversations.start_run(alice, conversation.id, user_message="hi")
+
+    with pytest.raises(ValueError):
+        await conversations.finish_run(
+            alice, started.run_id, messages=[ANSWER], status=status, outcome=outcome
+        )
+
+    assert _rows(pg_connect, "SELECT status FROM runs WHERE id = %s", started.run_id) == [
+        ("running",)
+    ]
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n\t"])
+async def test_an_empty_user_message_is_refused_and_nothing_is_kept(
+    conversations, pg_connect, alice, text
+):
+    # The provider rejects an empty text block, so storing one would break every later replay.
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+
+    with pytest.raises(ValueError):
+        await conversations.start_run(alice, conversation.id, user_message=text)
+
+    assert _rows(
+        pg_connect, "SELECT count(*) FROM messages WHERE conversation_id = %s", conversation.id
+    ) == [(0,)]
+    assert _rows(
+        pg_connect, "SELECT count(*) FROM runs WHERE conversation_id = %s", conversation.id
+    ) == [(0,)]
+
+
 async def test_a_run_cant_store_a_user_turn_and_nothing_of_it_is_kept(
     conversations, pg_connect, alice
 ):
@@ -373,13 +411,41 @@ async def test_history_starts_at_the_stored_cut(conversations, alice):
 
 async def test_the_cut_only_moves_forward(conversations, alice):
     conversation = await conversations.create_conversation(alice, persona="pedro")
-    await _answered_turn(conversations, alice, conversation.id)
-    await conversations.set_history_cut(alice, conversation.id, 2)
+    await _answered_turn(conversations, alice, conversation.id, text="first")
+    await _answered_turn(conversations, alice, conversation.id, text="second")
+    await conversations.set_history_cut(alice, conversation.id, 4)
 
     with pytest.raises(ValueError):
-        await conversations.set_history_cut(alice, conversation.id, 1)
+        await conversations.set_history_cut(alice, conversation.id, 0)
     with pytest.raises(ValueError):
         await conversations.set_history_cut(alice, conversation.id, -1)
+
+
+@pytest.mark.parametrize(
+    "seq",
+    [
+        1,  # the assistant's tool call
+        2,  # the tool result answering it: replay would open on an orphan result
+        3,  # the final answer
+        4,  # past the last message: history would be empty for good
+        999,
+    ],
+)
+async def test_the_cut_must_land_on_a_users_message(conversations, alice, seq):
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+    await _answered_turn(conversations, alice, conversation.id)
+
+    with pytest.raises(ValueError):
+        await conversations.set_history_cut(alice, conversation.id, seq)
+
+    assert (await conversations.get_conversation(alice, conversation.id)).history_cut_seq is None
+
+
+async def test_the_cut_cant_be_set_on_an_empty_conversation(conversations, alice):
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+
+    with pytest.raises(ValueError):
+        await conversations.set_history_cut(alice, conversation.id, 0)
 
 
 async def test_another_user_cant_set_the_cut(conversations, alice, bob):

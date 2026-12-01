@@ -13,6 +13,8 @@ import os
 from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
+from psycopg import ProgrammingError
+from psycopg.conninfo import conninfo_to_dict
 from shared.env import int_env
 
 
@@ -46,6 +48,26 @@ def _optional(name: str) -> str | None:
     return os.environ.get(name) or None
 
 
+def _cross_user_url() -> str | None:
+    """`AGENT_CROSS_USER_DATABASE_URL`, or None when it names neither a user nor a password.
+
+    The compose file always builds this URL, so an operator who never set
+    `AGENT_CROSS_USER_POSTGRES_USER` / `_PASSWORD` gets `postgresql://:@app-postgres:5432/...`, not
+    an empty value. That's the setting left unset, and db init skips the role with a warning. A
+    URL with only one of the two is kept, for db init to refuse.
+    """
+    url = _optional("AGENT_CROSS_USER_DATABASE_URL")
+    if url is None:
+        return None
+    try:
+        info = conninfo_to_dict(url)
+    except ProgrammingError:
+        return url  # malformed: db init reports it
+    if not info.get("user") and not info.get("password"):
+        return None
+    return url
+
+
 def _int(name: str, default: int) -> int:
     # A SettingsError, not int()'s ValueError, so the CLI reports it as one line naming the
     # variable instead of a traceback.
@@ -65,7 +87,7 @@ def load_settings() -> Settings:
     return Settings(
         database_url=database_url,
         admin_database_url=_optional("APP_POSTGRES_ADMIN_DATABASE_URL"),
-        cross_user_database_url=_optional("AGENT_CROSS_USER_DATABASE_URL"),
+        cross_user_database_url=_cross_user_url(),
         internal_secret=_optional("AGENT_INTERNAL_SECRET"),
         auth_jwks_url=_optional("AGENT_AUTH_JWKS_URL"),
         api_host=os.environ.get("AGENT_API_HOST", "0.0.0.0"),
