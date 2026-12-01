@@ -54,3 +54,24 @@ def test_a_valid_prompt_hash_is_kept():
     spec = AgentSpec(name="pedro", offered_tools=(), prompt_hash="0a" * 32)
 
     assert spec.prompt_hash == "0a" * 32
+
+
+def test_one_calls_output_limit_cannot_exceed_the_turns_output_budget():
+    with pytest.raises(ValueError, match="max_output_tokens"):
+        AgentSpec(
+            name="pedro",
+            offered_tools=(),
+            loop_policy=LoopPolicy(max_output_tokens=8_000),
+            model_policy=ModelPolicy(sampling=Sampling(max_output_tokens=8_001)),
+        )
+
+
+def test_an_output_limit_up_to_the_turns_budget_is_accepted():
+    spec = AgentSpec(
+        name="pedro",
+        offered_tools=(),
+        loop_policy=LoopPolicy(max_output_tokens=8_000),
+        model_policy=ModelPolicy(sampling=Sampling(max_output_tokens=8_000)),
+    )
+
+    assert spec.model_policy.sampling.max_output_tokens == 8_000

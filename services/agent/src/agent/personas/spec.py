@@ -47,6 +47,10 @@ class ModelPolicy:
     consent against each entry's residency, and runs the first that remains (docs/architecture.md,
     "Consent and model routing"). An empty tuple declares none. The budgets are `LoopPolicy`'s,
     beside this on the spec, since the runner reads them whatever the model is.
+
+    `sampling` is a request, not a guarantee: an adapter drops what its models refuse. The
+    Anthropic adapter never sends `temperature` (docs/providers.md), so setting it there has no
+    effect. `sampling.max_output_tokens` can't exceed the turn's output budget (`AgentSpec`).
     """
 
     models: tuple[str, ...] = ()
@@ -81,3 +85,9 @@ class AgentSpec:
             raise ValueError(f"tools both offered and preloaded: {', '.join(both)}")
         if self.prompt_hash is not None and not _SHA256_HEX.fullmatch(self.prompt_hash):
             raise ValueError("prompt_hash must be a lowercase SHA-256 hex digest")
+        per_call = self.model_policy.sampling.max_output_tokens
+        if per_call is not None and per_call > self.loop_policy.max_output_tokens:
+            raise ValueError(
+                f"sampling max_output_tokens {per_call} exceeds the turn's output budget "
+                f"{self.loop_policy.max_output_tokens}"
+            )

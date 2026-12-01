@@ -93,3 +93,19 @@ def test_a_prompt_that_is_not_utf8_is_an_error(tmp_path):
 
     with pytest.raises(PromptError, match="UTF-8"):
         load_prompt("p", 1, root=tmp_path)
+
+
+def test_a_byte_order_mark_does_not_keep_the_comment_in_the_text(tmp_path):
+    raw = b"\xef\xbb\xbf<!-- internal notes -->\n\nBe brief.\n"
+    write(tmp_path, "p", 3, raw)
+
+    prompt = load_prompt("p", 3, root=tmp_path)
+
+    assert prompt.text == "Be brief.\n"
+    assert prompt.sha256 == hashlib.sha256(raw).hexdigest()
+
+
+def test_a_byte_order_mark_is_not_sent_to_the_model(tmp_path):
+    write(tmp_path, "p", 4, b"\xef\xbb\xbfBe brief.\n")
+
+    assert load_prompt("p", 4, root=tmp_path).text == "Be brief.\n"

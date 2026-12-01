@@ -339,7 +339,9 @@ would be testing something other than what ships.
   - **Names the model invented are content.** A call to an unregistered tool is logged, traced
     and sent to `web` as `unknown`, never by the name the model wrote.
   - **The spec is checked when the runner is built.** A spec that names an unregistered tool
-    fails then, not mid-turn.
+    fails then, not mid-turn, and so does a model the spec's `ModelPolicy` doesn't list (unless
+    it lists none), so a run's prompt hash is never recorded against a model its persona
+    doesn't name.
 - **`personas/`** (built, PD-11, PD-12, PD-15): `AgentSpec`, the prompt loader and Pedro's spec
   (see "Personas"). It takes one type from `models/`, `Sampling`, for the model policy's sampling
   defaults: a plain dataclass, so `personas/` stays free of the port and the catalogue. Defining
@@ -478,10 +480,14 @@ An `AgentSpec` is the unit a conversation runs under:
   are preloaded" ([`tools-and-loop.md`](tools-and-loop.md)) rules out;
 - the `LoopPolicy`, which holds the per-turn budgets;
 - the `ModelPolicy`: ordered catalogue ids and the `Sampling` defaults the assembler puts on every
-  request;
+  request. The spec refuses a per-call `max_output_tokens` above the loop's output budget, so one
+  call can't spend more than the whole turn may. `temperature` is passed through, but an adapter
+  drops what its models refuse: the Anthropic one never sends it;
 - the prompt text (`system_prompt`), which the assembler puts first. It's our own text, never
   formatted with outside content;
-- the prompt's hash (`prompt_hash`).
+- the prompt's hash (`prompt_hash`). The loader hashes the file's raw bytes, so
+  `.gitattributes` pins the prompt files to LF line endings: a checkout that converted them
+  would give a frozen prompt a different hash.
 
 The budgets sit in `LoopPolicy` beside the model policy, not inside it, because the runner reads
 them whatever model runs. Nesting them would move every runner and guard read for no change in

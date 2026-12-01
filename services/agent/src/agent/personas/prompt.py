@@ -6,7 +6,10 @@ exactly which prompt produced it.
 
 The hash covers the file's full bytes, as `runs.prompt_hash` is defined (docs/schema.md). The text
 sent to the model drops one leading HTML comment, which holds notes for maintainers, not for the
-model. Editing that comment still changes the hash, so a frozen file stays frozen.
+model. Editing that comment still changes the hash, so a frozen file stays frozen. A leading
+UTF-8 byte-order mark is dropped from the text too (an editor may add one), but not from the hash.
+Git checks the files out with LF line endings whatever the platform (`.gitattributes`), so the
+same file hashes the same everywhere.
 """
 
 import hashlib
@@ -50,7 +53,7 @@ def load_prompt(
     except OSError as exc:
         raise PromptError(f"{name}: can't be read ({type(exc).__name__})") from None
     try:
-        decoded = raw.decode("utf-8")
+        decoded = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise PromptError(f"{name}: not valid UTF-8") from None
     text = _strip_leading_comment(decoded, name)

@@ -12,7 +12,7 @@ from agent.models.scripted import (
     tool_step,
 )
 from agent.models.types import Stop, StopReason, ToolCall, Usage
-from agent.personas.spec import AgentSpec
+from agent.personas.spec import AgentSpec, ModelPolicy
 from agent.runtime.events import (
     BudgetExceeded,
     RunCompleted,
@@ -227,3 +227,22 @@ async def test_an_assembler_error_fails_the_run_with_its_type_and_no_model_call(
 async def test_a_spec_naming_an_unregistered_tool_fails_when_the_runner_is_built(harness):
     with pytest.raises(KeyError, match="get_risk"):
         harness(ScriptedChatModel([]), spec=AgentSpec(name="pedro", offered_tools=("get_risk",)))
+
+
+async def test_a_model_the_spec_does_not_list_fails_when_the_runner_is_built(harness):
+    spec = AgentSpec(
+        name="pedro", offered_tools=(), model_policy=ModelPolicy(models=("anthropic:other",))
+    )
+
+    with pytest.raises(ValueError, match="anthropic:test-model"):
+        harness(ScriptedChatModel([]), spec=spec)
+
+
+async def test_a_model_the_spec_lists_is_accepted(harness):
+    spec = AgentSpec(
+        name="pedro",
+        offered_tools=(),
+        model_policy=ModelPolicy(models=("anthropic:other", "anthropic:test-model")),
+    )
+
+    harness(ScriptedChatModel([]), spec=spec)
