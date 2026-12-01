@@ -74,3 +74,7 @@ services/portfolio/plugins/*
 
 # Screenshots from services/web/scripts/review_pages.py -- for review, never committed
 services/web/screenshots/
+
+# agent-evals run reports (services/agent-evals) -- regenerated per run; baselines are committed
+# elsewhere
+services/agent-evals/reports/

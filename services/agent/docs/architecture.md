@@ -940,8 +940,8 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   `uv sync --frozen` resolves the whole workspace lock. Adding `agent` and `agent-evals` as
   members already required adding their `COPY` lines to every other image's Dockerfile. The eval
   harness's dependencies are kept out of every image by making `agent-evals` a root optional
-  extra rather than a root dependency. That's verified, and lands with the first eval code; see
-  the eval doc's "Packaging".
+  extra rather than a root dependency (done in PD-16, and held by a test that walks `uv.lock`);
+  see the eval doc's "Packaging".
 - **Environment.** `services/agent/.env.example` documents the built ones.
   - Built (PD-20): `AGENT_DATABASE_URL` (named per service, for the root `conftest.py`'s
     test-database guard; the only variable every command needs), `APP_POSTGRES_ADMIN_DATABASE_URL`
