@@ -197,7 +197,14 @@ class AgentRunner:
         self._tracer = tracer or trace.get_tracer("agent.runtime")
         self._clock = clock
         self._now = now
-        # Fail at construction, not mid-turn, if the spec names a tool that isn't registered.
+        # Fail at construction, not mid-turn, if the model isn't one the spec lists (an empty list
+        # declares none) or the spec names a tool that isn't registered.
+        listed = spec.model_policy.models
+        if listed and model_ref.catalogue_id not in listed:
+            raise ValueError(
+                f"model {model_ref.catalogue_id} is not in {spec.name}'s model policy: "
+                f"{', '.join(listed)}"
+            )
         self._offered = registry.specs_for(spec.offered_tools)
         registry.specs_for(spec.preloaded_tools)
 
@@ -216,6 +223,8 @@ class AgentRunner:
                 sc.STAKEHOLD_CATALOGUE_MODEL_ID: self._model_ref.catalogue_id,
             },
         )
+        if self._spec.prompt_hash is not None:
+            root.set_attribute(sc.STAKEHOLD_PROMPT_HASH, self._spec.prompt_hash)
         parent = trace.set_span_in_context(root)
         self._log_started(turn, ctx)
         try:
@@ -718,12 +727,14 @@ class AgentRunner:
         else:
             shown = "other"
         logger.info(
-            "run_started run=%s conversation=%s user=%s persona=%s model=%s route=%s preload=%d",
+            "run_started run=%s conversation=%s user=%s persona=%s model=%s prompt=%s route=%s "
+            "preload=%d",
             turn.run_id,
             turn.conversation_id,
             ctx.user_id,
             self._spec.name,
             self._model_ref.catalogue_id,
+            self._spec.prompt_hash or "none",
             shown,
             len(self._spec.preloaded_tools),
         )

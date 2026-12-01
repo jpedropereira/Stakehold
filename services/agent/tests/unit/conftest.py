@@ -211,6 +211,7 @@ def harness():
         pre_hooks=(),
         post_hooks=(),
         page_context=None,
+        model_ref: ModelRef = MODEL_REF,
     ) -> Harness:
         spec = spec or AgentSpec(name="pedro", offered_tools=tuple(t.name for t in tools))
         assembler = assembler or RecordingAssembler()
@@ -220,7 +221,7 @@ def harness():
             kwargs["clock"] = clock
         runner = AgentRunner(
             model=model,
-            model_ref=MODEL_REF,
+            model_ref=model_ref,
             registry=ToolRegistry(tools),
             spec=spec,
             assembler=assembler,

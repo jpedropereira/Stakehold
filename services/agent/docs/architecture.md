@@ -17,7 +17,9 @@
   (`models/adapters/`), the catalogue file and its loader (`config/models.yaml`,
   `models/catalogue.py`), and the adapter conformance suite;
 - slice 1 of Pedro's read tools (PD-14): the holdings, performance and risk tools (`tools/`) over
-  the `PortfolioClient` port, its HTTP client and an in-package fake (`clients/`).
+  the `PortfolioClient` port, its HTTP client and an in-package fake (`clients/`);
+- Pedro's `AgentSpec` (PD-15): the prompt loader and its content hash (`personas/prompt.py`), the
+  `ModelPolicy` type, and Pedro's spec (`personas/pedro.py`).
 
 Nothing drives the runner yet. There is no table, or route besides `/health`. Sections below
 describe the *intended* design unless they say what's built, and each says
@@ -256,6 +258,7 @@ flowchart TB
     RT --> MD
     RT --> OBS
     CTX --> PER
+    PER -.->|"Sampling type"| MD
     CTX -.->|"ToolResult type"| TL
     TL --> CL
     MD --> AD
@@ -336,7 +339,13 @@ would be testing something other than what ships.
   - **Names the model invented are content.** A call to an unregistered tool is logged, traced
     and sent to `web` as `unknown`, never by the name the model wrote.
   - **The spec is checked when the runner is built.** A spec that names an unregistered tool
-    fails then, not mid-turn.
+    fails then, not mid-turn, and so does a model the spec's `ModelPolicy` doesn't list (unless
+    it lists none), so a run's prompt hash is never recorded against a model its persona
+    doesn't name.
+- **`personas/`** (built, PD-11, PD-12, PD-15): `AgentSpec`, the prompt loader and Pedro's spec
+  (see "Personas"). It takes one type from `models/`, `Sampling`, for the model policy's sampling
+  defaults: a plain dataclass, so `personas/` stays free of the port and the catalogue. Defining
+  a second sampling type here would need a translation the assembler could get wrong.
 - **`tools/`** (the protocol and registry built, PD-11; slice 1's tools built, PD-14): `Tool` is a
   Protocol: a name, a description, a pydantic model for its input (so its JSON Schema is
   generated, not hand-written) and `async run(ctx: ToolContext, args)`. It returns a `ToolResult`
@@ -461,14 +470,47 @@ An `AgentSpec` is the unit a conversation runs under:
 
 - a persona (system prompt template, voice);
 - a toolset (names from the tool registry);
-- a model policy (ordered catalogue ids, sampling defaults, budgets).
+- a model policy (ordered catalogue ids, sampling defaults);
+- a loop policy (the per-turn budgets).
 
-**Status:** the `AgentSpec` type holds what the runner reads: the name, the offered tools, the
-preloaded tools and the `LoopPolicy` (`personas/spec.py`, PD-11). It refuses a tool that's both
-offered and preloaded, which is the overlap "Holdings are preloaded" ([`tools-and-loop.md`](tools-and-loop.md)) rules out. It also holds the
-persona's prompt text (`system_prompt`, PD-12), which the assembler puts first; it's our own text,
-never formatted with outside content. PD-15 loads that text from the versioned prompt file,
-records its hash, adds the model policy, and builds Pedro's spec.
+**Status:** built (PD-11, PD-12, PD-15). `AgentSpec` (`personas/spec.py`) holds:
+
+- the name;
+- the offered and preloaded tools. It refuses a tool that's both, which is the overlap "Holdings
+  are preloaded" ([`tools-and-loop.md`](tools-and-loop.md)) rules out;
+- the `LoopPolicy`, which holds the per-turn budgets;
+- the `ModelPolicy`: ordered catalogue ids and the `Sampling` defaults the assembler puts on every
+  request. The spec refuses a per-call `max_output_tokens` above the loop's output budget, so one
+  call can't spend more than the whole turn may. `temperature` is passed through, but an adapter
+  drops what its models refuse: the Anthropic one never sends it;
+- the prompt text (`system_prompt`), which the assembler puts first. It's our own text, never
+  formatted with outside content;
+- the prompt's hash (`prompt_hash`). The loader hashes the file's raw bytes, so
+  `.gitattributes` pins the prompt files to LF line endings: a checkout that converted them
+  would give a frozen prompt a different hash.
+
+The budgets sit in `LoopPolicy` beside the model policy, not inside it, because the runner reads
+them whatever model runs. Nesting them would move every runner and guard read for no change in
+behaviour.
+
+`pedro_spec()` (`personas/pedro.py`) builds Pedro's spec from one `load_prompt` call, so the text
+and the hash can't come from different files:
+
+- he preloads `get_holdings` and is offered `get_performance` and `get_risk`;
+- he uses the PD-4 loop defaults;
+- he runs on `anthropic:claude-sonnet-5-5`, with sampling left at its defaults. The adapter
+  sends no `temperature`, and the catalogue's `default_max_output_tokens` caps output.
+
+Filtering the model list by consent and residency is the driver's job (PD-22, PD-26), so the spec
+only names the models.
+
+**Where the prompt hash is recorded today:** on the run's root span (`stakehold.prompt.hash`) and
+in the `run_started` log line. Runs aren't persisted yet: PD-21/22 copy it from the spec into
+`runs.prompt_hash`. It's not on the `run_started` event, since `web` has no use for it.
+
+**What the model is sent:** `load_prompt` drops one leading HTML comment, which holds notes for
+maintainers. The hash still covers the whole file, as `runs.prompt_hash` is defined
+([`schema.md`](schema.md)), so editing the comment changes the hash like any other edit.
 
 **Pedro** is the first. Who he is, how he speaks and how he handles edge cases are in
 [`persona.md`](persona.md). That file is the reasoning behind his prompt and the voice rubric.
