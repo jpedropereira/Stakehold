@@ -15,7 +15,7 @@ import logging
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from importlib.metadata import version
@@ -105,10 +105,13 @@ async def run_suite(
     guard = CostGuard(max_cost_usd)
     task = make_task(spec=spec, model_factory=model_factory, model_ref=model_ref, guard=guard)
     # Every code grader runs on every suite; a suite file adds only what's its own (a judge).
+    # A code grader the suite names as well is dropped, or it would run twice under two names.
     graded = Suite(
         name=suite,
-        cases=dataset.cases,
-        evaluators=[*CODE_EVALUATORS, *dataset.evaluators],
+        cases=[
+            replace(case, evaluators=_own_evaluators(case.evaluators)) for case in dataset.cases
+        ],
+        evaluators=[*CODE_EVALUATORS, *_own_evaluators(dataset.evaluators)],
         report_evaluators=dataset.report_evaluators,
     )
     report = await graded.evaluate(
@@ -160,6 +163,11 @@ async def run_suite(
         json_path,
     )
     return SuiteRun(summary, records, metadata, json_path, markdown_path)
+
+
+def _own_evaluators(evaluators):
+    code = {type(e) for e in CODE_EVALUATORS}
+    return [e for e in evaluators if type(e) not in code]
 
 
 def _logged(suite: str) -> type[CaseLifecycle]:

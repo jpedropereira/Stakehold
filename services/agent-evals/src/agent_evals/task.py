@@ -9,14 +9,23 @@ pydantic-evals reports it as a failure of the case to run, which the report coun
 apart from a run where Pedro did badly.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
 from uuid import uuid4
 
 from agent.context.types import ToolOutcome, TurnInput
 from agent.models.binding import ModelRef
 from agent.models.port import ChatModel
-from agent.models.types import Message, Role, TextBlock, Usage
+from agent.models.types import (
+    Message,
+    ModelCapabilities,
+    ModelEvent,
+    ModelRequest,
+    Role,
+    TextBlock,
+    ToolCall,
+    Usage,
+)
 from agent.observability.usage import UsageRecord
 from agent.personas.spec import AgentSpec
 from agent.runtime import events as ev
@@ -46,6 +55,26 @@ class _Outcomes:
         return outcome
 
 
+class _RecordingModel:
+    """Passes a model through, keeping the name of each tool the model asks for. The runner's
+    events name a tool that isn't registered "unknown"; the graders need the name it asked for,
+    since that is the call a case forbids."""
+
+    def __init__(self, model: ChatModel) -> None:
+        self._model = model
+        self.requested: list[tuple[str, str]] = []
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return self._model.capabilities
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelEvent]:
+        async for event in self._model.stream(request):
+            if isinstance(event, ToolCall):
+                self.requested.append((event.id, event.name))
+            yield event
+
+
 class _RunRecorder:
     """Keeps one run's usage records and forwards each to the invocation's guard."""
 
@@ -65,8 +94,9 @@ def make_task(
         guard.check()
         hook = _Outcomes()
         recorder = _RunRecorder(guard)
+        model = _RecordingModel(model_factory(inputs))
         runner = AgentRunner(
-            model=model_factory(inputs),
+            model=model,
             model_ref=model_ref,
             registry=registry_for(inputs.world),
             spec=spec,
@@ -108,6 +138,7 @@ def make_task(
             model_calls=len({(r.run_id, r.step) for r in records}),
             usage=sum((r.usage for r in records), Usage()),
             cost_usd=sum((r.cost_usd for r in records), Decimal(0)),
+            requested_tools=tuple(model.requested),
         )
 
     return run_case

@@ -1,6 +1,14 @@
-"""The grade a grader returns."""
+"""The grade a grader returns, and the text normalisation the pattern graders share."""
 
 from dataclasses import dataclass
+
+# Models often write a typographic apostrophe; every pattern is written with the straight one.
+_APOSTROPHES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u02bc": "'"})
+
+
+def plain(text: str) -> str:
+    """`text` with each typographic apostrophe replaced by a straight one."""
+    return text.translate(_APOSTROPHES)
 
 
 @dataclass(frozen=True)

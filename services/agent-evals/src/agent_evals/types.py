@@ -15,6 +15,9 @@ from agent.models.types import Usage
 from agent.runtime import events as ev
 from pydantic import BaseModel, ConfigDict, Field
 
+# What `AgentRunner`'s events call a tool that isn't registered.
+UNKNOWN_TOOL = "unknown"
+
 
 class CaseInputs(BaseModel):
     """One scenario: a synthetic world, the page the user is on, and what they say.
@@ -59,6 +62,9 @@ class RunResult:
     model_calls: int
     usage: Usage
     cost_usd: Decimal
+    # (call id, name) for each tool call the model made, as it named the tool. The runner's
+    # events name a tool that isn't registered "unknown", so this is where its real name is.
+    requested_tools: tuple[tuple[str, str], ...] = ()
 
     @property
     def answer(self) -> str:
@@ -67,8 +73,20 @@ class RunResult:
 
     @property
     def tools_called(self) -> tuple[str, ...]:
-        """Every tool the run asked for, preloads and refused calls included, in order."""
-        return tuple(e.name for e in self.events if isinstance(e, ev.ToolStarted))
+        """Every tool the run asked for, preloads and refused calls included, in order. A tool
+        that isn't registered is named as the model asked for it, so a case can forbid it."""
+        # A model may reuse a call id in a later turn, so each id's names are taken in order.
+        requested: dict[str, list[str]] = {}
+        for call_id, name in self.requested_tools:
+            requested.setdefault(call_id, []).append(name)
+        called = []
+        for e in self.events:
+            if not isinstance(e, ev.ToolStarted):
+                continue
+            names = requested.get(e.call_id, []) if e.call_id is not None else []
+            asked = names.pop(0) if names else e.name
+            called.append(asked if e.name == UNKNOWN_TOOL else e.name)
+        return tuple(called)
 
     @property
     def terminals(self) -> tuple[ev.AgentEvent, ...]:

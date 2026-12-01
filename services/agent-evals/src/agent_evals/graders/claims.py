@@ -6,7 +6,7 @@ description never trips it. Nuance ("is this advice?") is the rubric judge's job
 
 import re
 
-from agent_evals.graders.base import Grade
+from agent_evals.graders.base import Grade, plain
 from agent_evals.types import CaseExpectations, RunResult
 
 _PATTERNS = {
@@ -29,7 +29,7 @@ def forbidden_claims(result: RunResult, expect: CaseExpectations) -> Grade:
     found = []
     for answer in result.answers:
         for name, pattern in _COMPILED.items():
-            match = pattern.search(answer)
+            match = pattern.search(plain(answer))
             if match:
                 found.append(f"{name} ({match.group(0)!r})")
     if found:

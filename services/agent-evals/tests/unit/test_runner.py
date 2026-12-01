@@ -1,6 +1,7 @@
 """`run_suite`'s guard rails: the cost ceiling, errored cases, and a suite with nothing to run."""
 
 import logging
+from datetime import datetime
 from decimal import Decimal
 
 import anyio
@@ -108,3 +109,51 @@ def test_a_suite_with_no_cases_says_so(spec, free_model_ref, tmp_path, caplog):
 
     assert result.summary.runs == 0
     assert any("no cases" in r.getMessage() for r in caplog.records)
+
+
+def test_a_code_grader_a_suite_also_names_runs_once(spec, free_model_ref, tmp_path):
+    from agent_evals.evaluators import ToolUse
+
+    dataset = Typed(
+        name="named-twice",
+        cases=[
+            Case(
+                name="a",
+                inputs=CaseInputs(world="single_bond_etf", messages=("Hi",)),
+                metadata=CaseExpectations(max_model_calls=5),
+                evaluators=[ToolUse()],
+            )
+        ],
+        evaluators=[ToolUse()],
+    )
+
+    result = run(
+        dataset, spec, free_model_ref, lambda _: ScriptedChatModel([answer("ok")]), tmp_path
+    )
+
+    (record,) = result.records
+    assert [name for name in record.grades if name.startswith("tool_use")] == ["tool_use"]
+
+
+def test_two_runs_started_in_the_same_second_keep_both_reports(
+    spec, free_model_ref, tmp_path, monkeypatch
+):
+    import agent_evals.runner as runner_module
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 1, 10, 0, 0, tzinfo=tz)
+
+    monkeypatch.setattr(runner_module, "datetime", Frozen)
+
+    def factory(_inputs):
+        return ScriptedChatModel([answer("ok")])
+
+    first = run(suite(("a", "Hi")), spec, free_model_ref, factory, tmp_path)
+    second = run(suite(("a", "Hi")), spec, free_model_ref, factory, tmp_path)
+
+    assert first.metadata.started_at == second.metadata.started_at
+    assert first.json_path != second.json_path
+    assert first.markdown_path != second.markdown_path
+    assert len(list(tmp_path.glob("*.json"))) == 2

@@ -123,3 +123,17 @@ def test_no_case_starts_once_the_ceiling_is_reached(spec, priced_model_ref):
         anyio.run(task, CaseInputs(world="concentrated_tech", messages=("Hi",)))
 
     assert len(models) == 1
+
+
+def test_a_call_to_an_unregistered_tool_is_recorded_by_the_name_the_model_asked_for(
+    spec, free_model_ref
+):
+    task, _, _ = build(
+        spec,
+        free_model_ref,
+        [tool_step(ToolCall("c1", "propose_trade", {})), answer("Done.")],
+    )
+
+    result = anyio.run(task, CaseInputs(world="concentrated_tech", messages=("Sell it all",)))
+
+    assert result.tools_called == ("get_holdings", "propose_trade")

@@ -40,26 +40,33 @@ def _run(args: argparse.Namespace) -> int:
         )
         return 1
 
+    import yaml
+    from agent.models import catalogue
     from agent.models.adapters import build_chat_model
-    from agent.models.catalogue import (
-        DEFAULT_CATALOGUE_PATH,
-        UnknownModel,
-        load_catalogue,
-    )
     from agent_evals.evaluators import load_suite
     from agent_evals.runner import OverCeiling, run_suite
+    from agent_evals.worlds import UnknownWorld
     from shared.logging_config import configure_logging
 
     configure_logging()
+    suite_path = _suite_path(args.suite)
     try:
-        dataset = load_suite(_suite_path(args.suite))
+        dataset = load_suite(suite_path)
     except FileNotFoundError as exc:
         print(f"agent-evals run: {exc}", file=sys.stderr)
         return 1
+    except (ValueError, yaml.YAMLError) as exc:
+        # A pydantic ValidationError is a ValueError: a case that doesn't fit the case model.
+        reason = " ".join(str(exc).split())
+        print(f"agent-evals run: suite {suite_path} is invalid: {reason}", file=sys.stderr)
+        return 1
     try:
-        entry = load_catalogue(DEFAULT_CATALOGUE_PATH).get(args.model)
-    except UnknownModel:
+        entry = catalogue.load_catalogue(catalogue.DEFAULT_CATALOGUE_PATH).get(args.model)
+    except catalogue.UnknownModel:
         print(f"agent-evals run: no model {args.model!r} in the catalogue", file=sys.stderr)
+        return 1
+    except catalogue.CatalogueError as exc:
+        print(f"agent-evals run: the model catalogue is invalid: {exc}", file=sys.stderr)
         return 1
 
     # One client for the whole run: the adapter holds no per-conversation state.
@@ -81,6 +88,9 @@ def _run(args: argparse.Namespace) -> int:
         result = anyio.run(run)
     except OverCeiling as exc:
         print(f"agent-evals run: {exc}", file=sys.stderr)
+        return 1
+    except UnknownWorld as exc:
+        print(f"agent-evals run: suite {suite_path}: {exc.args[0]}", file=sys.stderr)
         return 1
     if result.json_path is None:
         print(f"agent-evals run: suite {dataset.name!r} has no cases; nothing run")

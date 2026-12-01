@@ -9,7 +9,7 @@ from agent_evals.types import CaseExpectations, RunResult
 
 
 def tool_use(result: RunResult, expect: CaseExpectations) -> Grade | None:
-    if not (expect.required_tools or expect.forbidden_tools or expect.max_model_calls):
+    if not (expect.required_tools or expect.forbidden_tools or expect.max_model_calls is not None):
         return None
     called = set(result.tools_called)
     problems = []

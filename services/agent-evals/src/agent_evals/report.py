@@ -12,6 +12,7 @@ report persistence, so each invocation writes its own JSON report (run metadata,
 every run) and a markdown summary for people.
 """
 
+import itertools
 import json
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
@@ -180,21 +181,30 @@ def write_reports(
             _slug(metadata.catalogue_id),
         ]
     )
-    json_path = out_dir / f"{stem}.json"
-    markdown_path = out_dir / f"{stem}.md"
-    json_path.write_text(
-        json.dumps(
-            {
-                "metadata": asdict(metadata),
-                "summary": _summary_json(summary),
-                "runs": [_record_json(r) for r in records],
-            },
-            indent=2,
-            default=_default,
-            ensure_ascii=False,
+    # Two runs of a suite on a model can start in the same second: the second gets a suffix
+    # rather than overwriting the first's report. Mode "x" makes the claim atomic.
+    for n in itertools.count(1):
+        name = stem if n == 1 else f"{stem}-{n}"
+        json_path, markdown_path = out_dir / f"{name}.json", out_dir / f"{name}.md"
+        try:
+            json_file = json_path.open("x")
+        except FileExistsError:
+            continue
+        break
+    with json_file:
+        json_file.write(
+            json.dumps(
+                {
+                    "metadata": asdict(metadata),
+                    "summary": _summary_json(summary),
+                    "runs": [_record_json(r) for r in records],
+                },
+                indent=2,
+                default=_default,
+                ensure_ascii=False,
+            )
+            + "\n"
         )
-        + "\n"
-    )
     markdown_path.write_text(render_markdown(metadata, summary))
     return json_path, markdown_path
 
