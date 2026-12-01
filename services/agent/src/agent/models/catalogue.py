@@ -30,8 +30,7 @@ from pydantic import (
     model_validator,
 )
 
-# Service-root-relative, as data-store's config is. The planned AGENT_MODEL_CATALOGUE setting
-# overrides it once a driver loads the catalogue (PD-22).
+# Service-root-relative, as data-store's config is. AGENT_MODEL_CATALOGUE overrides it.
 DEFAULT_CATALOGUE_PATH = Path(__file__).resolve().parents[3] / "config" / "models.yaml"
 
 
