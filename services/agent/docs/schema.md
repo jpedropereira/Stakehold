@@ -1,9 +1,10 @@
 # agent schema
 
-**Signed off 2026-11-29 (PD-6, #153), not yet implemented.** No DDL exists yet. Per
-[`../../../.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md), this document is
-what `src/agent/db/schema.sql` will be written from. Once that file exists, this document describes
-what exists and has to keep matching the code. For *why the service is laid out
+**Signed off 2026-11-29 (PD-6, #153), implemented in PD-21 (#168)** as
+[`src/agent/db/schema.sql`](../src/agent/db/schema.sql). PD-21 added the `reasoning` block and
+`conversations.history_cut_seq`, agreed with the owner on 2026-11-30. Per
+[`../../../.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md), this document
+describes what exists and has to keep matching that file. For *why the service is laid out
 this way*, see [`architecture.md`](architecture.md) ("Persistence") and
 [`observability.md`](observability.md) ("Fields PD-6's schema must hold"). This document turns
 those conceptual entities into tables.
@@ -59,9 +60,17 @@ One row per chat.
 | `persona` | `VARCHAR(50) NOT NULL` | e.g. `'pedro'`. Pinned at creation (`architecture.md`, "Personas"). Validated against the persona registry in code, not a `CHECK`, like `portfolio`'s `accounts.broker`, so adding a persona isn't a migration. |
 | `title` | `VARCHAR(200)` | Nullable. How a title gets set (by the user, or generated) isn't designed yet; see open items. |
 | `created_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | |
+| `history_cut_seq` | `INTEGER CHECK (history_cut_seq >= 0)` | The `seq` of the first message still replayed after the history was last cut. `NULL` means never cut. Set by the driver when the context assembler reports a cut (PD-12, PD-32). See "The history cut point" below. |
 | `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | Bumped by the service when a message is added, so "recent conversations" sorts by activity. |
 
 Indexes: `(user_id, updated_at DESC)` for "list my conversations".
+
+**The history cut point** (agreed with the owner, 2026-11-30, PD-21). When the replayed history
+outgrows its budget, it's cut once, down to half the budget, and every later turn starts at the
+same message until the next overflow (PD-32, #228). Storing the cut means a turn reads it rather
+than walking the whole history to recompute it. It's a `seq`, not a `messages.id`, because replay
+is ordered by `seq`. It points at a message the driver has already written, but there's no foreign
+key: `(conversation_id, seq)` isn't the target of one, and the cut only ever moves forward.
 
 **Persona is stored here, not on each run.** A conversation is pinned to its persona, so a copy on
 `runs` could never differ. `observability.md`'s field list had persona on `runs`. This proposal
@@ -75,9 +84,9 @@ One row per message in a conversation, in order.
 |---|---|---|
 | `id` | `BIGSERIAL PRIMARY KEY` | Internal. A span refers to content by this id (`observability.md`, "Never logged, never traced"). |
 | `conversation_id` | `UUID NOT NULL REFERENCES conversations(id)` | |
-| `seq` | `INTEGER NOT NULL` | Position in the conversation, from 0. `UNIQUE (conversation_id, seq)`. History is replayed in this order, not by `created_at`, because two messages written in the same transaction share a timestamp. |
-| `role` | `VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant', 'tool'))` | `tool` holds the tool results the app produced, kept apart from what the user typed. The adapter maps the roles to the provider's wire format (Anthropic puts tool results in a `user` turn). This is a `CHECK` rather than app validation because `agent` defines this closed set itself and the runner branches on it, unlike a registry key. |
-| `content` | `JSONB NOT NULL CHECK (jsonb_typeof(content) = 'array')` | The ordered content blocks: `text`, `tool_call`, `tool_result`, `action_proposal`. Each is an object with a `type`. Shapes are validated by the normalized `Message` pydantic model when the row is written and when it's read, not by Postgres. A `tool_result` block is `{"type": "tool_result", "call_id": str, "content": str, "is_error": bool, "untrusted_paths": [str, ...], "truncated": bool}`; see "The `tool_result` block" below. |
+| `seq` | `INTEGER NOT NULL CHECK (seq >= 0)` | Position in the conversation, from 0. `UNIQUE (conversation_id, seq)`. History is replayed in this order, not by `created_at`, because two messages written in the same transaction share a timestamp. |
+| `role` | `VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant', 'tool'))` | `tool` holds the tool results the app produced, kept apart from what the user typed. The normalized `Message` type has only `user` and `assistant`, with tool results in a `user` message as Anthropic's wire format has them, so the codec (`conversations/codec.py`) maps a `tool` row to a `user` `Message` holding only `tool_result` blocks, and back. This is a `CHECK` rather than app validation because `agent` defines this closed set itself and the runner branches on it, unlike a registry key. |
+| `content` | `JSONB NOT NULL CHECK (jsonb_typeof(content) = 'array')` | The ordered content blocks: `text`, `tool_call`, `tool_result`, `reasoning`, and later `action_proposal`. Each is an object with a `type`. Shapes are validated by the codec's pydantic block models (`conversations/codec.py`) when the row is written and when it's read, not by Postgres. `action_proposal` is reserved: until proposal tools exist there's no type for it, and the codec refuses it. A `reasoning` block is `{"type": "reasoning", "provider": str, "payload": {...}}`; see "The `reasoning` block" below. A `tool_result` block is `{"type": "tool_result", "call_id": str, "content": str, "is_error": bool, "untrusted_paths": [str, ...], "truncated": bool}`; see "The `tool_result` block" below. |
 | `content_version` | `SMALLINT NOT NULL` | The block-schema version the row was written with, so a later change to a block's shape can still read old rows. `1` at launch. Separate from each action proposal's own per-kind version. |
 | `run_id` | `BIGINT REFERENCES runs(id)` | The run that produced this message. `NULL` for a `user` message, which is written before its run exists. |
 | `incomplete` | `BOOLEAN NOT NULL DEFAULT false` | `true` when an assistant message was cut off (a disconnect, a tripped budget, the output-length limit), so the record shows what the user actually saw (`architecture.md`, "Failure isolation and limits"). |
@@ -111,10 +120,26 @@ message has one.
   refusal's content carries its code.
 - Both arrived before any row was written, so `content_version` stays `1`.
 
+**The `reasoning` block** (agreed with the owner, 2026-11-30, PD-21):
+
+- An assistant message is stored with its full content in the order the model produced it:
+  reasoning, text and tool calls (the runner's `Step.assistant_content`). Claude's thinking blocks
+  are signed and have to be sent back unchanged on later turns. Dropping them would make the model
+  work its reasoning out again on every turn, at extra output cost (PD-13, #160).
+- `provider` names the adapter that produced it. An adapter replays only its own provider's blocks.
+- `payload` is the adapter's opaque `ReasoningBlock.payload`, stored as received and never reshaped.
+  JSONB keeps its JSON value, not its bytes: key order and whitespace are normalized. That's enough,
+  because the adapter re-serializes the payload into its request, and the signature is a string
+  value inside it.
+- It's content: it goes to the database, never to logs or spans.
+- `content_version` stays `1`, because no rows existed when the block was added.
+
 **Writing order, which avoids a circular foreign key:**
 
 1. In one transaction: the user message (`run_id NULL`), then the run (`user_message_id` → it),
    with status `running`.
+
+`schema.sql` creates `messages` first and adds its `run_id` foreign key once `runs` exists.
 2. As the run ends: the assistant and tool messages, each with `run_id`, and the run's final
    status.
 
@@ -229,7 +254,7 @@ The same mechanism as `portfolio`'s (TA-6, [`../../portfolio/docs/schema.md`](..
 
 | Table | Rule | Commands |
 |---|---|---|
-| `conversations` | `user_id = <current>` | `SELECT`, `INSERT`, `UPDATE` (title, `updated_at`) |
+| `conversations` | `user_id = <current>` | `SELECT`, `INSERT`, `UPDATE` (title, `history_cut_seq`, `updated_at`) |
 | `messages` | `conversation_id IN (SELECT id FROM conversations WHERE user_id = <current>)` | `SELECT`, `INSERT` |
 | `runs` | the same as `messages` | `SELECT`, `INSERT`, `UPDATE` (status, outcome, finished_at, trace_id) |
 | `model_calls` | `user_id = <current> AND run_id IN (SELECT id FROM runs)` | `SELECT`, `INSERT` |
@@ -240,7 +265,10 @@ The same mechanism as `portfolio`'s (TA-6, [`../../portfolio/docs/schema.md`](..
 - **`model_calls` checks both.** Its own `user_id` serves the budget query. The `run_id IN (SELECT
   id FROM runs)` part (itself filtered by `runs`' policy) stops a row from claiming the user's id
   under another user's run, since a foreign-key check alone ignores RLS.
-- **No `DELETE` policy anywhere, and none of the tables allows `UPDATE` beyond what's listed.**
+- **The columns listed under `UPDATE` are kept by the service, not the database.** A policy
+  restricts rows, not columns, and the `agent` role owns the tables, so a column-level grant
+  wouldn't bind it. The policies still stop an update from moving a row to another user.
+- **No `DELETE` policy anywhere, and no `UPDATE` policy on the append-only tables.**
   With `FORCE`, a command that has no policy matches no rows. Messages, model calls and consent
   changes are therefore append-only in the database, not just by convention. A deletion flow, once
   decided, adds the policies it needs.
