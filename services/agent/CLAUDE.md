@@ -7,8 +7,9 @@ containers), the runtime core (the `ChatModel` port, the `Tool` protocol and reg
 context and usage ports, and `AgentRunner`), the `anthropic` adapter, the model catalogue
 (`config/models.yaml`), the context assembler that labels outside content, slice 1 of Pedro's
 read tools over the `PortfolioClient` port (`clients/`: the HTTP client and an in-package fake),
-and Pedro's `AgentSpec` (`personas/`: the versioned prompt, its hash, his tools and model policy).
-No chat route or persistence code exists yet. Read
+Pedro's `AgentSpec` (`personas/`: the versioned prompt, its hash, his tools and model policy),
+and persistence (`db/`, `conversations/`, `consent/` and the Postgres `UsageRecorder`; see
+[`docs/schema.md`](docs/schema.md)). No chat route exists yet, so nothing drives the runner. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
 pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md). The model port, the
@@ -58,7 +59,9 @@ make the evals test something other than what ships.
   Phoenix or OpenInference package to `agent`. Production spans carry no content: content
   attributes are written only when `record_content` is on, and only the eval driver sets it.
 - Persistence modules split into a domain model, a repository that only executes SQL, and a
-  service that owns the transaction boundary.
+  service that owns the transaction boundary. Every service method opens
+  `db.session.user_transaction`, which sets `app.user_id` for that transaction only. Never set it
+  at session level: the connections are pooled.
 - `api/` is `async def` throughout. Don't call the sync `shared.db.pool` from a route.
 
 ## Rules
@@ -74,6 +77,8 @@ uv run pytest services/agent -m integration       # needs docker-compose.test.ym
 ```
 
 - Unit tests live in `services/agent/tests/unit/`, with **no `__init__.py`** (root `CLAUDE.md`).
+- Integration tests live in `services/agent/tests/integration/`. Their autouse fixture runs
+  `agent db init` and truncates every agent table.
 - Drive the runner with the scripted fake `ChatModel` (`agent.models.scripted`), so loop
   behaviour is deterministic and free. `tests/unit/conftest.py` has the fake tools, assembler,
   clock and in-memory span exporter.

@@ -65,8 +65,9 @@ budget says so as clearly as one that answered. Never log prompt or tool-result 
 
 ## Schema
 
-The table's DDL isn't designed yet. Don't create it without the user's sign-off, and document it
-in `services/agent/docs/schema.md` in the same change (root `data-schema.md`).
+The table is `model_calls`, in `services/agent/docs/schema.md` (built in PD-21). Don't change its
+DDL without the user's sign-off, and update `schema.md` in the same change (root
+`data-schema.md`).
 
 Evals don't write to this table. They read the usage the runner reports in-process, against the
 eval cost ceiling.

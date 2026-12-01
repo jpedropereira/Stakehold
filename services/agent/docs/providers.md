@@ -47,7 +47,9 @@ through the port as opaque, JSON-able data that only the adapter that produced i
 - an adapter drops another provider's reasoning, since it can't read it.
 
 Two things follow. History must stay append-only, which the assembler's fixed order already gives.
-And persisted conversations (PD-21) must keep reasoning blocks if a later turn is to replay them.
+And persisted conversations must keep reasoning blocks if a later turn is to replay them. They do
+(PD-21): `messages` stores a `reasoning` block with the payload as received (`schema.md`, "The
+`reasoning` block").
 The rejected alternative was to turn thinking off. That can't be done on Opus 5.5, and on the other
 two models it would trade answer quality for a simpler port.
 

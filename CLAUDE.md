@@ -29,9 +29,10 @@ possible improvements. It's a uv workspace containing five services plus two lib
   evaluation). Partly built: the service skeleton (settings, an `agent` CLI with `serve` and
   `db init`, `/health`, the internal-secret and delegated-token check, its containers), the
   runtime core (model port, tool protocol, `AgentRunner`), the `anthropic` adapter and the model
-  catalogue, the context assembler that labels untrusted content, slice 1 of Pedro's read
-  tools over a `PortfolioClient`, and Pedro's `AgentSpec` (versioned prompt and its hash, tools,
-  model policy), with no chat API or persistence code yet. See
+  catalogue, the context assembler that labels untrusted content, slice 1 of Pedro's read tools
+  over a `PortfolioClient`, Pedro's `AgentSpec` (versioned prompt and its hash, tools, model
+  policy), and persistence (conversations, runs, consent and per-call usage in `app-postgres`,
+  under row-level security), with no chat API yet. See
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
   rules under `services/agent/.claude/rules/` and its own `services/agent/CLAUDE.md`.
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness
