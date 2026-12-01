@@ -539,7 +539,8 @@ maintainers. The hash still covers the whole file, as `runs.prompt_hash` is defi
 
 **Status:** built. The `ContextAssembler` port and the turn types it reads (`TurnInput`, `Step`,
 `ToolOutcome`) came with PD-11. `LabelledContextAssembler` (`context/labelled.py`), the envelopes
-(`context/blocks.py`) and `HistoryPolicy` (`context/history.py`) came with PD-12. The runner calls
+(`context/blocks.py`) and `HistoryPolicy` (`context/history.py`) came with PD-12. Append-only
+replay, the stored cut and `history_cut` came with PD-32. The runner calls
 `assemble` before every model call with the whole turn so far, so the assembler is the only code
 that turns content into prompt text. It is never given the `ToolContext`, so the token can't reach
 it.
@@ -553,8 +554,9 @@ it.
    turn (see [`tools-and-loop.md`](tools-and-loop.md), "Holdings are preloaded, not chosen"). They
    head the first user message, before the history, so the prompt cache can hold them across
    turns, and they're never stored in the history.
-3. Conversation history, trimmed by a `HistoryPolicy` to a token budget. Its last message ends the
-   second cache breakpoint.
+3. Conversation history, append-only: every message an earlier request sent, unchanged and in
+   place, until a `HistoryPolicy` cuts it to fit a token budget (see "History replay"). Its last
+   message ends the second cache breakpoint.
 4. Page context (see below), then the user's message.
 5. This turn's steps: what the model said and called, and each call's result.
 6. *(Later)* retrieved context.
@@ -573,9 +575,8 @@ Every piece of content the app didn't write is one JSON object, whose `block` na
 | `block` | Holds | Labelled |
 |---|---|---|
 | `user_message` | the user's message, in `text` | whole |
-| `tool_result` | a tool's `content`, with the tool, its status and whether it was preloaded | whole, plus each untrusted field |
+| `tool_result` | a tool's `content`, from this turn or replayed, with the tool, `ok` or `error`, `truncated` when it was, and `preloaded` when it was | whole, plus each untrusted field |
 | `page_context` | the schema-validated page description, in `content` | whole |
-| `history_tool_result` | a tool result from an earlier turn, in `content`, with the tool, `ok` or `error`, and whether it was truncated | whole, plus each stored untrusted field |
 
 Inside a `tool_result`, each field the tool listed in `untrusted_paths` is replaced in place by
 `{"untrusted": "tool:<tool>:<path>", "value": ...}`, so an imported account label or instrument
@@ -659,14 +660,28 @@ follow rate, guarantees nothing).
 
 ### History replay
 
-History holds what `messages` stores: the user's text, the assistant's text and calls, and each
-tool result as the tool's own content serialized as JSON, with the `untrusted_paths` its
-`ToolResult` listed (the `tool_result` block in [`schema.md`](schema.md)). On replay:
-- the user's text goes back in a `user_message` envelope;
-- each tool result goes in a `history_tool_result` envelope, named by the nearest call before it
-  with its `call_id`. Ids are only unique within one response, and some providers and local models
-  reuse them across turns (`call_0`), so a single id-to-name map over the whole history would name
-  an earlier result after a later call. Its stored paths are labelled again exactly as in the turn
+**History is append-only** (PD-32). Every message an earlier request sent is sent again
+unchanged and in place, so each turn's request is the previous turn's last request with
+messages added at the end. That's what keeps Claude's reasoning valid. Its thinking blocks are
+signed, and editing, inserting, moving or dropping any message before one invalidates it: a 400,
+or a silent loss of the reasoning and of the prompt cache from that point (see
+[`providers.md`](providers.md), "Reasoning blocks", and Anthropic's preserved-thinking rules
+quoted on #159). The one exception is a cut (below). A unit test holds the property: turn N's
+request is an exact prefix of turn N+1's, preload, page context, tool results and reasoning
+included.
+
+History holds what `messages` stores: the user's text, the assistant's message as the model
+produced it (reasoning, text and calls, in order), and each tool result as the tool's own content
+serialized as JSON, with the `untrusted_paths` its `ToolResult` listed (the `tool_result` block in
+[`schema.md`](schema.md)). On replay:
+- the user's text goes back in a `user_message` envelope, after the `page_context` envelope of
+  the page it was sent from when there was one, exactly as the turn that sent it placed them. The
+  driver reads the page context from `runs.page_context` and passes it by message `seq`
+  (`TurnInput.history_page_contexts`);
+- each tool result goes in a `tool_result` envelope, named by the nearest call before it with its
+  `call_id`. Ids are only unique within one response, and some providers and local models reuse
+  them across turns (`call_0`), so a single id-to-name map over the whole history would name an
+  earlier result after a later call. Its stored paths are labelled again exactly as in the turn
   that ran it, so an account label from three turns ago still carries its provenance. The envelope
   says `ok` or `error` (from the stored `is_error`, so a refusal replays as `error`, with its code
   in the content) and carries `truncated`, so a partial list isn't presented as complete in a
@@ -675,8 +690,18 @@ tool result as the tool's own content serialized as JSON, with the `untrusted_pa
   can end while its tools run (a disconnect, the wall clock, a step budget), and providers reject
   a request that replays a call without a result, which would leave the conversation unusable.
   The result joins that message's results, or a new user message right after the call, since a
-  provider wants it next and before any text;
-- the assistant's own text and calls are model output, and are replayed as they are.
+  provider wants it next and before any text. The closing is the same on every later turn, so
+  it doesn't break the prefix;
+- the assistant's message is model output, and is replayed as it is: never wrapped, escaped or
+  rebuilt from its text and calls. A reasoning block whose text imitates an envelope comes back
+  as the same object.
+
+**The live turn renders exactly as its replay will.** A step's results use the same envelope the
+next turn replays them in. Before PD-32 they didn't: the live turn said `tool_result`, with
+`refused` as a status and a `preloaded` flag, and replay said `history_tool_result`. Its page
+context was also sent live but dropped on replay. Either difference edits a message that sits
+before that turn's reasoning. So a refusal is `error` live too (its code is in the content), only
+a preloaded result, which is never replayed, carries `preloaded`, and page context is replayed.
 
 A stored result that isn't a JSON object, or that lists a malformed path, is wrapped whole as one
 string. A row written wrongly then loses its per-field labels but still can't break out.
@@ -689,6 +714,51 @@ Rejected: *wrapping replayed results whole, with no stored paths* (PD-12's first
 the block shape as it was, but a replayed result lost its per-field labels, so the same injection
 was labelled less precisely three turns later than in the turn that fetched it.
 
+**The history policy** (`AppendOnlyPolicy`, PD-32): keep everything while it fits the budget. When
+it doesn't, cut once and deep, to the newest whole turns that fit half the budget, so many turns
+can append before the next cut. A turn runs from one user text message to the next, so a tool call
+and its result are always kept or dropped together. Turns are kept contiguously: once one doesn't
+fit, nothing older is kept, so there's no gap the model can't see. A history that opens before its
+first user text is cut to it, so a request never opens on an orphan tool result. Size is the
+runner's own token estimate, taken on the raw messages, which are a little smaller than labelled
+ones. The budget is a constructor argument, which the driver derives from the model's context
+window. Summarizing what a cut drops is an open question. It's a Protocol, so swapping it touches
+nothing else.
+
+**A cut drops reasoning, and the cut is stored.** A cut changes what comes before every kept turn,
+which invalidates their reasoning. So in the request that cuts, the kept turns' reasoning is left
+out. That's "the oldest" reasoning, which the provider allows, and it stays out from then on,
+since reasoning once left out can't come back. Turns written after the cut keep theirs, and this
+turn's steps are never touched. Two values on `conversations` (PD-21, #168) record it:
+- `history_cut_seq`: the `seq` of the first message still replayed. The driver loads history from
+  it, so the history before it is never walked again;
+- `history_reasoning_from_seq`: the `seq` of the user message of the turn that cut. Replayed
+  messages below it go without their reasoning.
+
+Both are `NULL` until the first cut. The assembler's `history_cut(turn)` returns
+`HistoryCut(cut_seq, reasoning_from_seq)` when this turn's history overflows, else `None`. The
+driver calls it once before the run and stores a cut it returns. `assemble` computes the same
+window from the same `TurnInput` on every step, so the two can't disagree, and every step of the
+turn replays the same history. `TurnInput` carries the stored values: `history_first_seq` (the
+seq of `history[0]`, so of the stored cut), `reasoning_from_seq` and `history_page_contexts`.
+
+Rejected:
+- *A window that slides every turn* (PD-12's `RecentTurnsPolicy`). Each slide dropped a message,
+  which invalidated the reasoning and the cache of every turn kept, on every turn once the budget
+  was reached.
+- *A cut point computed from the full history on every turn* (PD-12's option (b)). Every turn
+  would walk the whole conversation, and a change to the token estimate or the budget (a
+  different model) would move the cut, re-cutting and losing the cache again. One stored column
+  wasn't enough either: it says where replay starts, not which kept turns lost their reasoning.
+- *Anthropic's `drop_block` beta*, which drops invalidated thinking for us. It would turn a replay
+  bug into silently lost reasoning and cache, where the prefix test makes it a failing test.
+
+**Known limitation: a changed preload.** The preloaded holdings head message 0 and are fetched
+on every turn. If they change between turns (the user records a transaction), message 0 changes.
+That invalidates every replayed reasoning block after it, a possible 400, and the whole cache.
+PD-33 (#234) fixes it, either by treating a changed preload like a cut or by moving the holdings
+next to the current message.
+
 **Page context** is how "Pedro sees what the user sees" goes beyond "reads the same API". With
 each message, `web` sends a small, schema-validated description of the page the user is on:
 
@@ -700,16 +770,6 @@ each message, `web` sends a small, schema-validated description of the page the 
 says where the user is, and Pedro fetches the figures through tools. That keeps a single source of
 truth and keeps tampered page context from smuggling figures in. An unknown route is passed
 through as "unknown page", never rejected.
-
-**History policy, iteration 1** (`RecentTurnsPolicy`): keep whole recent turns that fit the
-budget, oldest first out. A turn runs from one user text message to the next, so a tool call and
-its result are always kept or dropped together. Turns are kept contiguously: once one doesn't fit,
-nothing older is kept, so there's no gap the model can't see. History cut mid-turn is dropped up to
-the first user text, so a request never opens on an orphan tool result. Size is the runner's own
-token estimate, taken on the raw messages, which are a little smaller than labelled ones. The
-budget is a constructor argument, which the driver derives from the model's context window. The
-obvious next step, summarizing dropped turns, is an open question. It's a Protocol, so swapping it
-touches nothing else.
 
 **RAG (not a requirement yet) plugs in here and only here.** A future `Retriever` port, e.g.
 over glossary entries, methodology docs or past conversations, adds context blocks in step 6, in
@@ -986,7 +1046,8 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   envelopes, backslash tricks, look-alike punctuation and injections in keys, values and
   instrument names through every `Source`, and check each block still parses as one object with
   the text unchanged. Other tests cover the request's order, the cache breakpoints, history
-  replay, `RecentTurnsPolicy`'s turn boundaries, and the runner driven with the real assembler.
+  replay, `AppendOnlyPolicy`'s turn boundaries and cuts, the append-only prefix property across
+  turns and across a cut, and the runner driven with the real assembler.
 - **Import boundary** (built): a test reads every module under `src/agent` and fails on an import
   of `agent_evals` or `pydantic_ai` anywhere, of the OpenTelemetry SDK outside `observability/`,
   or of a provider SDK outside `models/adapters/` (see [`providers.md`](providers.md)). It also checks

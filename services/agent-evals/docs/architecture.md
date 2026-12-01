@@ -301,9 +301,11 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   instrument").
 - **Page context:** what `web` would send (route, parameters).
 - **Script:** one user message or several turns. Each later turn gets the earlier turns'
-  messages and answers as history, as text only. The tools' steps aren't replayed yet, because
-  the API's history replay isn't built (PD-21, PD-32). Once it is, the task should replay what
-  the API does.
+  messages and answers as history, as text only. The tools' steps aren't replayed yet. The
+  assembler's append-only replay is built (PD-32), but the API's driver that stores and loads
+  history isn't (PD-21, PD-22). Once it is, the task should replay what the API does: the
+  stored messages with their reasoning, and each turn's page context. Until then, a multi-turn
+  case's later turns don't see the request the API would send.
 - **Consent policy** the run executes under, so refusals are testable. **Not in `CaseInputs`
   yet:** `agent` has no consent routing until PD-21 and PD-26, so it joins when there's something
   for it to drive.

@@ -6,7 +6,7 @@ would actually send.
 
 from uuid import UUID
 
-from agent.context.history import RecentTurnsPolicy
+from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
 from agent.tools.base import ToolContext
 from agent.tools.portfolio_read import portfolio_read_tools
@@ -30,9 +30,7 @@ def registry_for(world_id: str) -> ToolRegistry:
 
 
 def assembler() -> LabelledContextAssembler:
-    return LabelledContextAssembler(
-        RecentTurnsPolicy(), history_budget_tokens=HISTORY_BUDGET_TOKENS
-    )
+    return LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=HISTORY_BUDGET_TOKENS)
 
 
 def tool_context(page_context=None) -> ToolContext:

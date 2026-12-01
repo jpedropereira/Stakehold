@@ -1,22 +1,24 @@
 """`LabelledContextAssembler`: the `ContextAssembler` that puts every piece of outside content in a
 labelled JSON envelope (context/blocks.py)."""
 
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
 
 from agent.context.blocks import (
     CONTENT_RULES,
-    history_tool_result_block,
     page_context_block,
+    stored_tool_result_block,
     tool_result_block,
     user_message_block,
 )
 from agent.context.history import HistoryPolicy
-from agent.context.types import Step, ToolOutcome, TurnInput
+from agent.context.types import HistoryCut, Step, ToolOutcome, TurnInput
 from agent.models.types import (
     ContentBlock,
     Message,
     ModelRequest,
+    ReasoningBlock,
     Role,
     SystemBlock,
     TextBlock,
@@ -34,13 +36,20 @@ class LabelledContextAssembler:
     1. system: the persona's prompt, then `CONTENT_RULES`, which says what the envelopes mean. It
        ends the first cached prefix. No outside content is ever put here.
     2. the preloaded results, at the head of the first user message;
-    3. the history the `HistoryPolicy` keeps, whose last message ends the second cached prefix;
+    3. the history from where the `HistoryPolicy` starts it, whose last message ends the second
+       cached prefix;
     4. the page context, then the user's message;
     5. this turn's steps: what the model said and called, and the tools' results.
 
     Page context sits with the current message, not before the history, because it changes as the
     user moves between pages, and anything before the history that changes stops the provider's
     cache from holding the history.
+
+    History is append-only: every message an earlier request sent is sent again unchanged, in place,
+    so the model's signed reasoning stays valid and the cache holds. A user message is replayed with
+    the page context it was sent with, and a step's results are rendered exactly as their replay
+    will be. Only a cut changes earlier history: it drops the oldest turns and, from then on, the
+    reasoning of the turns it kept (docs/architecture.md, "History replay").
 
     `history_budget_tokens` is what the history may take. The driver derives it from the model's
     context window (`ModelCapabilities.context_window`), less room for everything else.
@@ -49,6 +58,9 @@ class LabelledContextAssembler:
     def __init__(self, history_policy: HistoryPolicy, *, history_budget_tokens: int) -> None:
         self._history_policy = history_policy
         self._history_budget_tokens = history_budget_tokens
+
+    def history_cut(self, turn: TurnInput) -> HistoryCut | None:
+        return self._window(turn).cut
 
     def assemble(
         self,
@@ -64,8 +76,7 @@ class LabelledContextAssembler:
         system = [SystemBlock(spec.system_prompt)] if spec.system_prompt else []
         system.append(SystemBlock(CONTENT_RULES, cache_breakpoint=True))
 
-        history = self._history_policy.select(turn.history, self._history_budget_tokens)
-        messages = _replay(history, known)
+        messages = _replay(self._window(turn).history, turn.history_page_contexts, known)
         if messages:
             messages[-1] = replace(messages[-1], cache_breakpoint=True)
 
@@ -93,6 +104,44 @@ class LabelledContextAssembler:
             sampling=spec.model_policy.sampling,
         )
 
+    def _window(self, turn: TurnInput) -> _Window:
+        """The history to replay. It's a function of the turn alone, so every step of the turn, and
+        the driver's `history_cut` call before them, get the same one.
+
+        Messages before the stored reasoning boundary go without their reasoning. When the rest
+        overflows the budget, the policy cuts it, and the kept messages lose their reasoning too:
+        the cut changed what came before them, which invalidates it, and leaving out the oldest
+        reasoning is what a provider allows. The current message is the new boundary.
+        """
+        first = turn.history_first_seq
+        boundary = turn.reasoning_from_seq
+        history = [
+            (seq, _without_reasoning(m) if boundary is not None and seq < boundary else m)
+            for seq, m in enumerate(turn.history, start=first)
+        ]
+        start = self._history_policy.select([m for _, m in history], self._history_budget_tokens)
+        if start == 0:
+            return _Window(tuple(history), cut=None)
+        kept = tuple((seq, _without_reasoning(m)) for seq, m in history[start:])
+        cut = HistoryCut(cut_seq=first + start, reasoning_from_seq=first + len(turn.history))
+        return _Window(kept, cut)
+
+
+@dataclass(frozen=True)
+class _Window:
+    """The history a turn replays, each message with its seq, and the cut it makes, if any."""
+
+    history: tuple[tuple[int, Message], ...]
+    cut: HistoryCut | None
+
+
+def _without_reasoning(message: Message) -> Message:
+    if not any(isinstance(b, ReasoningBlock) for b in message.content):
+        return message
+    return replace(
+        message, content=tuple(b for b in message.content if not isinstance(b, ReasoningBlock))
+    )
+
 
 # What a call that nothing answers is closed with. A turn can end while its tools run (a
 # disconnect, the wall clock or a step budget), leaving a stored call with no result, and a
@@ -100,15 +149,23 @@ class LabelledContextAssembler:
 NOT_RUN = '{"error":"not_run","message":"The turn ended before this tool returned a result."}'
 
 
-def _replay(history: Sequence[Message], known: Sequence[str]) -> list[Message]:
+def _replay(
+    history: Sequence[tuple[int, Message]],
+    page_contexts: Mapping[int, Mapping[str, Any]],
+    known: Sequence[str],
+) -> list[Message]:
     closed = _close_unanswered_calls(history)
     # A call id is only unique within a response: some providers and local models reuse ids
     # ("call_0") across turns. Each result is named by the nearest call before it with its id.
     names: dict[str, str] = {}
     replayed = []
-    for message in closed:
+    for seq, message in closed:
         if message.role is Role.USER:
             content = tuple(_replay_user_block(b, names, known) for b in message.content)
+            page = page_contexts.get(seq) if seq is not None else None
+            if page is not None and any(isinstance(b, TextBlock) for b in message.content):
+                # Where the turn that sent it put it: before the user's message.
+                content = (TextBlock(page_context_block(page)), *content)
             message = replace(message, content=content)
         else:
             names.update(
@@ -116,28 +173,31 @@ def _replay(history: Sequence[Message], known: Sequence[str]) -> list[Message]:
                 for block in message.content
                 if isinstance(block, ToolCallBlock)
             )
-        # The assistant's own text and calls are model output, so they're replayed as they are.
+        # The assistant's own text, calls and reasoning are model output, so they're replayed as
+        # they are: never wrapped, escaped or rebuilt.
         replayed.append(replace(message, cache_breakpoint=False))
     return replayed
 
 
-def _close_unanswered_calls(history: Sequence[Message]) -> list[Message]:
+def _close_unanswered_calls(
+    history: Sequence[tuple[int, Message]],
+) -> list[tuple[int | None, Message]]:
     """Answer each call that the message after it doesn't answer with a failed `NOT_RUN` result.
 
     A result has to be in the user message right after its call, before any text there, so the
-    missing ones join that message's results, or go in a message of their own when the next
-    message holds no results.
+    missing ones join that message's results, or go in a message of their own (with no seq) when
+    the next message holds no results.
     """
-    closed: list[Message] = []
+    closed: list[tuple[int | None, Message]] = []
     i = 0
     while i < len(history):
-        message = history[i]
-        closed.append(message)
+        seq, message = history[i]
+        closed.append((seq, message))
         i += 1
         call_ids = [b.id for b in message.content if isinstance(b, ToolCallBlock)]
         if message.role is not Role.ASSISTANT or not call_ids:
             continue
-        following = history[i] if i < len(history) else None
+        following = history[i][1] if i < len(history) else None
         results: tuple[ContentBlock, ...] = ()
         if following is not None and following.role is Role.USER:
             results = tuple(b for b in following.content if isinstance(b, ToolResultBlock))
@@ -151,10 +211,10 @@ def _close_unanswered_calls(history: Sequence[Message]) -> list[Message]:
             continue
         if following is not None and results:
             rest = tuple(b for b in following.content if not isinstance(b, ToolResultBlock))
-            closed.append(replace(following, content=(*results, *missing, *rest)))
+            closed.append((history[i][0], replace(following, content=(*results, *missing, *rest))))
             i += 1
         else:
-            closed.append(Message(Role.USER, missing))
+            closed.append((None, Message(Role.USER, missing)))
     return closed
 
 
@@ -164,7 +224,7 @@ def _replay_user_block(
     if isinstance(block, TextBlock):
         return TextBlock(user_message_block(block.text))
     if isinstance(block, ToolResultBlock):
-        content = history_tool_result_block(
+        content = stored_tool_result_block(
             names.get(block.call_id),
             block.content,
             known,
