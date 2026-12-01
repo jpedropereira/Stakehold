@@ -886,7 +886,7 @@ and its `TurnInput` carries only the history from `history_cut_seq`: no `history
 
 The eval harness (`agent_evals.environment.EvalConversation`) does all of it, so evals measure the
 intended replay rather than the API's. The fix is a driver change plus the
-`history_reasoning_from_seq` column above, not yet planned as a task.
+`history_reasoning_from_seq` column above: PD-35 (#239).
 
 Rejected:
 - *A window that slides every turn* (PD-12's `RecentTurnsPolicy`). Each slide dropped a message,
