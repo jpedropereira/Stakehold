@@ -774,3 +774,33 @@ def test_new_chat_without_the_csrf_token_creates_nothing(logged_in, fakes):
 
     assert response.status_code == 403
     assert not any(c[0] == "create" for c in agent.calls)
+
+
+# --- the page's own query survives the trip ---------------------------------------------------
+
+_MIX = "/labs?ticker=VWCE.DE&weight=70"
+_MIX_ENCODED = "/labs%3Fticker%3DVWCE.DE%26weight%3D70"
+
+
+def test_redirects_keep_every_parameter_of_the_page_they_return_to(logged_in):
+    """Unescaped, the page's own "&" would end `from` and drop the rest of the Labs mix."""
+    sent = _post(logged_in, message="hi", conversation_id=CONV, **{"from": _MIX})
+    new = logged_in.post(
+        "/pedro/conversations",
+        data={"csrf_token": _csrf(logged_in), "from": _MIX},
+        follow_redirects=False,
+    )
+
+    assert sent.headers["location"] == f"/pedro?from={_MIX_ENCODED}"
+    assert new.headers["location"] == f"/pedro?from={_MIX_ENCODED}"
+
+
+def test_try_again_keeps_every_parameter_of_the_page(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.list_error = AgentUnavailable("down")
+
+    panel = logged_in.get("/pedro/panel", params={"page": _MIX}).text
+    page = logged_in.get("/pedro", params={"from": _MIX}).text
+
+    assert f'hx-get="/pedro/panel?page={_MIX_ENCODED}"' in panel
+    assert f'href="/pedro?from={_MIX_ENCODED}"' in page

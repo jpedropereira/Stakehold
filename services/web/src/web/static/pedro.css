@@ -118,6 +118,17 @@
   }
 }
 
+/* Between phone and 900px the mark, six sections, this button and a long user name don't fit on
+   one row, and the account menu wrapped to the left of a second one. The nav takes that row
+   instead, as it does on a phone. Measured with a 25-character name, which fits from 900px. */
+@media (min-width: 481px) and (max-width: 900px) {
+  .site-nav {
+    order: 1;
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+
 .pedro-loading {
   margin: var(--space-5);
   color: var(--text-muted);

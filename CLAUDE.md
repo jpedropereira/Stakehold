@@ -33,7 +33,7 @@ possible improvements. It's a uv workspace containing five services plus two lib
   over a `PortfolioClient`, Pedro's `AgentSpec` (versioned prompt and its hash, tools, model
   policy), persistence (conversations, runs, consent and per-call usage in `app-postgres`,
   under row-level security), and the chat API (conversation routes streaming `AgentEvent`s over
-  SSE, consent checked before every run), which no web page calls yet. See
+  SSE, consent checked before every run), which `web`'s chat panel calls. See
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
   rules under `services/agent/.claude/rules/` and its own `services/agent/CLAUDE.md`.
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness

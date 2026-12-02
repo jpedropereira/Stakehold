@@ -23,6 +23,7 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, Request, Response, status
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -174,7 +175,11 @@ def _body_context(
         "load_failed": load_failed,
         "notice": notice,
         "draft": draft,
-        "retry_url": (f"/pedro/panel?page={page_path}" if in_panel else f"/pedro?from={from_path}"),
+        "retry_url": (
+            f"/pedro/panel?page={quote(page_path)}"
+            if in_panel
+            else f"/pedro?from={quote(from_path)}"
+        ),
     }
 
 
@@ -401,7 +406,7 @@ async def pedro_message(
         if name == "notice":
             notice = data
     if notice is None:
-        return _redirect(request, response, f"/pedro?from={from_path}")
+        return _redirect(request, response, f"/pedro?from={quote(from_path)}")
     csrf = ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure)
     context = await _loaded_body(
         request,
@@ -457,7 +462,7 @@ async def pedro_new_chat(
         logger.warning("pedro: couldn't start a new conversation: %s", exc)
 
     if not is_htmx(request):
-        return _redirect(request, response, f"/pedro?from={from_path}")
+        return _redirect(request, response, f"/pedro?from={quote(from_path)}")
     context = _body_context(
         csrf_token=ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure),
         from_path=from_path,

@@ -119,7 +119,8 @@ Phone (≤ 600px)
     page the user can't see.
   - Close (or Escape) removes `inert` and returns focus to "Ask Pedro".
   - At this width the button reads "Pedro" and shares the header's first row with the mark and
-    the user's name. PD-25 measures that row at 360px with a long display name.
+    the user's name. Measured at 360px with a 25-character name: it fits. From 481px to 900px the
+    nav takes a second row, since the button leaves no room for it beside a long name.
 - **Why `inert` and not a `<dialog>`.** One element has to be modal only on a phone. A `<dialog>`
   opened with `show()` versus `showModal()` would need re-opening whenever the window crosses the
   breakpoint, and `showModal()`'s top layer would hide the page on every width.
