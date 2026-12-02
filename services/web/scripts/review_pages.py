@@ -61,6 +61,9 @@ class Page:
     # A section switch's option, clicked after `click` (UX-10): it swaps only its own section,
     # and the swap is checked (_swap_problems). The screenshot shows the swapped page.
     swap: str | None = None
+    # PD-25: opens Pedro's panel on the page (the stakehold_pedro cookie), in one of
+    # review_pedro.py's states: "chat" (a conversation), "empty", or "down" (agent unavailable).
+    pedro: str | None = None
 
 
 PAGES = [
@@ -403,6 +406,21 @@ PAGES = [
     Page("forbidden", "/admin", "user"),
     Page("account-not-found", "/accounts/holdings?account=nope", "admin"),
     Page("not-found", "/no-such-page", "anon"),
+    # Pedro's chat (PD-25): the /pedro page, and the panel open in each state. The panel docks
+    # from 1440px, so laptop and wide review it docked, tablet and desktop as an overlay, phone
+    # full screen. Each page with a .split grid is reviewed docked (layout-ui.md).
+    Page("pedro", "/pedro?from=/risk", "user"),
+    Page("pedro-empty", "/pedro?from=/labs", "user", pedro="empty"),
+    Page("pedro-panel-chat", "/portfolio", "admin", pedro="chat"),
+    Page("pedro-panel-empty", "/risk", "user", pedro="empty"),
+    Page("pedro-panel-down", "/glossary", "user", pedro="down"),
+    Page("pedro-docked-overview", "/", "admin", pedro="chat"),
+    Page("pedro-docked-accounts", "/accounts", "admin", pedro="chat"),
+    Page("pedro-docked-holdings", "/accounts/holdings?account=main", "admin", pedro="chat"),
+    Page("pedro-docked-transactions-new", "/transactions/new?account=main", "admin", pedro="chat"),
+    Page("pedro-docked-tickers-new", "/tickers/new?symbol=SXR8.DE", "user", pedro="empty"),
+    Page("pedro-docked-labs", "/labs", "user", pedro="chat"),
+    Page("pedro-docked-admin-mappings", "/admin/mappings", "admin", pedro="empty"),
 ]
 
 # Run in the page. For each visible element with text of its own (and each form control), its
@@ -618,9 +636,10 @@ def _serve():
     """Start the app on a free local port in a background thread; return its base URL."""
     import uvicorn
     from review_fakes import fakes
+    from review_pedro import FakeAgent
     from web import settings as settings_module
     from web.api.app import create_app
-    from web.api.deps import get_auth_client, get_portfolio_client
+    from web.api.deps import get_agent_client, get_auth_client, get_portfolio_client
     from web.settings import Settings
 
     with socket.socket() as probe:
@@ -641,6 +660,8 @@ def _serve():
     app = create_app(settings)
     app.dependency_overrides[get_auth_client] = lambda: auth
     app.dependency_overrides[get_portfolio_client] = lambda: portfolio
+    agent = FakeAgent()
+    app.dependency_overrides[get_agent_client] = lambda: agent
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
@@ -753,6 +774,13 @@ def _review(browser, base_url, page_spec, theme, width_name, out) -> list[str]:
     if page_spec.viewer != "anon":
         token = f"{page_spec.viewer}-tok"
         context.add_cookies([{"name": "stakehold_session", "value": token, "url": base_url}])
+    if page_spec.pedro:
+        context.add_cookies(
+            [
+                {"name": "stakehold_pedro", "value": "open", "url": base_url},
+                {"name": "review_pedro", "value": page_spec.pedro, "url": base_url},
+            ]
+        )
     page = context.new_page()
     url = base_url + page_spec.path
     console = []

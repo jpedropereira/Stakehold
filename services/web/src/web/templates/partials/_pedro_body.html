@@ -1,0 +1,63 @@
+{#- The panel's body (GET /pedro/panel) and the /pedro page's (chat-ui.md, "Anatomy"). Context:
+    csrf_token, conversation_id, turns (pedro_view.TurnView), from_path, page_path, in_panel,
+    suggestions, draft, notice, load_failed, retry_url. -#}
+{% from "partials/_pedro.html" import user_message, answer, notice as pedro_notice %}
+<div id="pedro-panel-body" class="pedro-body" data-pedro-body>
+  <div class="pedro-head">
+    <h2 class="pedro-title">Pedro</h2>
+    {% if not load_failed %}
+    <form method="post" action="/pedro/conversations" class="pedro-new"
+          hx-post="/pedro/conversations" hx-target="#pedro-panel-body" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="from" value="{{ from_path }}">
+      <input type="hidden" name="page" value="{{ page_path }}" data-pedro-page>
+      <input type="hidden" name="in_panel" value="{{ '1' if in_panel else '' }}">
+      <button type="submit" class="btn btn-ghost">New chat</button>
+    </form>
+    {% endif %}
+    {% if in_panel %}
+    <button type="button" class="btn btn-ghost pedro-close" aria-label="Close Pedro" data-pedro-close>×</button>
+    {% endif %}
+  </div>
+  {# Announces the run (chat-ui.md, "Accessibility"): the log itself isn't a live region. #}
+  <p class="visually-hidden" role="status" data-pedro-announce></p>
+  {% if load_failed %}
+  <div class="pedro-notice">{{ pedro_notice("unavailable", retry=("panel" if in_panel else "page"), retry_url=retry_url) }}</div>
+  {% else %}
+  <div class="pedro-log" data-pedro-log>
+    {% if not turns %}
+    <p class="pedro-greeting">Ask about your portfolio's holdings, performance or risk. I read the same figures this page shows.</p>
+    {% endif %}
+    {% for turn in turns %}
+    {{ user_message(turn.user_text) }}
+    {{ answer(turn.html, ending=turn.ending) }}
+    {% endfor %}
+  </div>
+  <p class="pedro-status" data-pedro-status></p>
+  <div class="pedro-notice" data-pedro-notice>{% if notice %}{{ pedro_notice(notice, retry="composer") }}{% endif %}</div>
+  <form id="pedro-composer" class="pedro-composer" method="post" action="/pedro/messages" data-pedro-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="conversation_id" value="{{ conversation_id or '' }}" data-pedro-conversation>
+    <input type="hidden" name="from" value="{{ from_path }}">
+    <input type="hidden" name="page" value="{{ page_path }}" data-pedro-page>
+    {% if not turns %}
+    <div class="pedro-suggestions">
+      {% for question in suggestions %}
+      <button type="submit" name="suggestion" value="{{ question }}" class="btn btn-secondary">{{ question }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <label for="pedro-message" class="visually-hidden">Message to Pedro</label>
+    {# 4,000: agent's own cap on a message (agent.api.schemas.MESSAGE_MAX). #}
+    <textarea id="pedro-message" name="message" rows="3" maxlength="4000" placeholder="Ask about your portfolio" data-pedro-input>{{ draft or "" }}</textarea>
+    <div class="pedro-actions">
+      <button type="submit" class="btn btn-primary" data-pedro-send>Send</button>
+      {# Shipped hidden, as the password toggle is: without JS it would do nothing. #}
+      <button type="button" class="btn btn-secondary" data-pedro-stop hidden>Stop</button>
+    </div>
+  </form>
+  {# After Stop the server can send nothing more, so the note's copy waits here, not in JS. #}
+  <template data-pedro-stopped><p class="pedro-note">This answer is incomplete.</p></template>
+  {% endif %}
+  <p class="pedro-footer">Pedro explains your figures. He doesn't give financial advice, and the decisions are yours.</p>
+</div>

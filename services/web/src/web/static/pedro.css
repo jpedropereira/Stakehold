@@ -1,0 +1,281 @@
+/* Stakehold web -- Pedro's chat panel (PD-25, docs/chat-ui.md): the panel beside the page, its
+   messages and composer. Its own file, not layout.css: the panel sits beside the page by the
+   *window's* width, while layout.css's page grids answer to the page's own (container queries),
+   and web.css is near the repo's 64KB limit. Linked after both, for logged-in pages only. Like
+   them, no hardcoded colour. */
+
+/* Pedro's chat panel (PD-25, chat-ui.md). One 400px panel, three ways of sitting beside the page:
+   - chat-dock and wider: docked. The body becomes a grid, the header spans it, and the panel is
+     a second column, sticky and as tall as the viewport, so it stays beside the page as it
+     scrolls. The page's grids respond to the page's own width (.page is their container, see
+     the top of this file), so a .split row stacks rather than overflowing the narrower page.
+     chat-dock is 1440px: the page keeps at least the old 880px single column there, since
+     1440 - 400 - 24 (gap) - 43 (right gutter) - 2 x 43 (page gutters) is 887.
+   - between stack and chat-dock: an overlay, fixed on the right over the page. Not modal: the
+     page's left side stays visible and usable, the point of a panel over a separate page.
+   - stack (600px) and narrower: the whole screen. pedro_panel.js makes the header and page
+     inert while it's open.
+   Breakpoints: chat-dock, stack. */
+.pedro-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  background: var(--surface-raised);
+  border-left: 1px solid var(--border);
+  animation: pedro-slide-in 150ms ease-out;
+}
+
+.pedro-panel[hidden] {
+  display: none;
+}
+
+@keyframes pedro-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--space-4));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pedro-panel {
+    animation: none;
+  }
+}
+
+/* Overlay: tablet to chat-dock. */
+@media (min-width: 601px) and (max-width: 1439px) {
+  .pedro-panel {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 20;
+    box-shadow: 0 0 var(--space-6) color-mix(in srgb, var(--backdrop) 35%, transparent);
+  }
+}
+
+/* Docked: chat-dock and wider. */
+@media (min-width: 1440px) {
+  body.pedro-open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 400px;
+    grid-template-rows: auto 1fr;
+    column-gap: var(--space-5);
+    padding-inline-end: var(--gutter);
+  }
+
+  body.pedro-open > .site-header {
+    grid-column: 1 / -1;
+    margin-inline-end: calc(-1 * var(--gutter));
+  }
+
+  body.pedro-open > #main {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  body.pedro-open > .pedro-panel {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    border-right: 1px solid var(--border);
+  }
+}
+
+/* Phone: the whole screen. The page behind is inert (pedro_panel.js) and doesn't scroll. */
+@media (max-width: 600px) {
+  body.pedro-open {
+    overflow: hidden;
+  }
+
+  .pedro-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    width: auto;
+    border-left: 0;
+  }
+}
+
+/* "Ask Pedro", or "Pedro" on a phone, where it shares the header's first row. */
+.pedro-toggle {
+  white-space: nowrap;
+}
+
+.pedro-toggle-short {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .pedro-toggle-long {
+    display: none;
+  }
+
+  .pedro-toggle-short {
+    display: inline;
+  }
+}
+
+.pedro-loading {
+  margin: var(--space-5);
+  color: var(--text-muted);
+}
+
+/* The body: header, log (which scrolls on its own in the panel), status, composer, footer. */
+.pedro-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  height: 100%;
+  padding: var(--space-4) var(--space-5);
+  box-sizing: border-box;
+}
+
+.pedro-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The one display-font line in the panel (charter, chapter III). Two classes, so a card's
+   heading margins (on /pedro) don't push it out of line with New chat. */
+.pedro-head .pedro-title {
+  margin: 0 auto 0 0;
+  font: var(--text-h3);
+  font-family: var(--font-display);
+}
+
+.pedro-new {
+  margin: 0;
+}
+
+.pedro-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* On /pedro the page scrolls, not the log. */
+.pedro-page .pedro-log {
+  overflow: visible;
+}
+
+.pedro-page {
+  max-width: 720px;
+}
+
+/* The card has its own padding. */
+.pedro-page .pedro-body {
+  padding: 0;
+}
+
+.pedro-back {
+  margin-top: 0;
+}
+
+.pedro-greeting {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+/* No avatars and no gold bubbles. The user's message sits right, on a hairline; Pedro's fills
+   the width on --surface, since his are the longer ones and carry lists. */
+.pedro-msg {
+  margin: 0;
+}
+
+.pedro-msg-user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.pedro-msg-user p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pedro-msg-pedro {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  overflow-wrap: anywhere;
+}
+
+.pedro-text > :first-child {
+  margin-top: 0;
+}
+
+.pedro-text > :last-child {
+  margin-bottom: 0;
+}
+
+/* A table in an answer scrolls in its own box rather than widening the panel. */
+.pedro-text {
+  overflow-x: auto;
+}
+
+.pedro-note,
+.pedro-status,
+.pedro-footer {
+  margin: var(--space-2) 0 0;
+  font: var(--text-caption);
+  color: var(--text-muted);
+}
+
+.pedro-status:empty {
+  display: none;
+}
+
+.pedro-notice:empty {
+  display: none;
+}
+
+.pedro-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+/* As web.css's .field inputs: the same font, edge and surface. */
+.pedro-composer textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  font: var(--text-body);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Stop ships hidden (only the script shows it): .btn's display would otherwise override it. */
+.pedro-body [hidden] {
+  display: none;
+}
+
+.pedro-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-2);
+}
+
+.pedro-close {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.pedro-consent .banner {
+  margin: 0;
+}

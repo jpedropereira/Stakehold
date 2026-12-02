@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="{{ asset_url('/static/web.css') }}">
   {# After web.css: its grid columns lift .card's width cap (UX-11). #}
   <link rel="stylesheet" href="{{ asset_url('/static/layout.css') }}">
+  {% if user %}<link rel="stylesheet" href="{{ asset_url('/static/pedro.css') }}">{% endif %}
   {# htmx otherwise injects an inline <style> for its indicators, which the strict CSP blocks;
      web.css carries those rules instead. Read by htmx itself, so no inline script. A section
      swap pushes its URL (UX-10); with no history cache, htmx doesn't snapshot the page into
@@ -36,8 +37,14 @@
   <script src="{{ asset_url('/static/theme.js') }}" defer></script>
   <script src="{{ asset_url('/static/ticker_tooltip.js') }}" defer></script>
   <script src="{{ asset_url('/static/account_menu.js') }}" defer></script>
+  {% if user %}<script src="{{ asset_url('/static/pedro_panel.js') }}" defer></script>{% endif %}
 </head>
 <body>
+  {#- Pedro's panel (PD-25, chat-ui.md): the page it's asked from, and whether it was left open.
+      The cookie is the script's (not HttpOnly, holds nothing sensitive), read here so an open
+      panel is in the first paint, as the theme is. -#}
+  {%- set pedro_here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+  {%- set pedro_open = request.cookies.get("stakehold_pedro") == "open" %}
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="site-header-inner">
@@ -62,6 +69,12 @@
            opens and closes without JS; static/account_menu.js only adds Escape, an outside
            click and focus leaving it as ways to close. Ordinary links and forms, so no ARIA
            menu roles. #}
+        {# A link, so without JS it opens /pedro; static/pedro_panel.js turns it into the
+           panel's toggle. Secondary, not gold: gold is Send's, inside the panel. #}
+        {% if not pedro_page %}
+        <a href="/pedro?from={{ pedro_here|urlencode }}" class="btn btn-secondary pedro-toggle" data-pedro-toggle
+           aria-controls="pedro-panel" aria-expanded="{{ 'true' if pedro_open else 'false' }}"><span class="pedro-toggle-long">Ask Pedro</span><span class="pedro-toggle-short">Pedro</span></a>
+        {% endif %}
         <details class="account-menu">
           <summary><span class="user-name">{{ user.display_name }}</span></summary>
           <div class="account-menu-panel">
@@ -81,6 +94,13 @@
   <main id="main" class="page" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
+  {% if user and not pedro_page %}
+  {#- Its body loads only when it opens (GET /pedro/panel), so a page view never calls agent. -#}
+  <aside id="pedro-panel" class="pedro-panel" aria-label="Pedro"{% if not pedro_open %} hidden{% endif %}
+         hx-get="/pedro/panel?page={{ pedro_here|urlencode }}" hx-trigger="{{ 'load' if pedro_open else 'pedro-open once' }}" hx-swap="innerHTML">
+    <p class="pedro-loading">Loading Pedro…</p>
+  </aside>
+  {% endif %}
   {# Says what a section swap changed (UX-10, static/section_swap.js), outside every region it
      could replace, so the announcement survives the swap. #}
   <p id="swap-status" role="status" class="visually-hidden"></p>
