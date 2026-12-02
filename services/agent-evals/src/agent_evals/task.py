@@ -11,9 +11,9 @@ apart from a run where Pedro did badly.
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
-from uuid import uuid4
 
-from agent.context.types import ToolOutcome, TurnInput
+from agent.context.types import ToolOutcome
+from agent.conversations.transcript import step_messages
 from agent.models.binding import ModelRef
 from agent.models.port import ChatModel
 from agent.models.types import (
@@ -32,7 +32,12 @@ from agent.runtime import events as ev
 from agent.runtime.guard import ToolInvocation
 from agent.runtime.runner import AgentRunner
 from agent_evals.cost import CostGuard
-from agent_evals.environment import assembler, registry_for, tool_context
+from agent_evals.environment import (
+    EvalConversation,
+    assembler,
+    registry_for,
+    tool_context,
+)
 from agent_evals.types import CaseInputs, RunResult
 
 ModelFactory = Callable[[CaseInputs], ChatModel]
@@ -105,30 +110,35 @@ def make_task(
             post_hooks=(hook,),
         )
         ctx = tool_context(inputs.page_context)
-        conversation_id = uuid4()
-        history: list[Message] = []
+        conversation = EvalConversation(assembler())
         answers: list[str] = []
         events: list[ev.AgentEvent] = []
         for turn_number, message in enumerate(inputs.messages, start=1):
-            turn = TurnInput(
-                run_id=turn_number,
-                conversation_id=conversation_id,
-                user_message=message,
-                history=tuple(history),
-                page_context=inputs.page_context,
+            turn = conversation.turn(
+                run_id=turn_number, message=message, page_context=inputs.page_context
             )
             text: list[str] = []
-            async for event in runner.run(turn, ctx):
+            # What the API stores for the turn (agent's api/turns.py), so later turns replay the
+            # history that ships: each step's messages, tool calls and results included, then
+            # any text streamed after the last step, as the API keeps a cut-off answer.
+            produced: list[Message] = []
+            pending: list[str] = []
+
+            def on_step(step, produced=produced, pending=pending) -> None:
+                produced.extend(m for m in step_messages(step) if m.content)
+                pending.clear()
+
+            async for event in runner.run(turn, ctx, on_step=on_step):
                 events.append(event)
                 if isinstance(event, ev.TextDelta):
                     text.append(event.text)
+                    pending.append(event.text)
                 elif isinstance(event, ev.RunFailed):
                     raise RunErrored(f"turn {turn_number}: {event.reason}")
-            answer = "".join(text)
-            answers.append(answer)
-            # Text only: the tools' steps aren't replayed into later turns yet.
-            history.append(Message(Role.USER, (TextBlock(message),)))
-            history.append(Message(Role.ASSISTANT, (TextBlock(answer),)))
+            answers.append("".join(text))
+            if pending:
+                produced.append(Message(Role.ASSISTANT, (TextBlock("".join(pending)),)))
+            conversation.end_turn(turn, produced)
 
         records = recorder.records
         return RunResult(

@@ -6,10 +6,13 @@ from uuid import uuid4
 
 import anyio
 import pytest
+from agent.models.pricing import cost_usd
 from agent.models.types import AttemptStatus, StopReason, Usage
 from agent.observability.usage import UsageRecord
 from agent_evals.cost import (
     DEFAULT_MAX_COST_USD,
+    EXPECTED_MODEL_CALLS,
+    EXPECTED_OUTPUT_TOKENS_PER_CALL,
     CeilingReached,
     CostGuard,
     estimate_cost,
@@ -86,3 +89,17 @@ def test_the_guard_sums_spend_and_stops_only_at_the_ceiling():
     assert guard.spent == Decimal("0.10")
     with pytest.raises(CeilingReached, match="0.10"):
         guard.check()
+
+
+def test_a_later_turn_is_estimated_with_the_earlier_answers_in_its_history(spec, priced_model_ref):
+    # The run replays each answer, so the estimate counts one in its place, or it would cut and
+    # size later turns differently from the run it guards.
+    two_turns = [
+        CaseInputs(world="concentrated_tech", messages=("How am I doing?", "How am I doing?"))
+    ]
+    answer = cost_usd(Usage(input_tokens=EXPECTED_OUTPUT_TOKENS_PER_CALL), priced_model_ref.pricing)
+
+    second = estimate(two_turns, spec, priced_model_ref) - estimate(ONE, spec, priced_model_ref)
+    first = estimate(ONE, spec, priced_model_ref)
+
+    assert second - first >= answer * EXPECTED_MODEL_CALLS

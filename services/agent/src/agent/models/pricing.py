@@ -16,7 +16,7 @@ _PER_MILLION = Decimal(1_000_000)
 
 # Characters per token for the pre-call estimate. Rough on purpose: the estimate only stops a call
 # that would plainly overspend, and the real usage is checked after every call.
-_CHARS_PER_TOKEN = 4
+CHARS_PER_TOKEN = 4
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,7 @@ def estimate_input_tokens(request: ModelRequest) -> int:
         default=str,
         ensure_ascii=False,
     )
-    return math.ceil(len(serialized) / _CHARS_PER_TOKEN)
+    return math.ceil(len(serialized) / CHARS_PER_TOKEN)
 
 
 def estimate_request_cost(request: ModelRequest, pricing: Pricing) -> Decimal:

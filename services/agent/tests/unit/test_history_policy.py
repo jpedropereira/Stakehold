@@ -1,6 +1,6 @@
-"""`RecentTurnsPolicy`: whole recent turns within a token budget, oldest out first."""
+"""`AppendOnlyPolicy`: the whole history while it fits, then one deep cut to half the budget."""
 
-from agent.context.history import RecentTurnsPolicy
+from agent.context.history import AppendOnlyPolicy
 from agent.models.pricing import estimate_input_tokens
 from agent.models.types import (
     Message,
@@ -37,50 +37,121 @@ def size(messages):
     return estimate_input_tokens(ModelRequest(system=(), messages=tuple(messages)))
 
 
-def test_an_empty_history_gives_an_empty_selection():
-    assert RecentTurnsPolicy().select((), 10_000) == ()
+def test_an_empty_history_is_never_cut():
+    assert AppendOnlyPolicy().select((), 10_000) == 0
 
 
-def test_everything_is_kept_when_it_fits():
+def test_everything_is_kept_while_it_fits():
     history = (*simple_turn(1), *tool_turn(2), *simple_turn(3))
 
-    assert RecentTurnsPolicy().select(history, 100_000) == history
+    assert AppendOnlyPolicy().select(history, size(history)) == 0
 
 
-def test_the_oldest_turns_go_first():
+def test_a_history_just_inside_the_budget_is_not_trimmed_turn_by_turn():
+    # A sliding window would drop the oldest turn here. Append-only keeps it all until it overflows.
     history = (*simple_turn(1), *simple_turn(2), *simple_turn(3))
-    budget = size((*simple_turn(2), *simple_turn(3)))
 
-    assert RecentTurnsPolicy().select(history, budget) == (*simple_turn(2), *simple_turn(3))
-
-
-def test_a_tool_call_and_its_result_are_never_separated():
-    history = (*simple_turn(1), *tool_turn(2))
-    # Room for the tool turn's last two messages, but not the whole turn.
-    budget = size(tool_turn(2)[2:]) + size(simple_turn(1))
-
-    assert RecentTurnsPolicy().select(history, budget) == ()
+    assert AppendOnlyPolicy().select(history, size(history) + 1) == 0
 
 
-def test_a_newest_turn_over_the_budget_alone_is_dropped_with_everything_older():
-    history = (*simple_turn(1), *tool_turn(2))
+def test_an_overflow_cuts_down_to_the_newest_turns_within_half_the_budget():
+    history = tuple(m for n in range(1, 7) for m in simple_turn(n))
+    # Half the budget has room for the last two turns, not three.
+    budget = 2 * (size(simple_turn(5)) + size(simple_turn(6))) + 1
+    assert size(history) > budget
 
-    assert RecentTurnsPolicy().select(history, size(tool_turn(2)) - 1) == ()
+    start = AppendOnlyPolicy().select(history, budget)
+
+    assert history[start:] == (*simple_turn(5), *simple_turn(6))
 
 
-def test_a_turn_is_kept_only_when_every_newer_turn_is():
+def test_a_cut_leaves_the_history_well_inside_the_budget():
+    # Deep, so the next turns append for a while before the next cut.
+    history = tuple(m for n in range(1, 21) for m in simple_turn(n))
+    budget = size(history) - 1
+
+    start = AppendOnlyPolicy().select(history, budget)
+
+    assert 0 < start < len(history)
+    assert size(history[start:]) <= budget // 2
+
+
+def test_a_cut_history_is_not_cut_again_until_it_overflows_again():
+    history = tuple(m for n in range(1, 21) for m in simple_turn(n))
+    budget = size(history) - 1
+    policy = AppendOnlyPolicy()
+    start = policy.select(history, budget)
+
+    kept = history[start:]
+    following = (*kept, *simple_turn(21), *simple_turn(22))
+
+    assert policy.select(kept, budget) == 0
+    assert policy.select(following, budget) == 0
+
+
+def test_a_cut_never_separates_a_tool_call_from_its_result():
+    history = (*simple_turn(1), *simple_turn(2), *tool_turn(3))
+    # Half the budget has room for the tool turn's last two messages, but not the whole turn.
+    budget = 2 * (size(tool_turn(3)[2:]) + 2)
+    assert size(history) > budget
+    assert size(tool_turn(3)) > budget // 2
+
+    start = AppendOnlyPolicy().select(history, budget)
+
+    # Kept whole, as the newest turn that fits the whole budget, never from its result on.
+    assert history[start:] == tool_turn(3)
+
+
+def test_a_newest_turn_too_big_for_half_the_budget_is_kept_while_it_fits_the_whole():
+    # A large tool result, say. Dropping it would lose the turn the user is asking about.
+    big = (user("x" * 4_000), assistant("y"))
+    history = (*simple_turn(1), *big)
+    budget = size(history) - 1
+    assert size(big) > budget // 2
+
+    start = AppendOnlyPolicy().select(history, budget)
+
+    assert history[start:] == big
+
+
+def test_when_the_newest_turn_overflows_the_whole_budget_everything_is_cut():
+    big = (user("x" * 4_000), assistant("y"))
+    history = (*simple_turn(1), *big)
+
+    assert AppendOnlyPolicy().select(history, size(big) - 1) == len(history)
+
+
+def test_kept_turns_are_contiguous():
     big = (user("x" * 4_000), assistant("y"))
     history = (*simple_turn(1), *big, *simple_turn(3))
-    budget = size(simple_turn(1)) + size(simple_turn(3))
+    budget = size(history) - 1
+    assert size(big) + size(simple_turn(3)) > budget // 2
 
-    assert RecentTurnsPolicy().select(history, budget) == simple_turn(3)
+    start = AppendOnlyPolicy().select(history, budget)
+
+    assert history[start:] == simple_turn(3)
 
 
-def test_the_selection_never_starts_with_an_orphan_tool_result_or_assistant_message():
+def test_a_history_that_opens_mid_turn_is_cut_to_its_first_user_text():
     orphans = (
         Message(Role.USER, (ToolResultBlock("c0", "{}"),)),
         assistant("left over"),
     )
     history = (*orphans, *tool_turn(1))
 
-    assert RecentTurnsPolicy().select(history, 100_000) == tool_turn(1)
+    assert AppendOnlyPolicy().select(history, 100_000) == len(orphans)
+
+
+def test_an_orphan_prefix_that_is_never_replayed_does_not_cause_a_cut():
+    # The turns fit the budget but not half of it. Only the orphan, which is left out anyway,
+    # takes the history over.
+    orphans = (
+        Message(Role.USER, (ToolResultBlock("c0", "z" * 4_000),)),
+        assistant("left over"),
+    )
+    turns = tuple(m for n in range(1, 4) for m in simple_turn(n))
+    history = (*orphans, *turns)
+    budget = size(turns) + 1
+    assert size(history) > budget
+
+    assert AppendOnlyPolicy().select(history, budget) == len(orphans)

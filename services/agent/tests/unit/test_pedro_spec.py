@@ -5,7 +5,7 @@ import json
 
 import pytest
 from agent.clients.fake import FakePortfolioClient
-from agent.context.history import RecentTurnsPolicy
+from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
 from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, load_catalogue
 from agent.models.scripted import ScriptedChatModel, answer, tool_step
@@ -73,7 +73,7 @@ def test_pedros_spec_builds_a_runner_over_the_real_registry_and_catalogue():
         model_ref=entry.model_ref,
         registry=ToolRegistry(portfolio_read_tools(FakePortfolioClient())),
         spec=spec,
-        assembler=LabelledContextAssembler(RecentTurnsPolicy(), history_budget_tokens=50_000),
+        assembler=LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=50_000),
         recorder=_NoRecorder(),
     )
 
@@ -105,7 +105,7 @@ async def test_pedro_answers_a_turn_end_to_end(harness, payloads, spans):
         model,
         tools=portfolio_read_tools(client),
         spec=spec,
-        assembler=LabelledContextAssembler(RecentTurnsPolicy(), history_budget_tokens=50_000),
+        assembler=LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=50_000),
         tracer=spans.tracer,
         model_ref=entry.model_ref,
     )

@@ -3,7 +3,9 @@
 from contextlib import asynccontextmanager
 
 import pytest
+import yaml
 from agent.api.app import create_app
+from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, parse_catalogue
 from agent.settings import SettingsError, load_settings
 from fastapi.testclient import TestClient
 
@@ -35,10 +37,21 @@ class _FakeConnection:
         return _FakeCursor(self._pool)
 
 
+# current_schema(), then to_regclass() for each table, as the probe selects them.
+HEALTHY = ("agent", "conversations", "messages", "runs", "model_calls", "consent_changes")
+
+
 class FakePool:
     """Stands in for shared.db.aio's AsyncConnectionPool."""
 
-    def __init__(self, *, row=("agent",), error: Exception | None = None):
+    def __init__(
+        self,
+        *,
+        row=HEALTHY,
+        error: Exception | None = None,
+        open_error: Exception | None = None,
+    ):
+        self.open_error = open_error
         self.row = row
         self.error = error
         self.queries = []
@@ -46,6 +59,8 @@ class FakePool:
         self.closed = False
 
     async def open(self, wait=False):
+        if self.open_error is not None:
+            raise self.open_error
         self.opened = True
 
     async def close(self):
@@ -63,6 +78,7 @@ def env(monkeypatch):
     monkeypatch.setenv("AGENT_DATABASE_URL", _DB_URL)
     monkeypatch.setenv("AGENT_INTERNAL_SECRET", "s3cret")
     monkeypatch.setenv("AGENT_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
+    monkeypatch.setenv("AGENT_PORTFOLIO_API_URL", "http://portfolio-api:8002")
 
 
 def test_create_app_refuses_to_start_without_the_internal_secret(env, monkeypatch):
@@ -77,6 +93,129 @@ def test_create_app_refuses_to_start_without_the_jwks_url(env, monkeypatch):
 
     with pytest.raises(SettingsError, match="AGENT_AUTH_JWKS_URL"):
         create_app(load_settings(), pool=FakePool())
+
+
+def test_create_app_refuses_to_start_without_portfolio_s_url(env, monkeypatch):
+    monkeypatch.delenv("AGENT_PORTFOLIO_API_URL")
+
+    with pytest.raises(SettingsError, match="AGENT_PORTFOLIO_API_URL"):
+        create_app(load_settings(), pool=FakePool())
+
+
+def test_create_app_refuses_a_catalogue_missing_a_persona_s_model(env):
+    data = yaml.safe_load(DEFAULT_CATALOGUE_PATH.read_text())
+    data["models"] = [m for m in data["models"] if m["id"] != "anthropic:claude-sonnet-5-5"]
+    data["default"] = data["models"][0]["id"]
+
+    with pytest.raises(SettingsError, match="anthropic:claude-sonnet-5-5"):
+        create_app(load_settings(), pool=FakePool(), catalogue=parse_catalogue(data))
+
+
+def test_the_portfolio_http_client_is_built_from_settings_and_closed_on_shutdown(env, monkeypatch):
+    from agent.api import app as app_module
+
+    built = []
+
+    class FakeHttpClient:
+        closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    def factory(base_url, *, timeout):
+        built.append((base_url, timeout))
+        return FakeHttpClient()
+
+    monkeypatch.setattr(app_module, "portfolio_http_client", factory)
+    monkeypatch.setenv("AGENT_HTTP_TIMEOUT_SECONDS", "9")
+    app = create_app(load_settings(), pool=FakePool())
+
+    with TestClient(app):
+        assert app.state.portfolio_http.closed is False
+
+    assert built == [("http://portfolio-api:8002", 9.0)]
+    assert app.state.portfolio_http.closed is True
+
+
+class _Closeable:
+    closed = False
+
+    async def aclose(self):
+        self.closed = True
+
+
+def test_the_portfolio_http_client_is_closed_when_the_pool_fails_to_open(env, monkeypatch):
+    from agent.api import app as app_module
+
+    http = _Closeable()
+    monkeypatch.setattr(app_module, "portfolio_http_client", lambda url, *, timeout: http)
+    app = create_app(load_settings(), pool=FakePool(open_error=OSError("db down")))
+
+    with pytest.raises(OSError):
+        with TestClient(app):
+            pass
+
+    assert http.closed is True
+
+
+def test_the_models_built_for_runs_are_closed_on_shutdown(env, monkeypatch):
+    from agent.api import app as app_module
+
+    built = []
+
+    def build(entry):
+        model = _Closeable()
+        built.append(model)
+        return model
+
+    monkeypatch.setattr(app_module, "build_chat_model", build)
+    app = create_app(load_settings(), pool=FakePool())
+
+    with TestClient(app):
+        entry = app.state.chat.catalogue.default
+        # One model per catalogue entry, however many runs use it.
+        assert app.state.chat.model_factory(entry) is app.state.chat.model_factory(entry)
+        assert built[0].closed is False
+
+    assert [m.closed for m in built] == [True]
+
+
+class _FailsToClose:
+    async def aclose(self):
+        raise OSError("connection reset")
+
+
+def test_a_model_that_fails_to_close_does_not_leave_the_others_open(env, monkeypatch, caplog):
+    from agent.api import app as app_module
+
+    built = []
+
+    def build(entry):
+        model = _FailsToClose() if not built else _Closeable()
+        built.append(model)
+        return model
+
+    monkeypatch.setattr(app_module, "build_chat_model", build)
+    app = create_app(load_settings(), pool=FakePool())
+    first, second = list(app.state.chat.catalogue.entries.values())[:2]
+
+    with TestClient(app):
+        app.state.chat.model_factory(first)
+        app.state.chat.model_factory(second)
+
+    assert built[1].closed is True
+    assert f"closing model {first.id} failed: OSError" in caplog.text
+
+
+def test_the_portfolio_url_is_logged_only_when_the_client_is_built_from_it(env, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="agent.api.app")
+    create_app(load_settings(), pool=FakePool(), portfolio_client=object())
+    assert "portfolio read at" not in caplog.text
+
+    create_app(load_settings(), pool=FakePool(), model_factory=lambda entry: None)
+    assert "portfolio read at http://portfolio-api:8002." in caplog.text
 
 
 def test_create_app_does_not_fetch_the_jwks_at_startup(env, monkeypatch):
@@ -117,7 +256,7 @@ def test_interactive_docs_are_not_served(env, path):
 
 
 def test_health_is_ok_when_the_schema_resolves(env):
-    pool = FakePool(row=("agent",))
+    pool = FakePool(row=HEALTHY)
 
     with TestClient(create_app(load_settings(), pool=pool)) as client:
         response = client.get("/health")
@@ -133,7 +272,16 @@ def test_health_needs_no_credential(env):
     assert response.status_code == 200
 
 
-@pytest.mark.parametrize("row", [(None,), ("public",), None])
+@pytest.mark.parametrize(
+    "row",
+    [
+        (None, None, None, None, None, None),
+        ("public", None, None, None, None, None),
+        None,
+        # The schema exists but a table doesn't: db init ran before PD-21, or failed partway.
+        ("agent", "conversations", "messages", None, "model_calls", "consent_changes"),
+    ],
+)
 def test_health_is_503_when_the_schema_is_missing(env, row, caplog):
     # current_schema() is NULL when no schema on the search_path exists, and 'public' would mean
     # the role's own schema wasn't found first: either way `agent db init` hasn't run.

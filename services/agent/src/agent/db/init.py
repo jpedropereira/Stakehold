@@ -1,11 +1,12 @@
-"""`agent db init`: agent's own role and schema in app-postgres.
+"""`agent db init`: agent's roles, schema and tables in app-postgres.
 
 Sync, because it's a one-shot CLI, as `shared.db.aio`'s docstring says such entry points stay.
-It runs once, before `agent-api` starts (the compose file's `db-init` service).
+It runs once, before `agent-api` starts (the compose file's `db-init` service). Every step is
+idempotent, so a rerun changes nothing and says so.
 
-Today it only creates role and schema `agent` through the admin-role step portfolio's `db init`
-uses (`shared.db.roles`). There are no tables yet: PD-21 adds `schema.sql`, its application
-here, and the `agent_cross_user` role (docs/schema.md).
+1. On the admin connection: role and schema `agent` (`shared.db.roles`, as portfolio's `db init`
+   does), then the `agent_cross_user` role when `AGENT_CROSS_USER_DATABASE_URL` is set.
+2. As `agent`: `schema.sql`, so `agent` owns the tables, then the cross-user role's grants.
 
 **It refuses a role it shouldn't hand to agent-api.** `ensure_role_and_schema` accepts any role
 that already exists, so a misconfigured `AGENT_DATABASE_URL` naming the instance's admin role, or
@@ -16,11 +17,14 @@ must not be the admin URL's user, and if it already exists it must be neither a 
 """
 
 import logging
+from pathlib import Path
 
+from agent.db import TABLES
 from agent.settings import Settings, SettingsError, load_settings
+from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
-from shared.db.connection import get_connection
-from shared.db.roles import ensure_role_and_schema
+from shared.db.connection import apply_schema, get_connection, transaction
+from shared.db.roles import ensure_cross_user_role, ensure_role_and_schema
 from shared.logging_config import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -30,19 +34,29 @@ STATUS_NOTHING_TO_DO = "nothing_to_do"
 
 # docs/schema.md: schema `agent`, owned by a non-superuser role `agent`.
 ROLE = "agent"
+CROSS_USER_ROLE = "agent_cross_user"
+
+SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+
+# What agent_cross_user may do (docs/schema.md, "Row-level security"): read runs and model_calls
+# for `agent usage`, and close a run for the startup sweep. Nothing else, so it can't touch
+# content, consent or spend.
+_CROSS_USER_READS = ("runs", "model_calls")
+_CROSS_USER_RUN_UPDATES = ("status", "outcome", "finished_at")
 
 
 class UnsafeRole(Exception):
     """The role already exists with rights agent-api must never hold."""
 
 
-def run_db_init(settings: Settings | None = None) -> dict[str, str | bool]:
-    """Create agent's role and like-named schema if missing.
+def run_db_init(settings: Settings | None = None) -> dict[str, str | bool | int | None]:
+    """Create agent's roles, schema and tables, whichever are missing.
 
-    Returns `status` (`ok` when it created the role or the schema, `nothing_to_do` when both were
-    already there), `role`, and `role_created` / `schema_created`, so each outcome reads
-    differently and none looks like a failure. The role and its password come from
-    `AGENT_DATABASE_URL`, the URL the app then connects with, so the two can't disagree.
+    Returns `status` (`ok` when it created anything, `nothing_to_do` when everything was already
+    there), `role`, `role_created`, `schema_created`, `tables_created` (a count),
+    `cross_user_role` (its name, or None when its URL isn't set) and `cross_user_created`, so each
+    outcome reads differently and none looks like a failure. Each role and its password come from
+    the URL that role then connects with, so the two can't disagree.
     """
     configure_logging()
     settings = settings or load_settings()
@@ -62,6 +76,7 @@ def run_db_init(settings: Settings | None = None) -> dict[str, str | bool]:
             "APP_POSTGRES_ADMIN_DATABASE_URL and AGENT_DATABASE_URL name the same role; the "
             "admin role must be the instance's bootstrap role, not agent's"
         )
+    cross_user_password = _cross_user_password(settings)
 
     logger.info("db init: ensuring role and schema %r exist.", role)
     admin_conn = get_connection(settings.admin_database_url)
@@ -69,6 +84,11 @@ def run_db_init(settings: Settings | None = None) -> dict[str, str | bool]:
         _refuse_elevated_role(admin_conn, role)
         schema_existed = _schema_exists(admin_conn, role)
         role_created = ensure_role_and_schema(admin_conn, role, password)
+        cross_user_created = False
+        if cross_user_password is not None:
+            logger.info("db init: ensuring cross-user role %r exists.", CROSS_USER_ROLE)
+            cross_user_created = not _role_exists(admin_conn, CROSS_USER_ROLE)
+            ensure_cross_user_role(admin_conn, CROSS_USER_ROLE, cross_user_password, role)
     finally:
         admin_conn.close()
 
@@ -78,14 +98,101 @@ def run_db_init(settings: Settings | None = None) -> dict[str, str | bool]:
     elif schema_created:
         logger.info("db init: role %r already existed; schema %r created.", role, role)
     else:
-        logger.info("db init: role and schema %r already present; nothing to do.", role)
-    status = STATUS_OK if role_created or schema_created else STATUS_NOTHING_TO_DO
+        logger.info("db init: role and schema %r already present.", role)
+
+    conn = get_connection(settings.database_url)
+    try:
+        logger.info("db init: applying %s (tables: %s).", SCHEMA_PATH.name, ", ".join(TABLES))
+        before = _existing_tables(conn, role)
+        apply_schema(conn, SCHEMA_PATH)
+        if cross_user_password is not None:
+            _grant_cross_user(conn, role)
+    finally:
+        conn.close()
+
+    tables_created = len(set(TABLES) - before)
+    logger.info("db init: schema applied, %d table(s) created.", tables_created)
+    if cross_user_password is None:
+        # Not a failure: every per-user path works without it. The startup sweep and `agent
+        # usage` across users need it.
+        logger.warning(
+            "db init: AGENT_CROSS_USER_DATABASE_URL is not set, so no cross-user role was set up; "
+            "the startup sweep and cross-user usage reports won't run."
+        )
+    else:
+        logger.info(
+            "db init: cross-user role %r %s.",
+            CROSS_USER_ROLE,
+            "created" if cross_user_created else "already present",
+        )
+
+    created_any = role_created or schema_created or tables_created or cross_user_created
     return {
-        "status": status,
+        "status": STATUS_OK if created_any else STATUS_NOTHING_TO_DO,
         "role": role,
         "role_created": role_created,
         "schema_created": schema_created,
+        "tables_created": tables_created,
+        "tables_total": len(TABLES),
+        "cross_user_role": CROSS_USER_ROLE if cross_user_password is not None else None,
+        "cross_user_created": cross_user_created,
     }
+
+
+def _cross_user_password(settings: Settings) -> str | None:
+    """The cross-user role's password from its URL, or None when the URL isn't set.
+
+    The role is fixed by name for the reason `ROLE` is: a URL naming `agent` or the admin role
+    would otherwise hand that role BYPASSRLS.
+    """
+    if not settings.cross_user_database_url:
+        return None
+    info = conninfo_to_dict(settings.cross_user_database_url)
+    if not info.get("user") or not info.get("password"):
+        raise SettingsError("AGENT_CROSS_USER_DATABASE_URL must include a user and a password")
+    if info["user"] != CROSS_USER_ROLE:
+        raise SettingsError(
+            f"AGENT_CROSS_USER_DATABASE_URL's user must be '{CROSS_USER_ROLE}' (docs/schema.md)"
+        )
+    return info["password"]
+
+
+def _grant_cross_user(conn, schema: str) -> None:
+    """Granted by the tables' owner, `agent`. GRANT is idempotent, so a rerun changes nothing."""
+    role = sql.Identifier(CROSS_USER_ROLE)
+    with transaction(conn):
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(schema), role)
+            )
+            cur.execute(
+                sql.SQL("GRANT SELECT ON {} TO {}").format(
+                    sql.SQL(", ").join(map(sql.Identifier, _CROSS_USER_READS)), role
+                )
+            )
+            cur.execute(
+                sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(
+                    sql.SQL(", ").join(map(sql.Identifier, _CROSS_USER_RUN_UPDATES)),
+                    sql.Identifier("runs"),
+                    role,
+                )
+            )
+
+
+def _existing_tables(conn, schema: str) -> set[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = %s AND table_name = ANY(%s)",
+            (schema, list(TABLES)),
+        )
+        return {row[0] for row in cur.fetchall()}
+
+
+def _role_exists(admin_conn, role: str) -> bool:
+    with admin_conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
+        return cur.fetchone() is not None
 
 
 def _refuse_elevated_role(admin_conn, role: str) -> None:

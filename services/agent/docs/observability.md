@@ -10,8 +10,8 @@ The adapter's part is built too (PD-13): the `anthropic` adapter's usage mapping
 per-attempt reports, its `model_retry` line, and the catalogue's pricing, long-context tier
 included.
 
-The SDK setup, the exporter, `record_content`, the Postgres recorder and the usage report aren't
-built yet. This document decides how every run is made visible and how its consumption is
+The SDK setup, the exporter, `record_content` and the usage report aren't built yet. The Postgres
+recorder is (PD-21, `observability/postgres_usage.py`); the startup sweep isn't. This document decides how every run is made visible and how its consumption is
 recorded and reported.
 PD-6 turns section "Fields PD-6's schema must hold" into DDL. PD-11 (runner), PD-13 (Anthropic
 adapter and catalogue), PD-21 (persistence) and PD-23 (traces and the usage report) build the
@@ -102,13 +102,18 @@ say so.
 
 A failed recorder write gets a line of its own: `warning`, with the run id and the error class.
 That's the one failure that would otherwise hide spend. The runner logs it for a model call
-(`usage_record_failed run=<id> step=<n> attempt=<n> error=<class>`), and the persistence side
-(`api/`) will log the same for a run row.
+(`usage_record_failed run=<id> step=<n> attempt=<n> error=<class>`), and the chat API logs
+`run_record_failed run=<id> outcome=<outcome> error=<class> at=<module>:<line>` when saving a
+run's end fails (`api/turns.py`).
 
-**Known limitation: `error:<type>` has no traceback.** The runner logs an unexpected exception's
-class and nothing else, because it can't tell whether the message carries content. That makes a
-bug inside the loop harder to find from logs alone. The intended fix, once the API exists
-(PD-22), is to log the raising frame's module and line number, which carry no content.
+**`error:<type>` names where, not what.** The runner can't tell whether an exception's message
+carries content, so it never logs it. Its `run_finished` line for an unexpected exception adds
+`at=<module>:<line>`, the innermost frame the exception passed through (PD-22), which carries no
+content and is usually enough to find the bug. There is still no traceback.
+
+**A turn refused for consent** never reaches the runner, so the API logs its `run_finished` line
+itself, at `warning`: `run_finished run=<id> outcome=consent_required steps=0 calls=0 tools=0`
+(or `no_permitted_model`).
 
 **Tests** assert these lines with `caplog`, the way the root rule asks progress output to be
 tested: the start line, one line per call, and a summary whose outcome matches the run.

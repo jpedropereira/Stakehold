@@ -46,8 +46,13 @@ through the port as opaque, JSON-able data that only the adapter that produced i
 - the assembler replays it in place, and the adapter sends the payload back as received;
 - an adapter drops another provider's reasoning, since it can't read it.
 
-Two things follow. History must stay append-only, which the assembler's fixed order already gives.
-And persisted conversations (PD-21) must keep reasoning blocks if a later turn is to replay them.
+Two things follow. History must stay append-only, and persisted conversations must keep
+reasoning blocks if a later turn is to replay them. The assembler's fixed order alone didn't give
+the first: a sliding history window, and a live turn rendered differently from its replay, both
+edited earlier messages. PD-32 made replay append-only, with rare stored cuts that leave the kept
+turns' reasoning out (see `architecture.md`, "History replay"). The second holds since PD-21:
+`messages` stores a `reasoning` block with the payload as received (`schema.md`, "The
+`reasoning` block").
 The rejected alternative was to turn thinking off. That can't be done on Opus 5.5, and on the other
 two models it would trade answer quality for a simpler port.
 
@@ -151,9 +156,10 @@ How it's built:
   last of two duplicate keys, so a mapping can't catch a duplicate; a list can.
 - **The loader takes a path.** `DEFAULT_CATALOGUE_PATH` is the service's own `config/models.yaml`,
   found from the source tree as data-store's config is, and it ships in the image because the
-  Dockerfile copies all of `services/agent`. Nothing loads the catalogue yet. `settings.py` gains
-  `AGENT_MODEL_CATALOGUE` (an override of that path) with the first driver that does, the chat API
-  (PD-22). Until then it stays under "Planned" in "Deployment".
+  Dockerfile copies all of `services/agent`. `create_app` loads it at startup (PD-22), from
+  `AGENT_MODEL_CATALOGUE` when that's set (a relative value is resolved against the service root,
+as the default is, not the working directory), and refuses to start if a persona names a model the
+  catalogue lacks.
 - **Long-context tier.** Claude Haiku 5.5 charges more for a prompt over 100,000 tokens, counting
   cached input, and the higher rates then cover the whole call. `Pricing.long_context` holds the
   threshold and those rates, and `cost_usd` picks the tier from the call's total input. Sonnet

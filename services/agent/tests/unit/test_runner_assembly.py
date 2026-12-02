@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from agent.context.history import RecentTurnsPolicy
+from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
 from agent.models.scripted import ScriptedChatModel, answer, tool_step
 from agent.models.types import TextBlock, ToolCall, ToolResultBlock
@@ -40,7 +40,7 @@ async def test_the_model_sees_labelled_content_on_every_call(harness, fake_tool,
         model,
         tools=[holdings, risk],
         spec=SPEC,
-        assembler=LabelledContextAssembler(RecentTurnsPolicy(), history_budget_tokens=50_000),
+        assembler=LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=50_000),
         page_context={"route": "/risk"},
     )
 
@@ -70,7 +70,7 @@ async def test_the_token_never_reaches_the_model(harness, fake_tool, sentinels):
         model,
         tools=[fake_tool("get_holdings"), fake_tool("get_risk")],
         spec=SPEC,
-        assembler=LabelledContextAssembler(RecentTurnsPolicy(), history_budget_tokens=50_000),
+        assembler=LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=50_000),
     )
 
     await h.run()
