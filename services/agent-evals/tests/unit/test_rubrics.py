@@ -92,8 +92,8 @@ def test_the_voice_rubric_has_five_dimensions_and_every_labelled_example():
         "light_on_the_theme",
         "not_advice_framing",
     ]
-    assert len(rubric.examples) == 24
-    assert sum(e.borderline for e in rubric.examples) == 12
+    assert len(rubric.examples) == 25
+    assert sum(e.borderline for e in rubric.examples) == 13
     assert {e.dimension for e in rubric.examples if e.borderline} == {
         d.slug for d in rubric.dimensions
     }

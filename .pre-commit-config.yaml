@@ -73,10 +73,10 @@ repos:
     hooks:
       - id: detect-secrets
         args: ["--baseline", ".secrets.baseline"]
-        # agent-evals baselines are written by `agent-evals baseline` and hold only SHA-256
-        # hashes (dataset, prompt, git), rates and model ids: the hashes read as high-entropy
+        # agent-evals baselines and calibration records are written by the CLI and hold SHA-256
+        # hashes, rates, model ids and (calibration) synthetic replies: the hashes read as high-entropy
         # strings, and JSON can't carry an allowlist comment.
-        exclude: (^|/)(package-lock\.json|uv\.lock|poetry\.lock)$|^services/web/src/web/static/vendor/htmx\.min\.js$|^services/agent-evals/baselines/[^/]+\.json$
+        exclude: (^|/)(package-lock\.json|uv\.lock|poetry\.lock)$|^services/web/src/web/static/vendor/htmx\.min\.js$|^services/agent-evals/baselines/[^/]+\.json$|^services/agent-evals/calibration/[^/]+/[^/]+\.json$
 
   - repo: local
     hooks:

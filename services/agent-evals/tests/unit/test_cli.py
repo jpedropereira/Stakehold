@@ -444,7 +444,7 @@ def test_calibrate_writes_the_record_and_reports_the_agreement(capsys, monkeypat
     assert str(record) in out
     assert "100%" in out
     assert json.loads(record.read_text())["passed"] is True
-    assert len(calls) == 2 * (24 + 26)
+    assert len(calls) == 2 * (25 + 26)
 
 
 def test_calibrate_exits_1_when_the_judge_is_below_the_threshold(capsys, monkeypatch, tmp_path):

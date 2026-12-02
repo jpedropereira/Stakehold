@@ -10,10 +10,10 @@ quotes a drawdown of -0.242.
 Simple arithmetic over a column of amounts is traceable too (`derived_numbers`): a sum of some of
 its rows ("Main brokerage holds €19,700"), and a row's or a sum's share of the column's total
 ("TECHA is 67.5%"), the share for a percentage only. So is a TWR growth factor at a series
-endpoint quoted as a return ("1.6125, so 61.25%"), also as a percentage only. A figure the user
-stated in their own message isn't invented when Pedro repeats it ("I can't guarantee 10% a
-year"). Nothing else is: no mixing of columns, no row over another row (docs/architecture.md,
-"Open questions").
+endpoint quoted as a return ("1.6125, so 61.25%"), and a gain over the cost in the same record
+("€240 on €10,000, 2.4%"), also as percentages only. A figure the user stated in their own message
+isn't invented when Pedro repeats it ("I can't guarantee 10% a year"). Nothing else is: no mixing
+of columns, no row over another row (docs/architecture.md, "Open questions").
 
 A duration ("about 2.8 years") traces only to the span between two dates the tools returned,
 in its unit, or to a duration the user stated: never to a tool's number, so an invented "you'll

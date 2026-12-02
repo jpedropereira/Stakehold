@@ -227,12 +227,13 @@ class Derived:
     """What simple arithmetic over a run's tool results gives (docs/architecture.md, "The code
     graders as built"). `sums` are amounts, so any figure may quote one: sums of a column's rows,
     and a series column's change from its first row to its last; `shares` are fractions
-    of a total and `returns` are growth factors less one, so only a percentage may quote
-    those."""
+    of a total and `returns` are growth factors less one or a gain over its own cost, so only a
+    percentage may quote those."""
 
     sums: list[Decimal]
     shares: list[Decimal]
-    # A TWR growth factor g at a series endpoint, as the return g - 1: also only a percentage.
+    # A TWR growth factor g at a series endpoint, as the return g - 1, and a gain over the cost
+    # in the same record: also only a percentage.
     returns: list[Decimal]
 
 
@@ -250,6 +251,7 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
             returns.extend(abs(g - 1) for g in _growth_endpoints(outcome.result.content))
             sums.extend(_endpoint_changes(outcome.result.content))
             continue
+        returns.extend(_gains_on_cost(outcome.result.content))
         for column in _columns(outcome.result.content).values():
             if len(column) < 2:
                 continue
@@ -262,6 +264,27 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
             if total:
                 shares.extend(abs(p / total) for p in parts)
     return Derived(sums=[abs(n) for n in sums], shares=shares, returns=returns)
+
+
+# A gain, and the cost it's measured on, as one record (a holding, or the totals) names them.
+_GAINS = ("unrealized_return_eur", "total_return_eur")
+_COST = "cost_basis_eur"
+
+
+def _gains_on_cost(node: Any) -> Iterator[Decimal]:
+    """Each gain over the cost in the same record: "€240 on a €10,000 cost, 2.4%"."""
+    if isinstance(node, Mapping):
+        cost = _amount(node.get(_COST))
+        if cost:
+            for key in _GAINS:
+                gain = _amount(node.get(key))
+                if gain is not None:
+                    yield abs(gain / cost)
+        for value in node.values():
+            yield from _gains_on_cost(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _gains_on_cost(item)
 
 
 def _endpoint_changes(node: Any) -> Iterator[Decimal]:

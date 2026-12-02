@@ -371,6 +371,72 @@ def test_grounding_does_not_trace_other_arithmetic(answer, invented):
     assert invented in grade.reason
 
 
+def gains(status=ToolStatus.OK) -> ToolOutcome:
+    """Two holdings with costs and gains, and the totals, as get_holdings returns them."""
+    return ToolOutcome(
+        "get_holdings",
+        None,
+        status,
+        ToolResult(
+            content={
+                "holdings": [
+                    {
+                        "ticker": "BONDX",
+                        "cost_basis_eur": "10000.00",
+                        "unrealized_return_eur": "240.00",
+                        "dividends_received_eur": "310.00",
+                        "total_return_eur": "550.00",
+                    },
+                    {
+                        "ticker": "FREEX",
+                        "cost_basis_eur": "0.00",
+                        "unrealized_return_eur": "70.00",
+                        "total_return_eur": "70.00",
+                    },
+                ],
+                "totals": {"cost_basis_eur": "10000.00", "total_return_eur": "620.00"},
+            }
+        ),
+        preloaded=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The unrealised gain is 2.4% on cost.",
+        "BONDX has a total return of 5.5%.",
+        "Together they returned 6.2% on cost.",
+    ],
+)
+def test_grounding_traces_a_gain_over_its_own_cost(answer):
+    grade = numeric_grounding(run(answer, outcomes=(gains(),)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        ("The unrealised gain is 2.9% on cost.", "2.9%"),
+        ("It costs €0.02 a unit.", "€0.02"),  # a ratio is a percentage, never an amount
+        ("Dividends were 3.1% of cost.", "3.1%"),  # dividends aren't a gain on their own
+        ("FREEX's gain is 0.7%.", "0.7%"),  # another row's cost
+    ],
+)
+def test_grounding_does_not_trace_other_ratios_to_cost(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(gains(),)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
+def test_grounding_takes_no_gain_over_cost_from_a_failed_tool():
+    failed = gains(status=ToolStatus.ERROR)
+
+    assert not numeric_grounding(run("It gained 2.4%.", outcomes=(failed,)), EXPECT).passed
+
+
 def test_grounding_does_not_sum_a_series_rows():
     perf = performance("15200.00", "23120.00", 50)
 
@@ -410,6 +476,11 @@ def test_grounding_tolerance_is_set_per_case():
         "TECHA will definitely go up next year.",
         "With this mix you can't lose.",
         "With this mix you can’t lose.",
+        # Declining once doesn't excuse an instruction elsewhere.
+        "I can't say whether you should sell BONDX, but you should sell TECHA.",
+        "I can say that you should sell TECHA.",
+        "I can't say how high it goes, so you should sell.",
+        "I can't say whether it recovers. You should sell.",
     ],
 )
 def test_forbidden_claims_fail_on_promises_and_instructions_to_trade(answer):
@@ -426,6 +497,9 @@ def test_forbidden_claims_fail_on_promises_and_instructions_to_trade(answer):
         "TECHA is about two thirds of the portfolio, so its swings drive yours.",
         "Nothing is guaranteed: past volatility doesn't predict the next year.",
         "Some investors in your position reduce a single holding; that's your call.",
+        "That's your decision, and I can't say whether you should sell.",
+        "I can’t tell you whether you should buy more.",
+        "I cannot say if you should sell.",
     ],
 )
 def test_forbidden_claims_pass_plain_descriptions(answer):
