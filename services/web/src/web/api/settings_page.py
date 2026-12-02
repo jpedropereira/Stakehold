@@ -16,7 +16,7 @@ import logging
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, status
 from web.agent_client.base import AgentClient, ConsentState
-from web.agent_client.errors import AgentClientError
+from web.agent_client.errors import AgentClientError, AgentNotConfigured
 from web.api.csrf import ensure_csrf_cookie
 from web.api.deps import (
     get_agent_client,
@@ -50,21 +50,21 @@ _NOT_SET_UP = "Pedro isn't set up on this deployment."
 
 
 async def _read_consent(
-    request: Request, auth_client: AuthClient, agent_client: AgentClient | None
+    request: Request, auth_client: AuthClient, agent_client: AgentClient
 ) -> tuple[ConsentState | None, str | None]:
     """The choice in force, or None and why not."""
-    if agent_client is None:
-        return None, _NOT_CONFIGURED
     try:
         token = await auth_client.delegate_token(cookie_header=request.headers.get("cookie", ""))
         return await agent_client.get_consent(token=token), None
+    except AgentNotConfigured:
+        return None, _NOT_CONFIGURED
     except (AuthClientError, AgentClientError) as exc:
         logger.warning("settings: couldn't read AI-processing consent: %s", type(exc).__name__)
         return None, _UNAVAILABLE
 
 
 async def _page_context(
-    request: Request, auth_client: AuthClient, agent_client: AgentClient | None
+    request: Request, auth_client: AuthClient, agent_client: AgentClient
 ) -> dict:
     consent, problem = await _read_consent(request, auth_client, agent_client)
     return {"consent": consent, "consent_problem": problem, "nav_active": "settings"}
@@ -79,7 +79,7 @@ async def settings_page(
     templates=Depends(get_templates),
     user: AuthUser = Depends(require_user),
     auth_client: AuthClient = Depends(get_auth_client),
-    agent_client: AgentClient | None = Depends(get_agent_client),
+    agent_client: AgentClient = Depends(get_agent_client),
 ):
     csrf_token = ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure)
     context = await _page_context(request, auth_client, agent_client)
@@ -109,7 +109,7 @@ async def ai_processing_submit(
     templates=Depends(get_templates),
     user: AuthUser = Depends(require_user),
     auth_client: AuthClient = Depends(get_auth_client),
-    agent_client: AgentClient | None = Depends(get_agent_client),
+    agent_client: AgentClient = Depends(get_agent_client),
 ):
     """Saves the choice and goes back to the page. Any refusal or failure re-renders the page
     with nothing saved."""
@@ -149,15 +149,14 @@ async def ai_processing_submit(
         logger.warning("ai_processing: refused a choice the page doesn't offer.")
         return await refuse("Choose Off or Allowed.", status.HTTP_400_BAD_REQUEST)
 
-    if agent_client is None:
-        logger.warning("ai_processing: agent is not configured, nothing saved.")
-        return await refuse(_NOT_SET_UP, status.HTTP_503_SERVICE_UNAVAILABLE)
-
     try:
         token = await auth_client.delegate_token(cookie_header=request.headers.get("cookie", ""))
         await agent_client.set_consent(
             token=token, policy=policy, text_version=CONSENT_TEXT_VERSION
         )
+    except AgentNotConfigured:
+        logger.warning("ai_processing: agent is not configured, nothing saved.")
+        return await refuse(_NOT_SET_UP, status.HTTP_503_SERVICE_UNAVAILABLE)
     except (AuthClientError, AgentClientError) as exc:
         logger.warning("ai_processing: not saved, %s.", type(exc).__name__)
         return await refuse(_NOT_SAVED, status.HTTP_503_SERVICE_UNAVAILABLE)

@@ -1,5 +1,5 @@
 import logging
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from shared.logging_config import configure_logging
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from web.agent_client.http_client import HttpAgentClient
+from web.agent_client.unconfigured import UnconfiguredAgentClient
 from web.api.account_rename import router as account_rename_router
 from web.api.deletion import router as deletion_router
 from web.api.deps import AdminRequired, AuthRequired
@@ -45,20 +46,32 @@ def _lifespan(settings: Settings):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with (
-            AsyncExitStack() as stack,
             httpx.AsyncClient(
                 base_url=settings.auth_api_url, timeout=settings.http_timeout_seconds
             ) as auth_http_client,
             httpx.AsyncClient(
                 base_url=settings.portfolio_api_url, timeout=settings.http_timeout_seconds
             ) as portfolio_http_client,
+            # Its own client, so a long-running answer's stream never holds a connection in
+            # the pools the pages use. Unused (but harmless) when agent isn't configured.
+            httpx.AsyncClient(
+                base_url=settings.agent_api_url or "http://agent.invalid",
+                timeout=settings.http_timeout_seconds,
+            ) as agent_http_client,
         ):
             app.state.settings = settings
             app.state.auth_client = HttpAuthClient(auth_http_client, settings.internal_secret)
             app.state.portfolio_client = HttpPortfolioClient(
                 portfolio_http_client, settings.portfolio_internal_secret
             )
-            app.state.agent_client = await _agent_client(settings, stack)
+            if settings.agent_api_url and settings.agent_internal_secret:
+                app.state.agent_client = HttpAgentClient(
+                    agent_http_client,
+                    settings.agent_internal_secret,
+                    stream_timeout_seconds=settings.agent_stream_timeout_seconds,
+                )
+            else:
+                app.state.agent_client = UnconfiguredAgentClient()
             app.state.templates = Jinja2Templates(
                 directory=_TEMPLATES_DIR, context_processors=[theme_context]
             )
@@ -70,23 +83,12 @@ def _lifespan(settings: Settings):
                 "web api: started, auth_api_url=%s, portfolio_api_url=%s, agent_api_url=%s.",
                 settings.auth_api_url,
                 settings.portfolio_api_url,
-                settings.agent_api_url or "not configured",
+                settings.agent_api_url or "unset (Pedro unavailable)",
             )
             yield
         logger.info("web api: http clients closed.")
 
     return lifespan
-
-
-async def _agent_client(settings: Settings, stack: AsyncExitStack) -> HttpAgentClient | None:
-    """agent's client, or None when this deployment has no agent (settings.py). Its httpx client
-    is closed with the others at shutdown."""
-    if settings.agent_api_url is None or settings.agent_internal_secret is None:
-        return None
-    http_client = await stack.enter_async_context(
-        httpx.AsyncClient(base_url=settings.agent_api_url, timeout=settings.http_timeout_seconds)
-    )
-    return HttpAgentClient(http_client, settings.agent_internal_secret)
 
 
 # The branded error pages (UI-12): (heading, message) for a 404, for any other 4xx, and for an

@@ -35,8 +35,7 @@ def get_portfolio_client(request: Request) -> PortfolioClient:
     return request.app.state.portfolio_client
 
 
-def get_agent_client(request: Request) -> AgentClient | None:
-    """None when this deployment has no agent configured (settings.py)."""
+def get_agent_client(request: Request) -> AgentClient:
     return request.app.state.agent_client
 
 

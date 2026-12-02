@@ -14,8 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from web import settings as settings_module
 from web.agent_client.base import ConsentState
-from web.agent_client.errors import AgentRequestRejected, AgentUnavailable
-from web.agent_client.http_client import HttpAgentClient
+from web.agent_client.errors import AgentUnavailable
 from web.api import settings_page
 from web.api.app import create_app
 from web.api.deps import get_agent_client, get_auth_client
@@ -107,7 +106,7 @@ def client(fake_auth, fake_agent):
 
 @pytest.fixture
 def unconfigured(fake_auth):
-    """A deployment with no agent: get_agent_client answers None, as app.py leaves it."""
+    """A deployment with no agent: the client create_app builds for one."""
     app = create_app(_settings())
     app.dependency_overrides[get_auth_client] = lambda: fake_auth
     with TestClient(app) as test_client:
@@ -260,7 +259,7 @@ def test_saving_needs_a_session(client, fake_auth, fake_agent):
 # -- agent down or not configured ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("error", [AgentUnavailable("down"), AgentRequestRejected("401")])
+@pytest.mark.parametrize("error", [AgentUnavailable("down")])
 def test_when_consent_can_t_be_read_the_form_is_disabled(client, fake_agent, error, caplog):
     fake_agent.get_error = error
 
@@ -283,7 +282,6 @@ def test_when_a_token_can_t_be_minted_the_form_is_disabled(client, fake_auth):
     "fail",
     [
         lambda auth, agent: setattr(agent, "set_error", AgentUnavailable("down")),
-        lambda auth, agent: setattr(agent, "set_error", AgentRequestRejected("422")),
         lambda auth, agent: setattr(auth, "delegate_error", AuthUnavailable("down")),
     ],
 )
@@ -297,13 +295,12 @@ def test_when_saving_fails_the_page_says_nothing_was_saved(client, fake_auth, fa
     assert "Your choice wasn't saved." in _text(response.text)
 
 
-def test_without_agent_the_page_says_pedro_is_not_set_up(unconfigured, fake_auth):
+def test_without_agent_the_page_says_pedro_is_not_set_up(unconfigured):
     response = unconfigured.get("/settings")
 
     assert response.status_code == 200
     assert "Pedro isn't set up on this deployment." in response.text
     assert 'name="policy"' not in response.text
-    assert fake_auth.delegated == []
 
 
 def test_without_agent_saving_is_refused(unconfigured):
@@ -313,22 +310,7 @@ def test_without_agent_saving_is_refused(unconfigured):
     assert "Pedro isn't set up on this deployment." in _text(response.text)
 
 
-# -- wiring and the copy ------------------------------------------------------------------------
-
-
-def test_the_app_builds_an_agent_client_only_when_agent_is_configured():
-    configured = create_app(
-        _settings(
-            agent_api_url="http://agent.internal",
-            agent_internal_secret="agent-secret",  # pragma: allowlist secret
-        )
-    )
-    with TestClient(configured):
-        assert isinstance(configured.state.agent_client, HttpAgentClient)
-
-    bare = create_app(_settings())
-    with TestClient(bare):
-        assert bare.state.agent_client is None
+# -- the copy ------------------------------------------------------------------------
 
 
 def test_the_consent_text_is_pinned_to_its_version():

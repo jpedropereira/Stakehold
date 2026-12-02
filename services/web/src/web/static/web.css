@@ -41,13 +41,16 @@
      1600px. Phone width sets a smaller one on both. */
   --gutter: clamp(var(--space-5), 3vw, var(--space-7));
 
-  /* Breakpoints. A custom property can't be used in @media, so each is named here and every
-     media query cites its name. The split ones are layout.css's:
-     - split (1480px): /portfolio's holdings table and its chart share a row (.split);
-     - split-account (1240px): an account's holdings table and its chart do (.split-account);
-     - overview-split (980px): Overview's accounts list and its chart do (.split-overview);
-     - labs-split (1600px): the Labs mix editor and its returns table do (.split-labs);
-     - form-split (1100px): a form and the list it adds to do (.split-form, .split-form-start);
+  /* Breakpoints. A custom property can't be used in @media or @container, so each is named here
+     and every query cites its name. The split ones are layout.css's, and are widths of the page's
+     content (.page is the container), not of the window; the window each one used to be is in
+     brackets:
+     - split (1391px, 1480px): /portfolio's holdings table and its chart share a row (.split);
+     - split-account (1165px, 1240px): an account's holdings table and its chart do;
+     - overview-split (921px, 980px): Overview's accounts list and its chart do;
+     - labs-split (1504px, 1600px): the Labs mix editor and its returns table do (.split-labs);
+     - form-split (1034px, 1100px): a form and the list it adds to do (.split-form,
+       .split-form-start);
      - tall (640px of height): the chart card in a .split row stays in view (.split-aside);
      - stack (600px): tables stack into labelled rows (.stack-table);
      - phone (480px): the header and page give the content the width rather than the padding. */
@@ -335,6 +338,9 @@ img.logo-on-dark {
 /* A column, not a row: several cards on one page stack instead of squeezing side by side (and a
    centered row that overflows clips its first card off the left edge, unscrollable). */
 .page {
+  /* The page grids in layout.css switch on this box's width, not the window's, so a docked chat
+     panel beside the page can't leave a two-column grid without the room it needs (PD-25). */
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -294,7 +294,7 @@ upstream calls) is in [`architecture.md`](architecture.md) and [`endpoints.md`](
     editor card, then the returns card (headed "Returns"); then one card with the growth chart,
     its drawdown, the folded risk section, "Not backtested" and the Left-out notes. The holdings
     error and every empty state sit in the returns card, so it is never empty.
-  - *Beside on a wide screen, stacked below it (breakpoint `labs-split`, 1600px).* The
+  - *Beside on a wide screen, stacked below it (breakpoint `labs-split`, 1504px of content, a 1600px window).* The
     editor's minimum is 400px. The table's is about 1000px, the width at which this entry's
     LB-6 notes it stops scrolling, plus 64px of card padding. With the gap that is 1488px of
     content, about 1598px of window with 3vw gutters and a classic scrollbar. Measured on the

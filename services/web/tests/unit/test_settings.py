@@ -116,38 +116,53 @@ def test_explicit_false_still_disables_cookie_secure(monkeypatch):
     assert load_settings().cookie_secure is False
 
 
-# -- agent (PD-26): optional, but both or neither -----------------------------------------------
+# --- agent (PD-25): optional, so web runs with or without Pedro ------------------------------
 
 
-def test_agent_is_not_configured_by_default(monkeypatch):
-    monkeypatch.delenv("WEB_AGENT_API_URL", raising=False)
-    monkeypatch.delenv("WEB_AGENT_INTERNAL_SECRET", raising=False)
+@pytest.fixture
+def no_agent_env(monkeypatch):
+    for name in (
+        "WEB_AGENT_API_URL",
+        "WEB_AGENT_INTERNAL_SECRET",
+        "WEB_AGENT_STREAM_TIMEOUT_SECONDS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_agent_settings_are_optional(no_agent_env):
+    result = load_settings()
+
+    assert result.agent_api_url is None
+    assert result.agent_internal_secret is None
+    assert result.agent_stream_timeout_seconds == 150.0
+
+
+def test_agent_settings_are_read_from_env(no_agent_env, monkeypatch):
+    monkeypatch.setenv("WEB_AGENT_API_URL", "http://localhost:8004/")
+    monkeypatch.setenv("WEB_AGENT_INTERNAL_SECRET", "agent-secret")
+    monkeypatch.setenv("WEB_AGENT_STREAM_TIMEOUT_SECONDS", "200")
 
     result = load_settings()
 
-    assert (result.agent_api_url, result.agent_internal_secret) == (None, None)
+    assert result.agent_api_url == "http://localhost:8004"
+    assert result.agent_internal_secret == "agent-secret"  # pragma: allowlist secret
+    assert result.agent_stream_timeout_seconds == 200.0
 
 
-def test_agent_url_and_secret_are_read_from_env(monkeypatch):
-    monkeypatch.setenv("WEB_AGENT_API_URL", "http://localhost:8003/")
-    monkeypatch.setenv("WEB_AGENT_INTERNAL_SECRET", "test-agent-secret")
+def test_empty_agent_settings_count_as_unset(no_agent_env, monkeypatch):
+    monkeypatch.setenv("WEB_AGENT_API_URL", "")
+    monkeypatch.setenv("WEB_AGENT_INTERNAL_SECRET", "  ")
 
     result = load_settings()
 
-    assert result.agent_api_url == "http://localhost:8003"
-    assert result.agent_internal_secret == "test-agent-secret"  # pragma: allowlist secret
+    assert result.agent_api_url is None
+    assert result.agent_internal_secret is None
 
 
-@pytest.mark.parametrize(
-    "present, missing",
-    [
-        ("WEB_AGENT_API_URL", "WEB_AGENT_INTERNAL_SECRET"),
-        ("WEB_AGENT_INTERNAL_SECRET", "WEB_AGENT_API_URL"),
-    ],
-)
-def test_half_an_agent_configuration_raises(monkeypatch, present, missing):
-    monkeypatch.setenv(present, "http://localhost:8003")
-    monkeypatch.delenv(missing, raising=False)
+def test_a_stream_timeout_shorter_than_agents_turn_is_refused(no_agent_env, monkeypatch):
+    """agent ends a turn at 120s with its own event; a shorter read timeout in web would cut
+    every long answer off before agent could say why."""
+    monkeypatch.setenv("WEB_AGENT_STREAM_TIMEOUT_SECONDS", "60")
 
-    with pytest.raises(SettingsError, match=missing):
+    with pytest.raises(SettingsError, match="WEB_AGENT_STREAM_TIMEOUT_SECONDS"):
         load_settings()
