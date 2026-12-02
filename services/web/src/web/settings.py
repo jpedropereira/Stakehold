@@ -10,6 +10,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 _DEFAULT_BRAND_DIR = _REPO_ROOT / "brand"
 
 
+# agent ends a turn at 120s with its own terminal event (agent's wall-clock budget). web's read
+# timeout on the answer's stream must outlast it, or a long answer is cut off by web before agent
+# can say why.
+AGENT_TURN_WALL_CLOCK_SECONDS = 120.0
+
+
 class SettingsError(Exception):
     """Raised when required configuration is missing from the environment."""
 
@@ -25,6 +31,12 @@ class Settings:
     api_host: str
     api_port: int
     http_timeout_seconds: float
+    # Pedro's chat (PD-25). Optional: with either unset, web runs without agent and the chat
+    # panel says Pedro is unavailable (agent_client/unconfigured.py). Defaults keep every
+    # Settings(...) built before agent existed valid.
+    agent_api_url: str | None = None
+    agent_internal_secret: str | None = None
+    agent_stream_timeout_seconds: float = 150.0
 
 
 def load_settings() -> Settings:
@@ -50,6 +62,16 @@ def load_settings() -> Settings:
     if not portfolio_internal_secret:
         raise SettingsError("WEB_PORTFOLIO_INTERNAL_SECRET is not set")
 
+    # Its own secret, as portfolio's is: must equal agent's AGENT_INTERNAL_SECRET.
+    agent_api_url = (os.environ.get("WEB_AGENT_API_URL") or "").strip() or None
+    agent_internal_secret = (os.environ.get("WEB_AGENT_INTERNAL_SECRET") or "").strip() or None
+    agent_stream_timeout_seconds = float_env("WEB_AGENT_STREAM_TIMEOUT_SECONDS", 150.0)
+    if agent_stream_timeout_seconds <= AGENT_TURN_WALL_CLOCK_SECONDS:
+        raise SettingsError(
+            "WEB_AGENT_STREAM_TIMEOUT_SECONDS must be longer than agent's "
+            f"{AGENT_TURN_WALL_CLOCK_SECONDS:.0f}s turn"
+        )
+
     brand_dir_raw = os.environ.get("WEB_BRAND_DIR")
     brand_dir = Path(brand_dir_raw) if brand_dir_raw else _DEFAULT_BRAND_DIR
 
@@ -63,4 +85,7 @@ def load_settings() -> Settings:
         api_host=os.environ.get("WEB_API_HOST", "0.0.0.0"),
         api_port=int_env("WEB_API_PORT", 8000),
         http_timeout_seconds=float_env("WEB_HTTP_TIMEOUT_SECONDS", 10.0),
+        agent_api_url=agent_api_url.rstrip("/") if agent_api_url else None,
+        agent_internal_secret=agent_internal_secret,
+        agent_stream_timeout_seconds=agent_stream_timeout_seconds,
     )

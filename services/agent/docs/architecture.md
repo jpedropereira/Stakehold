@@ -507,6 +507,7 @@ filter and the Labs mix (tickers to positive weights, at most 50). A route not i
 dropped, since they mean nothing without a known page. What remains goes to the run
 (`runs.page_context`), the `ToolContext` and the assembler. **Sharp edge:** `KNOWN_ROUTES` is a
 copy of `web`'s page list. A page `web` adds reaches Pedro as "unknown" until it's added here.
+PD-25 added `/portfolio`, `/accounts/holdings` and `/tickers`, which the first list missed.
 
 **Built once, in `create_app`, and kept on `app.state.chat`:** the conversation and consent
 services, the catalogue, the persona registry (`{"pedro": pedro_spec()}`), the tool registry over

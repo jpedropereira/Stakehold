@@ -9,6 +9,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from shared.logging_config import configure_logging
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from web.agent_client.http_client import HttpAgentClient
+from web.agent_client.unconfigured import UnconfiguredAgentClient
 from web.api.account_rename import router as account_rename_router
 from web.api.deletion import router as deletion_router
 from web.api.deps import AdminRequired, AuthRequired
@@ -49,12 +51,26 @@ def _lifespan(settings: Settings):
             httpx.AsyncClient(
                 base_url=settings.portfolio_api_url, timeout=settings.http_timeout_seconds
             ) as portfolio_http_client,
+            # Its own client, so a long-running answer's stream never holds a connection in
+            # the pools the pages use. Unused (but harmless) when agent isn't configured.
+            httpx.AsyncClient(
+                base_url=settings.agent_api_url or "http://agent.invalid",
+                timeout=settings.http_timeout_seconds,
+            ) as agent_http_client,
         ):
             app.state.settings = settings
             app.state.auth_client = HttpAuthClient(auth_http_client, settings.internal_secret)
             app.state.portfolio_client = HttpPortfolioClient(
                 portfolio_http_client, settings.portfolio_internal_secret
             )
+            if settings.agent_api_url and settings.agent_internal_secret:
+                app.state.agent_client = HttpAgentClient(
+                    agent_http_client,
+                    settings.agent_internal_secret,
+                    stream_timeout_seconds=settings.agent_stream_timeout_seconds,
+                )
+            else:
+                app.state.agent_client = UnconfiguredAgentClient()
             app.state.templates = Jinja2Templates(
                 directory=_TEMPLATES_DIR, context_processors=[theme_context]
             )
@@ -63,9 +79,10 @@ def _lifespan(settings: Settings):
                 {"/static": _STATIC_DIR, "/brand": settings.brand_dir}
             )
             logger.info(
-                "web api: started, auth_api_url=%s, portfolio_api_url=%s.",
+                "web api: started, auth_api_url=%s, portfolio_api_url=%s, agent_api_url=%s.",
                 settings.auth_api_url,
                 settings.portfolio_api_url,
+                settings.agent_api_url or "unset (Pedro unavailable)",
             )
             yield
         logger.info("web api: http clients closed.")
