@@ -26,7 +26,11 @@ change.
 - `agent_client/{base,errors,sse,http_client,unconfigured}.py` (PD-25) — the `AgentClient`
   Protocol over agent's chat API and the typed events web renders, in the same split as the other
   clients. `http_client.py` sends `X-Internal-Secret`, the delegated token as a bearer and an empty
-  Cookie on every call, and gives the answer's stream its own read timeout. `sse.py` reads agent's
+  Cookie on every call, and gives the answer's stream its own read timeout. A conversation id that
+  isn't a UUID is `ConversationNotFound` without a call (agent's path types it as one, and a
+  dot segment could reach another endpoint with the user's token); a valid one is sent in its
+  canonical form. The stream stops reading at its terminal event, so a connection dropped after
+  it leaves the answer complete. `sse.py` reads agent's
   frames into events: an unknown type (stage 2's `action_proposed`, or one a later agent adds) is
   skipped, an unreadable frame or a stream that ends without a terminal event is
   `StreamInterrupted`, which the panel shows as an incomplete answer. The errors split by what the
@@ -46,7 +50,8 @@ change.
 - `pedro_context.py` (PD-25) — pure: `page_context`, agent's page context for the page a message
   is sent from: its route, an allow-list of query parameters per route (the ones that page reads
   to choose what it shows), its account filter, and Labs' edited mix, keeping only rows agent's
-  schema accepts. Anything not a path on this site sends no context.
+  schema accepts (tickers uppercased, weights a finite float above 0). Anything not a path on
+  this site, or a path longer than agent's 512 characters, sends no context.
 - `portfolio_client/{base,http_client,errors}.py` (task 11, extended tasks 12 and 17) — the
   `PortfolioClient` Protocol, its real implementation, and one error hierarchy
   (`PortfolioClientError`). The Labs and risk response parsers moved verbatim to

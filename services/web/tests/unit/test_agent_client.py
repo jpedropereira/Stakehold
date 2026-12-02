@@ -391,6 +391,70 @@ async def test_stream_read_error_mid_answer_is_interrupted():
         await _collect(_client(handler))
 
 
+async def test_a_read_error_after_the_terminal_event_keeps_the_answer_complete():
+    """agent finished the answer; the connection dropping before the body's end changes nothing."""
+
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield _frame("run_completed", usage={}, cost_usd="0").encode()
+            raise httpx.RemoteProtocolError("peer closed before the last chunk")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=Broken(), headers={"content-type": "text/event-stream"})
+
+    assert await _collect(_client(handler)) == [RunCompleted(incomplete=False)]
+
+
+async def test_stream_refusal_whose_body_cannot_be_read_raises_agent_unavailable():
+    class Stalled(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            raise httpx.ReadTimeout("stalled")
+            yield b""  # pragma: no cover
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, stream=Stalled())
+
+    with pytest.raises(AgentUnavailable):
+        await _collect(_client(handler))
+
+
+@pytest.mark.parametrize("conversation_id", ["abc", "", "../conversations", "../../health"])
+async def test_a_conversation_id_that_is_not_a_uuid_is_not_found_and_never_sent(
+    conversation_id,
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"sent {request.url}")
+
+    client = _client(handler)
+    with pytest.raises(ConversationNotFound):
+        await client.get_conversation(token=TOKEN, conversation_id=conversation_id)
+    with pytest.raises(ConversationNotFound):
+        async with client.stream_message(
+            token=TOKEN, conversation_id=conversation_id, text="q", page_context=None
+        ):
+            pass
+
+
+async def test_a_conversation_id_is_sent_in_its_canonical_form():
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.method == "GET":
+            return httpx.Response(200, json={**_conversation(), "turns": []})
+        return _sse(_frame("run_completed", usage={}, cost_usd="0"))
+
+    client = _client(handler)
+    await client.get_conversation(token=TOKEN, conversation_id=CONV.upper())
+    async with client.stream_message(
+        token=TOKEN, conversation_id="{" + CONV.upper() + "}", text="q", page_context=None
+    ) as stream:
+        async for _ in stream:
+            pass
+
+    assert paths == [f"/conversations/{CONV}", f"/conversations/{CONV}/messages"]
+
+
 # --- not configured --------------------------------------------------------------------------
 
 

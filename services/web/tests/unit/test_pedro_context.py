@@ -5,6 +5,7 @@ parameter off the list. agent validates it again (PageContext, extra="forbid"), 
 that agent would refuse would cost the user their message.
 """
 
+import math
 import re
 
 import pytest
@@ -58,9 +59,27 @@ def test_risk_pages_send_their_view():
         "route": "/risk/ex-ante",
         "params": {"ex_ante_window": "1Y", "exclude": "AAPL,MSFT"},
     }
-    assert page_context("/risk/what-if?rank_weight=5&corr_a=X") == {
+    assert page_context("/risk/ex-ante?corr_a=AAPL&corr_b=MSFT&rank_by=x") == {
+        "route": "/risk/ex-ante",
+        "params": {"corr_a": "AAPL", "corr_b": "MSFT"},
+    }
+    assert page_context("/risk?corr_a=AAPL&candidate=X") == {"route": "/risk"}
+
+
+def test_what_if_sends_the_candidate_and_the_ranking():
+    """ "Is this candidate a good addition?" needs the candidate the page is evaluating."""
+    assert page_context(
+        "/risk/what-if?candidate=XYZ&candidate_weight=10&funding=pro_rata&rank_weight=5"
+        "&rank_by=sigma_p&corr_a=X"
+    ) == {
         "route": "/risk/what-if",
-        "params": {"rank_weight": "5"},
+        "params": {
+            "candidate": "XYZ",
+            "candidate_weight": "10",
+            "funding": "pro_rata",
+            "rank_weight": "5",
+            "rank_by": "sigma_p",
+        },
     }
 
 
@@ -85,6 +104,32 @@ def test_labs_mix_keeps_only_rows_agent_accepts():
     )
 
     assert context["mix"] == {"VWCE.DE": 70.0}
+
+
+@pytest.mark.parametrize("weight", ["1e400", "1e-400"])
+def test_labs_mix_drops_a_weight_that_is_not_a_finite_positive_float(weight):
+    """parse_weight accepts any finite positive Decimal, but agent takes a float: 1e400 would
+    be inf and 1e-400 would be 0, and agent would refuse the whole message."""
+    context = page_context(f"/labs?ticker=VWCE.DE&weight={weight}&ticker=AAPL&weight=30")
+
+    assert context["mix"] == {"AAPL": 30.0}
+
+
+def test_labs_mix_uppercases_tickers_as_labs_matches_any_case():
+    context = page_context("/labs?ticker=vwce.de&weight=60&ticker=AGGH&weight=40")
+
+    assert context["mix"] == {"VWCE.DE": 60.0, "AGGH": 40.0}
+
+
+def test_labs_mix_treats_tickers_differing_only_in_case_as_one():
+    context = page_context("/labs?ticker=aapl&weight=60&ticker=AAPL&weight=40")
+
+    assert context["mix"] == {"AAPL": 60.0}
+
+
+def test_a_path_longer_than_agents_limit_sends_no_context():
+    assert page_context("/" + "a" * 512) is None
+    assert page_context("/" + "a" * 511) == {"route": "/" + "a" * 511}
 
 
 def test_labs_with_no_usable_row_sends_no_mix():
@@ -134,7 +179,9 @@ def test_an_unlisted_page_sends_only_its_route():
         "/labs?period=5Y&risk_window=3Y&benchmark=IWDA.AS&rebalance=monthly&ticker=A&weight=1",
         "/transactions?account=main&from=a&to=b&type=c&ticker=d",
         "/risk/ex-ante?benchmark=X&ex_ante_window=1Y&exclude=A",
-        "/risk/what-if?benchmark=X&ex_ante_window=1Y&rank_weight=3",
+        "/risk/what-if?benchmark=X&ex_ante_window=1Y&rank_weight=3&candidate=A&rank_by=b",
+        "/risk/ex-ante?corr_a=A&corr_b=B",
+        "/labs?ticker=a&weight=1e400&ticker=b&weight=1e-400&ticker=c&weight=2",
     ],
 )
 def test_every_context_fits_agents_schema(page):
@@ -145,4 +192,6 @@ def test_every_context_fits_agents_schema(page):
     params = context.get("params", {})
     assert len(params) <= 20
     assert all(_PARAM_KEY.match(k) and len(v) <= 100 for k, v in params.items())
-    assert all(_TICKER.match(t) and w > 0 for t, w in context.get("mix", {}).items())
+    assert all(
+        _TICKER.match(t) and math.isfinite(w) and w > 0 for t, w in context.get("mix", {}).items()
+    )

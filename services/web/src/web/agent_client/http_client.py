@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from uuid import UUID
 
 import httpx
 from web.agent_client.base import (
@@ -40,6 +41,17 @@ def _raise_for_status(response: httpx.Response) -> None:
     if response.status_code == 409 and detail == "run_active":
         raise RunActive()
     raise AgentUnavailable(f"unexpected agent response {response.status_code}: {detail}")
+
+
+def _conversation_path(conversation_id: str) -> str:
+    """agent's path for one conversation. agent types the id as a UUID, so anything else could
+    only get a 422 (which reads as "unavailable") or, with dot segments, reach another of agent's
+    endpoints with this user's token. Neither is sent: no such conversation exists. The id is
+    sent in its canonical form."""
+    try:
+        return f"/conversations/{UUID(conversation_id)}"
+    except (ValueError, TypeError) as exc:
+        raise ConversationNotFound() from exc
 
 
 def _json(response: httpx.Response) -> Any:
@@ -115,7 +127,7 @@ class HttpAgentClient:
         return _conversation(_json(response))
 
     async def get_conversation(self, *, token: str, conversation_id: str) -> ConversationDetail:
-        response = await self._request("GET", f"/conversations/{conversation_id}", token)
+        response = await self._request("GET", _conversation_path(conversation_id), token)
         if response.status_code != 200:
             _raise_for_status(response)
         body = _json(response)
@@ -134,12 +146,13 @@ class HttpAgentClient:
         text: str,
         page_context: dict[str, Any] | None,
     ) -> AsyncIterator[AsyncIterator[AgentEvent]]:
+        path = f"{_conversation_path(conversation_id)}/messages"
         body: dict[str, Any] = {"text": text}
         if page_context is not None:
             body["page_context"] = page_context
         request = self._client.build_request(
             "POST",
-            f"/conversations/{conversation_id}/messages",
+            path,
             json=body,
             headers=self._headers(token, Accept="text/event-stream"),
             timeout=self._stream_timeout,
@@ -150,7 +163,12 @@ class HttpAgentClient:
             raise AgentUnavailable(str(exc)) from exc
         try:
             if response.status_code != 200:
-                await response.aread()
+                try:
+                    await response.aread()
+                except httpx.HTTPError as exc:
+                    raise AgentUnavailable(
+                        f"unexpected agent response {response.status_code}: {exc}"
+                    ) from exc
                 _raise_for_status(response)
             yield self._events(response)
         finally:
@@ -159,7 +177,9 @@ class HttpAgentClient:
             await response.aclose()
 
     async def _events(self, response: httpx.Response) -> AsyncIterator[AgentEvent]:
-        ended = False
+        """The run's events, ending at its terminal event. Nothing after that is read: the run is
+        over, so a connection that drops before the body's end doesn't make a finished answer
+        look interrupted."""
         try:
             async for event_type, data in frames(response.aiter_lines()):
                 event = parse_event(event_type, data)
@@ -167,10 +187,9 @@ class HttpAgentClient:
                     continue
                 yield event
                 if isinstance(event, TERMINAL_EVENTS):
-                    ended = True
+                    return
         except httpx.HTTPError as exc:
             raise StreamInterrupted(str(exc)) from exc
         except ValueError as exc:
             raise StreamInterrupted(f"unreadable agent event: {exc}") from exc
-        if not ended:
-            raise StreamInterrupted("agent's stream ended without a terminal event")
+        raise StreamInterrupted("agent's stream ended without a terminal event")

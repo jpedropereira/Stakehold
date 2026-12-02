@@ -10,16 +10,20 @@ to 20 scalar params, an account and a Labs mix. agent validates it again, with e
 and turns a route it doesn't know into "unknown page".
 """
 
+import math
 import re
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from web.api.theme import safe_next
 from web.labs_mix import parse_mix, parse_weight
+from web.risk_rolling_view import PAIR_PARAMS
 from web.saved_labs_view import VIEW_KEYS
 
-# agent's limits (PageContext): a param value or account is at most 100 characters, and a mix
-# has at most 50 rows, each ticker in agent's ticker pattern.
+# agent's limits (PageContext): a route is at most 512 characters, a param value or account at
+# most 100, and a mix has at most 50 rows, each ticker in agent's ticker pattern and each weight
+# a finite float above 0.
+_ROUTE_MAX = 512
 _VALUE_MAX = 100
 _MIX_MAX = 50
 _TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")
@@ -28,14 +32,22 @@ _RISK_EX_ANTE = ("benchmark", "ex_ante_window", "exclude")
 
 # Route -> the query parameters sent as params. A route absent here sends only itself. Each
 # list is the parameters that page reads to choose what it shows: the transaction filters,
-# Risk's benchmark and window, Labs' view keys (saved_labs_view.VIEW_KEYS, which a saved lab
-# also keeps). Paging, status flags (`saved=1`) and form plumbing are left out: they say
-# nothing about what the user is looking at.
+# Risk's benchmark, window and exclusions, ex-ante's correlation pair, the what-if's candidate
+# and the ranking's weight and order (api/risk.py's routes read each), Labs' view keys
+# (saved_labs_view.VIEW_KEYS, which a saved lab also keeps). Paging, status flags (`saved=1`)
+# and form plumbing are left out: they say nothing about what the user is looking at.
 _PARAMS: dict[str, tuple[str, ...]] = {
     "/transactions": ("from", "to", "type", "ticker"),
     "/risk": ("benchmark",),
-    "/risk/ex-ante": _RISK_EX_ANTE,
-    "/risk/what-if": (*_RISK_EX_ANTE, "rank_weight"),
+    "/risk/ex-ante": (*_RISK_EX_ANTE, *PAIR_PARAMS),
+    "/risk/what-if": (
+        *_RISK_EX_ANTE,
+        "candidate",
+        "candidate_weight",
+        "funding",
+        "rank_weight",
+        "rank_by",
+    ),
     "/labs": VIEW_KEYS,
 }
 # Routes whose `account` parameter filters the page to one account.
@@ -44,14 +56,23 @@ _ACCOUNT_ROUTES = frozenset({"/portfolio", "/accounts/holdings", "/transactions"
 
 def _mix(pairs: list[tuple[str, str]]) -> dict[str, float]:
     """The Labs mix as typed, keeping only rows agent accepts: a ticker in its pattern and a
-    positive weight. The first row for a ticker wins, as Labs' own checks flag a repeat."""
+    positive weight. Tickers are uppercased, as Labs matches them in any case, so the first row
+    for a ticker in any case wins, as Labs' own checks flag a repeat.
+
+    parse_weight accepts any finite positive Decimal, but agent takes a float: a weight such as
+    1e400 becomes inf and 1e-400 becomes 0, either of which agent refuses with the whole
+    message, so those rows are dropped too."""
     form = parse_mix(pairs)
     mix: dict[str, float] = {}
     for row in form.rows if form else ():
+        ticker = row.ticker.upper()
         weight = parse_weight(row.weight)
-        if weight is None or not _TICKER.match(row.ticker) or row.ticker in mix:
+        if weight is None or not _TICKER.match(ticker) or ticker in mix:
             continue
-        mix[row.ticker] = float(weight)
+        value = float(weight)
+        if not math.isfinite(value) or value <= 0:
+            continue
+        mix[ticker] = value
         if len(mix) == _MIX_MAX:
             break
     return mix
@@ -59,11 +80,15 @@ def _mix(pairs: list[tuple[str, str]]) -> dict[str, float]:
 
 def page_context(page: str) -> dict[str, Any] | None:
     """agent's page context for `page`, a path and query on this site (the panel sends
-    `location`'s; `/pedro` its `from`). None for anything that isn't a path here."""
+    `location`'s; `/pedro` its `from`). None for anything that isn't a path here, or whose
+    path is longer than agent accepts: no page of this site has one, and sending it would cost
+    the user their message."""
     if not page or safe_next(page) != page:
         return None
     parts = urlsplit(page)
     route = parts.path
+    if len(route) > _ROUTE_MAX:
+        return None
     # Blank values kept, as Labs reads its query (multi_items): the mix pairs the n-th ticker
     # with the n-th weight, so dropping a blank weight would shift every later row.
     pairs = parse_qsl(parts.query, keep_blank_values=True)
