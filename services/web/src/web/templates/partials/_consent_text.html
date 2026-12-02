@@ -2,14 +2,15 @@
     stores that version with each choice, so changing a word here means bumping it; a test pins
     this file to the version. What it lists is agent/docs/architecture.md's "What leaves the
     deployment under cloud_allowed". -#}
-<p>Pedro answers questions about your portfolio. To do that, Stakehold sends your portfolio to an AI model provider, Anthropic, which runs the model Pedro uses.</p>
-<p>With <strong>Allowed</strong>, each question you ask Pedro sends:</p>
+<p>Pedro answers questions about your portfolio. To do that, Stakehold sends figures from it to an AI model provider, Anthropic, which runs the model Pedro uses.</p>
+<p>With <strong>Allowed</strong>, each question you ask Pedro can send:</p>
 <ul>
   <li>Pedro's instructions</li>
   <li>your conversation with Pedro</li>
   <li>the page you're on</li>
-  <li>the figures Pedro looks up: positions, returns, risk and backtests, with account labels and ticker symbols</li>
+  <li>your holdings, every time</li>
+  <li>other figures Pedro looks up: returns, risk and backtests, with account labels and ticker symbols</li>
 </ul>
-<p>Your email, your name and your user id are not sent.</p>
+<p>Stakehold doesn't add your email, your name or your user id. They are sent only if you type them in the chat or use them in an account label.</p>
 <p>With <strong>Off</strong>, nothing is sent and Pedro doesn't answer.</p>
 <p>You can change this at any time. A change applies from your next question.</p>

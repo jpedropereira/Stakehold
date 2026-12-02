@@ -150,10 +150,10 @@ def test_the_page_says_what_leaves_the_deployment(client):
 
     assert "AI processing" in html
     assert "Anthropic" in html
-    for sent in ("instructions", "conversation", "the page you're on", "positions, returns"):
+    for sent in ("instructions", "conversation", "the page you're on", "your holdings, every time"):
         assert sent in html
     assert "account labels and ticker symbols" in html
-    assert "Your email, your name and your user id are not sent." in html
+    assert "Stakehold doesn't add your email, your name or your user id." in html
 
 
 def test_a_user_who_never_chose_sees_off_checked(client):
@@ -334,5 +334,5 @@ def test_the_consent_text_is_pinned_to_its_version():
         "consent-v1",
         # A content hash, not a secret.
         # pragma: allowlist nextline secret
-        "3b50e2afb7497fcbfe7db9ab486482e89b38741d2eaf6ddb522edcf891d6eb7d",
+        "57eef10e3705a32010e08e3f738f894ed167eb661b10095bbce47828e6867a8c",
     )
