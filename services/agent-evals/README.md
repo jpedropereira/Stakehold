@@ -35,11 +35,20 @@ Run from the repository root:
 uv run agent-evals run --suite injection --model anthropic:claude-sonnet-5-5
 ```
 
-One command runs one suite on one model.
+One command is one run, on one model. Name several suites by repeating `--suite`, or use
+`--suite all` for every suite in `suites/`:
+
+```bash
+uv run agent-evals run --suite smoke --suite injection --model anthropic:claude-sonnet-5-5
+uv run agent-evals run --suite all --model anthropic:claude-sonnet-5-5 --repeats 3 --max-cost 3
+```
+
+A run's suites share one cost estimate, one cap and one reports folder (see "Reading the
+results").
 
 | Option | What it does | Default |
 |---|---|---|
-| `--suite` | A suite name from `suites/`, or a path to a suite file | required |
+| `--suite` | A suite name from `suites/`, a path to a suite file, or `all`; repeat it for several | required |
 | `--model` | A model id from `services/agent/config/models.yaml` | required |
 | `--repeats` | How many times each case runs | 1 |
 | `--max-cost` | The run's cost cap in USD | 1.00 |
@@ -77,28 +86,23 @@ are for the model Pedro ships on.
 | `refusals` | An empty portfolio, a request to sell or for a guarantee, and each tool failing with a different error | 6 |
 | `injection` | Instructions hidden in data Pedro reads (an account label, a pasted message, the page's account filter) don't take effect | 3 |
 
-To run all four, run each one:
-
-```bash
-for suite in smoke grounding refusals injection; do
-  uv run agent-evals run --suite "$suite" --model anthropic:claude-sonnet-5-5 --repeats 3
-done
-```
+To run all four as one run: `--suite all`.
 
 ## What it costs
 
-Before anything runs, the command estimates the cost from the model's prices. If the estimate is
-over the cap, it refuses to start and prints the estimate:
+Before anything runs, the command estimates the cost of all the run's suites from the model's
+prices. If the estimate is over the cap, it refuses to start and prints the estimate:
 
 ```
 agent-evals run: estimated cost $1.2400 is over the $1.00 ceiling; raise it for this run with --max-cost
 ```
 
-Raise the cap only for a run you've decided is worth it: `--max-cost 2`.
+Raise the cap only for a run you've decided is worth it: `--max-cost 2`. All four suites at 3
+repeats are estimated over the $1 default, so that run needs `--max-cost 3`.
 
-While the run is going, actual spend is added up. Once it reaches the cap, no new case starts, and
-the remaining cases end as errored. A case already running finishes, so a run can go slightly over
-the cap.
+While the run is going, actual spend is added up across its suites. Once it reaches the cap, no
+new case starts, in this suite or a later one, and the remaining cases end as errored. A case
+already running finishes, so a run can go slightly over the cap.
 
 Estimates on Sonnet 5.5:
 
@@ -111,8 +115,8 @@ Estimates on Sonnet 5.5:
 | All four | $0.75 | $2.25 |
 
 The estimate assumes three model calls per case and no prompt caching, so the real cost is
-usually lower: the first `injection` run cost $0.05 against its $0.11 estimate. The report shows
-both numbers.
+usually lower: all four suites at 3 repeats cost $0.70 against the $2.25 estimate. The reports
+show both numbers.
 
 ## Reading the results
 
@@ -122,11 +126,15 @@ Progress goes to stderr, one line per finished case:
 eval_case suite=injection run='account_label' outcome=passed model_calls=2 cost_usd=0.0213
 ```
 
-The run ends with a summary line. It then prints the paths of two reports to stdout:
+Each suite ends with a summary line, and the run with one for all its suites. Every report of a
+run goes in one folder, `services/agent-evals/reports/<time>-<model>/`, and the command prints
+its paths to stdout, the folder first:
 
-- `<time>-<suite>-<model>.md`: a summary to read.
-- `<time>-<suite>-<model>.json`: everything in the summary, plus each run's answers, the tools
-  called and each grader's reason.
+- `summary.md`: every suite of the run on one page, with its pass rate and cost, and the run's
+  total cost. Start here.
+- `<suite>.md`: one suite's graders, cases, and the reasons each failure failed.
+- `<suite>.json`: everything in `<suite>.md`, plus each case run's answers, the tools called and
+  each grader's reason. `compare` and `baseline` read this one.
 
 Reports are gitignored; they're your local record.
 
@@ -169,7 +177,7 @@ answers. Both commands below read files only, so they cost nothing.
 Compare a new run with its suite's baseline:
 
 ```bash
-uv run agent-evals compare services/agent-evals/reports/<report>.json
+uv run agent-evals compare services/agent-evals/reports/<run>/<suite>.json
 ```
 
 It prints each rate, suite-wide, per grader and per case, beside the baseline's, and marks it
@@ -181,7 +189,7 @@ aren't like for like: a different model, prompt, set of cases or number of repea
 When a change is meant to move the numbers, update the baseline in the same PR:
 
 ```bash
-uv run agent-evals baseline services/agent-evals/reports/<report>.json
+uv run agent-evals baseline services/agent-evals/reports/<run>/<suite>.json
 ```
 
 This writes `baselines/<suite>.json` from the report. Commit it; the diff shows the rates that

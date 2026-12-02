@@ -166,7 +166,8 @@ def test_the_reports_are_written_as_json_and_markdown(spec, free_model_ref, tmp_
     result = run(spec, free_model_ref, tmp_path)
 
     report = json.loads(result.json_path.read_text())
-    assert result.json_path.parent == tmp_path
+    assert result.json_path.parent.parent == tmp_path
+    assert result.json_path.name == "smoke-fake.json"
     assert report["metadata"]["suite"] == "smoke-fake"
     assert report["metadata"]["catalogue_id"] == free_model_ref.catalogue_id
     assert report["metadata"]["repeats"] == 2

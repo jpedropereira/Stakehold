@@ -1,12 +1,14 @@
-"""`run_suite`: one suite on one model, from the cost check to the written reports.
+"""`run_suites`: one or more suites on one model, from the cost check to the written reports.
 
-One invocation is one cell of the model × prompt matrix (docs/architecture.md, "Runner"). The
-matrix loop over several models, a per-provider concurrency cap and `retry_task` come with
-the first run that needs them.
+One invocation is one run: every suite it names shares one cost estimate, one ceiling and one
+reports directory, `<out_dir>/<started_at>-<model>/`, holding `<suite>.json`, `<suite>.md` and a
+`summary.md` across them. `run_suite` is the one-suite case. A run is one cell of the model ×
+prompt matrix (docs/architecture.md, "Runner"); the matrix loop over several models, a
+per-provider concurrency cap and `retry_task` come with the first run that needs them.
 
-Progress goes to the `agent_evals` logger (.claude/rules/logging.md): a start line with the
-estimate, one line per finished run, and a summary. A run refused by the ceiling says so, and so
-does a suite with no cases.
+Progress goes to the `agent_evals` logger (.claude/rules/logging.md): a start line for the run
+with its estimate, a start line per suite, one line per finished case, a summary per suite and
+one for the run. A run refused by the ceiling says so, and so does a suite with no cases.
 """
 
 import hashlib
@@ -14,7 +16,7 @@ import json
 import logging
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -29,9 +31,11 @@ from agent_evals.report import (
     RunMetadata,
     RunRecord,
     SuiteSummary,
+    make_run_dir,
     record_of,
     summarize,
     write_reports,
+    write_run_summary,
 )
 from agent_evals.task import ModelFactory, make_task
 from pydantic_evals.lifecycle import CaseLifecycle
@@ -58,8 +62,27 @@ class SuiteRun:
     markdown_path: Path | None
 
 
-async def run_suite(
-    dataset: Suite,
+@dataclass(frozen=True)
+class EvalRun:
+    """One invocation: its suites, in order, and the directory their reports share."""
+
+    suites: list[SuiteRun]
+    run_dir: Path | None
+    summary_path: Path | None
+    estimated_cost_usd: Decimal
+    cost_usd: Decimal
+
+
+_EMPTY = SuiteRun(SuiteSummary([], {}, Decimal(0)), [], None, None, None)
+
+
+async def run_suite(dataset: Suite, **kwargs) -> SuiteRun:
+    """One suite, as a run of its own: `run_suites` with one dataset."""
+    return (await run_suites([dataset], **kwargs)).suites[0]
+
+
+async def run_suites(
+    datasets: Sequence[Suite],
     *,
     spec: AgentSpec,
     model_factory: ModelFactory,
@@ -71,12 +94,10 @@ async def run_suite(
     prompt_hash: str | None = None,
     off_policy_model: bool = False,
     clock: Callable[[], float] = time.monotonic,
-) -> SuiteRun:
-    suite = dataset.name
-    cases = [case.inputs for case in dataset.cases]
-    if not cases:
-        logger.warning("eval_done suite=%s: no cases, nothing run", suite)
-        return SuiteRun(SuiteSummary([], {}, Decimal(0)), [], None, None, None)
+) -> EvalRun:
+    names = [d.name for d in datasets]
+    if len(set(names)) != len(names):
+        raise ValueError(f"a run's suites need distinct names: {', '.join(names)}")
 
     # A model the persona's policy doesn't list runs only when asked, for this run alone: the
     # policy is narrowed to it, and the reports say so, so its rates never pass for the persona's
@@ -88,32 +109,124 @@ async def run_suite(
             spec, model_policy=replace(spec.model_policy, models=(model_ref.catalogue_id,))
         )
 
-    estimate = await estimate_cost(cases, repeats=repeats, spec=spec, model_ref=model_ref)
+    # One estimate and one ceiling for the whole run: the suites are one decision to spend.
+    estimates: dict[str, Decimal] = {}
+    for dataset in datasets:
+        cases = [case.inputs for case in dataset.cases]
+        if cases:
+            estimates[dataset.name] = await estimate_cost(
+                cases, repeats=repeats, spec=spec, model_ref=model_ref
+            )
+    estimate = sum(estimates.values(), Decimal(0))
     if estimate > max_cost_usd:
         logger.warning(
-            "eval_refused suite=%s model=%s estimated_usd=%.4f ceiling_usd=%s",
-            suite,
+            "eval_refused suites=%s model=%s estimated_usd=%.4f ceiling_usd=%s",
+            ",".join(names),
             model_ref.catalogue_id,
             estimate,
             max_cost_usd,
         )
         raise OverCeiling(estimate, max_cost_usd)
+    if not estimates:
+        for name in names:
+            logger.warning("eval_done suite=%s: no cases, nothing run", name)
+        return EvalRun([_EMPTY for _ in datasets], None, None, Decimal(0), Decimal(0))
 
-    started_at = datetime.now(UTC)
+    started_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     start = clock()
+    run_dir = make_run_dir(out_dir, started_at, model_ref.catalogue_id)
     logger.info(
-        "eval_start suite=%s cases=%d model=%s persona=%s repeats=%d estimated_usd=%.4f "
-        "ceiling_usd=%s",
-        suite,
-        len(cases),
+        "eval_run_start suites=%s model=%s persona=%s repeats=%d estimated_usd=%.4f "
+        "ceiling_usd=%s dir=%s",
+        ",".join(names),
         model_ref.catalogue_id,
         spec.name,
         repeats,
         estimate,
         max_cost_usd,
+        run_dir,
     )
 
     guard = CostGuard(max_cost_usd)
+    common = {
+        "prompt_hash": prompt_hash if prompt_hash is not None else spec.prompt_hash,
+        "catalogue_id": model_ref.catalogue_id,
+        "provider": model_ref.provider,
+        "provider_model": model_ref.model_name,
+        "pricing_version": model_ref.pricing.pricing_version,
+        "repeats": repeats,
+        "max_concurrency": max_concurrency,
+        "max_cost_usd": max_cost_usd,
+        "git_sha": _git_sha(),
+        "pydantic_evals_version": version("pydantic-evals"),
+        "off_policy_model": off_policy,
+    }
+    suites: list[SuiteRun] = []
+    for dataset in datasets:
+        if dataset.name not in estimates:
+            logger.warning("eval_done suite=%s: no cases, nothing run", dataset.name)
+            suites.append(_EMPTY)
+            continue
+        suites.append(
+            await _run_one(
+                dataset,
+                spec=spec,
+                model_factory=model_factory,
+                model_ref=model_ref,
+                guard=guard,
+                run_dir=run_dir,
+                estimate=estimates[dataset.name],
+                common=common,
+                clock=clock,
+            )
+        )
+
+    ran = [(s.metadata, s.summary) for s in suites if s.metadata is not None]
+    wall = round(clock() - start, 3)
+    summary_path = write_run_summary(
+        run_dir, ran, estimated_cost_usd=estimate, max_cost_usd=max_cost_usd, wall_seconds=wall
+    )
+    logger.info(
+        "eval_run_done suites=%s passed=%d failed=%d errored=%d cost_usd=%s wall_s=%.1f dir=%s",
+        ",".join(names),
+        sum(s.passed for _, s in ran),
+        sum(s.failed for _, s in ran),
+        sum(s.errored for _, s in ran),
+        guard.spent,
+        wall,
+        run_dir,
+    )
+    return EvalRun(suites, run_dir, summary_path, estimate, guard.spent)
+
+
+async def _run_one(
+    dataset: Suite,
+    *,
+    spec: AgentSpec,
+    model_factory: ModelFactory,
+    model_ref: ModelRef,
+    guard: CostGuard,
+    run_dir: Path,
+    estimate: Decimal,
+    common: dict,
+    clock: Callable[[], float],
+) -> SuiteRun:
+    suite = dataset.name
+    started_at = datetime.now(UTC)
+    start = clock()
+    spent_before = guard.spent
+    logger.info(
+        "eval_start suite=%s cases=%d model=%s persona=%s repeats=%d estimated_usd=%.4f "
+        "ceiling_usd=%s",
+        suite,
+        len(dataset.cases),
+        model_ref.catalogue_id,
+        spec.name,
+        common["repeats"],
+        estimate,
+        common["max_cost_usd"],
+    )
+
     task = make_task(spec=spec, model_factory=model_factory, model_ref=model_ref, guard=guard)
     # Every code grader runs on every suite; a suite file adds only what's its own (a judge).
     # A code grader the suite names as well is dropped, or it would run twice under two names.
@@ -129,8 +242,8 @@ async def run_suite(
         task,
         name=f"{suite}:{model_ref.catalogue_id}",
         task_name=spec.name,
-        repeat=repeats,
-        max_concurrency=max_concurrency,
+        repeat=common["repeats"],
+        max_concurrency=common["max_concurrency"],
         progress=False,
         lifecycle=_logged(suite),
         metadata={"model": model_ref.catalogue_id, "persona": spec.name},
@@ -141,27 +254,18 @@ async def run_suite(
         (record_of(r) for r in [*report.cases, *report.failures]),
         key=lambda r: (order.get(r.case, len(order)), r.run),
     )
-    summary = summarize(records, guard.spent)
+    # This suite's own spend: the guard counts the whole run.
+    summary = summarize(records, guard.spent - spent_before)
     metadata = RunMetadata(
         suite=suite,
         dataset_hash=_dataset_hash(dataset),
         persona=spec.name,
-        prompt_hash=prompt_hash if prompt_hash is not None else spec.prompt_hash,
-        catalogue_id=model_ref.catalogue_id,
-        provider=model_ref.provider,
-        provider_model=model_ref.model_name,
-        pricing_version=model_ref.pricing.pricing_version,
-        repeats=repeats,
-        max_concurrency=max_concurrency,
-        max_cost_usd=max_cost_usd,
         estimated_cost_usd=estimate,
-        git_sha=_git_sha(),
-        pydantic_evals_version=version("pydantic-evals"),
         started_at=started_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         wall_seconds=round(clock() - start, 3),
-        off_policy_model=off_policy,
+        **common,
     )
-    json_path, markdown_path = write_reports(metadata, summary, records, out_dir)
+    json_path, markdown_path = write_reports(metadata, summary, records, run_dir)
     logger.info(
         "eval_done suite=%s passed=%d failed=%d errored=%d pass_rate=%s cost_usd=%s wall_s=%.1f "
         "report=%s",

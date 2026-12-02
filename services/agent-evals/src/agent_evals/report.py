@@ -172,27 +172,30 @@ class RunMetadata:
     off_policy_model: bool = False
 
 
-def write_reports(
-    metadata: RunMetadata, summary: SuiteSummary, records: list[RunRecord], out_dir: Path
-) -> tuple[Path, Path]:
+def make_run_dir(out_dir: Path, started_at: str, catalogue_id: str) -> Path:
+    """The directory one invocation's reports share: `<started_at>-<model>`, to the second. Two
+    runs on a model can start in the same second: the second gets a suffix rather than writing
+    into the first's directory. `mkdir` without `exist_ok` makes the claim atomic."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = "-".join(
-        [
-            metadata.started_at.replace(":", "").replace("-", ""),
-            _slug(metadata.suite),
-            _slug(metadata.catalogue_id),
-        ]
-    )
-    # Two runs of a suite on a model can start in the same second: the second gets a suffix
-    # rather than overwriting the first's report. Mode "x" makes the claim atomic.
+    stem = f"{started_at.replace(':', '').replace('-', '')}-{_slug(catalogue_id)}"
     for n in itertools.count(1):
-        name = stem if n == 1 else f"{stem}-{n}"
-        json_path, markdown_path = out_dir / f"{name}.json", out_dir / f"{name}.md"
+        run_dir = out_dir / (stem if n == 1 else f"{stem}-{n}")
         try:
-            json_file = json_path.open("x")
+            run_dir.mkdir()
         except FileExistsError:
             continue
-        break
+        return run_dir
+    raise AssertionError("unreachable")
+
+
+def write_reports(
+    metadata: RunMetadata, summary: SuiteSummary, records: list[RunRecord], run_dir: Path
+) -> tuple[Path, Path]:
+    """One suite's reports in its run's directory, named after the suite. A run's suite names are
+    unique; mode "x" fails rather than overwrite if they weren't."""
+    json_path = run_dir / f"{_slug(metadata.suite)}.json"
+    markdown_path = run_dir / f"{_slug(metadata.suite)}.md"
+    json_file = json_path.open("x")
     with json_file:
         json_file.write(
             json.dumps(
@@ -209,6 +212,46 @@ def write_reports(
         )
     markdown_path.write_text(render_markdown(metadata, summary))
     return json_path, markdown_path
+
+
+def write_run_summary(
+    run_dir: Path,
+    suites: list[tuple[RunMetadata, SuiteSummary]],
+    *,
+    estimated_cost_usd: Decimal,
+    max_cost_usd: Decimal,
+    wall_seconds: float,
+) -> Path:
+    """`summary.md`: every suite of the run on one page, and what the run cost."""
+    first = suites[0][0]
+    cost = sum((s.cost_usd for _, s in suites), Decimal(0))
+    lines = [
+        f"# Eval run: {', '.join(m.suite for m, _ in suites)}",
+        "",
+        f"- Model: `{first.catalogue_id}` ({first.provider_model}, pricing "
+        f"`{first.pricing_version}`)",
+        *(
+            [f"- **Off policy:** the model is outside {first.persona}'s model policy"]
+            if first.off_policy_model
+            else []
+        ),
+        f"- Persona: `{first.persona}`, prompt hash `{first.prompt_hash or 'n/a'}`",
+        f"- Git `{first.git_sha or 'unknown'}`, repeats {first.repeats}",
+        f"- Cost: ${cost:.4f} (estimated ${estimated_cost_usd:.4f}, ceiling ${max_cost_usd})",
+        f"- Started {first.started_at}, took {wall_seconds:.1f} s",
+        "",
+        "| Suite | Runs | Passed | Failed | Errored | Pass rate | Cost |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for metadata, summary in suites:
+        lines.append(
+            f"| {metadata.suite} | {summary.runs} | {summary.passed} | {summary.failed} | "
+            f"{summary.errored} | {_rate(summary.pass_rate)} | ${summary.cost_usd:.4f} |"
+        )
+    lines += ["", "Each suite's cases and failures are in `<suite>.md` beside this file."]
+    path = run_dir / "summary.md"
+    path.write_text("\n".join(lines) + "\n")
+    return path
 
 
 def render_markdown(metadata: RunMetadata, summary: SuiteSummary) -> str:

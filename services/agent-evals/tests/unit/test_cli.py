@@ -206,3 +206,31 @@ def test_run_on_a_model_outside_pedro_s_policy_exits_before_any_model_call(
     err = capsys.readouterr().err
     assert "anthropic:claude-haiku-5-5" in err
     assert "--off-policy-model" in err
+
+
+def test_suite_all_names_every_suite_file():
+    paths = cli._suite_paths(["all"])
+
+    assert [p.stem for p in paths] == sorted(p.stem for p in cli.SUITES_DIR.glob("*.yaml"))
+
+
+def test_a_suite_named_twice_runs_once():
+    paths = cli._suite_paths(["smoke", "smoke", "all"])
+
+    assert len(paths) == len(set(paths))
+    assert paths[0].stem == "smoke"
+
+
+def test_run_takes_several_suites(capsys, monkeypatch, spec, tmp_path):
+    monkeypatch.setattr(personas, "PERSONAS", {"pedro": lambda: spec})
+    good = tmp_path / "good.yaml"
+    good.write_text("name: good\ncases: []\n")
+    missing = tmp_path / "missing.yaml"
+
+    code = cli.main(
+        ["run", "--suite", str(good), "--suite", str(missing), "--model", "nobody:no-model"]
+    )
+
+    # The second suite is read too: it's missing, so the run never starts.
+    assert code == 1
+    assert "missing.yaml" in capsys.readouterr().err

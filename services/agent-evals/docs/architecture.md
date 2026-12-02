@@ -36,8 +36,8 @@ this package drives that service's runner directly.
 | `graders/` | The plain-function graders |
 | `evaluators.py` | Their `Evaluator` wrappers, and `load_suite` |
 | `cost.py` | `estimate_cost` and `CostGuard` |
-| `report.py` | Run classification, pass rates and report writing |
-| `runner.py` | `run_suite`: one suite on one model |
+| `report.py` | Run classification, pass rates, and writing a run's directory: each suite's reports and `summary.md` |
+| `runner.py` | `run_suites`: one run of one or more suites on one model, with one ceiling and one reports directory |
 | `personas.py` | The persona registry the CLI reads: Pedro, from `agent`'s `pedro_spec` |
 | `baseline.py` | A baseline from a report, and `compare` with its noise rule |
 | `cli.py` | `agent-evals run`, `baseline` and `compare` |
@@ -575,20 +575,29 @@ Rules that make a judge trustworthy:
 - **Concurrency, retries, timeouts:** `max_concurrency` per evaluation, with a per-provider cap
   enforced by our matrix loop. `retry_task` for transient provider errors that our adapter's own
   retries didn't absorb. `task_timeout` per case.
+- **One invocation is one run** (`run_suites`), of one suite or several (`--suite` repeated, or
+  `--suite all`). The run's suites share one cost estimate, one ceiling, one `CostGuard` and one
+  reports directory, so starting a set of suites is one decision to spend, with one place to
+  read the results. Running the suites one invocation each, with a ceiling each, was the first
+  design. A four-suite baseline run then spread its reports among every other report in
+  `reports/`, with nothing tying them together. Its four separate ceilings also allowed more
+  spend in total than any one of them said. `run_suite` is the one-suite case.
 - **Cost guard (ours).** A hard cost ceiling per invocation, **$1 by default**, raised for one
-  run with `--max-cost`. Sized for a `smoke` run on one model (see "Cost: kept low on purpose").
-  It's checked twice:
+  run with `--max-cost`. Sized for a `smoke` run on one model (see "Cost: kept low on purpose"):
+  all four suites at 3 repeats are estimated over it, and need the flag. It's checked twice:
   - **Before starting,** `estimate_cost` prices each turn of each case from the catalogue. It
     assembles the first request as the run would send it: the system prompt, the world's
     preloaded holdings, the tool specs, the history and the message. That's priced as uncached
     input, times 3 expected model calls, plus 800 expected output tokens per call. Above the
-    ceiling, the run refuses to start. The estimate is rough on purpose: it stops a run that
+    ceiling, the run refuses to start: the estimate is the sum over all the run's suites, and
+    nothing is written. The estimate is rough on purpose: it stops a run that
     would plainly overspend. A worst-case estimate (cases × repeats × the per-turn
     `LoopPolicy.max_cost_usd`) was rejected, because it would put every smoke run over the
     default and make the flag routine.
-  - **While running,** `CostGuard` is the `UsageRecorder` every run reports to. It sums actual
-    spend, and once that reaches the ceiling no new case starts: the remaining cases end as
-    errored. **Known sharp edge:** cases already running finish, so a run can pass the ceiling by
+  - **While running,** `CostGuard` is the `UsageRecorder` every case run reports to, across all
+    the run's suites. It sums actual spend, and once that reaches the ceiling no new case
+    starts, in that suite or a later one: the remaining cases end as errored. Each suite's
+    report shows its own spend, and `summary.md` the run's total. **Known sharp edge:** cases already running finish, so a run can pass the ceiling by
     what the cases in flight spend, each held to its own per-turn `max_cost_usd`. The default
     concurrency of 1 keeps that to one case.
 - **Errored is apart from failed.** The task raises when a turn ends with `RunFailed` (a provider
@@ -668,9 +677,12 @@ reports and the catalogue's pricing.
   event stream and Decimals that `asdict` doesn't encode. The judge model and rubric hash join it
   with PD-18. The prompt hash is the persona spec's own (`AgentSpec.prompt_hash`), so a report
   names the prompt that ran. It also writes a **markdown summary** for
-  people. Reports go to `services/agent-evals/reports/`, which is gitignored. A report is named
-`<started_at>-<suite>-<model>`, to the second; a second run that starts in the same second gets
-a `-2` suffix (the JSON file is created exclusively) rather than overwriting the first.
+  people. Reports go to `services/agent-evals/reports/`, which is gitignored. **A run's reports
+  share one directory,** `<started_at>-<model>/`, to the second. It holds `<suite>.json` and
+  `<suite>.md` for each suite, and a `summary.md` across them with each suite's pass rate and
+  cost and the run's total. A second run that starts in the same second gets a `-2` suffix: the
+  directory is created exclusively, so it never writes into the first's. A run's suites have
+  distinct names, which the CLI checks before anything runs.
 - **Baselines.** A committed baseline per suite records the expected pass rates for the current
   default model and prompt. When a change *intends* to move a number, updating the baseline is
   part of that change and is reviewed like code. As built (PD-17):
@@ -698,8 +710,8 @@ a `-2` suffix (the JSON file is created exclusively) rather than overwriting the
 ## When it runs
 
 - **Locally:** a thin CLI over the above:
-  `agent-evals run --suite smoke --model anthropic:<model> [--repeats N] [--max-cost USD]`.
-  It prints the two report paths. It reads no `.env`: the provider key comes from the
+  `agent-evals run --suite <name|file|all> [--suite …] --model anthropic:<model> [--repeats N]
+  [--max-cost USD]`. It prints the run's directory, its `summary.md`, and each suite's reports. It reads no `.env`: the provider key comes from the
   environment it runs in. `agent-evals baseline <report>` writes a suite's baseline, and
   `agent-evals compare <report> [--baseline <file>]` compares a run with it. Both read files
   only, at no cost.

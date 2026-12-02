@@ -154,9 +154,8 @@ def test_two_runs_started_in_the_same_second_keep_both_reports(
     second = run(suite(("a", "Hi")), spec, free_model_ref, factory, tmp_path)
 
     assert first.metadata.started_at == second.metadata.started_at
-    assert first.json_path != second.json_path
-    assert first.markdown_path != second.markdown_path
-    assert len(list(tmp_path.glob("*.json"))) == 2
+    assert first.json_path.parent != second.json_path.parent
+    assert len(list(tmp_path.glob("*/*.json"))) == 2
 
 
 def test_the_report_records_the_spec_s_prompt_hash(spec, free_model_ref, tmp_path):
@@ -223,3 +222,100 @@ def test_a_model_the_policy_lists_is_never_recorded_as_off_policy(spec, free_mod
     )
 
     assert result.metadata.off_policy_model is False
+
+
+# --- several suites, one run: one directory, one estimate, one ceiling ---
+
+
+def named(name: str, *cases: tuple[str, str]) -> Dataset:
+    return Typed(
+        name=name,
+        cases=[
+            Case(name=n, inputs=CaseInputs(world="single_bond_etf", messages=(m,)))
+            for n, m in cases
+        ],
+    )
+
+
+def run_many(datasets, spec, model_ref, factory, tmp_path, **kwargs):
+    from agent_evals.runner import run_suites
+
+    return anyio.run(
+        lambda: run_suites(
+            datasets,
+            spec=spec,
+            model_factory=factory,
+            model_ref=model_ref,
+            out_dir=tmp_path,
+            **kwargs,
+        )
+    )
+
+
+def test_one_run_s_suites_share_one_directory_with_a_summary(spec, free_model_ref, tmp_path):
+    result = run_many(
+        [named("alpha", ("a", "Hi")), named("beta", ("b", "Hi"))],
+        spec,
+        free_model_ref,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path,
+    )
+
+    (run_dir,) = tmp_path.iterdir()
+    assert result.run_dir == run_dir
+    assert run_dir.name.endswith("-scripted_free")
+    assert sorted(p.name for p in run_dir.iterdir()) == [
+        "alpha.json",
+        "alpha.md",
+        "beta.json",
+        "beta.md",
+        "summary.md",
+    ]
+    summary = (run_dir / "summary.md").read_text()
+    assert "| alpha |" in summary and "| beta |" in summary
+
+
+def test_a_run_is_refused_when_its_suites_together_are_over_the_ceiling(
+    spec, priced_model_ref, tmp_path
+):
+    one = run_many(
+        [named("alpha", ("a", "Hi"))],
+        spec,
+        priced_model_ref,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path / "one",
+    )
+    ceiling = one.estimated_cost_usd * Decimal("1.5")  # one suite fits; two don't
+
+    with pytest.raises(OverCeiling):
+        run_many(
+            [named("alpha", ("a", "Hi")), named("beta", ("b", "Hi"))],
+            spec,
+            priced_model_ref,
+            lambda _: ScriptedChatModel([answer("ok")]),
+            tmp_path / "two",
+            max_cost_usd=ceiling,
+        )
+
+    assert not (tmp_path / "two").exists()
+
+
+def test_spend_in_one_suite_counts_against_the_next(spec, priced_model_ref, tmp_path):
+    expensive = Usage(input_tokens=1_000_000)  # $2 a run at the priced model's rates
+
+    result = run_many(
+        [named("alpha", ("a", "Hi")), named("beta", ("b", "Hi"))],
+        spec,
+        priced_model_ref,
+        lambda _: ScriptedChatModel([answer("ok", usage=expensive)]),
+        tmp_path,
+        max_cost_usd=Decimal("1.00"),
+    )
+
+    alpha, beta = result.suites
+    assert alpha.summary.errored == 0
+    assert beta.summary.errored == 1
+    # Each suite reports its own spend, and the run its total.
+    assert alpha.summary.cost_usd == Decimal(2)
+    assert beta.summary.cost_usd == Decimal(0)
+    assert result.cost_usd == Decimal(2)

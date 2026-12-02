@@ -34,6 +34,16 @@ def _suite_path(suite: str) -> Path:
     return SUITES_DIR / f"{suite}.yaml"
 
 
+def _suite_paths(suites: list[str]) -> list[Path]:
+    """Each `--suite`, in the order given: a name, a file, or `all` for every suite in
+    `suites/`. A suite named twice runs once."""
+    paths: list[Path] = []
+    for suite in suites:
+        expanded = sorted(SUITES_DIR.glob("*.yaml")) if suite == "all" else [_suite_path(suite)]
+        paths.extend(p for p in expanded if p not in paths)
+    return paths
+
+
 def _run(args: argparse.Namespace) -> int:
     build_spec = personas.PERSONAS.get(args.persona)
     if build_spec is None:
@@ -48,21 +58,39 @@ def _run(args: argparse.Namespace) -> int:
     from agent.models import catalogue
     from agent.models.adapters import build_chat_model
     from agent_evals.evaluators import load_suite
-    from agent_evals.runner import OverCeiling, run_suite
-    from agent_evals.worlds import UnknownWorld
+    from agent_evals.runner import OverCeiling, run_suites
+    from agent_evals.worlds import WORLDS, UnknownWorld
     from shared.logging_config import configure_logging
 
     configure_logging()
-    suite_path = _suite_path(args.suite)
-    try:
-        dataset = load_suite(suite_path)
-    except FileNotFoundError as exc:
-        print(f"agent-evals run: {exc}", file=sys.stderr)
-        return 1
-    except (ValueError, yaml.YAMLError) as exc:
-        # A pydantic ValidationError is a ValueError: a case that doesn't fit the case model.
-        reason = " ".join(str(exc).split())
-        print(f"agent-evals run: suite {suite_path} is invalid: {reason}", file=sys.stderr)
+    # Every suite is read and checked before anything runs: one bad file stops the whole run.
+    datasets = []
+    for suite_path in _suite_paths(args.suite):
+        try:
+            dataset = load_suite(suite_path)
+        except FileNotFoundError as exc:
+            print(f"agent-evals run: {exc}", file=sys.stderr)
+            return 1
+        except (ValueError, yaml.YAMLError) as exc:
+            # A pydantic ValidationError is a ValueError: a case that doesn't fit the case model.
+            reason = " ".join(str(exc).split())
+            print(f"agent-evals run: suite {suite_path} is invalid: {reason}", file=sys.stderr)
+            return 1
+        unknown = sorted({c.inputs.world for c in dataset.cases} - set(WORLDS))
+        if unknown:
+            print(
+                f"agent-evals run: suite {suite_path}: no world named {', '.join(unknown)}",
+                file=sys.stderr,
+            )
+            return 1
+        datasets.append(dataset)
+    names = [d.name for d in datasets]
+    if len(set(names)) != len(names):
+        print(
+            f"agent-evals run: two suite files share a name ({', '.join(names)}); a run's "
+            "reports are named after their suites",
+            file=sys.stderr,
+        )
         return 1
     try:
         entry = catalogue.load_catalogue(catalogue.DEFAULT_CATALOGUE_PATH).get(args.model)
@@ -89,8 +117,8 @@ def _run(args: argparse.Namespace) -> int:
     model = build_chat_model(entry)
 
     async def run():
-        return await run_suite(
-            dataset,
+        return await run_suites(
+            datasets,
             spec=spec,
             off_policy_model=args.off_policy_model,
             model_factory=lambda _inputs: model,
@@ -107,13 +135,18 @@ def _run(args: argparse.Namespace) -> int:
         print(f"agent-evals run: {exc}", file=sys.stderr)
         return 1
     except UnknownWorld as exc:
-        print(f"agent-evals run: suite {suite_path}: {exc.args[0]}", file=sys.stderr)
+        print(f"agent-evals run: {exc.args[0]}", file=sys.stderr)
         return 1
-    if result.json_path is None:
-        print(f"agent-evals run: suite {dataset.name!r} has no cases; nothing run")
+    if result.run_dir is None:
+        print(f"agent-evals run: no cases in {', '.join(names)}; nothing run")
         return 0
-    print(result.json_path)
-    print(result.markdown_path)
+    # The run's directory first, then its summary and each suite's reports.
+    print(result.run_dir)
+    print(result.summary_path)
+    for suite in result.suites:
+        if suite.json_path is not None:
+            print(suite.json_path)
+            print(suite.markdown_path)
     return 0
 
 
@@ -175,9 +208,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
     run = subparsers.add_parser(
         "run",
-        help="Run one suite on one model. Costs money on a cloud model: start it by hand only.",
+        help="Run suites on one model. Costs money on a cloud model: start it by hand only.",
     )
-    run.add_argument("--suite", required=True, help="a suite name in suites/, or a suite file")
+    run.add_argument(
+        "--suite",
+        required=True,
+        action="append",
+        help="a suite name in suites/, a suite file, or `all`; repeat it to run several suites "
+        "as one run, sharing one cost ceiling and one reports directory",
+    )
     run.add_argument("--model", required=True, help="a catalogue id, e.g. anthropic:<model>")
     run.add_argument("--persona", default="pedro", help="the persona to evaluate (default: pedro)")
     run.add_argument(
