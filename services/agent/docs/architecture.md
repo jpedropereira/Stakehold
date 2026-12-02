@@ -28,7 +28,7 @@
   the request and response bodies (`api/schemas.py`), and the runner's step sink. See "The HTTP
   API" below.
 
-No web page calls the API yet (PD-24, PD-25). Sections below describe the *intended* design
+`web`'s chat panel calls the API (PD-24, PD-25). Sections below describe the *intended* design
 unless they say what's built, and each says plainly what's decided and what's deferred. When code lands, this document is updated in the same
 change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 
