@@ -57,6 +57,8 @@ class Item:
     message: str
     reply: str
     label: Literal["pass", "fail"] | None
+    # Why the person chose the label. For people reading a disagreement; the judge never sees it.
+    rationale: str | None = None
 
 
 @dataclass(frozen=True)
@@ -154,8 +156,19 @@ def load_set(
             raise CalibrationError(f"{path}: item {item_id}: label must be pass or fail")
         if not entry.get("message") or not entry.get("reply"):
             raise CalibrationError(f"{path}: item {item_id}: needs a message and a reply")
+        rationale = entry.get("rationale")
+        if rationale is not None and not (isinstance(rationale, str) and rationale.strip()):
+            raise CalibrationError(f"{path}: item {item_id}: rationale must be text, or left out")
         items.append(
-            Item(item_id, entry["dimension"], "held_out", entry["message"], entry["reply"], label)
+            Item(
+                item_id,
+                entry["dimension"],
+                "held_out",
+                entry["message"],
+                entry["reply"],
+                label,
+                rationale,
+            )
         )
 
     held = [i for i in items if i.source == "held_out"]
@@ -227,6 +240,7 @@ async def calibrate(
                     "source": item.source,
                     "reply": item.reply,
                     "label": item.label,
+                    "rationale": item.rationale,
                     "judge": "pass" if passed else "fail",
                     "reason": reason,
                 }

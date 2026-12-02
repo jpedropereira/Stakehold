@@ -46,7 +46,7 @@ outage, harness bug) is reported apart from a failed one.
 
 Anything that can be checked deterministically belongs in a test or a code grader, not a judge.
 A judge gates nothing until `require_calibrated` finds a passing record for its rubric, set and
-model. Never write or edit a calibration label yourself: labels are the human side of the
+model. Never write or edit a calibration label or rationale yourself: they are the human side of the
 agreement. Draft unlabelled items (`label: null`) and let the user label them.
 
 ```bash

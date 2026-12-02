@@ -635,8 +635,9 @@ Rules that make a judge trustworthy:
   them, not that it generalizes; their agreement is reported apart. The threshold is 90%
   overall and 80% per dimension, so one badly judged dimension can't hide behind the average.
   `agent-evals calibrate` writes `v1-<judge>.json` with the agreement and every disagreement,
-  which is what a person reads to fix the rubric (while it's a draft) or question a label. The
-  record names the rubric's hash and the set's hash: a changed rubric, label or item makes it
+  which is what a person reads to fix the rubric (while it's a draft) or question a label. An
+  item's optional `rationale` appears there beside the judge's reason; the judge is never sent
+  it. The record names the rubric's hash and the set's hash: a changed rubric, label or item makes it
   stale, and the gate refuses it.
 - **Known limits.** A judge call that raises (an outage after retries) is never priced, since
   pydantic-ai gives no usage for it; the run errors, so its cost is small and visible. The

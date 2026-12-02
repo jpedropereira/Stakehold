@@ -238,6 +238,62 @@ def test_repeats_judge_each_item_several_times_and_count_every_judgement(
     assert record.repeats == 3
 
 
+# --- rationales ---
+
+
+def test_an_item_keeps_its_rationale_and_may_have_none(rubric, cal_root):
+    items = held_out()
+    items[0]["rationale"] = "No jargon."
+    items[1]["rationale"] = None
+    set_file(cal_root.parent, items)
+
+    held = [i for i in load_set(rubric, root=cal_root).items if i.source == "held_out"]
+
+    assert [i.rationale for i in held[:3]] == ["No jargon.", None, None]
+
+
+@pytest.mark.parametrize("rationale", [3, ["a"], "", "  "])
+def test_a_rationale_that_is_not_text_is_refused(rubric, cal_root, rationale):
+    set_file(cal_root.parent, [{**held_out()[0], "rationale": rationale}] + held_out()[1:])
+
+    with pytest.raises(CalibrationError, match="rationale"):
+        load_set(rubric, root=cal_root)
+
+
+def test_a_disagreement_shows_the_human_s_rationale_beside_the_judge_s_reason(
+    rubric, cal_root, priced_model_ref
+):
+    items = held_out()
+    items[0]["rationale"] = "No jargon."
+    set_file(cal_root.parent, items)
+    cal_set = load_set(rubric, root=cal_root)
+
+    record = run_calibration(rubric, cal_set, lambda reply: "fail", priced_model_ref)
+
+    by_id = {d["id"]: d for d in record.disagreements}
+    assert by_id[items[0]["id"]]["rationale"] == "No jargon."
+    assert "because" in by_id[items[0]["id"]]["reason"]
+    assert by_id[items[1]["id"]]["rationale"] is None
+
+
+def test_the_judge_is_never_sent_the_label_or_rationale(rubric, cal_root, priced_model_ref):
+    items = [{**i, "rationale": "SECRET-RATIONALE"} for i in held_out()]
+    set_file(cal_root.parent, items)
+    sent = []
+
+    def respond(messages, info: AgentInfo) -> ModelResponse:
+        sent.append(f"{messages!r} {info.instructions}")
+        args = {"quote": "q", "reason": "r", "verdict": "pass"}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
+
+    judge = Judge(rubric, JudgeConfig(priced_model_ref, FunctionModel(respond)))
+    cal_set = load_set(rubric, root=cal_root)
+    anyio.run(lambda: calibrate(judge, cal_set, repeats=1, started_at="2026-12-02T00:00:00Z"))
+
+    assert sent
+    assert not any("SECRET-RATIONALE" in call for call in sent)
+
+
 # --- the gate ---
 
 

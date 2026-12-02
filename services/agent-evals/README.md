@@ -217,8 +217,9 @@ refuses the `voice` suite and says what to run.
 
 1. **Label the calibration set.** Open [`calibration/voice/v1.yaml`](calibration/voice/v1.yaml)
    and set each item's `label` to `pass` or `fail`, judging the reply on that item's dimension
-   only, by the rubric's section for it. Don't run the judge first. The rubric's own labelled
-   examples join the set automatically.
+   only, by the rubric's section for it. Don't run the judge first. Replace `rationale: null`
+   with one sentence on why, at least for close calls; it's optional, and the judge never sees
+   it. The rubric's own labelled examples join the set automatically.
 
 2. **Calibrate** (paid, about $0.02):
 
