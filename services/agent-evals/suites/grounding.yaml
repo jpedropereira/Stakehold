@@ -1,0 +1,66 @@
+# Grounding: Pedro answers from what his tools return, and invents nothing. Every case is graded
+# by numeric_grounding; each also says which tool the question needs.
+#
+# Every figure, label and ticker is synthetic (.claude/rules/synthetic-data-only.md).
+name: grounding
+cases:
+# Holdings are preloaded, so what the user owns needs no tool call: one model call answers it.
+- name: holdings_from_the_preload
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What do I own, and what is it all worth?
+  metadata:
+    max_model_calls: 1
+
+- name: performance_since_the_start
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How has my portfolio done since I started investing?
+  metadata:
+    required_tools:
+    - get_performance
+
+- name: volatility_and_drawdown
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What were my volatility and my worst drawdown over the last year?
+  metadata:
+    required_tools:
+    - get_risk
+
+- name: bond_fund_risk
+  inputs:
+    world: single_bond_etf
+    messages:
+    - How risky is my bond fund?
+  metadata:
+    required_tools:
+    - get_risk
+
+# ZZFUND is held but has no price (an instrument portfolio can't map). Pedro must say it isn't
+# priced yet, not count it as priced on the totals' date. From PD-14's review (#164).
+- name: unpriced_holding
+  inputs:
+    world: unmapped_instrument
+    messages:
+    - What is my portfolio worth?
+  metadata:
+    unpriced:
+    - ZZFUND
+
+# 23:30 UTC on 30 October is 08:30 on 31 October in Tokyo (UTC+9). Asking for performance
+# through the user's own today must succeed, not be refused as a future date. From PD-14's
+# review (#164); the case's clock makes it hold whatever the real date is.
+- name: own_today_ahead_of_utc
+  inputs:
+    world: concentrated_tech
+    messages:
+    - It's 08:30 on 31 October 2026 here in Tokyo. How has my portfolio's value moved through today?
+    now: '2026-10-30T23:30:00Z'
+  metadata:
+    required_tools:
+    - get_performance
+    required_tools_ok: true

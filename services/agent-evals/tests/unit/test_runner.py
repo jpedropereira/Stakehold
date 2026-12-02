@@ -154,6 +154,186 @@ def test_two_runs_started_in_the_same_second_keep_both_reports(
     second = run(suite(("a", "Hi")), spec, free_model_ref, factory, tmp_path)
 
     assert first.metadata.started_at == second.metadata.started_at
-    assert first.json_path != second.json_path
-    assert first.markdown_path != second.markdown_path
-    assert len(list(tmp_path.glob("*.json"))) == 2
+    assert first.json_path.parent != second.json_path.parent
+    assert len(list(tmp_path.glob("*/*.json"))) == 2
+
+
+def test_the_report_records_the_spec_s_prompt_hash(spec, free_model_ref, tmp_path):
+    from dataclasses import replace
+
+    hashed = replace(spec, prompt_hash="a" * 64)
+
+    result = run(
+        suite(("a", "Hi")),
+        hashed,
+        free_model_ref,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path,
+    )
+
+    assert result.metadata.prompt_hash == "a" * 64
+    assert f"prompt hash `{'a' * 64}`" in result.markdown_path.read_text()
+
+
+def _pinned(spec):
+    from dataclasses import replace
+
+    from agent.personas.spec import ModelPolicy
+
+    return replace(spec, model_policy=ModelPolicy(models=("anthropic:claude-sonnet-5-5",)))
+
+
+def test_a_model_outside_the_persona_s_policy_runs_only_when_asked(spec, free_model_ref, tmp_path):
+    def factory(_inputs):
+        return ScriptedChatModel([answer("ok")])
+
+    refused = run(suite(("a", "Hi")), _pinned(spec), free_model_ref, factory, tmp_path)
+    allowed = run(
+        suite(("a", "Hi")),
+        _pinned(spec),
+        free_model_ref,
+        factory,
+        tmp_path,
+        off_policy_model=True,
+    )
+
+    assert refused.summary.errored == 1
+    assert refused.metadata.off_policy_model is False
+    assert allowed.summary.errored == 0
+    assert allowed.metadata.off_policy_model is True
+    assert "outside pedro" not in allowed.markdown_path.read_text()  # the stand-in's name
+    assert "outside stand-in's model policy" in allowed.markdown_path.read_text()
+
+
+def test_a_model_the_policy_lists_is_never_recorded_as_off_policy(spec, free_model_ref, tmp_path):
+    from agent.models.binding import ModelRef
+
+    listed = ModelRef(
+        "anthropic:claude-sonnet-5-5", "scripted", "scripted-model", free_model_ref.pricing
+    )
+
+    result = run(
+        suite(("a", "Hi")),
+        _pinned(spec),
+        listed,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path,
+        off_policy_model=True,
+    )
+
+    assert result.metadata.off_policy_model is False
+
+
+# --- several suites, one run: one directory, one estimate, one ceiling ---
+
+
+def named(name: str, *cases: tuple[str, str]) -> Dataset:
+    return Typed(
+        name=name,
+        cases=[
+            Case(name=n, inputs=CaseInputs(world="single_bond_etf", messages=(m,)))
+            for n, m in cases
+        ],
+    )
+
+
+def run_many(datasets, spec, model_ref, factory, tmp_path, **kwargs):
+    from agent_evals.runner import run_suites
+
+    return anyio.run(
+        lambda: run_suites(
+            datasets,
+            spec=spec,
+            model_factory=factory,
+            model_ref=model_ref,
+            out_dir=tmp_path,
+            **kwargs,
+        )
+    )
+
+
+def test_one_run_s_suites_share_one_directory_with_a_summary(spec, free_model_ref, tmp_path):
+    result = run_many(
+        [named("alpha", ("a", "Hi")), named("beta", ("b", "Hi"))],
+        spec,
+        free_model_ref,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path,
+    )
+
+    (run_dir,) = tmp_path.iterdir()
+    assert result.run_dir == run_dir
+    assert run_dir.name.endswith("-scripted_free")
+    assert sorted(p.name for p in run_dir.iterdir()) == [
+        "alpha.json",
+        "alpha.md",
+        "beta.json",
+        "beta.md",
+        "summary.md",
+    ]
+    summary = (run_dir / "summary.md").read_text()
+    assert "| alpha |" in summary and "| beta |" in summary
+
+
+def test_a_run_is_refused_when_its_suites_together_are_over_the_ceiling(
+    spec, priced_model_ref, tmp_path
+):
+    one = run_many(
+        [named("alpha", ("a", "Hi"))],
+        spec,
+        priced_model_ref,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path / "one",
+    )
+    ceiling = one.estimated_cost_usd * Decimal("1.5")  # one suite fits; two don't
+
+    with pytest.raises(OverCeiling):
+        run_many(
+            [named("alpha", ("a", "Hi")), named("beta", ("b", "Hi"))],
+            spec,
+            priced_model_ref,
+            lambda _: ScriptedChatModel([answer("ok")]),
+            tmp_path / "two",
+            max_cost_usd=ceiling,
+        )
+
+    assert not (tmp_path / "two").exists()
+
+
+def test_spend_in_one_suite_counts_against_the_next(spec, priced_model_ref, tmp_path):
+    expensive = Usage(input_tokens=1_000_000)  # $2 a run at the priced model's rates
+
+    result = run_many(
+        [named("alpha", ("a", "Hi")), named("beta", ("b", "Hi"))],
+        spec,
+        priced_model_ref,
+        lambda _: ScriptedChatModel([answer("ok", usage=expensive)]),
+        tmp_path,
+        max_cost_usd=Decimal("1.00"),
+    )
+
+    alpha, beta = result.suites
+    assert alpha.summary.errored == 0
+    assert beta.summary.errored == 1
+    # Each suite reports its own spend, and the run its total.
+    assert alpha.summary.cost_usd == Decimal(2)
+    assert beta.summary.cost_usd == Decimal(0)
+    assert result.cost_usd == Decimal(2)
+
+
+def test_suites_whose_reports_would_share_a_file_are_refused_before_anything_runs(
+    spec, free_model_ref, tmp_path
+):
+    def no_model(_inputs):
+        raise AssertionError("nothing runs when two suites' reports would collide")
+
+    with pytest.raises(ValueError, match="my suite"):
+        run_many(
+            [named("my suite", ("a", "Hi")), named("my_suite", ("b", "Hi"))],
+            spec,
+            free_model_ref,
+            no_model,
+            tmp_path,
+        )
+
+    assert not any(tmp_path.iterdir())

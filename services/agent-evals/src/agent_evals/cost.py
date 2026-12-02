@@ -79,7 +79,7 @@ async def estimate_cost(
     )
     total = Decimal(0)
     for case in cases:
-        registry = registry_for(case.world)
+        registry = registry_for(case.world, case.now)
         preloaded = await _preload(registry, spec, case)
         tools = registry.specs_for(spec.offered_tools)
         conversation = EvalConversation(assembler())

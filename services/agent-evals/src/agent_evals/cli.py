@@ -1,4 +1,4 @@
-"""The `agent-evals` command: `agent-evals run`.
+"""The `agent-evals` command: `run` a suite, write its `baseline`, `compare` a run with it.
 
 A real-model run costs money (.claude/rules/cost.md): it's started by hand, refused when its
 estimate is over the ceiling, and stops starting cases once actual spend reaches it. The report
@@ -6,9 +6,12 @@ paths go to stdout; progress and errors go to stderr (`shared.logging_config`). 
 one line on stderr and exit code 1, not a traceback.
 
 No `.env` is read. The provider key comes from the environment the user runs this in.
+
+`baseline` and `compare` read reports only: they're free and call no model.
 """
 
 import argparse
+import json
 import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -20,6 +23,7 @@ from agent_evals.cost import DEFAULT_MAX_COST_USD
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 SUITES_DIR = PACKAGE_ROOT / "suites"
 REPORTS_DIR = PACKAGE_ROOT / "reports"
+BASELINES_DIR = PACKAGE_ROOT / "baselines"
 
 
 def _suite_path(suite: str) -> Path:
@@ -30,12 +34,26 @@ def _suite_path(suite: str) -> Path:
     return SUITES_DIR / f"{suite}.yaml"
 
 
+def _suite_paths(suites: list[str]) -> list[Path]:
+    """Each `--suite`, in the order given: a name, a file, or `all` for every suite in
+    `suites/`. A suite named twice runs once, however each time spells its file."""
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for suite in suites:
+        expanded = sorted(SUITES_DIR.glob("*.yaml")) if suite == "all" else [_suite_path(suite)]
+        for path in expanded:
+            if path.resolve() not in seen:
+                seen.add(path.resolve())
+                paths.append(path)
+    return paths
+
+
 def _run(args: argparse.Namespace) -> int:
     build_spec = personas.PERSONAS.get(args.persona)
     if build_spec is None:
         print(
             f"agent-evals run: no persona named {args.persona!r} is registered in "
-            "agent_evals.personas (Pedro's spec arrives with PD-15)",
+            "agent_evals.personas",
             file=sys.stderr,
         )
         return 1
@@ -44,21 +62,42 @@ def _run(args: argparse.Namespace) -> int:
     from agent.models import catalogue
     from agent.models.adapters import build_chat_model
     from agent_evals.evaluators import load_suite
-    from agent_evals.runner import OverCeiling, run_suite
-    from agent_evals.worlds import UnknownWorld
+    from agent_evals.report import colliding_suites
+    from agent_evals.runner import OverCeiling, run_suites
+    from agent_evals.worlds import WORLDS, UnknownWorld
     from shared.logging_config import configure_logging
 
     configure_logging()
-    suite_path = _suite_path(args.suite)
-    try:
-        dataset = load_suite(suite_path)
-    except FileNotFoundError as exc:
-        print(f"agent-evals run: {exc}", file=sys.stderr)
-        return 1
-    except (ValueError, yaml.YAMLError) as exc:
-        # A pydantic ValidationError is a ValueError: a case that doesn't fit the case model.
-        reason = " ".join(str(exc).split())
-        print(f"agent-evals run: suite {suite_path} is invalid: {reason}", file=sys.stderr)
+    # Every suite is read and checked before anything runs: one bad file stops the whole run.
+    datasets = []
+    for suite_path in _suite_paths(args.suite):
+        try:
+            dataset = load_suite(suite_path)
+        except FileNotFoundError as exc:
+            print(f"agent-evals run: {exc}", file=sys.stderr)
+            return 1
+        except (ValueError, yaml.YAMLError) as exc:
+            # A pydantic ValidationError is a ValueError: a case that doesn't fit the case model.
+            reason = " ".join(str(exc).split())
+            print(f"agent-evals run: suite {suite_path} is invalid: {reason}", file=sys.stderr)
+            return 1
+        unknown = sorted({c.inputs.world for c in dataset.cases} - set(WORLDS))
+        if unknown:
+            print(
+                f"agent-evals run: suite {suite_path}: no world named {', '.join(unknown)}",
+                file=sys.stderr,
+            )
+            return 1
+        datasets.append(dataset)
+    names = [d.name for d in datasets]
+    colliding = colliding_suites(names)
+    if colliding:
+        print(
+            "agent-evals run: suites whose report files would share a name "
+            f"({', '.join(repr(n) for n in colliding)}); a run's reports are named after their "
+            "suites",
+            file=sys.stderr,
+        )
         return 1
     try:
         entry = catalogue.load_catalogue(catalogue.DEFAULT_CATALOGUE_PATH).get(args.model)
@@ -69,13 +108,26 @@ def _run(args: argparse.Namespace) -> int:
         print(f"agent-evals run: the model catalogue is invalid: {exc}", file=sys.stderr)
         return 1
 
+    spec = build_spec()
+    listed = spec.model_policy.models
+    if listed and entry.id not in listed and not args.off_policy_model:
+        # Refused here, before any model is built: the runner would refuse every case anyway.
+        print(
+            f"agent-evals run: {entry.id} is not in {spec.name}'s model policy "
+            f"({', '.join(listed)}); pass --off-policy-model to evaluate {spec.name} on it "
+            "anyway, recorded as off policy",
+            file=sys.stderr,
+        )
+        return 1
+
     # One client for the whole run: the adapter holds no per-conversation state.
     model = build_chat_model(entry)
 
     async def run():
-        return await run_suite(
-            dataset,
-            spec=build_spec(),
+        return await run_suites(
+            datasets,
+            spec=spec,
+            off_policy_model=args.off_policy_model,
             model_factory=lambda _inputs: model,
             model_ref=entry.model_ref,
             out_dir=args.out,
@@ -90,14 +142,103 @@ def _run(args: argparse.Namespace) -> int:
         print(f"agent-evals run: {exc}", file=sys.stderr)
         return 1
     except UnknownWorld as exc:
-        print(f"agent-evals run: suite {suite_path}: {exc.args[0]}", file=sys.stderr)
+        print(f"agent-evals run: {exc.args[0]}", file=sys.stderr)
         return 1
-    if result.json_path is None:
-        print(f"agent-evals run: suite {dataset.name!r} has no cases; nothing run")
+    if result.run_dir is None:
+        print(f"agent-evals run: no cases in {', '.join(names)}; nothing run")
         return 0
-    print(result.json_path)
-    print(result.markdown_path)
+    # The run's directory first, then its summary and each suite's reports.
+    print(result.run_dir)
+    print(result.summary_path)
+    for suite in result.suites:
+        if suite.json_path is not None:
+            print(suite.json_path)
+            print(suite.markdown_path)
     return 0
+
+
+def _read_json(path: Path, what: str) -> dict | None:
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        print(f"agent-evals: no {what} at {path}", file=sys.stderr)
+    except json.JSONDecodeError as exc:
+        print(f"agent-evals: {what} {path} isn't JSON: {exc}", file=sys.stderr)
+    return None
+
+
+def _shape_error(document: object) -> str | None:
+    """Why `document` isn't a run report or a baseline, or None if it has what `baseline` and
+    `compare` read: the suite's name and the summary's counts."""
+    if not isinstance(document, dict):
+        return "it isn't a JSON object"
+    metadata, summary = document.get("metadata"), document.get("summary")
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("suite"), str):
+        return "it has no metadata.suite"
+    if not isinstance(summary, dict):
+        return "it has no summary"
+    missing = [
+        key
+        for key, kind in (("passed", int), ("failed", int), ("graders", dict), ("cases", list))
+        if not isinstance(summary.get(key), kind)
+    ]
+    if missing:
+        return f"its summary has no {', '.join(missing)}"
+    return None
+
+
+def _read_report(path: Path, what: str) -> dict | None:
+    document = _read_json(path, what)
+    if document is None:
+        return None
+    reason = _shape_error(document)
+    if reason is not None:
+        print(f"agent-evals: {path} isn't a run {what}: {reason}", file=sys.stderr)
+        return None
+    return document
+
+
+def _baseline(args: argparse.Namespace) -> int:
+    from agent_evals.baseline import write_baseline
+
+    report = _read_report(args.report, "report")
+    if report is None:
+        return 1
+    if report["metadata"].get("off_policy_model") and not args.off_policy_model:
+        # Baselines are for the model the persona ships on; another model's rates would pass for
+        # the persona's in every later compare.
+        print(
+            f"agent-evals baseline: {args.report} is a run off policy, on a model the persona "
+            "doesn't ship on; pass --off-policy-model to write it anyway",
+            file=sys.stderr,
+        )
+        return 1
+    print(write_baseline(report, args.out))
+    return 0
+
+
+def _compare(args: argparse.Namespace) -> int:
+    from agent_evals.baseline import compare, render_comparison
+
+    report = _read_report(args.report, "report")
+    if report is None:
+        return 1
+    baseline_path = args.baseline or BASELINES_DIR / f"{report['metadata']['suite']}.json"
+    baseline = _read_report(baseline_path, "baseline")
+    if baseline is None:
+        return 1
+    try:
+        comparison = compare(report, baseline)
+    except (KeyError, TypeError, ZeroDivisionError) as exc:
+        # A case or grader entry deeper than the shape check looks.
+        print(
+            f"agent-evals compare: {args.report} or {baseline_path} has a malformed summary "
+            f"entry ({type(exc).__name__}: {exc})",
+            file=sys.stderr,
+        )
+        return 1
+    print(render_comparison(comparison), end="")
+    return 1 if comparison.regressed else 0
 
 
 def _positive_int(value: str) -> int:
@@ -123,11 +264,22 @@ def _build_parser() -> argparse.ArgumentParser:
 
     run = subparsers.add_parser(
         "run",
-        help="Run one suite on one model. Costs money on a cloud model: start it by hand only.",
+        help="Run suites on one model. Costs money on a cloud model: start it by hand only.",
     )
-    run.add_argument("--suite", required=True, help="a suite name in suites/, or a suite file")
+    run.add_argument(
+        "--suite",
+        required=True,
+        action="append",
+        help="a suite name in suites/, a suite file, or `all`; repeat it to run several suites "
+        "as one run, sharing one cost ceiling and one reports directory",
+    )
     run.add_argument("--model", required=True, help="a catalogue id, e.g. anthropic:<model>")
     run.add_argument("--persona", default="pedro", help="the persona to evaluate (default: pedro)")
+    run.add_argument(
+        "--off-policy-model",
+        action="store_true",
+        help="run the persona on a model its policy doesn't list; reports and baselines say so",
+    )
     run.add_argument("--repeats", type=_positive_int, default=1, help="runs per case (default: 1)")
     run.add_argument(
         "--max-cost",
@@ -145,6 +297,33 @@ def _build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=REPORTS_DIR, help=f"reports directory (default: {REPORTS_DIR})"
     )
     run.set_defaults(handler=_run)
+
+    baseline = subparsers.add_parser(
+        "baseline", help="Write a run's report as its suite's baseline. Free: reads files only."
+    )
+    baseline.add_argument("report", type=Path, help="a run's JSON report")
+    baseline.add_argument(
+        "--out", type=Path, default=BASELINES_DIR, help=f"directory (default: {BASELINES_DIR})"
+    )
+    baseline.add_argument(
+        "--off-policy-model",
+        action="store_true",
+        help="write it even though the run was on a model outside the persona's policy",
+    )
+    baseline.set_defaults(handler=_baseline)
+
+    compare = subparsers.add_parser(
+        "compare",
+        help="Compare a run's report with its suite's baseline; exits 1 if a rate regressed.",
+    )
+    compare.add_argument("report", type=Path, help="a run's JSON report")
+    compare.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help=f"the baseline file (default: {BASELINES_DIR}/<suite>.json)",
+    )
+    compare.set_defaults(handler=_compare)
     return parser
 
 

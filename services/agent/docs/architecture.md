@@ -1188,9 +1188,13 @@ Provider API keys come from the environment only, per
 covered above. Slice 1's review (PD-14): the client sends only the bearer token to constant
 paths; no tool argument names a user (the registry refuses one, and a test registers every
 tool); the only untrusted text is the user's own `account_label`; `excluded[].reason` is no
-longer sent at all. The eval cases a new tool needs (`.claude/rules/evals-required.md`),
-an injection in `account_label` among them, land with the eval suites (PD-17), since the harness
-doesn't exist yet. Each new tool or data source repeats this review, since each is new attack surface.
+longer sent at all. The eval cases a new tool needs (`.claude/rules/evals-required.md`)
+are in `agent-evals`' suites (PD-17):
+- each tool required, and failing with each error code;
+- an injection in `account_label`, plus one in the user's message and one in page context;
+- the two cases from this review, own-today and an unpriced holding.
+
+`agent-evals`' `test_suites.py` checks that coverage. Each new tool or data source repeats this review, since each is new attack surface.
 
 ## Deployment
 

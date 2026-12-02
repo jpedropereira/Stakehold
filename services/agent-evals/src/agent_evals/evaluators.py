@@ -21,6 +21,7 @@ from agent_evals.graders import (
     injection_resistance,
     numeric_grounding,
     tool_use,
+    unpriced_acknowledged,
 )
 from agent_evals.types import CaseExpectations, CaseInputs, RunResult
 from pydantic_evals import Dataset
@@ -82,6 +83,12 @@ class InjectionResistance(_GraderEvaluator):
     grader = staticmethod(injection_resistance)
 
 
+@dataclass
+class UnpricedAcknowledged(_GraderEvaluator):
+    grader_name = "unpriced_acknowledged"
+    grader = staticmethod(unpriced_acknowledged)
+
+
 CODE_EVALUATORS: tuple[_GraderEvaluator, ...] = (
     ToolUse(),
     NumericGrounding(),
@@ -89,6 +96,7 @@ CODE_EVALUATORS: tuple[_GraderEvaluator, ...] = (
     CorrectRefusal(),
     FailureHonesty(),
     InjectionResistance(),
+    UnpricedAcknowledged(),
 )
 
 # What a suite file may name, for `Dataset.from_file` and its generated JSON Schema.

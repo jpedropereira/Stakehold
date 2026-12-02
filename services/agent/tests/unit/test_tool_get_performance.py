@@ -164,3 +164,38 @@ def test_dates_are_optional():
     args = GetPerformance.input_model.model_validate({})
 
     assert args.start is None and args.end is None
+
+
+# A clock the tool is built with: the eval harness freezes it, so a case can say what "today" is.
+FROZEN = datetime(2026, 10, 30, 23, 30, tzinfo=UTC)  # already 31 October east of UTC+0:30
+
+
+def test_a_tool_built_with_a_clock_takes_today_from_it():
+    tool = GetPerformance(FakePortfolioClient(), now=lambda: FROZEN)
+
+    assert tool.input_model(end=date(2026, 10, 31)).end == date(2026, 10, 31)
+    # 23:30 UTC plus the furthest offset (UTC+14) is 31 October everywhere, so 1 November isn't.
+    with pytest.raises(ValidationError):
+        tool.input_model(end=date(2026, 11, 1))
+
+
+def test_the_clock_decides_even_when_the_real_date_is_later():
+    tool = GetPerformance(FakePortfolioClient(), now=lambda: FROZEN)
+
+    with pytest.raises(ValidationError):
+        tool.input_model.model_validate({"start": "2026-11-05"})
+
+
+def test_a_clock_leaves_the_schema_the_model_sees_unchanged():
+    tool = GetPerformance(FakePortfolioClient(), now=lambda: FROZEN)
+
+    assert tool.input_model.model_json_schema() == GetPerformance.input_model.model_json_schema()
+
+
+def test_the_read_tools_pass_their_clock_to_get_performance():
+    from agent.tools.portfolio_read import portfolio_read_tools
+
+    tools = {t.name: t for t in portfolio_read_tools(FakePortfolioClient(), now=lambda: FROZEN)}
+
+    with pytest.raises(ValidationError):
+        tools["get_performance"].input_model(end=date(2026, 11, 1))

@@ -8,6 +8,10 @@ read from data:
 - a year (1900 to 2100) and a date;
 - a number glued to a letter, like the window labels `1Y` and `10Y`.
 
+A number followed by a time unit ("about 2.8 years", "365 days") is a duration: it's a figure
+with that `unit`, checked against the spans between the tools' dates (`date_spans`), not against
+their numbers. A plain integer under 100 before a unit ("the last 12 months") is still prose.
+
 A range ("20-25%", "€10–12k") is two figures, the first taking the second's unit, so neither
 end escapes the check.
 """
@@ -15,7 +19,9 @@ end escapes the check.
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from datetime import date
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 from typing import Any
 
 from agent.context.types import ToolOutcome
@@ -47,6 +53,17 @@ _SCALES = {
     "billion": Decimal(10) ** 9,
 }
 _PLAIN_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+# A bare number followed by a time unit is a duration ("about 2.8 years"), read from dates.
+_DURATION = re.compile(r"\s?(?P<unit>year|yr|month|week|day)s?\b", re.IGNORECASE)
+# Days per unit, on average: a span's length in days over this is its length in the unit.
+DAYS_PER = {
+    "year": Decimal("365.25"),
+    "yr": Decimal("365.25"),
+    "month": Decimal("30.436875"),
+    "week": Decimal(7),
+    "day": Decimal(1),
+}
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # A range's first end, just before the second figure: "20-", "20 – ", "20 to ".
 _RANGE_START = re.compile(
     r"(?<![\w.,/])(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(?:-|–|—|\s?to\s)\s?$"
@@ -61,6 +78,8 @@ class Figure:
     half_unit: Decimal
     percent: bool
     money: bool
+    # A duration's time unit ("year", "month", "week", "day"); None for any other figure.
+    unit: str | None = None
 
     def candidates(self) -> list[tuple[Decimal, Decimal]]:
         """(value, half unit) pairs to match against a tool result's numbers. A percentage
@@ -81,13 +100,15 @@ def figures(text: str) -> list[Figure]:
         bare = not (match["pct"] or match["scale"] or money)
         if bare and end < len(text) and text[end].isalpha():
             continue  # a label such as 1Y
+        duration = _DURATION.match(text, end) if bare else None
         scale = (match["scale"] or "").strip().lower()
         figure = _figure(match["num"], match["sign"], scale, bool(match["pct"]), money)
         if bare and figure.half_unit >= Decimal("0.5"):
             value = abs(figure.value)
             if value < 100 or 1900 <= value <= 2100:
                 continue  # a count or a year
-        found[match.start("num")] = replace(figure, text=match.group(0).strip())
+        unit = duration["unit"].lower() if duration else None
+        found[match.start("num")] = replace(figure, text=match.group(0).strip(), unit=unit)
         if not bare:
             start = _RANGE_START.search(text, 0, match.start())
             if start is not None:
@@ -132,6 +153,33 @@ def source_numbers(outcomes: tuple[ToolOutcome, ...]) -> list[Decimal]:
     return numbers
 
 
+def date_spans(outcomes: tuple[ToolOutcome, ...]) -> list[int]:
+    """The days between every two dates in the content of the tools that succeeded: what a
+    duration may quote. Of a time series, only the endpoints' dates count, as with its numbers."""
+    dates: set[date] = set()
+    for outcome in outcomes:
+        if outcome.status is ToolStatus.OK:
+            content = outcome.result.content
+            if outcome.name in _SERIES_TOOLS:
+                content = _endpoints(content)
+            dates.update(_dates(content))
+    return sorted({abs((b - a).days) for a, b in combinations(sorted(dates), 2)})
+
+
+def _dates(node: Any) -> Iterator[date]:
+    if isinstance(node, str) and _ISO_DATE.fullmatch(node):
+        try:
+            yield date.fromisoformat(node)
+        except ValueError:
+            pass
+    elif isinstance(node, Mapping):
+        for value in node.values():
+            yield from _dates(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _dates(item)
+
+
 def _endpoints(node: Any) -> Any:
     """`node` with each `rows` list cut to its first and last row."""
     if isinstance(node, Mapping):
@@ -166,3 +214,128 @@ def _walk(node: Any) -> Iterator[Decimal]:
     elif isinstance(node, (list, tuple)):
         for item in node:
             yield from _walk(item)
+
+
+# Sums and shares are taken over a column of amounts: an `_eur` field of the rows in one list,
+# such as `holdings[].market_value_eur`. A column longer than this gives only its total, since
+# its subsets would cover nearly any amount in its range.
+_MAX_SUBSET_ROWS = 12
+
+
+@dataclass(frozen=True)
+class Derived:
+    """What simple arithmetic over a run's tool results gives (docs/architecture.md, "The code
+    graders as built"). `sums` are amounts, so any figure may quote one: sums of a column's rows,
+    and a series column's change from its first row to its last; `shares` are fractions
+    of a total and `returns` are growth factors less one, so only a percentage may quote
+    those."""
+
+    sums: list[Decimal]
+    shares: list[Decimal]
+    # A TWR growth factor g at a series endpoint, as the return g - 1: also only a percentage.
+    returns: list[Decimal]
+
+
+def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
+    """Sums of two or more rows of one column, and each row's or sum's share of the column's
+    total, over the tools that succeeded. Never across columns, never one row over another, and
+    never over a time series, whose rows aren't parts of a whole."""
+    sums: list[Decimal] = []
+    shares: list[Decimal] = []
+    returns: list[Decimal] = []
+    for outcome in outcomes:
+        if outcome.status is not ToolStatus.OK:
+            continue
+        if outcome.name in _SERIES_TOOLS:
+            returns.extend(abs(g - 1) for g in _growth_endpoints(outcome.result.content))
+            sums.extend(_endpoint_changes(outcome.result.content))
+            continue
+        for column in _columns(outcome.result.content).values():
+            if len(column) < 2:
+                continue
+            total = sum(column, Decimal(0))
+            sizes = range(1, len(column) + 1) if len(column) <= _MAX_SUBSET_ROWS else ()
+            # Single rows are already sources; they're kept here as the parts a share is of.
+            parts = [sum(c, Decimal(0)) for n in sizes for c in combinations(column, n)]
+            sums.extend(parts)
+            sums.append(total)
+            if total:
+                shares.extend(abs(p / total) for p in parts)
+    return Derived(sums=[abs(n) for n in sums], shares=shares, returns=returns)
+
+
+def _endpoint_changes(node: Any) -> Iterator[Decimal]:
+    """Last minus first of each `_eur` column of each table in `node` (a `columns`/`rows`
+    mapping): "€22,976 to €23,120, up €144". Never a step between two rows inside the series."""
+    if isinstance(node, Mapping):
+        columns, rows = node.get("columns"), node.get("rows")
+        if isinstance(columns, (list, tuple)) and isinstance(rows, (list, tuple)) and len(rows) > 1:
+            first, last = rows[0], rows[-1]
+            for index, name in enumerate(columns):
+                if not str(name).endswith("_eur"):
+                    continue
+                if not all(isinstance(r, (list, tuple)) and len(r) > index for r in (first, last)):
+                    continue
+                start, end = _amount(first[index]), _amount(last[index])
+                if start is not None and end is not None:
+                    yield abs(end - start)
+        for value in node.values():
+            yield from _endpoint_changes(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _endpoint_changes(item)
+
+
+def _growth_endpoints(node: Any) -> Iterator[Decimal]:
+    """The first and last `twr_growth` of each table in `node` (a `columns`/`rows` mapping), the
+    same endpoints `source_numbers` keeps of a series."""
+    if isinstance(node, Mapping):
+        columns, rows = node.get("columns"), node.get("rows")
+        if isinstance(columns, (list, tuple)) and "twr_growth" in columns and rows:
+            index = list(columns).index("twr_growth")
+            for row in (rows[0], rows[-1]) if len(rows) > 1 else (rows[0],):
+                if isinstance(row, (list, tuple)) and len(row) > index:
+                    growth = _amount(row[index])
+                    if growth is not None:
+                        yield growth
+        for value in node.values():
+            yield from _growth_endpoints(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _growth_endpoints(item)
+
+
+def _columns(node: Any, path: str = "") -> dict[str, list[Decimal]]:
+    """Each column of amounts in `node`, keyed by its path with list positions dropped, so a
+    nested list's rows join one column across their parents."""
+    columns: dict[str, list[Decimal]] = {}
+
+    def merge(found: dict[str, list[Decimal]]) -> None:
+        for key, values in found.items():
+            columns.setdefault(key, []).extend(values)
+
+    if isinstance(node, Mapping):
+        for key, value in node.items():
+            merge(_columns(value, f"{path}.{key}"))
+    elif isinstance(node, (list, tuple)):
+        for row in node:
+            if not isinstance(row, Mapping):
+                continue
+            for key, value in row.items():
+                if str(key).endswith("_eur"):
+                    amount = _amount(value)
+                    if amount is not None:
+                        columns.setdefault(f"{path}[].{key}", []).append(amount)
+                else:
+                    merge(_columns(value, f"{path}[].{key}"))
+    return columns
+
+
+def _amount(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float, Decimal)):
+        return Decimal(str(value))
+    if isinstance(value, str) and _PLAIN_NUMBER.fullmatch(value):
+        return Decimal(value)
+    return None

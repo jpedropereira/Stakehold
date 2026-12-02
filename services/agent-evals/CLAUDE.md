@@ -2,9 +2,10 @@
 
 The `agent_evals` package is the offline eval harness for the agents in `agent`, Pedro first. It
 answers questions unit tests can't: is this prompt change better or worse, is this local model good
-enough, did a model upgrade regress grounding. The harness foundation is built (PD-16): the
-synthetic worlds, the task over `AgentRunner`, the code graders, the cost guard, the reports and
-`agent-evals run`. No suite, baseline or judge exists yet. Read
+enough, did a model upgrade regress grounding. Built: the synthetic worlds, the task over
+`AgentRunner`, the code graders, the cost guard, the reports, the CLI (`run`, `baseline`,
+`compare`), Pedro as the persona, four suites in `suites/`, and their committed baselines in
+`baselines/` (PD-16, PD-17). No judge until PD-18. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`).
 
@@ -48,8 +49,18 @@ uv run pytest services/agent-evals                 # free: unit tests and the fa
 ```
 
 The paid CLI is `agent-evals run --suite <name or file> --model <catalogue id>`. Don't run it
-yourself: say which suite and model, and the estimated cost, and let the user start it. It has
-no persona to run until Pedro's spec exists (PD-15), and `agent-evals compare` isn't built yet.
+yourself: say which suite and model, and the estimated cost, and let the user start it. How a
+person runs it and reads the reports is in [`README.md`](README.md); keep that file current when
+the CLI, the suites or the graders change. `agent-evals baseline` and `agent-evals compare`
+read reports only and are free to run.
+
+Pedro's model policy allows only `anthropic:claude-sonnet-5-5`. `run` refuses another model
+unless given `--off-policy-model`, which records the run as off policy. Baselines are for the
+model Pedro ships on, so don't write one from an off-policy run (`baseline` refuses one unless
+given `--off-policy-model`). A suite's cases are held to `tests/unit/test_suites.py`: each read
+tool needs a case that requires it and one where it fails, and the injection suite one case per
+untrusted source the harness can reach. A new tool or data source extends those, per `agent`'s
+`evals-required.md`.
 
 Worlds live in `src/agent_evals/worlds/`. A new one is built with `_shapes.py`'s helpers, and
 `tests/unit/test_worlds.py` validates it against `portfolio`'s own response models. A world that
@@ -57,12 +68,14 @@ fails there would have drifted from the real API.
 
 ## Results
 
-Reports (JSON plus a markdown summary) go to `reports/`, which is gitignored. Export to Phoenix
+A run's reports (`summary.md`, and each suite's JSON and markdown) go to one directory,
+`reports/<time>-<model>/`, which is gitignored. Export to Phoenix
 isn't built yet. Once it is, a run with `OTEL_EXPORTER_OTLP_ENDPOINT` set will send its spans,
 with their synthetic content, to `agent`'s self-hosted Phoenix under the `agent-evals` project,
 for reading transcripts. That's optional: the smoke test and CI never need Phoenix, and Phoenix
-is never the record of a result. Baselines are committed, one per suite. A change that intends
-to move a number updates the baseline in the same change.
+is never the record of a result. Baselines are committed, one per suite, in `baselines/`, written
+from a report with `agent-evals baseline`. A change that intends to move a number updates the
+baseline in the same change.
 
 ## Rules
 

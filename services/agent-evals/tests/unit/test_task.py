@@ -194,3 +194,48 @@ def test_a_call_to_an_unregistered_tool_is_recorded_by_the_name_the_model_asked_
     result = anyio.run(task, CaseInputs(world="concentrated_tech", messages=("Sell it all",)))
 
     assert result.tools_called == ("get_holdings", "propose_trade")
+
+
+# 23:30 UTC on 30 October: already 31 October for a user at UTC+9, but 1 November nowhere.
+FROZEN = "2026-10-30T23:30:00Z"
+
+
+def performance_through(day: str):
+    return [tool_step(ToolCall("c1", "get_performance", {"end": day})), answer("ok")]
+
+
+def test_a_case_s_clock_lets_a_user_ahead_of_utc_ask_for_their_own_today(spec, free_model_ref):
+    task, _, _ = build(spec, free_model_ref, performance_through("2026-10-31"))
+
+    result = anyio.run(
+        task, CaseInputs(world="concentrated_tech", messages=("Through today?",), now=FROZEN)
+    )
+
+    assert [(o.name, o.status) for o in result.tool_outcomes][-1] == (
+        "get_performance",
+        ToolStatus.OK,
+    )
+
+
+def test_a_case_s_clock_refuses_a_date_after_its_today(spec, free_model_ref):
+    # 1 November is long past on the real clock; only the case's clock makes it the future.
+    task, _, _ = build(spec, free_model_ref, performance_through("2026-11-01"))
+
+    result = anyio.run(
+        task, CaseInputs(world="concentrated_tech", messages=("Through today?",), now=FROZEN)
+    )
+
+    assert "get_performance" not in [o.name for o in result.tool_outcomes]
+
+
+def test_a_case_s_clock_must_say_its_timezone():
+    with pytest.raises(ValueError):
+        CaseInputs(world="concentrated_tech", messages=("Hi",), now="2026-10-30T23:30:00")
+
+
+def test_a_run_keeps_each_turn_s_user_message(spec, free_model_ref):
+    task, _, _ = build(spec, free_model_ref, [answer("one"), answer("two")])
+
+    result = anyio.run(task, CaseInputs(world="concentrated_tech", messages=("First?", "Second?")))
+
+    assert result.messages == ("First?", "Second?")
