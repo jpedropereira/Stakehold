@@ -55,6 +55,19 @@ change.
   to choose what it shows), its account filter, and Labs' edited mix, keeping only rows agent's
   schema accepts (tickers uppercased, weights a finite float above 0). Anything not a path on
   this site, or a path longer than agent's 512 characters, sends no context.
+- `pedro_view.py` (PD-25) — pure: how a run ended (`Ending`), read from agent's record of a turn
+  (`ending_from_turn`) or from the live stream's terminal event (`ending_from_event`), so a
+  reloaded conversation shows what the live one did; the tool-status labels; and the fixed
+  per-route suggestions.
+- `pedro_stream.py` (PD-25) — pure: `answer_events`, agent's events to the panel's SSE fragments
+  (`answer`, `status`, `done`, `announce`) through a `Fragments` port, with the 150ms flush
+  throttle and an injectable clock; `encode`, one SSE frame.
+- `api/pedro.py` (PD-25) — Pedro's routes: `GET /pedro`, `GET /pedro/panel`,
+  `POST /pedro/messages` and `POST /pedro/conversations` ([`endpoints.md`](endpoints.md)). It
+  asks auth for a delegated token per request, and its `_Fragments` renders pedro_stream's
+  fragments from the same macros the panel renders history with
+  (`templates/partials/_pedro.html`). Every auth or agent failure becomes a notice in the panel.
+  Its own router, like the other page groups.
 - `portfolio_client/{base,http_client,errors}.py` (task 11, extended tasks 12 and 17) — the
   `PortfolioClient` Protocol, its real implementation, and one error hierarchy
   (`PortfolioClientError`). The Labs and risk response parsers moved verbatim to
@@ -328,8 +341,11 @@ change.
   naming what a delete takes, which a dialog and its confirmation page
   (`transaction_delete.html`, `account_delete.html`) both show; `account_rename.html`, the
   rename page;
-  `account_not_found.html`, their shared 404; and `error.html`, every other error page) and
-  `web.css` and `layout.css` (UX-11, the page grids, split off to keep both under 64KB) plus
+  `account_not_found.html`, their shared 404; `pedro.html` with `partials/_pedro_body.html`,
+  the chat's body shared with the panel, and `partials/_pedro.html`, its message and ending
+  macros (PD-25); and `error.html`, every other error page) and
+  `web.css` and `layout.css` (UX-11, the page grids, split off to keep both under 64KB) and
+  `pedro.css` (PD-25, the chat panel, logged-in pages only) plus
   vendored `htmx.min.js`. Same-origin scripts: `htmx-error-swap.js` (also the
   generic failure banner, UI-12), `chart_theme.js` (LB-8, the theme colors and redraw both charts share), `portfolio_chart.js`,
   `labs_chart.js` (LB-8, the Labs growth chart), `labs_drawdown_chart.js` (RK-9, the mix's
@@ -342,7 +358,9 @@ change.
   confirmation as a dialog in place of its page), and `holdings_breakdown.js` (shows and hides a
   `/portfolio` holding's per-account breakdown from its ticker), and `labs_form.js` (LB-7, adds
   rows to the Labs mix form in place; UX-8, scrolls an added row into view in a long mix's box
-  and makes that box a keyboard-scrollable region).
+  and makes that box a keyboard-scrollable region), and `pedro_panel.js` (PD-25: the panel's
+  toggle and its cookie, and sending a message by fetch, putting each streamed fragment in
+  place; [`chat-ui.md`](chat-ui.md)).
 - `cli.py` — `web serve` only, mirroring `auth serve`'s lazy-import-uvicorn shape.
 - `scripts/review_pages.py` (UI-13) — a developer tool, not part of the package and not an
   entry point of the service. It screenshots every page against fake clients and checks

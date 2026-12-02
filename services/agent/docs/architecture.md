@@ -29,8 +29,7 @@
   API" below;
 - the consent routes (PD-26): `GET`/`PUT /consent`, which `web`'s settings screen calls.
 
-`web` calls only the consent routes so far (PD-26); the chat panel that calls the conversation
-routes is PD-25. Sections below describe the *intended* design
+`web`'s chat panel and settings screen call the API (PD-24, PD-25, PD-26). Sections below describe the *intended* design
 unless they say what's built, and each says plainly what's decided and what's deferred. When code lands, this document is updated in the same
 change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 

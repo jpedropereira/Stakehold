@@ -386,6 +386,24 @@ out of that one. All four count as part of this document under `.claude/rules/ar
   own box (`ui-architecture.md`, "Page width"). A stacked row still cuts a long reference off
   with an ellipsis, its full value in a `title` tooltip.
 
+- **Pedro's chat (PD-25): `web` stands between the browser and `agent`, and renders every byte.**
+  The design and its states are [`chat-ui.md`](chat-ui.md); what the routes do is
+  [`endpoints.md`](endpoints.md). The decisions that shape the server side:
+  - *No page view calls `agent`.* The panel's body loads after the page, and every `auth` or
+    `agent` failure is a notice inside the panel, so `agent` being slow or down costs the pages
+    nothing (agent's chat UX contract). `/health` never probes it.
+  - *A delegated token per request*, asked of `auth` with the browser's cookie and never stored.
+    `agent` takes the user from the token alone.
+  - *Server-rendered fragments over SSE*, read by a fetch-stream script: the browser never builds
+    markup, so `web`'s templates keep sole control of escaping, model text above all
+    (`pedro_markdown.py`). Rejected: the htmx SSE extension, GET-only, so it couldn't carry the
+    CSRF token or the message.
+  - *One answer path for both browsers.* The script's request streams; a plain form post reads the
+    same events to the end, then redirects. A message `agent` would refuse (empty, over its 4,000
+    characters) is stopped here, so it reads as what it is rather than as "unavailable".
+  - *A conversation id from the form is used only if it's a UUID*: it becomes a path segment of
+    `agent`'s URL.
+
 ## Endpoint surface
 
 Every route `web` serves, with what it requires and which upstream calls it makes, is in

@@ -23,7 +23,16 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from web import settings as settings_module
-from web.api import deletion, holdings, overview, portfolio, risk, routes, tickers
+from web.api import (
+    deletion,
+    holdings,
+    overview,
+    pedro,
+    portfolio,
+    risk,
+    routes,
+    tickers,
+)
 from web.api.app import create_app
 from web.api.deps import get_auth_client, get_portfolio_client
 from web.auth_client.base import AuthResult, AuthUser
@@ -630,7 +639,8 @@ def _css():
 def test_web_css_stacks_tables_at_phone_width():
     blocks = re.findall(r"@media \(max-width: 600px\) \{(.*?)\n\}", _css(), re.S)
     assert blocks, "no phone-width media block for stacked tables"
-    assert ".stack-table" in blocks[0]
+    # Any of them: each stylesheet has its own phone-width block (pedro.css's sorts first).
+    assert any(".stack-table" in block for block in blocks)
 
 
 def test_stacked_table_labels_are_hidden_from_screen_readers():
@@ -682,14 +692,42 @@ def test_review_script_covers_every_page():
             holdings.router,
             portfolio.router,
             risk.router,
+            pedro.router,
         )
         for route in router.routes
-        if "GET" in route.methods
+        # /pedro/panel is a fragment, not a page: the panel-open states below review it.
+        if "GET" in route.methods and route.path != "/pedro/panel"
     }
 
     reviewed = {page.path.split("?", 1)[0] for page in _review_script().PAGES}
 
     assert page_routes <= reviewed, f"not reviewed: {sorted(page_routes - reviewed)}"
+
+
+def test_review_script_opens_pedros_panel_in_each_state():
+    """PD-25: the panel's contrast and focus are checked in both themes at every width, with a
+    conversation, empty, and with agent down."""
+    states = {page.pedro for page in _review_script().PAGES if page.pedro}
+
+    assert states == {"chat", "empty", "down"}
+
+
+def test_review_script_docks_pedro_beside_every_split_page():
+    """PD-25: a docked panel takes about 424px from the page, so each page with a .split grid is
+    reviewed with it open, which checks the grids' container queries (layout-ui.md)."""
+    split_pages = {
+        "/",
+        "/portfolio",
+        "/accounts",
+        "/accounts/holdings",
+        "/transactions/new",
+        "/tickers/new",
+        "/labs",
+        "/admin/mappings",
+    }
+    docked = {page.path.split("?", 1)[0] for page in _review_script().PAGES if page.pedro}
+
+    assert split_pages <= docked, f"not reviewed docked: {sorted(split_pages - docked)}"
 
 
 def test_review_script_covers_every_chart_view_on_both_chart_pages():

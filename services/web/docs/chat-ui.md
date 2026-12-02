@@ -1,8 +1,12 @@
-# web chat panel (PD-24)
+# web chat panel (PD-24, PD-25)
 
-**Status: design agreed in PD-24. The consent screen it links to is built (PD-26, `/settings/pedro`);
-the panel itself isn't (PD-25).** When code lands, this file is updated in the same change,
-as `ui-architecture.md` is (`.claude/rules/architecture.md`).
+**Status: designed in PD-24, built in PD-25.** PD-26 built the consent screen the panel
+links to and the panel's on-load check (see "Consent needed"). This file is part
+of web's architecture documentation, so a change to the panel updates it in the same change
+(`.claude/rules/architecture.md`). The code: `api/pedro.py` (routes), `pedro_view.py` (endings,
+tool labels, suggestions), `pedro_stream.py` (events to fragments), `pedro_markdown.py`,
+`pedro_context.py`, `agent_client/`, `templates/partials/_pedro*.html`, `static/pedro_panel.js`
+and `static/pedro.css` ([`modules.md`](modules.md)).
 
 The contract this design works within is `agent`'s
 [Chat UX contract with `web`](../../agent/docs/architecture.md#chat-ux-contract-with-web):
@@ -101,9 +105,10 @@ Phone (≤ 600px)
   - `body` becomes a two-column grid when the panel is open: the page, then a 400px panel.
   - The panel is `position: sticky` and as tall as the viewport, so it stays beside the page as
     the page scrolls.
-  - The page keeps at least 880px, the old single column. With the panel, a 24px gap and the 3vw
-    gutters, that's a window of about 1400px. PD-25 measures it, as the LY breakpoints were
-    measured, and lists it by `--content-max`.
+  - The page keeps at least 880px, the old single column. Measured in PD-25: with the 400px
+    panel, the 24px gap, a right gutter and the page's own two 3vw gutters, the page is
+    0.91 × window − 424px, so 880px needs a window of 1433px. `chat-dock` is **1440px**, where
+    the page is 887px.
 - **Overlay**, between the stack breakpoint (600px) and `chat-dock`:
   - The same 400px panel is `position: fixed` on the right, over the page, with a hairline and the
     `--backdrop` shadow edge.
@@ -114,11 +119,18 @@ Phone (≤ 600px)
     page the user can't see.
   - Close (or Escape) removes `inert` and returns focus to "Ask Pedro".
   - At this width the button reads "Pedro" and shares the header's first row with the mark and
-    the user's name. PD-25 measures that row at 360px with a long display name.
+    the user's name. Measured at 360px with a 25-character name: it fits. From 481px to 900px the
+    nav takes a second row, since the button leaves no room for it beside a long name.
 - **Why `inert` and not a `<dialog>`.** One element has to be modal only on a phone. A `<dialog>`
   opened with `show()` versus `showModal()` would need re-opening whenever the window crosses the
   breakpoint, and `showModal()`'s top layer would hide the page on every width.
-- **CSS** goes in `layout.css`, beside `.split`. `web.css` is near the 64KB limit (UX-11).
+- **CSS** is in its own `pedro.css`, linked after `layout.css` for logged-in pages only. Not in
+  `layout.css`, as first planned: the panel sits beside the page by the *window's* width, while
+  `layout.css`'s grids now answer only to the page's own (container queries, which its tests
+  enforce), and `web.css` is near the 64KB limit (UX-11).
+- **Sharp edge: the overlay covers the header's right side**, "Ask Pedro" included, since it runs
+  from the top of the window. Close (`×`) and Escape close it. Starting it under the header would
+  need the header's height, which wraps and varies by page.
 
 ### Sharp edge: the page's layouts must respond to the page, not the window
 
@@ -156,10 +168,16 @@ viewport.
     `HttpOnly`, since the script writes it, and it holds nothing sensitive).
   - The server renders `<aside>` without `hidden` when the cookie says open. The panel then
     appears in the first paint, with no flash, the reason the theme is a server-read cookie.
+    The server also puts `pedro-open` on `<body>`, which the docked layout hangs off.
   - The body still loads lazily after the page, with `hx-trigger="load"` on the empty panel.
+  - A load the user didn't ask for never moves focus: it would take it from the page they're using.
   - Without JS the cookie is never set, so the panel never renders open, and `/pedro` is the path.
-  - *Assumption, for the owner to confirm in review:* the panel should stay open across
-    navigation. The alternative is closed on every page, which needs no cookie.
+  - Staying open across navigation was confirmed by the owner in PD-25. The alternative was
+    closed on every page, which needs no cookie.
+
+- **A load that fails.** Until the body arrives the panel shows its own close button, so a phone
+  always has a way out. A failed load shows "Couldn't load Pedro." with Try again, and reopening
+  the panel retries too. A body that loaded is kept, not fetched again.
 
 ### The `/pedro` page
 
@@ -200,7 +218,7 @@ From top to bottom, the panel's body (`GET /pedro/panel`, also the body of `/ped
    and the decisions are yours."*
    - Persona.md's "Not advice" keeps disclaimers out of Pedro's replies, so the panel says it once,
      here, instead.
-   - The wording is for the owner to confirm.
+   - The wording was confirmed by the owner in PD-25.
 
 ## States
 
@@ -250,11 +268,15 @@ as a `run_failed` reason, the state names the reason.
     (`architecture.md`, "Consent and model routing").
 - **On a turn.** A `consent_required` or `no_permitted_model` event renders the same block in the
   log. Consent can change between loading the panel and sending.
-- **Dependency.** Built in PD-26: `agent`'s `GET /consent`, read through web's `AgentClient`
-  with a token from `AuthClient.delegate_token` (web's [`architecture.md`](architecture.md), "Consent
-  screen"). If the read fails, the panel shows the composer, and the turn's own
-  `consent_required` catches it. Consent is resolved before every run, so a missed read can't
-  send anything.
+- **The on-load check** (PD-26) reads `agent`'s `GET /consent` with the panel's own token. With
+  `off`, the block takes the place of the composer, the suggestions, the greeting and New chat;
+  earlier messages stay. If the last message already ends in the block, it isn't shown twice. If
+  the read fails, the panel shows the composer, and the turn's own `consent_required` catches it.
+  Consent is resolved before every run, so a missed read can't send anything. A panel showing a
+  notice, or a draft to keep, skips the check for the same reason. `local_only` shows the composer:
+  the turn says whether a model is available.
+- **The settings link** goes to `/settings/pedro`, the consent screen (web's
+  [`architecture.md`](architecture.md), "Consent screen").
 
 ### Streaming and tool status
 
@@ -289,7 +311,8 @@ as a `run_failed` reason, the state names the reason.
   starts, for the panel's load or for a message:
   > **Pedro is unavailable right now.** Your pages work as usual. [Try again]
 - **Try again** repeats the panel load (`hx-get`), or re-sends the same message. The textarea
-  keeps it, since the post didn't start a run.
+  keeps it, since the post didn't start a run. A suggestion was never in the textarea, so the
+  script remembers it, and the user's own draft stays as it was.
 - Nothing else on the page changes. This is a warning banner (the `_banner.html` macro), not an
   error: Pedro being down isn't something the user did wrong.
 
@@ -344,6 +367,9 @@ until PD-25 runs them.
   `POST /pedro/messages` with the form's body. The body carries the `csrf_token`, the message or
   suggestion, the conversation id and the page context.
 - **CSRF.** The existing double-submit check (`api/csrf.py`), unchanged.
+- **New chat** while an answer streams ends that answer the same way, once the new body is in place.
+- **A redirect** means the session ended (or `auth` is down): the script goes to the login page. Any
+  other response that isn't an event stream shows the generic failure banner.
 - **Stop** aborts the fetch (`AbortController`). `web` sees the client disconnect and closes its
   stream to `agent`, which records the run as aborted and keeps its partial text.
 
@@ -351,13 +377,22 @@ until PD-25 runs them.
 
 `web` answers `text/event-stream`. Each SSE event carries one **server-rendered HTML fragment**:
 
-| Event | Fragment | Script does |
+| Event | Data | Script does |
 |---|---|---|
-| `user` | the user's message `<article>` | appends to the log |
+| `conversation` | the conversation's id (plain text) | sets the form's hidden `conversation_id`, so the next message continues it |
+| `user` | the user's message `<article>` | appends to the log, clears the textarea if it still holds the text sent |
 | `answer` | Pedro's whole message so far | replaces Pedro's message, by id |
 | `status` | the status line's content | replaces the status line |
 | `done` | Pedro's final message, plus any note (budget, incomplete) or banner | replaces Pedro's message, clears status, restores Send |
+| `notice` | why no answer could start: unavailable, busy in another tab, too long, empty | puts it above the composer, keeps the textarea's text |
+| `announce` | plain text for the screen-reader region | sets the region's `textContent` |
 
+- **`conversation` and `user` come only once `agent` has accepted the message.** A failure before
+  that is a `notice` alone (added in PD-25), so the textarea keeps the text and the notice's Try
+  again, a submit button for the composer, re-sends it.
+
+- **Text after a tool** starts a new paragraph. `agent` joins a saved reply's steps with a blank
+  line, so the live answer has to as well, or it would read differently after a reload.
 - **Fragments, not JSON.** The script never builds markup from model text, or from any text. Every
   fragment is escaped and rendered by `web`'s templates. That's the contract's "`web` keeps sole
   control of escaping", carried into the browser.
@@ -391,13 +426,16 @@ until PD-25 runs them.
 ### Sharp edges for PD-25
 
 - **`SecurityHeadersMiddleware` is a `BaseHTTPMiddleware`.** It must pass a streaming response
-  through as it streams, not buffer it. Check with a test that reads the first event before the
-  fake `agent` finishes.
+  through as it streams, not buffer it. Checked in PD-25: it does, on Starlette 1.6, and passes a
+  client disconnect through too. `test_pedro_pages.py` drives the app at the ASGI level for this,
+  since `TestClient` and httpx's ASGI transport both hand back a body only once the app has
+  finished.
 - **No buffering on the way out:**
   - set `Cache-Control: no-cache` and `X-Accel-Buffering: no` on the response;
   - any compression middleware added later must skip `text/event-stream`.
 - **The CSP needs no change.** A same-origin `fetch` is covered by `default-src 'self'`.
-- **Timeouts.** `web`'s read timeout to `agent` must outlast the 120s turn wall clock. Any proxy in
+- **Timeouts.** `web`'s read timeout to `agent` must outlast the 120s turn wall clock:
+  `WEB_AGENT_STREAM_TIMEOUT_SECONDS`, default 150, and refused at or under 120. Any proxy in
   front of `web` needs the same.
 
 ## Without JS
@@ -425,7 +463,8 @@ until PD-25 runs them.
 - **Focus.**
   - Opening the panel moves focus to the textarea. Close and Escape return it to "Ask Pedro".
   - Focus stays in the textarea after Send, so the next question can be typed straight away.
-  - On a lazy load, focus moves to the textarea once the body arrives.
+  - If the body hasn't loaded, focus waits on the close button, then moves to the textarea once
+    it arrives, but only when the user opened the panel. New chat and Try again do the same.
   - When focus is in the panel, Escape closes it, unless the user is composing with an IME.
 - **Keyboard.**
   - Enter sends, Shift+Enter is a new line.
@@ -468,11 +507,11 @@ renderer:
   the CSP's `img-src 'self'` is the backstop, not the plan.
 - **Headings become bold paragraphs.** A heading in a chat message would add a heading to the
   page's outline for every reply.
-- **Tables.** Recommended allowed, styled like `.positions-table`, with figures in mono. Pedro
-  rarely needs one (persona: "light markdown only"). *For the owner to confirm.*
-- **Library.** PD-25 chooses it. The workspace has no markdown library yet. markdown-it-py is the
-  obvious candidate: CommonMark, `html` off by option, and a link-validation hook. Verify against
-  its docs before relying on any of that.
+- **Tables.** Allowed (confirmed by the owner in PD-25), styled like `.positions-table`, with
+  figures in mono. Pedro rarely needs one (persona: "light markdown only").
+- **Library: markdown-it-py** (`pedro_markdown.py`), its CommonMark preset with `html` off and the
+  table rule on. Its `validateLink` would leave a refused link as raw `[text](url)` source, so
+  every link is parsed and a core rule drops the `href` of any not on this site instead.
 
 ## Page context
 
@@ -492,16 +531,10 @@ context (`architecture.md`, "Context assembly"):
   through tools. `agent` validates it and treats an unknown route as "unknown page". It carries no
   figures, so a tampered one can't smuggle any in (the contract).
 
-## Routes this implies (for PD-25)
+## Routes
 
-These are listed so PD-25 starts from them, not as a contract. PD-25 records the final shape in
-`architecture.md` and `endpoints.md`.
-
-- `GET /pedro`: the full page.
-- `GET /pedro/panel`: the panel fragment, with the latest conversation and the consent state.
-- `POST /pedro/messages`: send. It streams for the script and answers `303` for a plain post,
-  told apart by an `Accept: text/event-stream` header, which only the script sends.
-- `POST /pedro/conversations`: New chat.
+`GET /pedro`, `GET /pedro/panel`, `POST /pedro/messages` and `POST /pedro/conversations`, as
+planned here. Each one's behaviour, failures and statuses are in [`endpoints.md`](endpoints.md).
 
 ## Rejected alternatives
 
@@ -517,9 +550,9 @@ These are listed so PD-25 starts from them, not as a contract. PD-25 records the
 - **Client-side markdown.** The renderer has to be the one that controls escaping and links,
   which is the server.
 
-## Open questions for the owner
+## Answered in PD-25
 
-1. **Panel open across navigation**, through the `stakehold_pedro` cookie, or closed on every
-   page?
-2. **Tables in Pedro's answers**: allowed (recommended) or rendered as text?
-3. **The footer's "not advice" wording.**
+1. **Panel open across navigation:** yes, through the `stakehold_pedro` cookie.
+2. **Tables in Pedro's answers:** allowed.
+3. **The footer's "not advice" wording:** kept as drafted.
+4. **The consent read before a first message:** moved to PD-26 (see "Consent needed").
