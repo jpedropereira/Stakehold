@@ -115,6 +115,32 @@ def test_a_page_context_renders_the_same_whatever_order_its_keys_come_in():
     assert parse_one(page_context_block(sent))["content"] == sent
 
 
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        # json writes 1e16 as `1e+16`; jsonb keeps it as numeric and hands back an int.
+        (1e16, 10000000000000000),
+        (1.5e16, 15000000000000000),
+        # jsonb keeps `1.0` as `1.0`, but an int must not render differently from it either.
+        (1.0, 1.0),
+        # numeric has no negative zero.
+        (-0.0, 0.0),
+    ],
+)
+def test_a_page_context_number_renders_the_same_after_a_jsonb_round_trip(sent, stored):
+    # A replayed page context must be the bytes the model saw when it was first sent (PD-35).
+    block = page_context_block({"route": "/labs", "params": {"x": sent}})
+
+    assert block == page_context_block({"route": "/labs", "params": {"x": stored}})
+    assert parse_one(block)["content"]["params"]["x"] == sent
+
+
+def test_a_fractional_page_context_number_keeps_its_value():
+    block = page_context_block({"route": "/labs", "mix": {"VWCE": 0.6, "TINY": 1e-07}})
+
+    assert parse_one(block)["content"]["mix"] == {"VWCE": 0.6, "TINY": 1e-07}
+
+
 @pytest.mark.parametrize("attack", BREAKOUTS)
 def test_a_stored_tool_result_cannot_close_its_envelope(attack):
     block = parse_one(stored_tool_result_block("get_risk", attack, KNOWN))

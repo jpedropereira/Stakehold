@@ -268,10 +268,13 @@ class ConversationService:
                 raise ValueError("the history cut only moves forward")
             if _behind(reasoning_from_seq, conversation.history_reasoning_from_seq):
                 raise ValueError("the reasoning boundary only moves forward")
-            for seq in (cut_seq, reasoning_from_seq):
+            for name, seq in (
+                ("the history cut", cut_seq),
+                ("the reasoning boundary", reasoning_from_seq),
+            ):
                 role = await repository.message_role(conn, conversation_id=conversation_id, seq=seq)
                 if role != StoredRole.USER.value:
-                    raise ValueError("the history cut must land on a user's message")
+                    raise ValueError(f"{name} must land on a user's message")
             await repository.set_history_cut(
                 conn,
                 conversation_id=conversation_id,

@@ -885,11 +885,15 @@ the old cut stored, and the next turn would load the history from there and repl
 this turn dropped, which Anthropic rejects. It fails through the driver's usual path: one
 `run_started`, then `run_failed`, and a `failed` run.
 
-**A replayed page context renders with its keys sorted.** `runs.page_context` is `jsonb`, which
-returns keys in its own order (shortest first), not the order they were sent in. A page context
-rendered in that order would change a message that comes before signed reasoning.
-`page_context_block` sorts keys at every level, so the current turn and every replay of it
-produce the same bytes.
+**A page context renders in a form jsonb can't change.** `runs.page_context` is `jsonb`, which
+returns keys in its own order (shortest first), not the order they were sent in, and keeps numbers
+as `numeric`: a float sent as `1e16`, which json writes as `1e+16`, comes back as the int
+`10000000000000000`, and `-0.0` as `0.0`. Rendered from what jsonb returns, either would change a
+message that comes before signed reasoning. So `page_context_block` sorts keys at every level and
+writes an integral float as an int, and the current turn and every replay of it produce the same
+bytes. A fractional float needs nothing: jsonb keeps its exact decimal, and Python's shortest repr
+gives the same text back. Storing the rendered text instead was rejected: it needs a schema change
+to fix what a deterministic renderer fixes.
 
 Rejected:
 - *A window that slides every turn* (PD-12's `RecentTurnsPolicy`). Each slide dropped a message,

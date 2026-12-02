@@ -64,20 +64,24 @@ def user_message_block(text: str) -> str:
 
 
 def page_context_block(page_context: Mapping[str, Any]) -> str:
-    """Keys sorted at every level: the page context is stored as jsonb (`runs.page_context`),
-    which hands keys back in its own order, and a replayed one must render as the bytes the model
-    first saw, or it edits a message ahead of signed reasoning (docs/architecture.md, "History
-    replay")."""
+    """Rendered in a form jsonb can't change. The page context is stored as jsonb
+    (`runs.page_context`), and a replayed one must render as the bytes the model first saw, or it
+    edits a message ahead of signed reasoning (docs/architecture.md, "History replay"). jsonb hands
+    keys back in its own order, so they're sorted at every level. It keeps numbers as `numeric`, so
+    `1e16` comes back as the int `10000000000000000` and `-0.0` as `0.0`: an integral float renders
+    as an int. A fractional float already comes back as the value it was."""
     return encode(
-        {"block": Source.PAGE_CONTEXT.value, "source": "web", "content": _sorted(page_context)}
+        {"block": Source.PAGE_CONTEXT.value, "source": "web", "content": _canonical(page_context)}
     )
 
 
-def _sorted(value: Any) -> Any:
+def _canonical(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {key: _sorted(value[key]) for key in sorted(value)}
+        return {key: _canonical(value[key]) for key in sorted(value)}
     if isinstance(value, list | tuple):
-        return [_sorted(item) for item in value]
+        return [_canonical(item) for item in value]
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
     return value
 
 

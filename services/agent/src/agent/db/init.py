@@ -49,11 +49,15 @@ class UnsafeRole(Exception):
     """The role already exists with rights agent-api must never hold."""
 
 
-def run_db_init(settings: Settings | None = None) -> dict[str, str | bool | int | None]:
+def run_db_init(
+    settings: Settings | None = None,
+) -> dict[str, str | bool | int | list[str] | None]:
     """Create agent's roles, schema and tables, whichever are missing.
 
-    Returns `status` (`ok` when it created anything, `nothing_to_do` when everything was already
-    there), `role`, `role_created`, `schema_created`, `tables_created` (a count),
+    Returns `status` (`ok` when it created or added anything, `nothing_to_do` when everything was
+    already there), `role`, `role_created`, `schema_created`, `tables_created` (a count),
+    `columns_added` (`table.column` for each column `schema.sql` added to a table that already
+    existed, as an `ADD COLUMN IF NOT EXISTS` does on a database from before it),
     `cross_user_role` (its name, or None when its URL isn't set) and `cross_user_created`, so each
     outcome reads differently and none looks like a failure. Each role and its password come from
     the URL that role then connects with, so the two can't disagree.
@@ -104,7 +108,9 @@ def run_db_init(settings: Settings | None = None) -> dict[str, str | bool | int 
     try:
         logger.info("db init: applying %s (tables: %s).", SCHEMA_PATH.name, ", ".join(TABLES))
         before = _existing_tables(conn, role)
+        columns_before = _existing_columns(conn, role)
         apply_schema(conn, SCHEMA_PATH)
+        columns_after = _existing_columns(conn, role)
         if cross_user_password is not None:
             _grant_cross_user(conn, role)
     finally:
@@ -112,6 +118,16 @@ def run_db_init(settings: Settings | None = None) -> dict[str, str | bool | int 
 
     tables_created = len(set(TABLES) - before)
     logger.info("db init: schema applied, %d table(s) created.", tables_created)
+    # Only columns of tables that existed before: a new table's columns came with it.
+    columns_added = sorted(
+        f"{table}.{column}" for table, column in columns_after - columns_before if table in before
+    )
+    if columns_added:
+        logger.info(
+            "db init: %d column(s) added to existing tables: %s.",
+            len(columns_added),
+            ", ".join(columns_added),
+        )
     if cross_user_password is None:
         # Not a failure: every per-user path works without it. The startup sweep and `agent
         # usage` across users need it.
@@ -126,7 +142,9 @@ def run_db_init(settings: Settings | None = None) -> dict[str, str | bool | int 
             "created" if cross_user_created else "already present",
         )
 
-    created_any = role_created or schema_created or tables_created or cross_user_created
+    created_any = (
+        role_created or schema_created or tables_created or columns_added or cross_user_created
+    )
     return {
         "status": STATUS_OK if created_any else STATUS_NOTHING_TO_DO,
         "role": role,
@@ -134,6 +152,7 @@ def run_db_init(settings: Settings | None = None) -> dict[str, str | bool | int 
         "schema_created": schema_created,
         "tables_created": tables_created,
         "tables_total": len(TABLES),
+        "columns_added": columns_added,
         "cross_user_role": CROSS_USER_ROLE if cross_user_password is not None else None,
         "cross_user_created": cross_user_created,
     }
@@ -187,6 +206,16 @@ def _existing_tables(conn, schema: str) -> set[str]:
             (schema, list(TABLES)),
         )
         return {row[0] for row in cur.fetchall()}
+
+
+def _existing_columns(conn, schema: str) -> set[tuple[str, str]]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT table_name, column_name FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = ANY(%s)",
+            (schema, list(TABLES)),
+        )
+        return {(row[0], row[1]) for row in cur.fetchall()}
 
 
 def _role_exists(admin_conn, role: str) -> bool:

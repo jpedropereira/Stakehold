@@ -448,12 +448,28 @@ async def test_the_cut_must_land_on_a_users_message(conversations, alice, seq):
     conversation = await conversations.create_conversation(alice, persona="pedro")
     await _answered_turn(conversations, alice, conversation.id)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="the history cut must land on a user's message"):
         await conversations.set_history_cut(
             alice, conversation.id, cut_seq=seq, reasoning_from_seq=seq
         )
 
     assert (await conversations.get_conversation(alice, conversation.id)).history_cut_seq is None
+
+
+@pytest.mark.parametrize("seq", [1, 2, 3, 4])
+async def test_a_reasoning_boundary_off_a_users_message_is_named_in_the_error(
+    conversations, alice, seq
+):
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+    await _answered_turn(conversations, alice, conversation.id)
+
+    with pytest.raises(ValueError, match="the reasoning boundary must land on a user's message"):
+        await conversations.set_history_cut(
+            alice, conversation.id, cut_seq=0, reasoning_from_seq=seq
+        )
+
+    stored = await conversations.get_conversation(alice, conversation.id)
+    assert (stored.history_cut_seq, stored.history_reasoning_from_seq) == (None, None)
 
 
 async def test_the_cut_cant_be_set_on_an_empty_conversation(conversations, alice):
