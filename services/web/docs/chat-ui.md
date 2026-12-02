@@ -129,7 +129,7 @@ viewport.
 - **Example.** `/portfolio` at a 1600px window is past its 1480px `.split` breakpoint, so it lays
   out two columns that need 1384px of content. Docked, it has about 1080px, and the table
   overflows its column.
-- **Fix (PD-25's preparatory refactor).** Make `.page` a size container
+- **Fix (PD-25's preparatory refactor; done, see [`layout-ui.md`](layout-ui.md)).** Make `.page` a size container
   (`container-type: inline-size`) and move the `.split` breakpoints from `@media` to `@container`
   queries, converting each window width to the content width it was measured from. The arithmetic
   in `ui-architecture.md` is already done in content widths, so this is a unit change, not a
