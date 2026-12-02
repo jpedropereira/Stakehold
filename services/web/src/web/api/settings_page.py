@@ -71,7 +71,7 @@ async def _page_context(
     return {"consent": consent, "consent_problem": problem, "nav_active": "settings"}
 
 
-@router.get("/settings")
+@router.get("/settings/pedro")
 async def settings_page(
     request: Request,
     response: Response,
@@ -99,7 +99,7 @@ async def settings_page(
     )
 
 
-@router.post("/settings/ai-processing")
+@router.post("/settings/pedro/ai-processing")
 async def ai_processing_submit(
     request: Request,
     response: Response,
@@ -165,4 +165,4 @@ async def ai_processing_submit(
         return await refuse(_NOT_SAVED, status.HTTP_503_SERVICE_UNAVAILABLE)
 
     logger.info("ai_processing: saved policy=%s text_version=%s.", policy, CONSENT_TEXT_VERSION)
-    return _redirect(request, response, "/settings?saved=1")
+    return _redirect(request, response, "/settings/pedro?saved=1")

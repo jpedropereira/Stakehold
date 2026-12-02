@@ -16,7 +16,7 @@
     {% if consent_problem == "unavailable" %}
       {% call banner("warning") %}<strong>Couldn't load your choice.</strong> Try again in a moment.{% endcall %}
     {% endif %}
-    <form class="settings-form" hx-post="/settings/ai-processing" hx-target="#form-errors" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" method="post" action="/settings/ai-processing">
+    <form class="settings-form" hx-post="/settings/pedro/ai-processing" hx-target="#form-errors" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" method="post" action="/settings/pedro/ai-processing">
       <div id="form-errors" aria-live="polite">
         {% include "partials/_form_errors.html" %}
       </div>

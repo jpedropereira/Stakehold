@@ -66,7 +66,7 @@
           <summary><span class="user-name">{{ user.display_name }}</span></summary>
           <div class="account-menu-panel">
             {% if user.is_admin %}<a href="/admin"{% if nav_active == "admin" %} aria-current="page"{% endif %}>Admin</a>{% endif %}
-            <a href="/settings"{% if nav_active == "settings" %} aria-current="page"{% endif %}>Settings</a>
+            <a href="/settings/pedro"{% if nav_active == "settings" %} aria-current="page"{% endif %}>Settings</a>
             {% if csrf_token is defined %}{{ theme_toggle() }}{% endif %}
             <form action="/logout" method="post" class="logout-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

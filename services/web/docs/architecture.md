@@ -397,7 +397,7 @@ Each module's job is in [`modules.md`](modules.md), split out of this file for s
 
 ## Consent screen
 
-`GET /settings` reads the choice in force (`GET /consent`), and `POST /settings/ai-processing`
+`GET /settings/pedro` reads the choice in force (`GET /consent`), and `POST /settings/pedro/ai-processing`
 saves `off` or `cloud_allowed` (`PUT /consent`). `local_only` isn't offered until there's a local
 model.
 
@@ -454,7 +454,7 @@ one-time network creation. See `docs/smoke-test.md` for the full bring-up sequen
   `WEB_AGENT_INTERNAL_SECRET` as `X-Internal-Secret` and a delegated token, asked of `auth`
   (`POST /tokens/delegate`) for that request, as `Authorization: Bearer`. agent takes the user's
   identity from the token alone. Optional: with `WEB_AGENT_API_URL` unset, the chat panel says
-  Pedro is unavailable and nothing else changes. Besides the chat, `/settings` reads and saves the user's consent
+  Pedro is unavailable and nothing else changes. Besides the chat, `/settings/pedro` reads and saves the user's consent
   (PD-26). No other page view calls `agent`, and `/health` never
   probes it, so `agent` being slow or down costs the pages nothing (agent's
   [chat UX contract](../../agent/docs/architecture.md#chat-ux-contract-with-web)).

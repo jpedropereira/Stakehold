@@ -40,7 +40,7 @@ change.
   without agent needs nothing else. agent gets its own `httpx.AsyncClient`, so a long-lived
   stream never holds a connection in the pools the pages use. PD-26 added `get_consent` and
   `set_consent`, and `AgentNotConfigured`, which `unconfigured.py` raises.
-- `api/settings_page.py` (PD-26) — `/settings` and its AI-processing section ([`architecture.md`](architecture.md),
+- `api/settings_page.py` (PD-26) — `/settings/pedro` and its AI-processing section ([`architecture.md`](architecture.md),
   "Consent screen").
 - `pedro_markdown.py` (PD-25) — pure: `render_markdown`, Pedro's text as safe HTML
   ([`chat-ui.md`](chat-ui.md), "Rendering Pedro's text"). markdown-it-py's CommonMark with raw

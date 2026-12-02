@@ -365,7 +365,7 @@ described here updates this file in the same change.
     no nav link does.
   - *Settings joined it (PD-26)*, for every user, above the theme switch: like the theme, it's
     about the user's own account, not a section of the portfolio. It carries `aria-current` on
-    `/settings` the way Admin does.
+    `/settings/pedro` the way Admin does.
   - *A `<details>`, not a scripted dropdown*: it opens and closes without JS, and the browser
     exposes its expanded state. Its contents are ordinary links and forms, so it takes no ARIA
     `menu` roles, which promise arrow-key navigation that a disclosure doesn't need.

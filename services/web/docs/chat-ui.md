@@ -1,6 +1,6 @@
 # web chat panel (PD-24)
 
-**Status: design agreed in PD-24. The consent screen it links to is built (PD-26, `/settings`);
+**Status: design agreed in PD-24. The consent screen it links to is built (PD-26, `/settings/pedro`);
 the panel itself isn't (PD-25).** When code lands, this file is updated in the same change,
 as `ui-architecture.md` is (`.claude/rules/architecture.md`).
 
@@ -244,8 +244,8 @@ as a `run_failed` reason, the state names the reason.
   When it's `off`, the composer is replaced by:
   > **Pedro is off.** To answer, Pedro sends your portfolio's figures to an AI model provider. You
   > choose whether that's allowed. [Choose in settings]
-  - The link goes to `/settings`, PD-26's settings screen (its "AI processing" section,
-    `/settings#ai-processing`).
+  - The link goes to `/settings/pedro`, PD-26's settings screen (its "AI processing" section,
+    `/settings/pedro#ai-processing`).
   - The screen, not the panel, says exactly what leaves the deployment
     (`architecture.md`, "Consent and model routing").
 - **On a turn.** A `consent_required` or `no_permitted_model` event renders the same block in the

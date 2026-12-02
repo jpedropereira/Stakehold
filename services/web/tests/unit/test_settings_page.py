@@ -126,7 +126,7 @@ def _logged_in(test_client, fake_auth):
 
 def _save(test_client, policy, *, csrf_token=CSRF_TOKEN, **headers):
     return test_client.post(
-        "/settings/ai-processing",
+        "/settings/pedro/ai-processing",
         data={"policy": policy, "csrf_token": csrf_token},
         headers=headers,
         follow_redirects=False,
@@ -146,7 +146,7 @@ def _checked(html) -> list[str]:
 
 
 def test_the_page_says_what_leaves_the_deployment(client):
-    html = client.get("/settings").text
+    html = client.get("/settings/pedro").text
 
     assert "AI processing" in html
     assert "Anthropic" in html
@@ -157,7 +157,7 @@ def test_the_page_says_what_leaves_the_deployment(client):
 
 
 def test_a_user_who_never_chose_sees_off_checked(client):
-    html = client.get("/settings").text
+    html = client.get("/settings/pedro").text
 
     assert _checked(html) == ["off"]
     assert "You haven't chosen yet" in html
@@ -170,7 +170,7 @@ def test_a_user_who_allowed_cloud_sees_it_checked_with_the_date(client, fake_age
         set_at=datetime(2026, 11, 30, 9, 0, tzinfo=UTC),
     )
 
-    html = client.get("/settings").text
+    html = client.get("/settings/pedro").text
 
     assert _checked(html) == ["cloud_allowed"]
     assert "2026-11-30" in html
@@ -181,15 +181,15 @@ def test_a_user_who_switched_off_sees_off_checked(client, fake_agent):
         policy="off", text_version="consent-v1", set_at=datetime(2026, 12, 1, tzinfo=UTC)
     )
 
-    assert _checked(client.get("/settings").text) == ["off"]
+    assert _checked(client.get("/settings/pedro").text) == ["off"]
 
 
 def test_local_only_is_not_offered(client):
-    assert 'value="local_only"' not in client.get("/settings").text
+    assert 'value="local_only"' not in client.get("/settings/pedro").text
 
 
 def test_the_page_reads_consent_with_a_token_minted_from_the_session(client, fake_auth):
-    client.get("/settings")
+    client.get("/settings/pedro")
 
     assert fake_auth.delegated and "stakehold_session=tok" in fake_auth.delegated[-1]
 
@@ -197,14 +197,17 @@ def test_the_page_reads_consent_with_a_token_minted_from_the_session(client, fak
 def test_the_page_needs_a_session(client, fake_auth):
     fake_auth.validate_result = None
 
-    response = client.get("/settings", follow_redirects=False)
+    response = client.get("/settings/pedro", follow_redirects=False)
 
     assert response.status_code == 303
     assert response.headers["location"] == "/login"
 
 
 def test_the_menu_link_is_current_on_the_settings_page(client):
-    assert '<a href="/settings" aria-current="page">Settings</a>' in client.get("/settings").text
+    assert (
+        '<a href="/settings/pedro" aria-current="page">Settings</a>'
+        in client.get("/settings/pedro").text
+    )
 
 
 # -- saving -------------------------------------------------------------------------------------
@@ -215,7 +218,7 @@ def test_saving_a_choice_sends_it_with_the_text_version_and_goes_back(client, fa
     response = _save(client, policy)
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/settings?saved=1"
+    assert response.headers["location"] == "/settings/pedro?saved=1"
     assert fake_agent.saved == [(WRITE_TOKEN, policy, settings_page.CONSENT_TEXT_VERSION)]
 
 
@@ -230,7 +233,7 @@ def test_after_saving_the_page_shows_the_choice_and_says_so(client, policy):
 def test_saving_over_htmx_redirects_the_browser(client):
     response = _save(client, "cloud_allowed", **{"HX-Request": "true"})
 
-    assert response.headers["HX-Redirect"] == "/settings?saved=1"
+    assert response.headers["HX-Redirect"] == "/settings/pedro?saved=1"
 
 
 @pytest.mark.parametrize("policy", ["local_only", "everything", ""])
@@ -260,7 +263,7 @@ def test_saving_needs_a_session(client, fake_auth, fake_agent):
 
 
 def test_the_write_permission_is_asked_for_only_when_saving(client, fake_auth):
-    client.get("/settings")
+    client.get("/settings/pedro")
     assert fake_auth.scopes == [None]
 
     _save(client, "cloud_allowed")
@@ -274,7 +277,7 @@ def test_the_write_permission_is_asked_for_only_when_saving(client, fake_auth):
 def test_when_consent_can_t_be_read_the_form_is_disabled(client, fake_agent, error, caplog):
     fake_agent.get_error = error
 
-    response = client.get("/settings")
+    response = client.get("/settings/pedro")
 
     assert response.status_code == 200
     assert "Couldn't load your choice." in response.text
@@ -286,7 +289,7 @@ def test_when_consent_can_t_be_read_the_form_is_disabled(client, fake_agent, err
 def test_when_a_token_can_t_be_minted_the_form_is_disabled(client, fake_auth):
     fake_auth.delegate_error = AuthUnavailable("down")
 
-    assert "<fieldset disabled" in client.get("/settings").text
+    assert "<fieldset disabled" in client.get("/settings/pedro").text
 
 
 @pytest.mark.parametrize(
@@ -307,7 +310,7 @@ def test_when_saving_fails_the_page_says_nothing_was_saved(client, fake_auth, fa
 
 
 def test_without_agent_the_page_says_pedro_is_not_set_up(unconfigured):
-    response = unconfigured.get("/settings")
+    response = unconfigured.get("/settings/pedro")
 
     assert response.status_code == 200
     assert "Pedro isn't set up on this deployment." in response.text

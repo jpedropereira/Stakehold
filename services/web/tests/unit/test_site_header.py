@@ -159,7 +159,7 @@ def test_on_admin_pages_the_menu_link_is_current_and_no_section_is(client, fake_
 def test_account_menu_links_to_settings_for_every_user(client, fake_auth):
     _log_in(client, fake_auth)
 
-    assert '<a href="/settings">Settings</a>' in _menu(client.get("/accounts").text)
+    assert '<a href="/settings/pedro">Settings</a>' in _menu(client.get("/accounts").text)
 
 
 def test_theme_form_in_the_menu_posts_as_before(client, fake_auth):
