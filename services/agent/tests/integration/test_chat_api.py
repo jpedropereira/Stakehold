@@ -8,6 +8,7 @@ its stream mid-answer the way Starlette does when the client goes away.
 
 import json
 import uuid
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -16,9 +17,12 @@ from agent.api.app import create_app
 from agent.api.deps import Caller
 from agent.clients.fake import FakePortfolioClient
 from agent.consent.domain import Policy
+from agent.context.labelled import LabelledContextAssembler
+from agent.context.types import HistoryCut
+from agent.conversations.service import ConversationService
 from agent.models.port import ProviderUnavailable
 from agent.models.scripted import HANG, ScriptedChatModel, answer, tool_step
-from agent.models.types import TextDelta, ToolCall
+from agent.models.types import Message, ReasoningBlock, TextDelta, ToolCall
 from agent.settings import load_settings
 from shared.delegated_token import DelegatedTokenVerifier, JwksCache
 
@@ -133,6 +137,30 @@ def message_rows(pg_connect, conversation_id):
             "ORDER BY seq",
             (conversation_id,),
         ).fetchall()
+
+
+def conversation_cut(pg_connect, conversation_id):
+    with pg_connect() as conn:
+        return conn.execute(
+            "SELECT history_cut_seq, history_reasoning_from_seq FROM conversations WHERE id = %s",
+            (conversation_id,),
+        ).fetchone()
+
+
+def thought(n: int) -> ReasoningBlock:
+    return ReasoningBlock(
+        "anthropic", {"type": "thinking", "thinking": f"step {n}", "signature": "sig" * 20}
+    )
+
+
+def has_reasoning(message: Message) -> bool:
+    return any(isinstance(block, ReasoningBlock) for block in message.content)
+
+
+def as_sent(messages) -> list[Message]:
+    """Messages without the cache breakpoint, which moves to the last message of the history on
+    every request: a hint to the adapter, not content the model sees."""
+    return [replace(m, cache_breakpoint=False) for m in messages]
 
 
 # -- conversations ------------------------------------------------------------------------------
@@ -491,3 +519,93 @@ async def test_a_client_that_goes_away_leaves_an_aborted_run_with_its_partial_te
     # The conversation takes the next message.
     models.run(answer("Here it is."))
     assert events(await send(client, headers, conversation_id))[-1][0] == "run_completed"
+
+
+# -- history replay (PD-32, PD-35) ---------------------------------------------------------------
+
+
+async def test_a_cut_is_stored_and_the_next_turn_appends_to_it(
+    client, headers, models, allowed, pg_connect, monkeypatch
+):
+    # A budget a few turns fill, so the history overflows within the loop below.
+    monkeypatch.setattr(turns, "HISTORY_BUDGET_TOKENS", 1_000)
+    conversation_id = await new_conversation(client, headers)
+
+    requests = []
+    for n in range(1, 9):
+        models.run([thought(n), *answer(f"Answer {n}. " + "x" * 800)])
+        await send(client, headers, conversation_id, f"Question {n}?")
+        requests.append(models.last.requests[0].messages)
+        if conversation_cut(pg_connect, conversation_id) != (None, None):
+            break
+    cut_seq, reasoning_from_seq = conversation_cut(pg_connect, conversation_id)
+    assert cut_seq is not None, "the history never overflowed: the budget is too large"
+    assert n >= 3, "the cut should keep earlier turns, so their reasoning has something to drop"
+    # Each turn stores its message and one answer, so turn n's message is at seq 2(n - 1).
+    assert reasoning_from_seq == 2 * (n - 1)
+
+    # The turn that cut replayed the turns it kept without their reasoning.
+    cutting = requests[-1]
+    kept = cutting[:-1]
+    assert kept and not any(has_reasoning(m) for m in kept)
+
+    models.run([thought(n + 1), *answer("Next.")])
+    await send(client, headers, conversation_id, "And then?")
+    following = models.last.requests[0].messages
+
+    # Appended to the stored cut rather than cut again.
+    assert conversation_cut(pg_connect, conversation_id) == (cut_seq, reasoning_from_seq)
+    # Append-only: the request that cut, then its answer, then this turn's message.
+    assert as_sent(following[: len(cutting)]) == as_sent(cutting)
+    answer_to_cut = following[len(cutting)]
+    assert answer_to_cut.content[0] == thought(n)  # the cutting turn keeps its own reasoning
+    assert len(following) == len(cutting) + 2
+
+
+async def test_a_replayed_message_carries_the_page_context_it_was_sent_with(
+    client, headers, models, allowed
+):
+    conversation_id = await new_conversation(client, headers)
+    # Keys in an order jsonb (runs.page_context) doesn't keep: it hands them back shortest first.
+    page = {
+        "route": "/labs",
+        "params": {"window": 252, "as_of": "2026-12-01"},
+        "mix": {"VWCE": 0.6, "AGGH": 0.4},
+    }
+    models.run(answer("A balanced mix."))
+    await send(client, headers, conversation_id, "Is this mix sensible?", page_context=page)
+    first = models.last.requests[0].messages
+    models.run(answer("Yes."))
+    await send(client, headers, conversation_id, "Sure?")
+    second = models.last.requests[0].messages
+
+    # The first turn's message, page context included, goes back as the model first saw it.
+    assert as_sent(second[:1]) == as_sent(first)
+    assert '"page_context"' in second[0].content[-2].text
+
+
+async def test_a_cut_that_can_t_be_stored_fails_the_turn_before_any_model_call(
+    client, headers, models, allowed, pg_connect, monkeypatch
+):
+    conversation_id = await new_conversation(client, headers)
+    models.run(answer("Hello."))
+    await send(client, headers, conversation_id, "Hi.")
+
+    async def unavailable(self, *args, **kwargs):
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(
+        LabelledContextAssembler,
+        "history_cut",
+        lambda self, turn: HistoryCut(cut_seq=0, reasoning_from_seq=2),
+    )
+    monkeypatch.setattr(ConversationService, "set_history_cut", unavailable)
+    models.run(answer("Never sent."))
+
+    got = events(await send(client, headers, conversation_id, "Again?"))
+
+    assert [name for name, _ in got] == ["run_started", "run_failed"]
+    assert run_row(pg_connect, got[0][1]["run_id"])[:2] == ("failed", "error:RuntimeError")
+    # The run never reached the model: replaying without the stored cut would let the next turn
+    # send back reasoning this one dropped.
+    assert models.last.requests == []

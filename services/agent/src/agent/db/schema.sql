@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS conversations (
     updated_at       TIMESTAMPTZ   NOT NULL DEFAULT now()
 );
 
+-- The seq of the user message of the turn that last cut the history (PD-32, PD-35): replayed
+-- messages below it go without their reasoning. NULL until the first cut. Added after the table,
+-- so a database created before it gains the column on the next `agent db init`.
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS
+    history_reasoning_from_seq  INTEGER  CHECK (history_reasoning_from_seq >= 0);
+
 CREATE INDEX IF NOT EXISTS idx_conversations_user_updated
     ON conversations (user_id, updated_at DESC);
 

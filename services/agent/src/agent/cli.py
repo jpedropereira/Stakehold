@@ -29,6 +29,9 @@ def _db_init(_args: argparse.Namespace) -> int:
         print(f"{result['tables_created']} table(s) created")
     else:
         print(f"all {result['tables_total']} tables already present")
+    if result["columns_added"]:
+        added = result["columns_added"]
+        print(f"{len(added)} column(s) added: {', '.join(added)}")
     cross_user = result["cross_user_role"]
     if cross_user is None:
         print("cross-user role skipped: AGENT_CROSS_USER_DATABASE_URL is not set")

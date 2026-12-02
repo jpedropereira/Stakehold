@@ -13,7 +13,10 @@ from psycopg import AsyncConnection
 from psycopg.rows import class_row, dict_row
 from psycopg.types.json import Jsonb
 
-_CONVERSATION_COLUMNS = "id, user_id, persona, title, history_cut_seq, created_at, updated_at"
+_CONVERSATION_COLUMNS = (
+    "id, user_id, persona, title, history_cut_seq, created_at, updated_at, "
+    "history_reasoning_from_seq"
+)
 
 
 async def insert_conversation(
@@ -60,9 +63,13 @@ async def touch_conversation(conn: AsyncConnection, *, conversation_id: UUID) ->
     )
 
 
-async def set_history_cut(conn: AsyncConnection, *, conversation_id: UUID, seq: int) -> None:
+async def set_history_cut(
+    conn: AsyncConnection, *, conversation_id: UUID, cut_seq: int, reasoning_from_seq: int
+) -> None:
     await conn.execute(
-        "UPDATE conversations SET history_cut_seq = %s WHERE id = %s", (seq, conversation_id)
+        "UPDATE conversations SET history_cut_seq = %s, history_reasoning_from_seq = %s "
+        "WHERE id = %s",
+        (cut_seq, reasoning_from_seq, conversation_id),
     )
 
 
@@ -114,6 +121,19 @@ async def list_messages(
             (conversation_id, from_seq),
         )
         return await cur.fetchall()
+
+
+async def list_page_contexts(
+    conn: AsyncConnection, *, conversation_id: UUID, from_seq: int
+) -> dict[int, dict[str, Any]]:
+    """The page context each user message from `from_seq` on was sent with, by the message's seq.
+    Messages sent without one are left out."""
+    cur = await conn.execute(
+        "SELECT m.seq, r.page_context FROM runs r JOIN messages m ON m.id = r.user_message_id "
+        "WHERE r.conversation_id = %s AND m.seq >= %s AND r.page_context IS NOT NULL",
+        (conversation_id, from_seq),
+    )
+    return {seq: page_context for seq, page_context in await cur.fetchall()}
 
 
 async def insert_run(

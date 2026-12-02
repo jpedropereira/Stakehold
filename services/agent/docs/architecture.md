@@ -517,7 +517,8 @@ at shutdown, and closes the clients even when the pool fails to open. Each turn 
 are cheap. History is loaded after `start_run`, so a turn that finished just before is included,
 and the new message is left out. The history budget is 20,000 tokens, capped at a quarter of the
 model's context window: every step of the turn sends the history again, against the turn's
-input-token budget.
+input-token budget. It's loaded from the stored cut, and before the run starts the driver stores
+any new cut the assembler reports (see "History replay").
 
 ## Tools, loop policy and reach
 
@@ -862,31 +863,37 @@ Two values on `conversations` (#168) record the cut:
   it, so the history before it is never walked again. PD-21 added it ([`schema.md`](schema.md),
   "The history cut point");
 - `history_reasoning_from_seq`: the `seq` of the user message of the turn that cut. Replayed
-  messages below it go without their reasoning. **Not in the schema yet:** it was agreed with the
-  owner on #168 to land in PD-21, but PD-21 merged without it, so `schema.sql`, `schema.md`, the
-  RLS `UPDATE` column list and `set_history_cut` have only `history_cut_seq`. Without it the
-  driver can't store the boundary, and a later turn would replay the kept turns' reasoning after
-  a cut dropped it, which Anthropic rejects.
+  messages below it go without their reasoning. PD-35 added it, as agreed with the owner on #168.
 
-Both are `NULL` until the first cut. The assembler's `history_cut(turn)` returns
-`HistoryCut(cut_seq, reasoning_from_seq)` when this turn's history overflows, else `None`. The
-driver calls it once before the run and stores a cut it returns. `assemble` computes the same
-window from the same `TurnInput` on every step, so the two can't disagree, and every step of the
-turn replays the same history. `TurnInput` carries the stored values: `history_first_seq` (the
-seq of `history[0]`, so of the stored cut), `reasoning_from_seq` and `history_page_contexts`.
+Both are `NULL` until the first cut, only move forward, and are written together in one `UPDATE`
+(`set_history_cut`). The assembler's `history_cut(turn)` returns
+`HistoryCut(cut_seq, reasoning_from_seq)` when this turn's history overflows, else `None`.
+`assemble` computes the same window from the same `TurnInput` on every step, so the two can't
+disagree, and every step of the turn replays the same history. `TurnInput` carries the stored
+values: `history_first_seq` (the seq of `history[0]`, so of the stored cut), `reasoning_from_seq`
+and `history_page_contexts`.
 
-**Known gap: the chat API doesn't drive any of this yet.** PD-22's driver (`api/turns.py`) was
-built before PD-32 and uses `AppendOnlyPolicy`, but it never calls `history_cut` or stores a cut,
-and its `TurnInput` carries only the history from `history_cut_seq`: no `history_first_seq`,
-`reasoning_from_seq` or `history_page_contexts`. So in the API:
-- once history overflows, every turn cuts it again from the whole history rather than appending
-  to a stored cut, which loses the cache and all replayed reasoning on every turn;
-- earlier user messages are replayed without the page context they were sent with, which edits a
-  message ahead of the reasoning that followed it.
+**Both drivers keep the conversation the same way.** The chat API's driver (`api/turns.py`)
+loads the history from the stored cut, with the reasoning boundary and each earlier user
+message's page context (`runs.page_context`, by its message's `seq`), and fills those three
+fields. Before the run starts, it calls `history_cut` once and stores any cut it returns. The
+eval harness (`agent_evals.environment.EvalConversation`) does the same in memory, so evals
+measure the replay the API sends.
 
-The eval harness (`agent_evals.environment.EvalConversation`) does all of it, so evals measure the
-intended replay rather than the API's. The fix is a driver change plus the
-`history_reasoning_from_seq` column above: PD-35 (#239).
+**A cut that can't be stored fails the turn**, before any model call. Running on it would leave
+the old cut stored, and the next turn would load the history from there and replay the reasoning
+this turn dropped, which Anthropic rejects. It fails through the driver's usual path: one
+`run_started`, then `run_failed`, and a `failed` run.
+
+**A page context renders in a form jsonb can't change.** `runs.page_context` is `jsonb`, which
+returns keys in its own order (shortest first), not the order they were sent in, and keeps numbers
+as `numeric`: a float sent as `1e16`, which json writes as `1e+16`, comes back as the int
+`10000000000000000`, and `-0.0` as `0.0`. Rendered from what jsonb returns, either would change a
+message that comes before signed reasoning. So `page_context_block` sorts keys at every level and
+writes an integral float as an int, and the current turn and every replay of it produce the same
+bytes. A fractional float needs nothing: jsonb keeps its exact decimal, and Python's shortest repr
+gives the same text back. Storing the rendered text instead was rejected: it needs a schema change
+to fix what a deterministic renderer fixes.
 
 Rejected:
 - *A window that slides every turn* (PD-12's `RecentTurnsPolicy`). Each slide dropped a message,
@@ -1069,9 +1076,10 @@ flowchart LR
   `assistant_content` unchanged) and its tool results (the tool's own content via
   `tools/limits.py`'s `serialized`, with its untrusted paths). See "History replay".
 - **The history cut point is stored**, in `conversations.history_cut_seq` (agreed with the owner
-  2026-11-30). `load_history` returns the messages from it on, and `set_history_cut` only moves it
-  forward. The assembler reports a cut (PD-32), but the driver doesn't store it yet (see "History
-  replay", "Known gap").
+  2026-11-30) and `history_reasoning_from_seq` (PD-35, agreed on #168). `load_history` returns
+  the messages from the cut on, with the reasoning boundary and each user message's page
+  context, and `set_history_cut` writes both values and only moves them forward. The driver
+  stores the cut the assembler reports (see "History replay").
 - **Consent** reads the latest row of the log, and a user with none has `off`.
 - **`PostgresUsageRecorder`** writes each `model_calls` row in its own transaction and swallows a
   failed write with a warning (see [`observability.md`](observability.md), "Recording
