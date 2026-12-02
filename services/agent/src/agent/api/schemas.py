@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+from agent.consent.domain import TEXT_VERSION_MAX, Policy
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 # The composer's maxlength in web matches this (services/web/docs/chat-ui.md).
@@ -111,3 +112,19 @@ class TurnOut(BaseModel):
 
 class ConversationDetail(ConversationOut):
     turns: list[TurnOut]
+
+
+class SetConsent(_Strict):
+    """A consent choice. `text_version` is the version of the consent text web showed the user,
+    kept with the choice (docs/schema.md, `consent_changes`)."""
+
+    policy: Policy
+    text_version: Annotated[str, StringConstraints(min_length=1, max_length=TEXT_VERSION_MAX)]
+
+
+class ConsentOut(BaseModel):
+    """The choice in force. A user who never chose reads as `off`, with no version or time."""
+
+    policy: Policy
+    text_version: str | None
+    set_at: datetime | None

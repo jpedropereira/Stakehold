@@ -2,7 +2,8 @@
 
 `health_router` is open, for the container healthcheck. `router` carries `authenticate` on every
 route, so a route added to it can't forget the check. Its routes are the chat API web calls
-(docs/architecture.md, "The HTTP API"). Each user sees only their own conversations: the user is
+(docs/architecture.md, "The HTTP API"), and the user's AI-processing consent, which web's
+settings screen reads and sets. Each user sees only their own conversations: the user is
 the token's `sub`, and row-level security hides every other user's rows, so another user's
 conversation is a 404, the same as one that doesn't exist.
 """
@@ -13,13 +14,16 @@ from uuid import UUID
 from agent.api import turns
 from agent.api.deps import Caller, authenticate
 from agent.api.schemas import (
+    ConsentOut,
     ConversationDetail,
     ConversationOut,
     CreateConversation,
     PostMessage,
+    SetConsent,
     TurnOut,
 )
 from agent.api.sse import EventStreamResponse
+from agent.consent.domain import ConsentChange, Policy
 from agent.conversations.domain import (
     Conversation,
     ConversationNotFound,
@@ -156,3 +160,30 @@ async def post_message(
     except turns.UnknownPersona:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="unknown_persona") from None
     return EventStreamResponse(turn.stream(), on_close=turn.abandon)
+
+
+def _consent_out(change: ConsentChange | None) -> ConsentOut:
+    if change is None:
+        return ConsentOut(policy=Policy.OFF, text_version=None, set_at=None)
+    return ConsentOut(policy=change.policy, text_version=change.text_version, set_at=change.set_at)
+
+
+@router.get("/consent")
+async def get_consent(request: Request, caller: Caller = Depends(authenticate)) -> ConsentOut:
+    """The choice in force. A user who never chose is `off` (docs/architecture.md, "Consent and
+    model routing")."""
+    chat: turns.Chat = request.app.state.chat
+    return _consent_out(await chat.consent.current(caller.user_id))
+
+
+@router.put("/consent")
+async def set_consent(
+    body: SetConsent, request: Request, caller: Caller = Depends(authenticate)
+) -> ConsentOut:
+    """Record a new choice. The log is append-only, so this adds a row rather than changing one,
+    and the next run resolves against it."""
+    chat: turns.Chat = request.app.state.chat
+    change = await chat.consent.record_change(
+        caller.user_id, body.policy, text_version=body.text_version
+    )
+    return _consent_out(change)

@@ -1,7 +1,14 @@
 """What the chat API accepts (docs/architecture.md, "The HTTP API")."""
 
 import pytest
-from agent.api.schemas import MESSAGE_MAX, CreateConversation, PageContext, PostMessage
+from agent.api.schemas import (
+    MESSAGE_MAX,
+    CreateConversation,
+    PageContext,
+    PostMessage,
+    SetConsent,
+)
+from agent.consent.domain import TEXT_VERSION_MAX, Policy
 from pydantic import ValidationError
 
 
@@ -87,3 +94,31 @@ def test_a_mix_needs_tickers_positive_weights_and_at_most_fifty_assets(mix):
 def test_parameters_are_few_short_scalars(params):
     with pytest.raises(ValidationError):
         PageContext(route="/risk", params=params)
+
+
+# -- consent ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("policy", ["off", "local_only", "cloud_allowed"])
+def test_each_policy_can_be_set(policy):
+    assert SetConsent(policy=policy, text_version="consent-v1").policy == Policy(policy)
+
+
+def test_an_unknown_policy_is_refused():
+    with pytest.raises(ValidationError):
+        SetConsent(policy="everything", text_version="consent-v1")
+
+
+@pytest.mark.parametrize("text_version", ["", "x" * (TEXT_VERSION_MAX + 1)])
+def test_a_text_version_must_be_one_to_fifty_characters(text_version):
+    with pytest.raises(ValidationError):
+        SetConsent(policy="off", text_version=text_version)
+
+
+def test_a_text_version_of_fifty_characters_is_accepted():
+    assert SetConsent(policy="off", text_version="x" * TEXT_VERSION_MAX)
+
+
+def test_setting_consent_refuses_unknown_fields():
+    with pytest.raises(ValidationError):
+        SetConsent(policy="off", text_version="consent-v1", user_id="someone-else")

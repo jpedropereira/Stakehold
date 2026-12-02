@@ -26,9 +26,11 @@
 - the chat API (PD-22): the conversation routes, the turn driver that resolves consent and the
   model and records every turn (`api/turns.py`, `api/routing.py`), SSE encoding (`api/sse.py`),
   the request and response bodies (`api/schemas.py`), and the runner's step sink. See "The HTTP
-  API" below.
+  API" below;
+- the consent routes (PD-26): `GET`/`PUT /consent`, which `web`'s settings screen calls.
 
-No web page calls the API yet (PD-24, PD-25). Sections below describe the *intended* design
+`web` calls only the consent routes so far (PD-26); the chat panel that calls the conversation
+routes is PD-25. Sections below describe the *intended* design
 unless they say what's built, and each says plainly what's decided and what's deferred. When code lands, this document is updated in the same
 change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 
@@ -440,7 +442,7 @@ would be testing something other than what ships.
 
 ## The HTTP API
 
-Built in PD-22. Every route but `/health` takes `authenticate`, and the user is always the
+Built in PD-22, with the consent routes added in PD-26. Every route but `/health` takes `authenticate`, and the user is always the
 token's `sub`: a body naming a user is refused (`extra="forbid"`), and row-level security hides
 every other user's rows, so another user's conversation is a 404, the same as a missing one.
 
@@ -450,6 +452,8 @@ every other user's rows, so another user's conversation is a 404, the same as a 
 | `GET /conversations` | The user's conversations, most recently active first (50). |
 | `GET /conversations/{id}` | The conversation and its turns, oldest first, history cut or not: each user message with its run's `status` and `outcome`, the assistant's `reply` text (None when the run produced none), and `incomplete`. Tool calls and results stay internal. 404 if not the user's. |
 | `POST /conversations/{id}/messages` | `text/event-stream` of `AgentEvent`s. Body: `text`, 1 to 4,000 characters and not blank, and an optional `page_context`. 404 if not the user's, **409 `run_active`** while another message's run is streaming, 409 `unknown_persona` for a conversation pinned to a persona this deployment no longer has, 422 for a bad body. |
+| `GET /consent` | The user's AI-processing consent in force: `policy`, `text_version`, `set_at`. A user who never chose reads as `{"policy": "off", "text_version": null, "set_at": null}`. Built in PD-26. |
+| `PUT /consent` | Records a choice and returns it. Body: `policy` (`off`, `local_only`, `cloud_allowed`) and `text_version`, the version of the consent text `web` showed, 1 to 50 characters; 422 otherwise. It appends a row to the log; nothing is updated. Built in PD-26. |
 | `GET /health` | The schema check (PD-20, PD-21). Open. |
 
 **A turn has two phases, so every refusal before the stream is an ordinary status**
@@ -564,6 +568,11 @@ operator makes for them.
   The refused turn is still recorded: the user's message and a `completed` run with that outcome
   and no model. A persona naming a model the catalogue lacks is a startup error, not something
   to route around.
+- **Set and read through `GET`/`PUT /consent`** (PD-26), which `web`'s settings screen calls.
+  `web` sends the version of the consent text it showed (`consent_changes.text_version`), so
+  "what had this user been told when they agreed" is a lookup. `PUT` accepts `local_only`, which
+  the routing already handles; `web` doesn't offer it until there's a local model. The routes
+  read and write through `ConsentService` and add no logic of their own.
 - **The routing lives in `api/`, not `consent/`.** It joins the user's policy with the catalogue,
   and `api/` is the layer that may see both; `consent/` stays the record of what the user chose.
 - **What leaves the deployment under `cloud_allowed`:** the system prompt, the conversation, the
@@ -1307,7 +1316,7 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   (`test_chat_schemas.py`). The routes are integration tests (`tests/integration/test_chat_api.py`)
   against the test Postgres, with the scripted model and the fake portfolio client injected
   through `create_app`: streaming and what's recorded, history replay with tool steps, consent
-  refusals, the 409 on a second message, a failed run's visible record, and an aborted run's
+  refusals, reading and setting consent, the 409 on a second message, a failed run's visible record, and an aborted run's
   partial text. The signer, the fake JWKS fetch and portfolio's payloads moved to
   `tests/conftest.py` so both suites can use them.
 - **Context assembly** (built, PD-12): adversarial tests feed envelope breakouts, nested fake
