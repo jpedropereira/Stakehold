@@ -467,10 +467,13 @@ described here updates this file in the same change.
 - **Site header (UX-4): six sections in the nav, the rest in an account menu.** The header
   had grown to seven nav links, the user's name, Log out and the three theme buttons on one
   row. The main nav now holds only the sections: Overview, Portfolio, Labs, Risk, Accounts and
-  Tickers. Admin, the theme switch and Log out sit in a menu opened from the user's name.
+  Tickers. Admin, Settings, the theme switch and Log out sit in a menu opened from the user's name.
   - *Admin left the nav*: only admins see it, and it's a tool rather than a section of the
     user's portfolio. On an admin page the menu's Admin link carries `aria-current="page"` and
     no nav link does.
+  - *Settings joined it (PD-26)*, for every user, above the theme switch: like the theme, it's
+    about the user's own account, not a section of the portfolio. It carries `aria-current` on
+    `/settings` the way Admin does.
   - *A `<details>`, not a scripted dropdown*: it opens and closes without JS, and the browser
     exposes its expanded state. Its contents are ordinary links and forms, so it takes no ARIA
     `menu` roles, which promise arrow-key navigation that a disclosure doesn't need.

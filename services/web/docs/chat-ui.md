@@ -1,7 +1,7 @@
 # web chat panel (PD-24)
 
-**Status: design only, agreed in PD-24. Nothing is built.** PD-25 builds the panel and PD-26
-builds the consent screen it links to. When code lands, this file is updated in the same change,
+**Status: design agreed in PD-24. The consent screen it links to is built (PD-26, `/settings`);
+the panel itself isn't (PD-25).** When code lands, this file is updated in the same change,
 as `ui-architecture.md` is (`.claude/rules/architecture.md`).
 
 The contract this design works within is `agent`'s
@@ -244,13 +244,15 @@ as a `run_failed` reason, the state names the reason.
   When it's `off`, the composer is replaced by:
   > **Pedro is off.** To answer, Pedro sends your portfolio's figures to an AI model provider. You
   > choose whether that's allowed. [Choose in settings]
-  - The link goes to PD-26's settings screen.
+  - The link goes to `/settings`, PD-26's settings screen (its "AI processing" section,
+    `/settings#ai-processing`).
   - The screen, not the panel, says exactly what leaves the deployment
     (`architecture.md`, "Consent and model routing").
 - **On a turn.** A `consent_required` or `no_permitted_model` event renders the same block in the
   log. Consent can change between loading the panel and sending.
-- **Dependency.** `agent`'s API sketch has no consent read yet. PD-25 needs one, and PD-26 has to
-  save through `agent` anyway. If the read fails, the panel shows the composer, and the turn's own
+- **Dependency.** Built in PD-26: `agent`'s `GET /consent`, read through web's `AgentClient`
+  with a token from `AuthClient.delegate_token` (web's [`architecture.md`](architecture.md), "Calling
+  agent"). If the read fails, the panel shows the composer, and the turn's own
   `consent_required` catches it. Consent is resolved before every run, so a missed read can't
   send anything.
 

@@ -6,8 +6,10 @@
 ## Responsibility
 
 `web` is the user-facing surface of Stakehold. It renders the application in the browser and
-calls [`portfolio`](../../portfolio/docs/architecture.md), `data-store`, and
-[`auth`](../../auth/docs/architecture.md) on the user's behalf — it owns no data of its own.
+calls [`portfolio`](../../portfolio/docs/architecture.md), `data-store`,
+[`auth`](../../auth/docs/architecture.md) and [`agent`](../../agent/docs/architecture.md) on the
+user's behalf — it owns no data of its own. The user's AI-processing consent, set on the settings
+page, is `agent`'s.
 
 ## Stack
 
@@ -393,13 +395,22 @@ Every route `web` serves, with what it requires and which upstream calls it make
 
 - `settings.py` — `WEB_AUTH_API_URL`, `WEB_INTERNAL_SECRET`, `WEB_PORTFOLIO_API_URL`,
   `WEB_PORTFOLIO_INTERNAL_SECRET`, `WEB_BRAND_DIR`, `WEB_COOKIE_SECURE`,
-  `WEB_API_HOST`/`WEB_API_PORT`, `WEB_HTTP_TIMEOUT_SECONDS`. Its own
+  `WEB_API_HOST`/`WEB_API_PORT`, `WEB_HTTP_TIMEOUT_SECONDS`, and (PD-26) the optional
+  `WEB_AGENT_API_URL`/`WEB_AGENT_INTERNAL_SECRET`, both or neither (see "Calling agent"). Its own
   `SettingsError`, but the typed env readers (`int_env`/`float_env`/`bool_env`, including the
   set-but-empty-falls-back-to-default handling that keeps an interpolated-empty compose variable
   from silently stripping `Secure`) come from `shared.env` — the same functions `auth/settings.py`
   uses, extracted there after both carried a byte-for-byte copy.
 - `auth_client/{base,http_client,errors}.py` — the `AuthClient` Protocol, its real
   implementation, and one error hierarchy (`AuthClientError`) routes catch with a single `except`.
+  PD-26 added `delegate_token`, which mints the token `agent` takes (see "Calling agent").
+- `agent_client/{base,http_client,errors}.py` (PD-26) — the `AgentClient` Protocol (consent read
+  and save so far; PD-25 adds the chat calls), its real implementation, and `AgentClientError`
+  with two children: `AgentUnavailable` (unreachable, 5xx, a body web can't read) and
+  `AgentRequestRejected` (4xx, which is web's fault, never the user's). `app.state.agent_client`
+  is `None` when agent isn't configured, and `deps.get_agent_client` hands that `None` to routes.
+- `api/settings_page.py` (PD-26) — `/settings` and its AI-processing section. See "Calling
+  agent".
 - `portfolio_client/{base,http_client,errors}.py` (task 11, extended tasks 12 and 17) — the
   `PortfolioClient` Protocol, its real implementation, and one error hierarchy
   (`PortfolioClientError`). The Labs and risk response parsers moved verbatim to
@@ -696,6 +707,34 @@ Every route `web` serves, with what it requires and which upstream calls it make
   Playwright comes from the workspace `dev` group. Its fake clients and their review data are
   `scripts/review_fakes.py` (split out in RK-23, when the script reached 62 KB).
 
+## Calling agent
+
+Built in PD-26 for the settings page; PD-25's chat panel reuses it.
+
+- **Two credentials on every call.** `X-Internal-Secret` (`WEB_AGENT_INTERNAL_SECRET`) proves the
+  caller is `web`, and `Authorization: Bearer` carries a delegated token saying which user
+  (`agent`'s "Identity and authorization"). `agent` takes the user from the token alone, so no
+  `AgentClient` call has a user id.
+- **A token per request, never cached.** `AuthClient.delegate_token` posts the browser's session
+  cookie to `auth`'s `POST /tokens/delegate` and gets a token valid for 300 s. Minting costs one
+  call to `auth`, which every page already makes to validate the session. A cache would have to
+  be per user, and keyed and evicted on logout, to save that call. The token is never logged,
+  put in an error message, or sent to the browser.
+- **Optional.** Without `WEB_AGENT_API_URL`, web still starts and every other page works. The
+  settings page says Pedro isn't set up, and makes no call. Half a configuration (a URL with no
+  secret, or the reverse) is a startup error, since that's a typo, not a choice.
+- **The consent screen.** `GET /settings` reads the choice in force (`GET /consent`), and
+  `POST /settings/ai-processing` saves `off` or `cloud_allowed` (`PUT /consent`). `local_only`
+  isn't offered until there's a local model. The page says what leaves the deployment under
+  `cloud_allowed`, in `templates/partials/_consent_text.html`, and each save sends
+  `CONSENT_TEXT_VERSION` with it. `agent` stores that as `consent_changes.text_version`, so a
+  choice records the words it was made under. A test pins the file's hash to the version, so
+  editing the text without bumping the version fails a test.
+- **Failures never guess a choice.** If the read fails (`auth` can't mint, or `agent` is down or
+  refuses), the form shows no choice, is disabled, and says it couldn't load. A failed save says
+  nothing was saved (503). Either way `agent` still resolves consent before every run, so nothing
+  can be sent because a page failed.
+
 ## Deployment
 
 `services/web/Dockerfile` mirrors `services/auth/Dockerfile`'s reasoning exactly: built from the
@@ -734,6 +773,9 @@ one-time network creation. See `docs/smoke-test.md` for the full bring-up sequen
   backtests (LB-5): `POST /labs/backtest` reads price and FX history from `data-store` on
   `portfolio`'s side, so `web` still never calls `data-store`. The same holds for the risk page
   (RK-12): `GET /risk/ex-post` fetches prices, FX and the risk-free rate on `portfolio`'s side.
+- **`agent`** (PD-26) — reading and saving the user's AI-processing consent, carrying
+  `WEB_AGENT_INTERNAL_SECRET` as `X-Internal-Secret` and a delegated token minted from the user's
+  session per request. Optional; see "Calling agent".
 - **`data-store`** — turns out not to be needed directly. This line previously anticipated task 12
   calling `data-store` for market-data reads; in practice `portfolio`'s own `/positions`/`/returns`
   already return EUR-converted figures (computed against `data-store` on `portfolio`'s side, at

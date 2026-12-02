@@ -1,5 +1,5 @@
 import logging
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from shared.logging_config import configure_logging
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from web.agent_client.http_client import HttpAgentClient
 from web.api.account_rename import router as account_rename_router
 from web.api.deletion import router as deletion_router
 from web.api.deps import AdminRequired, AuthRequired
@@ -23,6 +24,7 @@ from web.api.risk import router as risk_router
 from web.api.routes import health_router, router
 from web.api.saved_labs import router as saved_labs_router
 from web.api.security_headers import SecurityHeadersMiddleware, apply_security_headers
+from web.api.settings_page import router as settings_page_router
 from web.api.theme import router as theme_router
 from web.api.theme import theme_context
 from web.api.tickers import router as tickers_router
@@ -43,6 +45,7 @@ def _lifespan(settings: Settings):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with (
+            AsyncExitStack() as stack,
             httpx.AsyncClient(
                 base_url=settings.auth_api_url, timeout=settings.http_timeout_seconds
             ) as auth_http_client,
@@ -55,6 +58,7 @@ def _lifespan(settings: Settings):
             app.state.portfolio_client = HttpPortfolioClient(
                 portfolio_http_client, settings.portfolio_internal_secret
             )
+            app.state.agent_client = await _agent_client(settings, stack)
             app.state.templates = Jinja2Templates(
                 directory=_TEMPLATES_DIR, context_processors=[theme_context]
             )
@@ -63,14 +67,26 @@ def _lifespan(settings: Settings):
                 {"/static": _STATIC_DIR, "/brand": settings.brand_dir}
             )
             logger.info(
-                "web api: started, auth_api_url=%s, portfolio_api_url=%s.",
+                "web api: started, auth_api_url=%s, portfolio_api_url=%s, agent_api_url=%s.",
                 settings.auth_api_url,
                 settings.portfolio_api_url,
+                settings.agent_api_url or "not configured",
             )
             yield
         logger.info("web api: http clients closed.")
 
     return lifespan
+
+
+async def _agent_client(settings: Settings, stack: AsyncExitStack) -> HttpAgentClient | None:
+    """agent's client, or None when this deployment has no agent (settings.py). Its httpx client
+    is closed with the others at shutdown."""
+    if settings.agent_api_url is None or settings.agent_internal_secret is None:
+        return None
+    http_client = await stack.enter_async_context(
+        httpx.AsyncClient(base_url=settings.agent_api_url, timeout=settings.http_timeout_seconds)
+    )
+    return HttpAgentClient(http_client, settings.agent_internal_secret)
 
 
 # The branded error pages (UI-12): (heading, message) for a 404, for any other 4xx, and for an
@@ -119,6 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(editing_router)
     app.include_router(account_rename_router)
     app.include_router(theme_router)
+    app.include_router(settings_page_router)
     app.include_router(tickers_router)
     app.include_router(glossary_router)
 
