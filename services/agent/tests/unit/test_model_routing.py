@@ -59,7 +59,7 @@ def test_local_only_never_falls_back_to_a_local_model_the_persona_doesnt_list(ca
 
 
 def test_a_persona_that_lists_no_model_runs_the_catalogue_default(shipped):
-    assert select_model((), shipped, Policy.CLOUD_ALLOWED).id == SONNET
+    assert select_model((), shipped, Policy.CLOUD_ALLOWED).id == HAIKU
 
 
 def test_a_listed_model_missing_from_the_catalogue_is_a_configuration_error(shipped):

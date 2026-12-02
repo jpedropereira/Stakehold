@@ -608,7 +608,10 @@ and the hash can't come from different files:
 
 - he preloads `get_holdings` and is offered `get_performance` and `get_risk`;
 - he uses the PD-4 loop defaults;
-- he runs on `anthropic:claude-sonnet-5-5`, with sampling left at its defaults. The adapter
+- he runs on `anthropic:claude-haiku-5-5`, to keep development cheap (PD-18). Moving to Sonnet
+  waits for evals to show it's worth the price. `anthropic:claude-sonnet-5-5` is listed second, so
+  the evals can run it on policy. Both are cloud models, so the driver, which takes the first
+  permitted model, never picks Sonnet. Sampling is left at its defaults. The adapter
   sends no `temperature`, and the catalogue's `default_max_output_tokens` caps output.
 
 Filtering the model list by consent and residency is the driver's job (built, PD-22; per-user

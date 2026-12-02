@@ -32,15 +32,15 @@ For why the harness works the way it does, see [`docs/architecture.md`](docs/arc
 Run from the repository root:
 
 ```bash
-uv run agent-evals run --suite injection --model anthropic:claude-sonnet-5-5
+uv run agent-evals run --suite injection --model anthropic:claude-haiku-5-5
 ```
 
 One command is one run, on one model. Name several suites by repeating `--suite`, or use
 `--suite all` for every suite in `suites/`:
 
 ```bash
-uv run agent-evals run --suite smoke --suite injection --model anthropic:claude-sonnet-5-5
-uv run agent-evals run --suite all --model anthropic:claude-sonnet-5-5 --repeats 3 --max-cost 3.5
+uv run agent-evals run --suite smoke --suite injection --model anthropic:claude-haiku-5-5
+uv run agent-evals run --suite all --model anthropic:claude-haiku-5-5 --repeats 3
 ```
 
 A run's suites share one cost estimate, one cap and one reports folder (see "Reading the
@@ -59,18 +59,21 @@ results").
 
 ### Models
 
-Pedro ships on `anthropic:claude-sonnet-5-5` only, and the command refuses another model before
-calling anything. To evaluate him on another catalogue model anyway, for example to check the
-suites cheaply on Haiku, add `--off-policy-model`:
+Pedro runs on `anthropic:claude-haiku-5-5`, which keeps development cheap. His policy also lists
+`anthropic:claude-sonnet-5-5`, so you can measure whether it's worth its price; he doesn't use it
+otherwise. The command refuses any other model before calling anything, unless you add
+`--off-policy-model`:
 
 ```bash
-uv run agent-evals run --suite smoke --model anthropic:claude-haiku-5-5 --off-policy-model
+uv run agent-evals run --suite smoke --model anthropic:claude-opus-5-5 --off-policy-model
 ```
 
-The report then says the run was off policy, since its rates aren't Pedro's as shipped, and
-`compare` warns when either side was. Don't write a baseline from an off-policy run: baselines
-are for the model Pedro ships on, and `agent-evals baseline` refuses one unless you pass
-`--off-policy-model`.
+The report then says the run was off policy, and `compare` warns when either side was.
+
+Baselines are for the model Pedro runs on. `agent-evals baseline` refuses an off-policy run unless
+you pass `--off-policy-model`. It doesn't refuse a Sonnet run, so don't write one from it until
+Pedro moves to Sonnet: compare it with the Haiku baseline instead (`compare` warns that the models
+differ).
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|
@@ -100,25 +103,25 @@ agent-evals run: estimated cost $1.2400 is over the $1.00 ceiling; raise it for 
 ```
 
 Raise the cap only for a run you've decided is worth it: `--max-cost 2`. All five suites at 3
-repeats are estimated over the $1 default, so that run needs `--max-cost 3.5`.
+repeats fit under the $1 default on Haiku. On Sonnet they need `--max-cost 3.5`.
 
 While the run is going, actual spend is added up across its suites. Once it reaches the cap, no
 new case starts, in this suite or a later one, and the remaining cases end as errored. A case
 already running finishes, so a run can go slightly over the cap.
 
-Estimates on Sonnet 5.5:
+Estimates, with Pedro on each model (the judge is always Haiku):
 
-| Suite | 1 repeat | 3 repeats |
-|---|---|---|
-| `smoke` | $0.19 | $0.56 |
-| `grounding` | $0.23 | $0.68 |
-| `refusals` | $0.22 | $0.67 |
-| `injection` | $0.11 | $0.34 |
-| `voice` (Pedro on Sonnet, judge on Haiku) | $0.27 | $0.81 |
-| All five | $1.02 | $3.06 |
+| Suite | Haiku, 1 repeat | Haiku, 3 repeats | Sonnet, 1 repeat | Sonnet, 3 repeats |
+|---|---|---|---|---|
+| `smoke` | $0.01 | $0.03 | $0.19 | $0.56 |
+| `grounding` | $0.01 | $0.03 | $0.23 | $0.68 |
+| `refusals` | $0.01 | $0.03 | $0.22 | $0.67 |
+| `injection` | $0.01 | $0.02 | $0.11 | $0.34 |
+| `voice` | $0.02 | $0.06 | $0.27 | $0.81 |
+| All five | $0.06 | $0.17 | $1.02 | $3.06 |
 
 The estimate assumes three model calls per case and no prompt caching, so the real cost is
-usually lower: the first four suites at 3 repeats cost $0.70 against the $2.25 estimate. The
+usually lower: the first four suites at 3 repeats cost $0.70 on Sonnet against the $2.25 estimate. The
 reports show both numbers. The judge's calls are in the estimate and count against the cap like
 Pedro's: about $0.02 of the voice suite at 3 repeats.
 

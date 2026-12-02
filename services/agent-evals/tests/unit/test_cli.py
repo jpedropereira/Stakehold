@@ -202,11 +202,11 @@ def test_run_on_a_model_outside_pedro_s_policy_exits_before_any_model_call(
         "name: s\ncases:\n  - name: a\n    inputs: {world: concentrated_tech, messages: [Hi]}\n"
     )
 
-    code = cli.main(["run", "--suite", str(suite), "--model", "anthropic:claude-haiku-5-5"])
+    code = cli.main(["run", "--suite", str(suite), "--model", "anthropic:claude-opus-5-5"])
 
     assert code == 1
     err = capsys.readouterr().err
-    assert "anthropic:claude-haiku-5-5" in err
+    assert "anthropic:claude-opus-5-5" in err
     assert "--off-policy-model" in err
 
 

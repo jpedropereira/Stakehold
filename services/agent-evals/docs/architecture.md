@@ -693,15 +693,18 @@ Rules that make a judge trustworthy:
   smoke test uses a stand-in with the PD-14 tools. The CLI looks a persona up by name in
   `personas.py`, which holds `pedro`, built by `agent`'s own `pedro_spec`, so a run measures the
   prompt, tools and model policy that ship. A persona's model policy applies in evals too:
-  Pedro allows only `anthropic:claude-sonnet-5-5`, and `agent-evals run` refuses any other model
-  before building it.
+  Pedro runs on `anthropic:claude-haiku-5-5` and also lists `anthropic:claude-sonnet-5-5`, and
+  `agent-evals run` refuses any other model before building it.
 
   **`--off-policy-model`** is the deliberate way past that, for a cheap check or a comparison.
   `run_suite` narrows the spec's policy to the chosen model for that run only, and the run's
   metadata records `off_policy_model`. The markdown summary says the rates aren't the persona's
   as shipped, and `compare` warns when one side ran off policy. Production doesn't change.
-  Adding the model to Pedro's own policy instead was rejected: it would change the persona that
-  ships, to suit the evals. Letting users choose Pedro's model is a separate task, and changes
+  Adding every such model to Pedro's own policy was rejected: it would change the persona that
+  ships, to suit the evals. Sonnet is listed because it's the planned upgrade. **Known sharp
+  edge:** `baseline` doesn't refuse a Sonnet run, since it's on policy, though baselines are meant
+  for the model Pedro runs on. Until the Haiku baselines replace them, the four committed ones are
+  from Sonnet, and `compare` warns that the models differ. Letting users choose Pedro's model is a separate task, and changes
   his policy for real.
 - **Not built yet:**
   - the multi-model matrix loop and the per-provider concurrency cap: one invocation is one cell;

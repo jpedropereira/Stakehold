@@ -248,7 +248,7 @@ async def test_a_message_streams_the_run_and_records_it(
         "text_delta",
         "run_completed",
     ]
-    assert got[0][1]["model"] == "anthropic:claude-sonnet-5-5"
+    assert got[0][1]["model"] == "anthropic:claude-haiku-5-5"
     assert got[1][1] == {
         "type": "tool_started",
         "name": "get_holdings",
@@ -265,7 +265,7 @@ async def test_a_message_streams_the_run_and_records_it(
     run_id = got[0][1]["run_id"]
     status, outcome, model, adapter, prompt_hash, consent_id, page = run_row(pg_connect, run_id)
     assert (status, outcome) == ("completed", "answered")
-    assert (model, adapter) == ("anthropic:claude-sonnet-5-5", "anthropic")
+    assert (model, adapter) == ("anthropic:claude-haiku-5-5", "anthropic")
     assert len(prompt_hash) == 64
     assert consent_id == allowed.id
     assert page == {"route": "/risk"}
@@ -470,7 +470,7 @@ async def test_a_model_that_can_t_be_built_ends_the_run_failed_after_run_started
 
     # Every run starts with run_started, even one that fails before the runner exists.
     assert [name for name, _ in got] == ["run_started", "run_failed"]
-    assert got[0][1]["model"] == "anthropic:claude-sonnet-5-5"
+    assert got[0][1]["model"] == "anthropic:claude-haiku-5-5"
     assert got[1][1]["reason"] == "error:RuntimeError"
     assert run_row(pg_connect, got[0][1]["run_id"])[:2] == ("failed", "error:RuntimeError")
 
