@@ -114,3 +114,55 @@ def test_explicit_false_still_disables_cookie_secure(monkeypatch):
     monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
 
     assert load_settings().cookie_secure is False
+
+
+# --- agent (PD-25): optional, so web runs with or without Pedro ------------------------------
+
+
+@pytest.fixture
+def no_agent_env(monkeypatch):
+    for name in (
+        "WEB_AGENT_API_URL",
+        "WEB_AGENT_INTERNAL_SECRET",
+        "WEB_AGENT_STREAM_TIMEOUT_SECONDS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_agent_settings_are_optional(no_agent_env):
+    result = load_settings()
+
+    assert result.agent_api_url is None
+    assert result.agent_internal_secret is None
+    assert result.agent_stream_timeout_seconds == 150.0
+
+
+def test_agent_settings_are_read_from_env(no_agent_env, monkeypatch):
+    monkeypatch.setenv("WEB_AGENT_API_URL", "http://localhost:8004/")
+    monkeypatch.setenv("WEB_AGENT_INTERNAL_SECRET", "agent-secret")
+    monkeypatch.setenv("WEB_AGENT_STREAM_TIMEOUT_SECONDS", "200")
+
+    result = load_settings()
+
+    assert result.agent_api_url == "http://localhost:8004"
+    assert result.agent_internal_secret == "agent-secret"  # pragma: allowlist secret
+    assert result.agent_stream_timeout_seconds == 200.0
+
+
+def test_empty_agent_settings_count_as_unset(no_agent_env, monkeypatch):
+    monkeypatch.setenv("WEB_AGENT_API_URL", "")
+    monkeypatch.setenv("WEB_AGENT_INTERNAL_SECRET", "  ")
+
+    result = load_settings()
+
+    assert result.agent_api_url is None
+    assert result.agent_internal_secret is None
+
+
+def test_a_stream_timeout_shorter_than_agents_turn_is_refused(no_agent_env, monkeypatch):
+    """agent ends a turn at 120s with its own event; a shorter read timeout in web would cut
+    every long answer off before agent could say why."""
+    monkeypatch.setenv("WEB_AGENT_STREAM_TIMEOUT_SECONDS", "60")
+
+    with pytest.raises(SettingsError, match="WEB_AGENT_STREAM_TIMEOUT_SECONDS"):
+        load_settings()

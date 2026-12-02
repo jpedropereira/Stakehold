@@ -19,7 +19,9 @@ MESSAGE_MAX = 4000
 KNOWN_ROUTES = frozenset(
     {
         "/",
+        "/portfolio",
         "/accounts",
+        "/accounts/holdings",
         "/transactions",
         "/risk",
         "/risk/ex-ante",
@@ -27,6 +29,7 @@ KNOWN_ROUTES = frozenset(
         "/risk/concentration",
         "/labs",
         "/glossary",
+        "/tickers",
     }
 )
 UNKNOWN_ROUTE = "unknown"

@@ -40,3 +40,9 @@ class AuthClient(Protocol):
     async def validate_session(self, *, cookie_header: str) -> AuthResult: ...
 
     async def logout(self, *, cookie_header: str) -> None: ...
+
+    async def delegate_token(self, *, cookie_header: str) -> str:
+        """A short-lived, read-scoped bearer token for one call to agent on the session's behalf
+        (PD-7). Asked for per chat request and never stored: it lives five minutes, and the
+        session cookie stays the only long-lived credential."""
+        ...

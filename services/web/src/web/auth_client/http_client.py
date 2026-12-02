@@ -147,3 +147,23 @@ class HttpAuthClient:
         # other status means something is actually wrong with the auth service, not the session.
         if response.status_code != 204:
             raise AuthUnavailable(f"unexpected auth response: {response.status_code}")
+
+    async def delegate_token(self, *, cookie_header: str) -> str:
+        response = await self._request(
+            "POST",
+            "/tokens/delegate",
+            headers=self._headers(**{"Cookie": cookie_header}),
+        )
+        if response.status_code == 401:
+            if _detail(response) == _SESSION_INVALID_DETAIL:
+                raise SessionInvalid()
+            raise AuthUnavailable("auth rejected the internal secret on /tokens/delegate")
+        if response.status_code != 200:
+            raise AuthUnavailable(f"unexpected auth response: {response.status_code}")
+        try:
+            token = response.json()["access_token"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise AuthUnavailable(f"malformed auth response body: {exc}") from exc
+        if not isinstance(token, str) or not token:
+            raise AuthUnavailable("auth returned no delegated token")
+        return token

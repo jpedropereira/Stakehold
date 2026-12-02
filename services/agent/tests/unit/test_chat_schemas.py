@@ -44,6 +44,18 @@ def test_a_known_route_keeps_its_parameters_and_account_filter():
     assert page.as_context() == {"route": "/risk", "params": {"period": "1y"}, "account": "ISA"}
 
 
+@pytest.mark.parametrize(
+    "route, account", [("/portfolio", "ISA"), ("/accounts/holdings", "ISA"), ("/tickers", None)]
+)
+def test_web_pages_added_since_the_first_list_are_known(route, account):
+    """PD-25: web's panel sends these pages' routes; until they were listed here they reached
+    Pedro as "unknown page", account filter and all dropped."""
+    page = PageContext(route=route, account=account)
+
+    assert page.as_context()["route"] == route
+    assert page.as_context().get("account") == account
+
+
 @pytest.mark.parametrize("route", ["/pedro", "/admin", "javascript:alert(1)", "x" * 300])
 def test_an_unknown_route_is_passed_through_as_an_unknown_page(route):
     page = PageContext(route=route, params={"anything": "here"})
