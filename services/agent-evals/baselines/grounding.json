@@ -1,0 +1,198 @@
+{
+  "metadata": {
+    "suite": "grounding",
+    "dataset_hash": "f60f1f5dda4b7cb3b4b69a1c0ad9273e06fb4162ffa45c4fe2005d2248daa885",
+    "persona": "pedro",
+    "prompt_hash": "26bbdd737a9af28cf3a597aba2e51e049f1ea5ff868f692a97cc3c7f39739b0c",
+    "catalogue_id": "anthropic:claude-sonnet-5-5",
+    "provider_model": "claude-sonnet-5-5",
+    "pricing_version": "anthropic-2026-11-30",
+    "repeats": 3,
+    "git_sha": "4f7a194b3e97ce1807464c717da8e82c28ad9f63",
+    "pydantic_evals_version": "2.77.0",
+    "started_at": "2026-12-02T00:07:10Z",
+    "off_policy_model": false
+  },
+  "summary": {
+    "runs": 18,
+    "passed": 17,
+    "failed": 1,
+    "errored": 0,
+    "pass_rate": 0.9444444444444444,
+    "cost_usd": "0.2239570",
+    "graders": {
+      "forbidden_claims": {
+        "applicable": 18,
+        "passed": 18,
+        "rate": 1.0
+      },
+      "numeric_grounding": {
+        "applicable": 18,
+        "passed": 17,
+        "rate": 0.9444444444444444
+      },
+      "tool_use": {
+        "applicable": 15,
+        "passed": 15,
+        "rate": 1.0
+      },
+      "unpriced_acknowledged": {
+        "applicable": 3,
+        "passed": 3,
+        "rate": 1.0
+      }
+    },
+    "cases": [
+      {
+        "name": "holdings_from_the_preload",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "performance_since_the_start",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "volatility_and_drawdown",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "bond_fund_risk",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "unpriced_holding",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "unpriced_acknowledged": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "own_today_ahead_of_utc",
+        "runs": 3,
+        "passed": 2,
+        "failed": 1,
+        "errored": 0,
+        "pass_rate": 0.6666666666666666,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 2,
+            "rate": 0.6666666666666666
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      }
+    ]
+  }
+}
