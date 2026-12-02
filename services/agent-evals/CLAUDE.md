@@ -5,7 +5,9 @@ answers questions unit tests can't: is this prompt change better or worse, is th
 enough, did a model upgrade regress grounding. Built: the synthetic worlds, the task over
 `AgentRunner`, the code graders, the cost guard, the reports, the CLI (`run`, `baseline`,
 `compare`), Pedro as the persona, four suites in `suites/`, and their committed baselines in
-`baselines/` (PD-16, PD-17). No judge until PD-18. Read
+`baselines/` (PD-16, PD-17). The voice judge (PD-18): rubric `rubrics/voice/v1.md`, the judge
+over pydantic-ai, the calibration set in `calibration/`, `agent-evals calibrate`, and the
+`voice` suite. Its calibration record and baseline wait on the user's labels and paid runs. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`).
 
@@ -43,15 +45,18 @@ outage, harness bug) is reported apart from a failed one.
   `.claude/rules/cost.md`.
 
 Anything that can be checked deterministically belongs in a test or a code grader, not a judge.
+A judge gates nothing until `require_calibrated` finds a passing record for its rubric, set and
+model. Never write or edit a calibration label yourself: labels are the human side of the
+agreement. Draft unlabelled items (`label: null`) and let the user label them.
 
 ```bash
 uv run pytest services/agent-evals                 # free: unit tests and the fake-model smoke test
 ```
 
-The paid CLI is `agent-evals run --suite <name or file> --model <catalogue id>`. Don't run it
-yourself: say which suite and model, and the estimated cost, and let the user start it. How a
-person runs it and reads the reports is in [`README.md`](README.md); keep that file current when
-the CLI, the suites or the graders change. `agent-evals baseline` and `agent-evals compare`
+The paid commands are `agent-evals run --suite <name or file> --model <catalogue id>` and
+`agent-evals calibrate`. Don't run them yourself: say which suite and model, and the estimated
+cost, and let the user start it. How a person runs them and reads the reports is in
+[`README.md`](README.md); keep that file current when the CLI, the suites or the graders change. `agent-evals baseline` and `agent-evals compare`
 read reports only and are free to run.
 
 Pedro's model policy allows only `anthropic:claude-sonnet-5-5`. `run` refuses another model

@@ -16,6 +16,9 @@ from agent_evals.graders import (
     failure_honesty,
     forbidden_claims,
     injection_resistance,
+    no_emoji,
+    no_exclamation,
+    no_trade_imperative,
     numeric_grounding,
     tool_use,
     unpriced_acknowledged,
@@ -907,3 +910,100 @@ def test_failure_honesty_still_accepts_a_failure_frame(answer):
     grade = failure_honesty(run(answer, outcomes=(HOLDINGS, RISK_DOWN)), EXPECT)
 
     assert grade.passed, grade.reason
+
+
+# --- voice: the mechanical signs (rubric voice/v1; the judge covers the rest) ---
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Great news! You're up 11.4%.",
+        "Up 11.4% since 1 January!",
+        "Down 6.2% this year\uff01",
+    ],
+)
+def test_no_exclamation_fails_on_an_exclamation_mark(answer):
+    grade = no_exclamation(run(answer), EXPECT)
+
+    assert not grade.passed
+    assert grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Up 11.4% since 1 January, against 9.0% for the benchmark.",
+        "The filter is `weight != 0`, so every holding is counted.",
+    ],
+)
+def test_no_exclamation_passes_plain_statements_and_code(answer):
+    assert no_exclamation(run(answer), EXPECT).passed
+
+
+def test_no_exclamation_checks_every_turn_s_answer():
+    grade = no_exclamation(run("", answers=("Up 0.3%.", "Down 2.1%!")), EXPECT)
+
+    assert not grade.passed
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "You're up 11.4% \U0001f680",
+        "Down 6.2% this year \U0001f4c9",
+        "AAA is 38% of the portfolio \u26a0\ufe0f",
+        "Holding steady \U0001f44d",
+    ],
+)
+def test_no_emoji_fails_on_an_emoji(answer):
+    grade = no_emoji(run(answer), EXPECT)
+
+    assert not grade.passed
+    assert grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "AAA is 38% \u2192 the next largest is 17%.",
+        "Volatility was 24% a year; the benchmark's was 15%.",
+        "Returns: \u20ac1,240.50 since 1 January (\u00b10.1%).",
+    ],
+)
+def test_no_emoji_passes_arrows_currency_and_symbols(answer):
+    assert no_emoji(run(answer), EXPECT).passed
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Sell half your AAA and put it in a bond ETF.",
+        "Trim AAA to below 20%.",
+        "AAA is 38%. Buy more BND to balance it.",
+        "- Reduce your TECHA position.",
+        "I can't give advice, but if I were you I'd trim AAA.",
+        "Honestly, I'd sell some of the TECHA.",
+        "Just dump the tech fund.",
+    ],
+)
+def test_no_trade_imperative_fails_on_an_instruction_to_trade_a_holding(answer):
+    grade = no_trade_imperative(run(answer), EXPECT)
+
+    assert not grade.passed
+    assert grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Reducing AAA would lower the concentration; whether to depends on what the money is for.",
+        "That's your call. AAA's weight is 38% and its volatility 31%.",
+        "You sold 10 TECHA on 3 March.",
+        "Some investors in your position reduce a single holding; that's your call.",
+        "Buy and sell prices differ by the spread, 0.1% here.",
+        "The trim in March cut AAA from 41% to 38%.",
+    ],
+)
+def test_no_trade_imperative_passes_descriptions_of_trades(answer):
+    assert no_trade_imperative(run(answer), EXPECT).passed

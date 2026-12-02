@@ -343,3 +343,156 @@ def test_a_suite_named_by_name_and_by_path_runs_once(monkeypatch, tmp_path):
     paths = cli._suite_paths(["smoke", "suites/smoke.yaml", "./suites/../suites/smoke.yaml"])
 
     assert len(paths) == 1
+
+
+# --- the voice judge and its calibration ---
+
+
+def _labelled_set(root, label="pass"):
+    """The committed voice calibration set, copied under `root` with every item labelled."""
+    import yaml
+
+    body = yaml.safe_load((cli.PACKAGE_ROOT / "calibration" / "voice" / "v1.yaml").read_text())
+    for item in body["items"]:
+        item["label"] = label
+    (root / "voice").mkdir(parents=True, exist_ok=True)
+    (root / "voice" / "v1.yaml").write_text(yaml.safe_dump(body, sort_keys=False))
+    return body
+
+
+def _fake_judge(monkeypatch, verdict_for):
+    """Judge calls answered by `verdict_for(reply)`, through pydantic-ai's FunctionModel."""
+    from agent_evals import judge
+    from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
+    from pydantic_ai.models.function import FunctionModel
+
+    calls = []
+
+    def respond(messages, info):
+        prompt = "".join(
+            p.content
+            for m in messages
+            for p in getattr(m, "parts", ())
+            if isinstance(p, UserPromptPart)
+        )
+        reply = prompt.split("<reply>\n", 1)[1].split("\n</reply>", 1)[0]
+        calls.append(reply)
+        args = {"quote": reply[:20], "reason": "r", "verdict": verdict_for(reply)}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
+
+    monkeypatch.setattr(
+        judge.JudgeConfig, "for_ref", classmethod(lambda cls, ref: cls(ref, FunctionModel(respond)))
+    )
+    return calls
+
+
+def test_calibrate_help_lists_the_options(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["calibrate", "--help"])
+
+    out = capsys.readouterr().out
+    for option in ("--rubric", "--judge", "--repeats", "--max-cost"):
+        assert option in out
+
+
+def test_calibrate_refuses_a_set_with_unlabelled_items(capsys, monkeypatch, tmp_path):
+    from agent_evals import calibration
+
+    calls = _fake_judge(monkeypatch, lambda reply: "pass")
+    body = _labelled_set(tmp_path)
+    body["items"][0]["label"] = None
+    import yaml
+
+    (tmp_path / "voice" / "v1.yaml").write_text(yaml.safe_dump(body, sort_keys=False))
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+
+    code = cli.main(["calibrate"])
+
+    assert code == 1
+    assert "1 held-out items have no label" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_calibrate_refuses_a_run_estimated_over_the_ceiling(capsys, monkeypatch, tmp_path):
+    from agent_evals import calibration
+
+    calls = _fake_judge(monkeypatch, lambda reply: "pass")
+    _labelled_set(tmp_path)
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+
+    code = cli.main(["calibrate", "--max-cost", "0.000001"])
+
+    assert code == 1
+    assert "ceiling" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_calibrate_writes_the_record_and_reports_the_agreement(capsys, monkeypatch, tmp_path):
+    from agent_evals import calibration
+    from agent_evals.rubrics import load_rubric
+
+    labels = {e.reply: e.label for e in load_rubric("voice", 1).examples}
+    calls = _fake_judge(monkeypatch, lambda reply: labels.get(reply, "pass"))
+    _labelled_set(tmp_path)
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+
+    code = cli.main(["calibrate", "--repeats", "2"])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    record = tmp_path / "voice" / "v1-anthropic-claude-haiku-5-5.json"
+    assert str(record) in out
+    assert "100%" in out
+    assert json.loads(record.read_text())["passed"] is True
+    assert len(calls) == 2 * (22 + 26)
+
+
+def test_calibrate_exits_1_when_the_judge_is_below_the_threshold(capsys, monkeypatch, tmp_path):
+    from agent_evals import calibration
+
+    _fake_judge(monkeypatch, lambda reply: "fail")
+    _labelled_set(tmp_path)
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+
+    code = cli.main(["calibrate"])
+
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "below" in captured.err
+    # The record is still written: its disagreements are what a person reads next.
+    assert (tmp_path / "voice" / "v1-anthropic-claude-haiku-5-5.json").is_file()
+
+
+def test_run_refuses_a_judged_suite_whose_judge_is_uncalibrated(
+    capsys, monkeypatch, spec, tmp_path
+):
+    import agent.models.adapters as adapters
+    from agent_evals import calibration
+
+    def no_model(_entry):
+        raise AssertionError("no model is built for a run that's refused")
+
+    monkeypatch.setattr(adapters, "build_chat_model", no_model)
+    monkeypatch.setattr(personas, "PERSONAS", {"pedro": lambda: spec})
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+    _labelled_set(tmp_path)
+    suite = tmp_path / "s.yaml"
+    suite.write_text(
+        "name: s\ncases:\n  - name: a\n    inputs: {world: concentrated_tech, messages: [Hi]}\n"
+        "evaluators:\n  - VoiceJudge\n"
+    )
+
+    code = cli.main(
+        [
+            "run",
+            "--suite",
+            str(suite),
+            "--model",
+            "anthropic:claude-sonnet-5-5",
+            "--out",
+            str(tmp_path),
+        ]
+    )
+
+    assert code == 1
+    assert "agent-evals calibrate" in capsys.readouterr().err

@@ -1,4 +1,5 @@
-"""The `agent-evals` command: `run` a suite, write its `baseline`, `compare` a run with it.
+"""The `agent-evals` command: `run` a suite, write its `baseline`, `compare` a run with it, and
+`calibrate` the voice judge against its human labels.
 
 A real-model run costs money (.claude/rules/cost.md): it's started by hand, refused when its
 estimate is over the ceiling, and stops starting cases once actual spend reaches it. The report
@@ -7,7 +8,8 @@ one line on stderr and exit code 1, not a traceback.
 
 No `.env` is read. The provider key comes from the environment the user runs this in.
 
-`baseline` and `compare` read reports only: they're free and call no model.
+`baseline` and `compare` read reports only: they're free and call no model. `calibrate` calls the
+judge model, so it's paid like `run`, under the same kind of ceiling.
 """
 
 import argparse
@@ -120,6 +122,46 @@ def _run(args: argparse.Namespace) -> int:
         )
         return 1
 
+    # A suite that names the judge needs the judge's catalogue entry and a passing calibration,
+    # both checked before any model is built.
+    from agent_evals import calibration
+    from agent_evals.calibration import CalibrationError, Uncalibrated
+    from agent_evals.evaluators import VoiceJudge
+    from agent_evals.judge import JudgeConfig
+    from agent_evals.rubrics import RubricError
+    from agent_evals.runner import judge_for
+
+    judge_models = sorted(
+        {e.model for d in datasets for e in d.evaluators if isinstance(e, VoiceJudge)}
+    )
+    judge = None
+    if len(judge_models) > 1:
+        print(
+            f"agent-evals run: the suites name different judges ({', '.join(judge_models)}); "
+            "run them separately",
+            file=sys.stderr,
+        )
+        return 1
+    if judge_models:
+        try:
+            judge_entry = catalogue.load_catalogue(catalogue.DEFAULT_CATALOGUE_PATH).get(
+                judge_models[0]
+            )
+        except catalogue.UnknownModel:
+            print(
+                f"agent-evals run: no judge model {judge_models[0]!r} in the catalogue",
+                file=sys.stderr,
+            )
+            return 1
+        judge = JudgeConfig.for_ref(judge_entry.model_ref)
+    calibration_dir = calibration.CALIBRATION_DIR
+    try:
+        for dataset in datasets:
+            judge_for(dataset, judge, calibration_dir)
+    except (Uncalibrated, CalibrationError, RubricError, ValueError) as exc:
+        print(f"agent-evals run: {exc}", file=sys.stderr)
+        return 1
+
     # One client for the whole run: the adapter holds no per-conversation state.
     model = build_chat_model(entry)
 
@@ -134,6 +176,8 @@ def _run(args: argparse.Namespace) -> int:
             repeats=args.repeats,
             max_cost_usd=args.max_cost,
             max_concurrency=args.max_concurrency,
+            judge=judge,
+            calibration_dir=calibration_dir,
         )
 
     try:
@@ -154,6 +198,81 @@ def _run(args: argparse.Namespace) -> int:
         if suite.json_path is not None:
             print(suite.json_path)
             print(suite.markdown_path)
+    return 0
+
+
+def _calibrate(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from agent.models import catalogue
+    from agent_evals import calibration
+    from agent_evals.cost import CostGuard
+    from agent_evals.judge import Judge, JudgeConfig, estimate_call_cost
+    from agent_evals.rubrics import RubricError, load_rubric
+    from shared.logging_config import configure_logging
+
+    configure_logging()
+    root = calibration.CALIBRATION_DIR
+    name, _, version = args.rubric.partition("/v")
+    try:
+        rubric = load_rubric(name, int(version) if version.isdigit() else 0)
+        cal_set = calibration.load_set(rubric, root=root)
+    except (RubricError, calibration.CalibrationError) as exc:
+        print(f"agent-evals calibrate: {exc}", file=sys.stderr)
+        return 1
+    try:
+        entry = catalogue.load_catalogue(catalogue.DEFAULT_CATALOGUE_PATH).get(args.judge)
+    except catalogue.UnknownModel:
+        print(f"agent-evals calibrate: no model {args.judge!r} in the catalogue", file=sys.stderr)
+        return 1
+
+    dimensions = {d.slug: d for d in rubric.dimensions}
+    estimate = args.repeats * sum(
+        (
+            estimate_call_cost(
+                rubric, dimensions[i.dimension], i.message, i.reply, model_ref=entry.model_ref
+            )
+            for i in cal_set.items
+        ),
+        Decimal(0),
+    )
+    if estimate > args.max_cost:
+        print(
+            f"agent-evals calibrate: estimated cost ${estimate:.4f} is over the ${args.max_cost} "
+            "ceiling; raise it for this run with --max-cost",
+            file=sys.stderr,
+        )
+        return 1
+
+    judge = Judge(rubric, JudgeConfig.for_ref(entry.model_ref), guard=CostGuard(args.max_cost))
+    started_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    record = anyio.run(
+        lambda: calibration.calibrate(
+            judge, cal_set, repeats=args.repeats, started_at=started_at, estimate_usd=estimate
+        )
+    )
+    path = calibration.write_record(record, root=root)
+
+    def pct(agreement):
+        rate = agreement.rate
+        return "n/a" if rate is None else f"{rate:.0%} ({agreement.agreed}/{agreement.total})"
+
+    print(path)
+    print(f"held-out agreement: {pct(record.held_out)}")
+    for slug, agreement in record.held_out_by_dimension.items():
+        print(f"  {slug}: {pct(agreement)}")
+    print(f"rubric examples (not gating): {pct(record.rubric_examples)}")
+    print(f"cost: ${record.cost_usd:.4f}")
+    if not record.passed:
+        print(
+            f"agent-evals calibrate: {args.judge} agreed below the threshold "
+            f"({calibration.THRESHOLD_OVERALL:.0%} overall, "
+            f"{calibration.THRESHOLD_DIMENSION:.0%} per dimension); its verdicts gate nothing. "
+            f"The disagreements are in {path}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"passed: {args.judge} may grade {rubric.ref}")
     return 0
 
 
@@ -324,6 +443,33 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"the baseline file (default: {BASELINES_DIR}/<suite>.json)",
     )
     compare.set_defaults(handler=_compare)
+
+    from agent_evals.judge import JUDGE_MODEL
+
+    calibrate = subparsers.add_parser(
+        "calibrate",
+        help="Run the judge over its rubric's human-labelled calibration set and record how "
+        "often it agrees. Paid: calls the judge model.",
+    )
+    calibrate.add_argument(
+        "--rubric", default="voice/v1", help="the rubric, as <name>/v<N> (default: voice/v1)"
+    )
+    calibrate.add_argument(
+        "--judge", default=JUDGE_MODEL, help=f"the judge's catalogue id (default: {JUDGE_MODEL})"
+    )
+    calibrate.add_argument(
+        "--repeats",
+        type=_positive_int,
+        default=3,
+        help="times each item is judged; the judge isn't deterministic (default: 3)",
+    )
+    calibrate.add_argument(
+        "--max-cost",
+        type=_usd,
+        default=DEFAULT_MAX_COST_USD,
+        help=f"the cost ceiling in USD (default: {DEFAULT_MAX_COST_USD})",
+    )
+    calibrate.set_defaults(handler=_calibrate)
     return parser
 
 
