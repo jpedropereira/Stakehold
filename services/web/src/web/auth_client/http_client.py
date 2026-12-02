@@ -137,6 +137,26 @@ class HttpAuthClient:
             raise AuthUnavailable("auth rejected the internal secret on /sessions/validate")
         raise AuthUnavailable(f"unexpected auth response: {response.status_code}")
 
+    async def delegate_token(self, *, cookie_header: str) -> str:
+        response = await self._request(
+            "POST",
+            "/tokens/delegate",
+            headers=self._headers(**{"Cookie": cookie_header}),
+        )
+        if response.status_code == 401:
+            if _detail(response) == _SESSION_INVALID_DETAIL:
+                raise SessionInvalid()
+            raise AuthUnavailable("auth rejected the internal secret on /tokens/delegate")
+        if response.status_code != 200:
+            raise AuthUnavailable(f"unexpected auth response: {response.status_code}")
+        try:
+            token = response.json()["access_token"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise AuthUnavailable("malformed auth delegated-token body") from exc
+        if not isinstance(token, str) or not token:
+            raise AuthUnavailable("auth returned an empty delegated token")
+        return token
+
     async def logout(self, *, cookie_header: str) -> None:
         response = await self._request(
             "POST",

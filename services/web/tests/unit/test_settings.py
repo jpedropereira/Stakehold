@@ -114,3 +114,40 @@ def test_explicit_false_still_disables_cookie_secure(monkeypatch):
     monkeypatch.setenv("WEB_COOKIE_SECURE", "false")
 
     assert load_settings().cookie_secure is False
+
+
+# -- agent (PD-26): optional, but both or neither -----------------------------------------------
+
+
+def test_agent_is_not_configured_by_default(monkeypatch):
+    monkeypatch.delenv("WEB_AGENT_API_URL", raising=False)
+    monkeypatch.delenv("WEB_AGENT_INTERNAL_SECRET", raising=False)
+
+    result = load_settings()
+
+    assert (result.agent_api_url, result.agent_internal_secret) == (None, None)
+
+
+def test_agent_url_and_secret_are_read_from_env(monkeypatch):
+    monkeypatch.setenv("WEB_AGENT_API_URL", "http://localhost:8003/")
+    monkeypatch.setenv("WEB_AGENT_INTERNAL_SECRET", "test-agent-secret")
+
+    result = load_settings()
+
+    assert result.agent_api_url == "http://localhost:8003"
+    assert result.agent_internal_secret == "test-agent-secret"  # pragma: allowlist secret
+
+
+@pytest.mark.parametrize(
+    "present, missing",
+    [
+        ("WEB_AGENT_API_URL", "WEB_AGENT_INTERNAL_SECRET"),
+        ("WEB_AGENT_INTERNAL_SECRET", "WEB_AGENT_API_URL"),
+    ],
+)
+def test_half_an_agent_configuration_raises(monkeypatch, present, missing):
+    monkeypatch.setenv(present, "http://localhost:8003")
+    monkeypatch.delenv(missing, raising=False)
+
+    with pytest.raises(SettingsError, match=missing):
+        load_settings()

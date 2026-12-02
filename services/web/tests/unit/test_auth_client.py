@@ -300,3 +300,55 @@ async def test_a_non_boolean_is_admin_is_treated_as_not_admin():
     result = await client.validate_session(cookie_header="stakehold_session=tok")
 
     assert result.user.is_admin is False
+
+
+# -- delegated tokens (PD-26) -------------------------------------------------------------------
+
+
+async def test_delegate_token_forwards_the_session_cookie_and_returns_the_token():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["path"] = request.url.path
+        captured["headers"] = request.headers
+        return httpx.Response(
+            200, json={"access_token": "jwt", "token_type": "Bearer", "expires_in": 300}
+        )
+
+    token = await _client(handler).delegate_token(cookie_header="stakehold_session=tok")
+
+    assert token == "jwt"
+    assert (captured["method"], captured["path"]) == ("POST", "/tokens/delegate")
+    assert captured["headers"]["x-internal-secret"] == INTERNAL_SECRET
+    assert captured["headers"]["cookie"] == "stakehold_session=tok"
+
+
+async def test_delegate_token_with_an_expired_session_raises_session_invalid():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"detail": "invalid or expired session"})
+
+    with pytest.raises(SessionInvalid):
+        await _client(handler).delegate_token(cookie_header="stakehold_session=old")
+
+
+async def test_delegate_token_with_a_drifted_secret_raises_auth_unavailable():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"detail": "invalid or missing internal secret"})
+
+    with pytest.raises(AuthUnavailable):
+        await _client(handler).delegate_token(cookie_header="stakehold_session=tok")
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(500),
+        httpx.Response(200, json={"token_type": "Bearer"}),
+        httpx.Response(200, json={"access_token": ""}),
+        httpx.Response(200, text="not json"),
+    ],
+)
+async def test_delegate_token_with_a_bad_response_raises_auth_unavailable(response):
+    with pytest.raises(AuthUnavailable):
+        await _client(lambda request: response).delegate_token(cookie_header="stakehold_session=t")
