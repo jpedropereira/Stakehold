@@ -43,7 +43,7 @@ class AuthClient(Protocol):
 
     async def delegate_token(self, *, cookie_header: str, scope: str | None = None) -> str:
         """A short-lived, single-scope bearer token for one call to agent on the session's behalf
-        (PD-7). Asked for per chat request and never stored: it lives five minutes, and the
-        session cookie stays the only long-lived credential. Without `scope` it reads the portfolio; `consent:write`
-        only saves consent."""
+        (PD-7). Asked for per request and never stored: it lives five minutes, and the session
+        cookie stays the only long-lived credential. Without `scope` it reads the portfolio;
+        `consent:write` only saves consent."""
         ...

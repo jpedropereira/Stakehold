@@ -121,8 +121,8 @@ TERMINAL_EVENTS = (RunCompleted, BudgetExceeded, RunFailed, ConsentRequired, NoP
 
 
 class AgentClient(Protocol):
-    """agent's chat API and consent routes. Every call carries the delegated token for the user it acts for: agent
-    takes the user's identity from the token's subject and from nothing else."""
+    """agent's chat API and consent routes. Every call carries the delegated token for the user it
+    acts for: agent takes the user's identity from the token's subject and from nothing else."""
 
     async def list_conversations(self, *, token: str) -> list[Conversation]:
         """Newest first, by last activity."""
