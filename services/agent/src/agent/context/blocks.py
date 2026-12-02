@@ -64,7 +64,21 @@ def user_message_block(text: str) -> str:
 
 
 def page_context_block(page_context: Mapping[str, Any]) -> str:
-    return encode({"block": Source.PAGE_CONTEXT.value, "source": "web", "content": page_context})
+    """Keys sorted at every level: the page context is stored as jsonb (`runs.page_context`),
+    which hands keys back in its own order, and a replayed one must render as the bytes the model
+    first saw, or it edits a message ahead of signed reasoning (docs/architecture.md, "History
+    replay")."""
+    return encode(
+        {"block": Source.PAGE_CONTEXT.value, "source": "web", "content": _sorted(page_context)}
+    )
+
+
+def _sorted(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _sorted(value[key]) for key in sorted(value)}
+    if isinstance(value, list | tuple):
+        return [_sorted(item) for item in value]
+    return value
 
 
 def tool_result_block(outcome: ToolOutcome, known: Collection[str]) -> str:

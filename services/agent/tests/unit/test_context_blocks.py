@@ -97,6 +97,24 @@ def test_page_context_cannot_close_its_envelope_through_a_key_or_a_value(attack)
     assert block == {"block": "page_context", "source": "web", "content": ctx}
 
 
+def test_a_page_context_renders_the_same_whatever_order_its_keys_come_in():
+    # Postgres jsonb (runs.page_context) hands keys back in its own order, shortest first, and a
+    # replayed page context must be the bytes the model saw when it was first sent (PD-35).
+    sent = {
+        "route": "/labs",
+        "params": {"window": 252, "as_of": "2026-12-01"},
+        "mix": {"VWCE": 0.6, "AGGH": 0.4},
+    }
+    stored = {
+        "mix": {"AGGH": 0.4, "VWCE": 0.6},
+        "route": "/labs",
+        "params": {"as_of": "2026-12-01", "window": 252},
+    }
+
+    assert page_context_block(stored) == page_context_block(sent)
+    assert parse_one(page_context_block(sent))["content"] == sent
+
+
 @pytest.mark.parametrize("attack", BREAKOUTS)
 def test_a_stored_tool_result_cannot_close_its_envelope(attack):
     block = parse_one(stored_tool_result_block("get_risk", attack, KNOWN))
