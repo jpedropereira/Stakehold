@@ -176,11 +176,15 @@ class ConversationService:
         )
 
     async def load_history(self, user_id: UUID, conversation_id: UUID) -> History:
-        """The conversation's messages from its cut point on, as the runner's own `Message`s."""
+        """The conversation's messages from its cut point on, as the runner's own `Message`s, with
+        the reasoning boundary and the page context each user message was sent with."""
         async with user_transaction(self._pool, user_id) as conn:
             conversation = await _conversation(conn, conversation_id)
             cut = conversation.history_cut_seq
             rows = await repository.list_messages(
+                conn, conversation_id=conversation_id, from_seq=cut or 0
+            )
+            page_contexts = await repository.list_page_contexts(
                 conn, conversation_id=conversation_id, from_seq=cut or 0
             )
         messages = tuple(
@@ -193,7 +197,12 @@ class ConversationService:
             )
             for row in rows
         )
-        return History(cut_seq=cut, messages=messages)
+        return History(
+            cut_seq=cut,
+            messages=messages,
+            reasoning_from_seq=conversation.history_reasoning_from_seq,
+            page_contexts=page_contexts,
+        )
 
     async def load_turns(self, user_id: UUID, conversation_id: UUID) -> list[Turn]:
         """The whole conversation as the user saw it, history cut or not, oldest first."""
@@ -236,25 +245,49 @@ class ConversationService:
             for turn in turns
         ]
 
-    async def set_history_cut(self, user_id: UUID, conversation_id: UUID, seq: int) -> None:
-        """Store where the replayed history now starts (PD-12, PD-32). The cut only moves
-        forward: history before it is never replayed again.
+    async def set_history_cut(
+        self, user_id: UUID, conversation_id: UUID, *, cut_seq: int, reasoning_from_seq: int
+    ) -> None:
+        """Store a cut the context assembler reported (PD-32, PD-35): where the replayed history
+        now starts, and the message below which it's replayed without reasoning. Both only move
+        forward: history before the cut is never replayed again, and reasoning once left out
+        can't come back.
 
-        It must land on a message the user typed. A cut on a tool result would replay it without
-        the tool call it answers, which the provider refuses, and a cut past the last message
-        would empty the history for good, since the cut can't move back.
+        Both must land on a message the user typed. A cut on a tool result would replay it
+        without the tool call it answers, which the provider refuses, and a cut past the last
+        message would empty the history for good. The boundary is the message of the turn that
+        cut, so it's at or after the cut. Nothing is written when any check fails.
         """
-        if seq < 0:
+        if cut_seq < 0:
             raise ValueError("history_cut_seq can't be negative")
+        if reasoning_from_seq < cut_seq:
+            raise ValueError("the reasoning boundary can't be before the history cut")
         async with user_transaction(self._pool, user_id) as conn:
             conversation = await _conversation(conn, conversation_id, for_update=True)
-            if conversation.history_cut_seq is not None and seq < conversation.history_cut_seq:
+            if _behind(cut_seq, conversation.history_cut_seq):
                 raise ValueError("the history cut only moves forward")
-            role = await repository.message_role(conn, conversation_id=conversation_id, seq=seq)
-            if role != StoredRole.USER.value:
-                raise ValueError("the history cut must land on a user's message")
-            await repository.set_history_cut(conn, conversation_id=conversation_id, seq=seq)
-        logger.info("history_cut conversation=%s seq=%d", conversation_id, seq)
+            if _behind(reasoning_from_seq, conversation.history_reasoning_from_seq):
+                raise ValueError("the reasoning boundary only moves forward")
+            for seq in (cut_seq, reasoning_from_seq):
+                role = await repository.message_role(conn, conversation_id=conversation_id, seq=seq)
+                if role != StoredRole.USER.value:
+                    raise ValueError("the history cut must land on a user's message")
+            await repository.set_history_cut(
+                conn,
+                conversation_id=conversation_id,
+                cut_seq=cut_seq,
+                reasoning_from_seq=reasoning_from_seq,
+            )
+        logger.info(
+            "history_cut conversation=%s seq=%d reasoning_from_seq=%d",
+            conversation_id,
+            cut_seq,
+            reasoning_from_seq,
+        )
+
+
+def _behind(seq: int, stored: int | None) -> bool:
+    return stored is not None and seq < stored
 
 
 def _text(message: Message) -> str:

@@ -122,6 +122,51 @@ def test_history_cut_seq_starts_null_and_cant_be_negative(pg_connect):
     )
 
 
+def test_history_reasoning_from_seq_starts_null_and_cant_be_negative(pg_connect):
+    with pg_connect() as conn, conn.cursor() as cur:
+        conversation_id = _conversation(cur)
+        cur.execute(
+            "SELECT history_reasoning_from_seq FROM conversations WHERE id = %s",
+            (conversation_id,),
+        )
+        assert cur.fetchone() == (None,)
+        conn.commit()
+
+    _violates(
+        pg_connect,
+        errors.CheckViolation,
+        lambda cur: cur.execute(
+            "UPDATE conversations SET history_reasoning_from_seq = -1 WHERE id = %s",
+            (conversation_id,),
+        ),
+    )
+
+
+def test_a_rerun_adds_the_reasoning_boundary_to_a_database_from_before_it(pg_connect):
+    # A database initialised before PD-35 has conversations without the column.
+    with pg_connect() as conn:
+        conn.execute("ALTER TABLE conversations DROP COLUMN history_reasoning_from_seq")
+        conn.commit()
+
+    assert cli.main(["db", "init"]) == 0
+
+    with pg_connect() as conn:
+        row = conn.execute(
+            "SELECT data_type, is_nullable FROM information_schema.columns "
+            "WHERE table_schema = 'agent' AND table_name = 'conversations' "
+            "AND column_name = 'history_reasoning_from_seq'"
+        ).fetchone()
+    assert row == ("integer", "YES")
+    _violates(
+        pg_connect,
+        errors.CheckViolation,
+        lambda cur: cur.execute(
+            "UPDATE conversations SET history_reasoning_from_seq = -1 WHERE id = %s",
+            (_conversation(cur),),
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     "write",
     [

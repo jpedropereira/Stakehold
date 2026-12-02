@@ -56,8 +56,12 @@ def _rows(pg_connect, sql, *params):
         return conn.execute(sql, params).fetchall()
 
 
-async def _answered_turn(conversations, user, conversation_id, text="How am I doing?"):
-    started = await conversations.start_run(user, conversation_id, user_message=text)
+async def _answered_turn(
+    conversations, user, conversation_id, text="How am I doing?", page_context=None
+):
+    started = await conversations.start_run(
+        user, conversation_id, user_message=text, run=RunStart(page_context=page_context)
+    )
     await conversations.finish_run(
         user,
         started.run_id,
@@ -78,6 +82,7 @@ async def test_a_new_conversation_is_pinned_to_its_persona_and_owned_by_its_user
     assert created.persona == "pedro"
     assert created.title is None
     assert created.history_cut_seq is None
+    assert created.history_reasoning_from_seq is None
     assert await conversations.get_conversation(alice, created.id) == created
 
 
@@ -381,6 +386,8 @@ async def test_history_comes_back_in_order_as_the_runners_own_messages(conversat
     history = await conversations.load_history(alice, conversation.id)
 
     assert history.cut_seq is None
+    assert history.reasoning_from_seq is None
+    assert history.page_contexts == {}
     assert [m.seq for m in history.messages] == list(range(8))
     assert [m.message for m in history.messages] == [
         Message(Role.USER, (TextBlock("first"),)),
@@ -401,24 +408,30 @@ async def test_history_starts_at_the_stored_cut(conversations, alice):
     await _answered_turn(conversations, alice, conversation.id, text="first")
     await _answered_turn(conversations, alice, conversation.id, text="second")
 
-    await conversations.set_history_cut(alice, conversation.id, 4)
+    await _answered_turn(conversations, alice, conversation.id, text="third")
+
+    await conversations.set_history_cut(alice, conversation.id, cut_seq=4, reasoning_from_seq=8)
 
     history = await conversations.load_history(alice, conversation.id)
     assert history.cut_seq == 4
-    assert [m.seq for m in history.messages] == [4, 5, 6, 7]
-    assert (await conversations.get_conversation(alice, conversation.id)).history_cut_seq == 4
+    assert history.reasoning_from_seq == 8
+    assert [m.seq for m in history.messages] == list(range(4, 12))
+    stored = await conversations.get_conversation(alice, conversation.id)
+    assert (stored.history_cut_seq, stored.history_reasoning_from_seq) == (4, 8)
 
 
 async def test_the_cut_only_moves_forward(conversations, alice):
     conversation = await conversations.create_conversation(alice, persona="pedro")
     await _answered_turn(conversations, alice, conversation.id, text="first")
     await _answered_turn(conversations, alice, conversation.id, text="second")
-    await conversations.set_history_cut(alice, conversation.id, 4)
+    await conversations.set_history_cut(alice, conversation.id, cut_seq=4, reasoning_from_seq=4)
 
     with pytest.raises(ValueError):
-        await conversations.set_history_cut(alice, conversation.id, 0)
+        await conversations.set_history_cut(alice, conversation.id, cut_seq=0, reasoning_from_seq=4)
     with pytest.raises(ValueError):
-        await conversations.set_history_cut(alice, conversation.id, -1)
+        await conversations.set_history_cut(
+            alice, conversation.id, cut_seq=-1, reasoning_from_seq=4
+        )
 
 
 @pytest.mark.parametrize(
@@ -436,7 +449,9 @@ async def test_the_cut_must_land_on_a_users_message(conversations, alice, seq):
     await _answered_turn(conversations, alice, conversation.id)
 
     with pytest.raises(ValueError):
-        await conversations.set_history_cut(alice, conversation.id, seq)
+        await conversations.set_history_cut(
+            alice, conversation.id, cut_seq=seq, reasoning_from_seq=seq
+        )
 
     assert (await conversations.get_conversation(alice, conversation.id)).history_cut_seq is None
 
@@ -445,14 +460,74 @@ async def test_the_cut_cant_be_set_on_an_empty_conversation(conversations, alice
     conversation = await conversations.create_conversation(alice, persona="pedro")
 
     with pytest.raises(ValueError):
-        await conversations.set_history_cut(alice, conversation.id, 0)
+        await conversations.set_history_cut(alice, conversation.id, cut_seq=0, reasoning_from_seq=0)
 
 
 async def test_another_user_cant_set_the_cut(conversations, alice, bob):
     conversation = await conversations.create_conversation(alice, persona="pedro")
 
     with pytest.raises(ConversationNotFound):
-        await conversations.set_history_cut(bob, conversation.id, 0)
+        await conversations.set_history_cut(bob, conversation.id, cut_seq=0, reasoning_from_seq=0)
+
+
+async def _three_turns(conversations, alice):
+    """User messages at seq 0, 4 and 8."""
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+    for text in ("first", "second", "third"):
+        await _answered_turn(conversations, alice, conversation.id, text=text)
+    return conversation
+
+
+@pytest.mark.parametrize(
+    "reasoning_from_seq",
+    [
+        0,  # below the cut: the cut keeps messages it would then replay with their reasoning
+        5,  # the assistant's answer, not the message of the turn that cut
+        12,  # past the last message
+        -1,
+    ],
+)
+async def test_the_reasoning_boundary_must_be_a_users_message_from_the_cut_on(
+    conversations, alice, reasoning_from_seq
+):
+    conversation = await _three_turns(conversations, alice)
+
+    with pytest.raises(ValueError):
+        await conversations.set_history_cut(
+            alice, conversation.id, cut_seq=4, reasoning_from_seq=reasoning_from_seq
+        )
+
+    stored = await conversations.get_conversation(alice, conversation.id)
+    assert (stored.history_cut_seq, stored.history_reasoning_from_seq) == (None, None)
+
+
+async def test_the_reasoning_boundary_only_moves_forward(conversations, alice):
+    conversation = await _three_turns(conversations, alice)
+    await conversations.set_history_cut(alice, conversation.id, cut_seq=4, reasoning_from_seq=8)
+
+    # Reasoning once left out can't come back.
+    with pytest.raises(ValueError):
+        await conversations.set_history_cut(alice, conversation.id, cut_seq=4, reasoning_from_seq=4)
+
+    stored = await conversations.get_conversation(alice, conversation.id)
+    assert (stored.history_cut_seq, stored.history_reasoning_from_seq) == (4, 8)
+
+
+async def test_history_carries_each_user_message_s_page_context_from_the_cut_on(
+    conversations, alice
+):
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+    risk = {"route": "/risk", "params": {"window": 252}}
+    labs = {"route": "/labs", "mix": {"VWCE": 0.6, "AGGH": 0.4}}
+    await _answered_turn(conversations, alice, conversation.id, text="first", page_context=risk)
+    await _answered_turn(conversations, alice, conversation.id, text="second")
+    await _answered_turn(conversations, alice, conversation.id, text="third", page_context=labs)
+
+    history = await conversations.load_history(alice, conversation.id)
+    assert history.page_contexts == {0: risk, 8: labs}
+
+    await conversations.set_history_cut(alice, conversation.id, cut_seq=4, reasoning_from_seq=8)
+    assert (await conversations.load_history(alice, conversation.id)).page_contexts == {8: labs}
 
 
 async def test_a_corrupted_row_fails_loudly_on_read(conversations, pg_connect, alice):

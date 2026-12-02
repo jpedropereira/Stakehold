@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -57,6 +57,7 @@ class Conversation:
     history_cut_seq: int | None
     created_at: datetime
     updated_at: datetime
+    history_reasoning_from_seq: int | None
 
 
 @dataclass(frozen=True)
@@ -90,11 +91,14 @@ class StoredMessage:
 
 @dataclass(frozen=True)
 class History:
-    """A conversation's messages from its cut point on, in `seq` order. `cut_seq` is None when the
-    history has never been cut."""
+    """A conversation's messages from its cut point on, in `seq` order. `cut_seq` and
+    `reasoning_from_seq` are None when the history has never been cut. `page_contexts` holds the
+    page context each of these user messages was sent with, by seq, for those sent with one."""
 
     cut_seq: int | None
     messages: tuple[StoredMessage, ...]
+    reasoning_from_seq: int | None = None
+    page_contexts: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
