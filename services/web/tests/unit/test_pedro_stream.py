@@ -176,6 +176,58 @@ async def test_a_failed_tool_leaves_its_line_until_the_run_ends(status):
     ]
 
 
+# --- text around tools ------------------------------------------------------------------------
+
+
+async def test_text_after_a_tool_starts_a_new_paragraph():
+    """agent joins a saved reply's steps with a blank line; the live answer must read the same,
+    or a list after a tool never becomes one."""
+    pairs = await _run(
+        _events(
+            RunStarted(1),
+            TextDelta("Let me check."),
+            ToolStarted("get_performance", preloaded=False),
+            ToolStarted("get_risk", preloaded=False),
+            ToolFinished("get_performance", preloaded=False, status="ok"),
+            ToolFinished("get_risk", preloaded=False, status="ok"),
+            TextDelta("- a: 1"),
+            TextDelta("9%"),
+            RunCompleted(),
+        )
+    )
+
+    assert ("done", "D[Let me check.\n\n- a: 19%|answered|whole]") in pairs
+
+
+@pytest.mark.parametrize("preloaded", [True, False])
+async def test_a_tool_before_any_text_adds_no_blank_line(preloaded):
+    pairs = await _run(
+        _events(
+            RunStarted(1),
+            ToolStarted("get_risk", preloaded=preloaded),
+            ToolFinished("get_risk", preloaded=preloaded, status="ok"),
+            TextDelta("Up."),
+            RunCompleted(),
+        )
+    )
+
+    assert ("done", "D[Up.|answered|whole]") in pairs
+
+
+async def test_a_tool_after_the_last_text_adds_no_blank_line():
+    pairs = await _run(
+        _events(
+            RunStarted(1),
+            TextDelta("Up."),
+            ToolStarted("get_risk", preloaded=False),
+            ToolFinished("get_risk", preloaded=False, status="ok"),
+            RunCompleted(),
+        )
+    )
+
+    assert ("done", "D[Up.|answered|whole]") in pairs
+
+
 # --- other endings ---------------------------------------------------------------------------
 
 

@@ -115,6 +115,9 @@ async def answer_events(
 ) -> AsyncIterator[tuple[str, str]]:
     """(SSE event name, data) pairs for one answer, ending with `done` and `announce`."""
     text = ""
+    # A tool ran since the last text, so the next text is a new step's. agent joins a saved
+    # reply's steps with a blank line, and the live answer has to read the same.
+    new_step = False
     # Set by run_started, which agent sends before any text.
     last_flush = float("-inf")
     tools = _ToolStatus()
@@ -126,16 +129,21 @@ async def answer_events(
                 yield "answer", fragments.answer("")
                 yield "announce", "Pedro is answering."
             elif isinstance(event, TextDelta):
+                if new_step and text and event.text:
+                    text += "\n\n"
+                new_step = new_step and not event.text
                 text += event.text
                 now = clock()
                 if now - last_flush >= interval:
                     last_flush = now
                     yield "answer", fragments.answer(text)
             elif isinstance(event, ToolStarted) and not event.preloaded:
+                new_step = True
                 label = tools.started(event.name)
                 yield "status", fragments.status(label)
                 yield "announce", label
             elif isinstance(event, ToolFinished) and not event.preloaded:
+                new_step = True
                 yield "status", fragments.status(tools.finished(event.name, event.status))
             elif isinstance(event, TERMINAL_EVENTS):
                 ending = ending_from_event(event, has_text=bool(text))

@@ -229,7 +229,20 @@ def test_a_logged_in_page_has_the_ask_pedro_link_and_a_closed_panel(logged_in):
     assert " hidden" in aside
     assert 'aria-label="Pedro"' in aside
     assert 'hx-get="/pedro/panel?page=/glossary%3Fx%3D1"' in aside
-    assert 'hx-trigger="pedro-open once"' in aside
+    assert 'hx-trigger="pedro-open"' in aside  # not "once": reopening retries a failed load
+    assert "<body>" in html
+
+
+def test_the_panel_can_be_closed_and_retried_before_its_body_has_loaded(logged_in):
+    """The body's own close button comes with the load, so a load that fails or hangs needs
+    one that's already there: on a phone the panel covers the page."""
+    html = logged_in.get("/glossary").text
+    aside = html[html.index('<aside id="pedro-panel"') : html.index("</aside>")]
+
+    assert 'aria-label="Close Pedro"' in aside
+    failed = aside[aside.index("data-pedro-load-failed") :]
+    assert "Couldn't load Pedro." in failed and "data-pedro-reload" in failed
+    assert re.search(r"<template data-pedro-load-failed>", aside)
 
 
 def test_the_open_cookie_renders_the_panel_open_and_loading(logged_in):
@@ -239,8 +252,19 @@ def test_the_open_cookie_renders_the_panel_open_and_loading(logged_in):
 
     aside = re.search(r'<aside id="pedro-panel"[^>]*>', html).group(0)
     assert " hidden" not in aside
-    assert 'hx-trigger="load"' in aside
+    assert 'hx-trigger="load, pedro-open"' in aside
+    # The docked layout hangs off this class, so it has to be in the first paint too.
+    assert '<body class="pedro-open">' in html
     assert 'aria-expanded="true"' in re.search(r"<a [^>]*data-pedro-toggle[^>]*>", html).group(0)
+
+
+def test_the_open_cookie_leaves_pages_without_a_panel_alone(client, logged_in, fakes):
+    auth, _, _ = fakes
+    logged_in.cookies.set("stakehold_pedro", "open")
+
+    assert "<body>" in logged_in.get("/pedro").text
+    auth.validate_result = None
+    assert "<body>" in client.get("/login").text
 
 
 def test_a_page_view_never_calls_agent(client, fakes):
@@ -724,6 +748,50 @@ def test_a_plain_post_without_the_csrf_token_changes_nothing(logged_in, fakes):
     assert not any(c[0] in ("stream", "create") for c in agent.calls)
 
 
+def test_a_plain_post_without_the_csrf_token_keeps_the_text_and_can_be_sent_again(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.conversations = [Conversation(id=CONV)]
+    logged_in.cookies.delete("stakehold_csrf")
+
+    response = logged_in.post(
+        "/pedro/messages",
+        data={"message": "keep <me>", "csrf_token": "stale", "from": "/risk"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 403
+    assert "The page was open too long. Send it again." in response.text
+    assert re.search(r"<textarea[^>]*>keep &lt;me&gt;</textarea>", response.text)
+    assert "Back to Risk" in response.text
+    fresh = logged_in.cookies["stakehold_csrf"]
+    assert f'name="csrf_token" value="{fresh}"' in response.text
+
+
+def test_the_text_survives_a_failed_csrf_check_with_agent_down(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.list_error = AgentUnavailable("down")
+
+    response = _post(logged_in, message="keep me", conversation_id=CONV, csrf_token="x")
+
+    assert response.status_code == 403
+    assert "keep me</textarea>" in response.text
+    assert f'name="conversation_id" value="{CONV}"' in response.text
+
+
+@pytest.mark.parametrize("submitted, kept", [(CONV, CONV), ("../admin", "")])
+def test_a_retry_after_an_outage_continues_the_same_conversation(logged_in, fakes, submitted, kept):
+    """Both the message and the reload fail, so only the form still knows the conversation."""
+    _, agent, _ = fakes
+    agent.stream_errors = [AgentUnavailable("down")]
+    agent.create_error = AgentUnavailable("down")
+    agent.list_error = AgentUnavailable("down")
+
+    response = _post(logged_in, message="hi", conversation_id=submitted)
+
+    assert response.status_code == 503
+    assert f'name="conversation_id" value="{kept}"' in response.text
+
+
 # --- POST /pedro/conversations ---------------------------------------------------------------
 
 
@@ -773,6 +841,31 @@ def test_new_chat_without_the_csrf_token_creates_nothing(logged_in, fakes):
     response = logged_in.post("/pedro/conversations", data={"csrf_token": "x"})
 
     assert response.status_code == 403
+    assert not any(c[0] == "create" for c in agent.calls)
+    assert "Couldn't start a new chat." in response.text
+    assert "<html" in response.text
+
+
+def test_new_chat_with_htmx_without_the_csrf_token_says_so_in_the_panel(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.conversations = [Conversation(id=CONV)]
+    agent.turns = [_turn()]
+    csrf = _csrf(logged_in)
+
+    response = logged_in.post(
+        "/pedro/conversations",
+        data={"csrf_token": "x", "in_panel": "1", "page": "/risk"},
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 403
+    # What makes htmx swap a 4xx in (htmx-error-swap.js).
+    assert response.headers["X-Form-Error"] == "true"
+    assert "Couldn't start a new chat." in response.text
+    assert "<html" not in response.text
+    assert f'name="conversation_id" value="{CONV}"' in response.text
+    assert f'name="csrf_token" value="{csrf}"' in response.text
+    assert 'aria-label="Close Pedro"' in response.text
     assert not any(c[0] == "create" for c in agent.calls)
 
 

@@ -67,5 +67,7 @@
   {% call banner("warning") %}<strong>Type a question first.</strong> Or pick one of the suggestions.{% endcall %}
   {%- elif kind == "expired" %}
   {% call banner("warning") %}<strong>Couldn't send.</strong> The page was open too long. Send it again.{% endcall %}
+  {%- elif kind == "expired_new_chat" %}
+  {% call banner("warning") %}<strong>Couldn't start a new chat.</strong> The page was open too long. Try New chat again.{% endcall %}
   {%- endif %}
 {%- endmacro %}

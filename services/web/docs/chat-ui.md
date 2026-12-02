@@ -168,10 +168,16 @@ viewport.
     `HttpOnly`, since the script writes it, and it holds nothing sensitive).
   - The server renders `<aside>` without `hidden` when the cookie says open. The panel then
     appears in the first paint, with no flash, the reason the theme is a server-read cookie.
+    The server also puts `pedro-open` on `<body>`, which the docked layout hangs off.
   - The body still loads lazily after the page, with `hx-trigger="load"` on the empty panel.
+  - A load the user didn't ask for never moves focus: it would take it from the page they're using.
   - Without JS the cookie is never set, so the panel never renders open, and `/pedro` is the path.
   - Staying open across navigation was confirmed by the owner in PD-25. The alternative was
     closed on every page, which needs no cookie.
+
+- **A load that fails.** Until the body arrives the panel shows its own close button, so a phone
+  always has a way out. A failed load shows "Couldn't load Pedro." with Try again, and reopening
+  the panel retries too. A body that loaded is kept, not fetched again.
 
 ### The `/pedro` page
 
@@ -302,7 +308,8 @@ as a `run_failed` reason, the state names the reason.
   starts, for the panel's load or for a message:
   > **Pedro is unavailable right now.** Your pages work as usual. [Try again]
 - **Try again** repeats the panel load (`hx-get`), or re-sends the same message. The textarea
-  keeps it, since the post didn't start a run.
+  keeps it, since the post didn't start a run. A suggestion was never in the textarea, so the
+  script remembers it, and the user's own draft stays as it was.
 - Nothing else on the page changes. This is a warning banner (the `_banner.html` macro), not an
   error: Pedro being down isn't something the user did wrong.
 
@@ -357,6 +364,9 @@ until PD-25 runs them.
   `POST /pedro/messages` with the form's body. The body carries the `csrf_token`, the message or
   suggestion, the conversation id and the page context.
 - **CSRF.** The existing double-submit check (`api/csrf.py`), unchanged.
+- **New chat** while an answer streams ends that answer the same way, once the new body is in place.
+- **A redirect** means the session ended (or `auth` is down): the script goes to the login page. Any
+  other response that isn't an event stream shows the generic failure banner.
 - **Stop** aborts the fetch (`AbortController`). `web` sees the client disconnect and closes its
   stream to `agent`, which records the run as aborted and keeps its partial text.
 
@@ -367,7 +377,7 @@ until PD-25 runs them.
 | Event | Data | Script does |
 |---|---|---|
 | `conversation` | the conversation's id (plain text) | sets the form's hidden `conversation_id`, so the next message continues it |
-| `user` | the user's message `<article>` | appends to the log, clears the textarea |
+| `user` | the user's message `<article>` | appends to the log, clears the textarea if it still holds the text sent |
 | `answer` | Pedro's whole message so far | replaces Pedro's message, by id |
 | `status` | the status line's content | replaces the status line |
 | `done` | Pedro's final message, plus any note (budget, incomplete) or banner | replaces Pedro's message, clears status, restores Send |
@@ -378,6 +388,8 @@ until PD-25 runs them.
   that is a `notice` alone (added in PD-25), so the textarea keeps the text and the notice's Try
   again, a submit button for the composer, re-sends it.
 
+- **Text after a tool** starts a new paragraph. `agent` joins a saved reply's steps with a blank
+  line, so the live answer has to as well, or it would read differently after a reload.
 - **Fragments, not JSON.** The script never builds markup from model text, or from any text. Every
   fragment is escaped and rendered by `web`'s templates. That's the contract's "`web` keeps sole
   control of escaping", carried into the browser.
@@ -448,7 +460,8 @@ until PD-25 runs them.
 - **Focus.**
   - Opening the panel moves focus to the textarea. Close and Escape return it to "Ask Pedro".
   - Focus stays in the textarea after Send, so the next question can be typed straight away.
-  - On a lazy load, focus moves to the textarea once the body arrives.
+  - If the body hasn't loaded, focus waits on the close button, then moves to the textarea once
+    it arrives, but only when the user opened the panel. New chat and Try again do the same.
   - When focus is in the panel, Escape closes it, unless the user is composing with an IME.
 - **Keyboard.**
   - Enter sends, Shift+Enter is a new line.

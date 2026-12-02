@@ -66,6 +66,8 @@ _NOTICE_LEADS = {
     "busy": "Pedro is still answering in another tab.",
     "too_long": "That message is too long.",
     "empty": "Type a question first.",
+    "expired": "Couldn't send.",
+    "expired_new_chat": "Couldn't start a new chat.",
 }
 # The status each notice gets on a plain post's re-rendered page.
 _NOTICE_STATUS = {
@@ -73,6 +75,8 @@ _NOTICE_STATUS = {
     "busy": status.HTTP_409_CONFLICT,
     "too_long": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "empty": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "expired": status.HTTP_403_FORBIDDEN,
+    "expired_new_chat": status.HTTP_403_FORBIDDEN,
 }
 
 # "Back to <page>" on /pedro, by the from path's first segment.
@@ -159,17 +163,20 @@ def _body_context(
     page_path: str,
     in_panel: bool,
     detail: ConversationDetail | None = None,
+    conversation_id: str | None = None,
     turns: list[TurnView] | None = None,
     load_failed: bool = False,
     notice: str | None = None,
     draft: str = "",
 ) -> dict[str, Any]:
+    """`conversation_id` is the one the form posted, kept when there's no `detail` to say, so a
+    retry continues that conversation rather than starting another."""
     return {
         "csrf_token": csrf_token,
         "from_path": from_path,
         "page_path": page_path,
         "in_panel": in_panel,
-        "conversation_id": detail.id if detail else None,
+        "conversation_id": detail.id if detail else conversation_id,
         "turns": turns or [],
         "suggestions": suggestions_for(_route(page_path)),
         "load_failed": load_failed,
@@ -200,6 +207,47 @@ async def _loaded_body(
     tickers = await _known_tickers(portfolio_client) if detail and detail.turns else frozenset()
     turns = _turn_views(detail.turns, tickers) if detail else []
     return _body_context(detail=detail, turns=turns, **context)
+
+
+async def _notice_page(
+    request: Request,
+    response: Response,
+    settings: Settings,
+    templates,
+    auth_client: AuthClient,
+    agent_client: AgentClient,
+    portfolio_client: PortfolioClient,
+    *,
+    user: AuthUser,
+    notice: str,
+    from_path: str,
+    page_path: str,
+    conversation_id: str | None = None,
+    draft: str = "",
+) -> Response:
+    """/pedro re-rendered for a plain post that failed: the notice, the user's text, and a
+    current CSRF token, so sending it again works."""
+    context = await _loaded_body(
+        request,
+        auth_client,
+        agent_client,
+        portfolio_client,
+        csrf_token=ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure),
+        from_path=from_path,
+        page_path=page_path,
+        in_panel=False,
+        conversation_id=conversation_id,
+        notice=notice,
+        draft=draft,
+    )
+    return _render(
+        request,
+        response,
+        templates,
+        "pedro.html",
+        {"user": user, "pedro_page": True, "from_label": _page_name(from_path), **context},
+        status_code=_NOTICE_STATUS[notice],
+    )
 
 
 @router.get("/pedro")
@@ -360,21 +408,43 @@ async def pedro_message(
     streamed = "text/event-stream" in request.headers.get("accept", "")
     from_path = safe_next(from_)
     page_path = safe_next(page) if page else from_path
+    text = (suggestion or message).strip()
+    known_conversation = _conversation_id(conversation_id)
+
+    async def notice_page(notice: str) -> Response:
+        return await _notice_page(
+            request,
+            response,
+            settings,
+            templates,
+            auth_client,
+            agent_client,
+            portfolio_client,
+            user=user,
+            notice=notice,
+            from_path=from_path,
+            page_path=page_path,
+            conversation_id=known_conversation,
+            draft=text,
+        )
+
     try:
         verify_csrf(request, form_token=csrf_token, cookie_secure=settings.cookie_secure)
     except CsrfInvalid:
-        # The script shows its own "something went wrong" banner for any refusal.
-        return _finish(response, HTMLResponse("", status_code=status.HTTP_403_FORBIDDEN))
+        logger.warning("pedro: refused a message: CSRF check failed.")
+        if streamed:
+            # The script shows its own "something went wrong" banner for any refusal.
+            return _finish(response, HTMLResponse("", status_code=status.HTTP_403_FORBIDDEN))
+        return await notice_page("expired")
 
     macros = templates.env.get_template(_MACROS).module
-    text = (suggestion or message).strip()
     turn = _turn(
         request,
         auth_client,
         agent_client,
         portfolio_client,
         macros,
-        conversation_id=_conversation_id(conversation_id),
+        conversation_id=known_conversation,
         text=text,
         context=page_context(page_path),
     )
@@ -407,27 +477,7 @@ async def pedro_message(
             notice = data
     if notice is None:
         return _redirect(request, response, f"/pedro?from={quote(from_path)}")
-    csrf = ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure)
-    context = await _loaded_body(
-        request,
-        auth_client,
-        agent_client,
-        portfolio_client,
-        csrf_token=csrf,
-        from_path=from_path,
-        page_path=page_path,
-        in_panel=False,
-        notice=notice,
-        draft=text if notice != "empty" else "",
-    )
-    return _render(
-        request,
-        response,
-        templates,
-        "pedro.html",
-        {"user": user, "pedro_page": True, "from_label": _page_name(from_path), **context},
-        status_code=_NOTICE_STATUS[notice],
-    )
+    return await notice_page(notice)
 
 
 @router.post("/pedro/conversations")
@@ -443,6 +493,7 @@ async def pedro_new_chat(
     user: AuthUser = Depends(require_user),
     auth_client: AuthClient = Depends(get_auth_client),
     agent_client: AgentClient = Depends(get_agent_client),
+    portfolio_client: PortfolioClient = Depends(get_portfolio_client),
 ):
     """Starts a new conversation. agent keeps the old ones; v1 has no list of them."""
     from_path = safe_next(from_)
@@ -450,7 +501,44 @@ async def pedro_new_chat(
     try:
         verify_csrf(request, form_token=csrf_token, cookie_secure=settings.cookie_secure)
     except CsrfInvalid:
-        return _finish(response, HTMLResponse("", status_code=status.HTTP_403_FORBIDDEN))
+        logger.warning("pedro: refused a new conversation: CSRF check failed.")
+        notice = "expired_new_chat"
+        if not is_htmx(request):
+            return await _notice_page(
+                request,
+                response,
+                settings,
+                templates,
+                auth_client,
+                agent_client,
+                portfolio_client,
+                user=user,
+                notice=notice,
+                from_path=from_path,
+                page_path=page_path,
+            )
+        context = await _loaded_body(
+            request,
+            auth_client,
+            agent_client,
+            portfolio_client,
+            csrf_token=ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure),
+            from_path=from_path,
+            page_path=page_path,
+            in_panel=bool(in_panel),
+            notice=notice,
+        )
+        refused = _render(
+            request,
+            response,
+            templates,
+            "partials/_pedro_body.html",
+            context,
+            status_code=_NOTICE_STATUS[notice],
+        )
+        # A refusal the app rendered itself, so htmx swaps it in (htmx-error-swap.js).
+        refused.headers["X-Form-Error"] = "true"
+        return refused
 
     detail = None
     try:

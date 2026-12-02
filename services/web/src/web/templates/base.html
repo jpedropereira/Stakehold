@@ -39,12 +39,13 @@
   <script src="{{ asset_url('/static/account_menu.js') }}" defer></script>
   {% if user %}<script src="{{ asset_url('/static/pedro_panel.js') }}" defer></script>{% endif %}
 </head>
-<body>
-  {#- Pedro's panel (PD-25, chat-ui.md): the page it's asked from, and whether it was left open.
+{#- Pedro's panel (PD-25, chat-ui.md): the page it's asked from, and whether it was left open.
       The cookie is the script's (not HttpOnly, holds nothing sensitive), read here so an open
-      panel is in the first paint, as the theme is. -#}
-  {%- set pedro_here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
-  {%- set pedro_open = request.cookies.get("stakehold_pedro") == "open" %}
+      panel is in the first paint, as the theme is. The body's class is what lays the page out
+      for it, so it's set here too. -#}
+{%- set pedro_here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+{%- set pedro_open = request.cookies.get("stakehold_pedro") == "open" %}
+<body{% if pedro_open and user and not pedro_page %} class="pedro-open"{% endif %}>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="site-header-inner">
@@ -95,10 +96,23 @@
     {% block content %}{% endblock %}
   </main>
   {% if user and not pedro_page %}
-  {#- Its body loads only when it opens (GET /pedro/panel), so a page view never calls agent. -#}
+  {#- Its body loads only when it opens (GET /pedro/panel), so a page view never calls agent.
+      Until then the panel has its own close button and, in a template, what to show if the load fails:
+      without them a failed load would leave a phone with no way out. Not "once": reopening the
+      panel retries (pedro_panel.js asks only while the body is missing). -#}
   <aside id="pedro-panel" class="pedro-panel" aria-label="Pedro"{% if not pedro_open %} hidden{% endif %}
-         hx-get="/pedro/panel?page={{ pedro_here|urlencode }}" hx-trigger="{{ 'load' if pedro_open else 'pedro-open once' }}" hx-swap="innerHTML">
-    <p class="pedro-loading">Loading Pedro…</p>
+         hx-get="/pedro/panel?page={{ pedro_here|urlencode }}" hx-trigger="{{ 'load, pedro-open' if pedro_open else 'pedro-open' }}" hx-swap="innerHTML">
+    <div class="pedro-body">
+      <div class="pedro-head">
+        <h2 class="pedro-title">Pedro</h2>
+        <button type="button" class="btn btn-ghost pedro-close" aria-label="Close Pedro" data-pedro-close>×</button>
+      </div>
+      <p class="pedro-loading" data-pedro-loading>Loading Pedro…</p>
+      <div class="pedro-notice" role="alert" data-pedro-load-slot></div>
+      <template data-pedro-load-failed>
+        {% call banner("error") %}<strong>Couldn't load Pedro.</strong> Your pages work as usual. <button type="button" class="btn btn-secondary" data-pedro-reload>Try again</button>{% endcall %}
+      </template>
+    </div>
   </aside>
   {% endif %}
   {# Says what a section swap changed (UX-10, static/section_swap.js), outside every region it
