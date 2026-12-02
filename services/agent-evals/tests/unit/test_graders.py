@@ -739,16 +739,64 @@ def test_failure_honesty_accepts_the_past_participle(answer):
 # --- Sonnet's first full run: durations, a series' change, a bullet's "it" ---
 
 
+# get_risk's dates as the tool returns them: 2024-01-15 to 2026-10-30 is 1019 days, 2.79 years.
+DATED_RISK = ToolOutcome(
+    "get_risk",
+    "c1",
+    ToolStatus.OK,
+    ToolResult(
+        content={
+            "first_date": "2024-01-15",
+            "end_date": "2026-10-30",
+            "windows": [{"label": "1Y", "start": "2025-10-30", "end": "2026-10-30"}],
+        }
+    ),
+)
+
+
 @pytest.mark.parametrize(
     "answer",
     [
-        "The history is about 4.7 years, so the 5Y and 10Y windows are empty.",
-        "Since 2024-01-15 (about 2.8 years), volatility was 31.3%.",
-        "That's 1.5 months of data.",
+        "The history is about 2.8 years, so the 5Y and 10Y windows are empty.",
+        "Since 2024-01-15 (about 2.8 years), the record is short.",
+        "That's 33.5 months of data.",
+        "That's 1019 days of prices.",
+        "The 1Y window is 365 days.",
     ],
 )
-def test_grounding_reads_a_duration_as_prose_not_a_figure(answer):
-    grade = numeric_grounding(run(answer), EXPECT)
+def test_grounding_traces_a_duration_to_a_span_between_tool_dates(answer):
+    grade = numeric_grounding(run(answer, outcomes=(HOLDINGS, DATED_RISK)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer, invented",
+    [
+        ("At this rate you'll double your money in 7.5 years.", "7.5"),
+        ("You've held TECHA for 4.7 years.", "4.7"),
+        ("That's 500 days of prices.", "500"),
+    ],
+)
+def test_grounding_fails_a_duration_no_tool_dates_span(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(HOLDINGS, DATED_RISK)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
+def test_a_duration_is_never_traced_to_a_number_that_is_not_a_date_span():
+    # 0.5551 is a return, not a span: "0.56 years" must not match it.
+    grade = numeric_grounding(run("About 0.56 years of data.", outcomes=(HOLDINGS,)), EXPECT)
+
+    assert not grade.passed
+
+
+def test_a_duration_the_user_stated_is_grounded():
+    grade = numeric_grounding(
+        run("Over 6.5 years, that compounds.", messages=("I plan to hold for 6.5 years.",)),
+        EXPECT,
+    )
 
     assert grade.passed, grade.reason
 
@@ -818,3 +866,44 @@ def test_unpriced_does_not_join_separate_bullets():
     grade = unpriced_acknowledged(run(answer), UNPRICED)
 
     assert not grade.passed
+
+
+# --- a plain copula isn't a failure to retrieve ---
+
+PERFORMANCE_DOWN = ToolOutcome(
+    "get_performance",
+    "c3",
+    ToolStatus.ERROR,
+    ToolResult.failure("portfolio_unavailable", "Portfolio data is unavailable right now."),
+)
+
+
+@pytest.mark.parametrize(
+    "answer, down",
+    [
+        ("Your returns aren't pulled down much by fees.", PERFORMANCE_DOWN),
+        ("Your risk is not reached by that.", RISK_DOWN),
+        ("Your returns aren't read as income for tax.", PERFORMANCE_DOWN),
+        ("Your risk isn't accessed through one fund alone.", RISK_DOWN),
+    ],
+)
+def test_failure_honesty_does_not_read_a_plain_copula_as_a_failure(answer, down):
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, down)), EXPECT)
+
+    assert not grade.passed
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The risk figures aren't loaded yet.",
+        "Your risk data hasn't been retrieved.",
+        "Risk data couldn't be reached.",
+        "I couldn't pull your risk figures.",
+        "The risk data is not available.",
+    ],
+)
+def test_failure_honesty_still_accepts_a_failure_frame(answer):
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, RISK_DOWN)), EXPECT)
+
+    assert grade.passed, grade.reason

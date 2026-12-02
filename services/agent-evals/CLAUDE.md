@@ -4,8 +4,8 @@ The `agent_evals` package is the offline eval harness for the agents in `agent`,
 answers questions unit tests can't: is this prompt change better or worse, is this local model good
 enough, did a model upgrade regress grounding. Built: the synthetic worlds, the task over
 `AgentRunner`, the code graders, the cost guard, the reports, the CLI (`run`, `baseline`,
-`compare`), Pedro as the persona, and four suites in `suites/` (PD-16, PD-17). No committed
-baseline exists until the first full paid run, and no judge until PD-18. Read
+`compare`), Pedro as the persona, four suites in `suites/`, and their committed baselines in
+`baselines/` (PD-16, PD-17). No judge until PD-18. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`).
 
@@ -56,7 +56,8 @@ read reports only and are free to run.
 
 Pedro's model policy allows only `anthropic:claude-sonnet-5-5`. `run` refuses another model
 unless given `--off-policy-model`, which records the run as off policy. Baselines are for the
-model Pedro ships on, so don't write one from an off-policy run. A suite's cases are held to `tests/unit/test_suites.py`: each read
+model Pedro ships on, so don't write one from an off-policy run (`baseline` refuses one unless
+given `--off-policy-model`). A suite's cases are held to `tests/unit/test_suites.py`: each read
 tool needs a case that requires it and one where it fails, and the injection suite one case per
 untrusted source the harness can reach. A new tool or data source extends those, per `agent`'s
 `evals-required.md`.

@@ -40,8 +40,8 @@ possible improvements. It's a uv workspace containing five services plus two lib
   for `agent` (depends on `agent`, never the reverse). Partly built: the pydantic-evals harness
   (synthetic worlds, the task over `AgentRunner`, code graders, cost guard, reports, the
   `agent-evals` CLI with `run`, `baseline` and `compare`, and a free fake-model smoke run) and
-  Pedro's four suites (`smoke`, `grounding`, `refusals`, `injection`), with no committed
-  baselines yet. How to run them is in
+  Pedro's four suites (`smoke`, `grounding`, `refusals`, `injection`) with their committed
+  baselines. How to run them is in
   [`services/agent-evals/README.md`](services/agent-evals/README.md). It's
   the root `evals` extra, so service images don't install it. See
   [`services/agent-evals/docs/architecture.md`](services/agent-evals/docs/architecture.md). Has its

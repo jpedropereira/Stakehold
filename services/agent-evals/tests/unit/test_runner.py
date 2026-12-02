@@ -319,3 +319,21 @@ def test_spend_in_one_suite_counts_against_the_next(spec, priced_model_ref, tmp_
     assert alpha.summary.cost_usd == Decimal(2)
     assert beta.summary.cost_usd == Decimal(0)
     assert result.cost_usd == Decimal(2)
+
+
+def test_suites_whose_reports_would_share_a_file_are_refused_before_anything_runs(
+    spec, free_model_ref, tmp_path
+):
+    def no_model(_inputs):
+        raise AssertionError("nothing runs when two suites' reports would collide")
+
+    with pytest.raises(ValueError, match="my suite"):
+        run_many(
+            [named("my suite", ("a", "Hi")), named("my_suite", ("b", "Hi"))],
+            spec,
+            free_model_ref,
+            no_model,
+            tmp_path,
+        )
+
+    assert not any(tmp_path.iterdir())

@@ -36,11 +36,15 @@ def _suite_path(suite: str) -> Path:
 
 def _suite_paths(suites: list[str]) -> list[Path]:
     """Each `--suite`, in the order given: a name, a file, or `all` for every suite in
-    `suites/`. A suite named twice runs once."""
+    `suites/`. A suite named twice runs once, however each time spells its file."""
     paths: list[Path] = []
+    seen: set[Path] = set()
     for suite in suites:
         expanded = sorted(SUITES_DIR.glob("*.yaml")) if suite == "all" else [_suite_path(suite)]
-        paths.extend(p for p in expanded if p not in paths)
+        for path in expanded:
+            if path.resolve() not in seen:
+                seen.add(path.resolve())
+                paths.append(path)
     return paths
 
 
@@ -58,6 +62,7 @@ def _run(args: argparse.Namespace) -> int:
     from agent.models import catalogue
     from agent.models.adapters import build_chat_model
     from agent_evals.evaluators import load_suite
+    from agent_evals.report import colliding_suites
     from agent_evals.runner import OverCeiling, run_suites
     from agent_evals.worlds import WORLDS, UnknownWorld
     from shared.logging_config import configure_logging
@@ -85,10 +90,12 @@ def _run(args: argparse.Namespace) -> int:
             return 1
         datasets.append(dataset)
     names = [d.name for d in datasets]
-    if len(set(names)) != len(names):
+    colliding = colliding_suites(names)
+    if colliding:
         print(
-            f"agent-evals run: two suite files share a name ({', '.join(names)}); a run's "
-            "reports are named after their suites",
+            "agent-evals run: suites whose report files would share a name "
+            f"({', '.join(repr(n) for n in colliding)}); a run's reports are named after their "
+            "suites",
             file=sys.stderr,
         )
         return 1
@@ -160,11 +167,51 @@ def _read_json(path: Path, what: str) -> dict | None:
     return None
 
 
+def _shape_error(document: object) -> str | None:
+    """Why `document` isn't a run report or a baseline, or None if it has what `baseline` and
+    `compare` read: the suite's name and the summary's counts."""
+    if not isinstance(document, dict):
+        return "it isn't a JSON object"
+    metadata, summary = document.get("metadata"), document.get("summary")
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("suite"), str):
+        return "it has no metadata.suite"
+    if not isinstance(summary, dict):
+        return "it has no summary"
+    missing = [
+        key
+        for key, kind in (("passed", int), ("failed", int), ("graders", dict), ("cases", list))
+        if not isinstance(summary.get(key), kind)
+    ]
+    if missing:
+        return f"its summary has no {', '.join(missing)}"
+    return None
+
+
+def _read_report(path: Path, what: str) -> dict | None:
+    document = _read_json(path, what)
+    if document is None:
+        return None
+    reason = _shape_error(document)
+    if reason is not None:
+        print(f"agent-evals: {path} isn't a run {what}: {reason}", file=sys.stderr)
+        return None
+    return document
+
+
 def _baseline(args: argparse.Namespace) -> int:
     from agent_evals.baseline import write_baseline
 
-    report = _read_json(args.report, "report")
+    report = _read_report(args.report, "report")
     if report is None:
+        return 1
+    if report["metadata"].get("off_policy_model") and not args.off_policy_model:
+        # Baselines are for the model the persona ships on; another model's rates would pass for
+        # the persona's in every later compare.
+        print(
+            f"agent-evals baseline: {args.report} is a run off policy, on a model the persona "
+            "doesn't ship on; pass --off-policy-model to write it anyway",
+            file=sys.stderr,
+        )
         return 1
     print(write_baseline(report, args.out))
     return 0
@@ -173,14 +220,23 @@ def _baseline(args: argparse.Namespace) -> int:
 def _compare(args: argparse.Namespace) -> int:
     from agent_evals.baseline import compare, render_comparison
 
-    report = _read_json(args.report, "report")
+    report = _read_report(args.report, "report")
     if report is None:
         return 1
     baseline_path = args.baseline or BASELINES_DIR / f"{report['metadata']['suite']}.json"
-    baseline = _read_json(baseline_path, "baseline")
+    baseline = _read_report(baseline_path, "baseline")
     if baseline is None:
         return 1
-    comparison = compare(report, baseline)
+    try:
+        comparison = compare(report, baseline)
+    except (KeyError, TypeError, ZeroDivisionError) as exc:
+        # A case or grader entry deeper than the shape check looks.
+        print(
+            f"agent-evals compare: {args.report} or {baseline_path} has a malformed summary "
+            f"entry ({type(exc).__name__}: {exc})",
+            file=sys.stderr,
+        )
+        return 1
     print(render_comparison(comparison), end="")
     return 1 if comparison.regressed else 0
 
@@ -248,6 +304,11 @@ def _build_parser() -> argparse.ArgumentParser:
     baseline.add_argument("report", type=Path, help="a run's JSON report")
     baseline.add_argument(
         "--out", type=Path, default=BASELINES_DIR, help=f"directory (default: {BASELINES_DIR})"
+    )
+    baseline.add_argument(
+        "--off-policy-model",
+        action="store_true",
+        help="write it even though the run was on a model outside the persona's policy",
     )
     baseline.set_defaults(handler=_baseline)
 

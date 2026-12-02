@@ -1,5 +1,7 @@
 """The `agent-evals` command. Nothing here reaches a real model: every path stops before one."""
 
+import json
+
 import pytest
 from agent_evals import cli, personas
 
@@ -234,3 +236,110 @@ def test_run_takes_several_suites(capsys, monkeypatch, spec, tmp_path):
     # The second suite is read too: it's missing, so the run never starts.
     assert code == 1
     assert "missing.yaml" in capsys.readouterr().err
+
+
+def test_run_refuses_suites_whose_reports_would_share_a_file(capsys, monkeypatch, spec, tmp_path):
+    import agent.models.adapters as adapters
+
+    def no_model(_entry):
+        raise AssertionError("no model is built for a run that's refused")
+
+    monkeypatch.setattr(adapters, "build_chat_model", no_model)
+    monkeypatch.setattr(personas, "PERSONAS", {"pedro": lambda: spec})
+    paths = []
+    for file, name in (("one.yaml", "my suite"), ("two.yaml", "my_suite")):
+        path = tmp_path / file
+        path.write_text(
+            f"name: {name}\ncases:\n  - name: a\n"
+            "    inputs: {world: concentrated_tech, messages: [Hi]}\n"
+        )
+        paths += ["--suite", str(path)]
+
+    code = cli.main(["run", *paths, "--model", "nobody:no-model", "--out", str(tmp_path / "r")])
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "my suite" in err and "my_suite" in err
+    assert len(err.strip().splitlines()) == 1
+    assert not (tmp_path / "r").exists()
+
+
+@pytest.mark.parametrize("command", ["baseline", "compare"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[]",
+        '{"summary": {}}',
+        '{"metadata": {"suite": "smoke"}}',
+        '{"metadata": {"suite": "smoke"}, "summary": {"passed": 1}}',
+    ],
+)
+def test_a_file_that_is_not_a_run_report_exits_with_one_line(capsys, tmp_path, command, content):
+    path = tmp_path / "summary.json"
+    path.write_text(content)
+
+    code = cli.main(
+        [
+            command,
+            str(path),
+            "--out" if command == "baseline" else "--baseline",
+            str(tmp_path / ("b" if command == "baseline" else "b.json")),
+        ]
+    )
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "isn't a run report" in err
+    assert len(err.strip().splitlines()) == 1
+
+
+def test_compare_with_a_baseline_that_is_not_one_exits_with_one_line(capsys, tmp_path):
+    report = _report_file(tmp_path, case_passed=3)
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"metadata": {}}')
+
+    code = cli.main(["compare", str(report), "--baseline", str(bad)])
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "bad.json" in err
+    assert len(err.strip().splitlines()) == 1
+
+
+def _off_policy_report(tmp_path):
+    path = _report_file(tmp_path, case_passed=3)
+    report = json.loads(path.read_text())
+    report["metadata"]["off_policy_model"] = True
+    path.write_text(json.dumps(report))
+    return path
+
+
+def test_baseline_refuses_an_off_policy_report(capsys, tmp_path):
+    code = cli.main(["baseline", str(_off_policy_report(tmp_path)), "--out", str(tmp_path / "b")])
+
+    assert code == 1
+    assert "off policy" in capsys.readouterr().err
+    assert not (tmp_path / "b").exists()
+
+
+def test_baseline_writes_an_off_policy_report_only_when_asked(capsys, tmp_path):
+    code = cli.main(
+        [
+            "baseline",
+            str(_off_policy_report(tmp_path)),
+            "--out",
+            str(tmp_path / "b"),
+            "--off-policy-model",
+        ]
+    )
+
+    assert code == 0
+    assert (tmp_path / "b" / "smoke.json").exists()
+
+
+def test_a_suite_named_by_name_and_by_path_runs_once(monkeypatch, tmp_path):
+    monkeypatch.chdir(cli.PACKAGE_ROOT)
+
+    paths = cli._suite_paths(["smoke", "suites/smoke.yaml", "./suites/../suites/smoke.yaml"])
+
+    assert len(paths) == 1

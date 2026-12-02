@@ -31,6 +31,7 @@ from agent_evals.report import (
     RunMetadata,
     RunRecord,
     SuiteSummary,
+    colliding_suites,
     make_run_dir,
     record_of,
     summarize,
@@ -96,8 +97,12 @@ async def run_suites(
     clock: Callable[[], float] = time.monotonic,
 ) -> EvalRun:
     names = [d.name for d in datasets]
-    if len(set(names)) != len(names):
-        raise ValueError(f"a run's suites need distinct names: {', '.join(names)}")
+    colliding = colliding_suites(names)
+    if colliding:
+        raise ValueError(
+            "a run's suites need names that give distinct report files: "
+            + ", ".join(repr(n) for n in colliding)
+        )
 
     # A model the persona's policy doesn't list runs only when asked, for this run alone: the
     # policy is narrowed to it, and the reports say so, so its rates never pass for the persona's

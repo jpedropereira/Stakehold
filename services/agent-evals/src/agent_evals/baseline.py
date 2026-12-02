@@ -9,6 +9,11 @@ updates it in the same change.
 noise:** a rate over n graded runs moves in steps of 1/n, so a case run 3 times must move by more
 than 1/3, and a grader applied 18 times by more than 1/18, to count as improved or regressed.
 With one repeat, a single case can't regress; that's what one run can show.
+
+**An errored run didn't pass.** Suite and case rates are passed over every run, errored ones
+included, so an outage or a harness bug shows as a regression rather than vanishing from the
+rates. A rate the baseline has and the run doesn't (a grader that no run reached) is a
+regression too, never n/a.
 """
 
 import json
@@ -82,6 +87,10 @@ class Comparison:
 def compare(report: Mapping[str, Any], baseline: Mapping[str, Any]) -> Comparison:
     now, before = report["summary"], baseline["summary"]
     warnings = _warnings(report["metadata"], baseline["metadata"])
+    if now.get("errored"):
+        warnings.append(
+            f"{now['errored']} of the run's {_runs(now)} runs errored; they count as not passing"
+        )
     cases_before, cases_now = _case_rates(before), _case_rates(now)
     rows = [_row("suite", "all cases", _suite_rate(before), _suite_rate(now))]
     rows += _rows("grader", _grader_rates(before), _grader_rates(now))
@@ -98,7 +107,7 @@ def render_comparison(comparison: Comparison) -> str:
     lines = [
         f"# Compared with the baseline: {comparison.suite}",
         "",
-        *[f"- Not like for like: {w}" for w in comparison.warnings],
+        *[f"- Warning: {w}" for w in comparison.warnings],
         *([""] if comparison.warnings else []),
         "| Kind | Name | Baseline | Now | Status |",
         "|---|---|---:|---:|---|",
@@ -121,9 +130,13 @@ def render_comparison(comparison: Comparison) -> str:
 _Rate = tuple[float, int] | None
 
 
+def _runs(summary: Mapping[str, Any]) -> int:
+    return summary["passed"] + summary["failed"] + summary.get("errored", 0)
+
+
 def _suite_rate(summary: Mapping[str, Any]) -> _Rate:
-    graded = summary["passed"] + summary["failed"]
-    return (summary["passed"] / graded, graded) if graded else None
+    runs = _runs(summary)
+    return (summary["passed"] / runs, runs) if runs else None
 
 
 def _grader_rates(summary: Mapping[str, Any]) -> dict[str, _Rate]:
@@ -151,8 +164,12 @@ def _rows(kind, before: Mapping[str, _Rate], now: Mapping[str, _Rate]) -> list[R
 
 
 def _row(kind, name: str, before: _Rate, now: _Rate) -> Row:
-    if before is None or now is None:
-        return Row(kind, name, _value(before), _value(now), "n/a")
+    if before is None:
+        return Row(kind, name, None, _value(now), "n/a")
+    if now is None:
+        # The baseline measured it and this run measured nothing: every run that reached it
+        # errored, or none did.
+        return Row(kind, name, _value(before), None, "regressed")
     (was, was_n), (rate, n) = before, now
     # One run's flip on the side with fewer runs; the tiny allowance absorbs float error.
     noise = 1 / min(was_n, n) + 1e-9

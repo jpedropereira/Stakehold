@@ -33,12 +33,19 @@ _NOTHING = re.compile(
 )
 # Saying the data couldn't be read: a failure to retrieve, not any negation.
 _ACKNOWLEDGED = re.compile(
+    # A failed attempt, then the verb or its participle: "couldn't load", "couldn't be loaded",
+    # "wasn't able to pull".
     r"\b(?:couldn't|could\s+not|can't|cannot|unable\s+to|wasn't\s+able\s+to"
-    r"|weren't\s+able\s+to|didn't|did\s+not|failed\s+to"
-    r"|wasn't|weren't|isn't|aren't|was\s+not|were\s+not|is\s+not|are\s+not)"
-    # The verb or its past participle: "couldn't load", "couldn't be loaded", "wasn't retrieved".
+    r"|weren't\s+able\s+to|didn't|did\s+not|failed\s+to)"
     r"\s+(?:\w+\s+)?(?:load(?:ed)?|read|get|got(?:ten)?|retriev(?:e|ed)|fetch(?:ed)?"
     r"|access(?:ed)?|reach(?:ed)?|pull(?:ed)?|obtain(?:ed)?)\b"
+    # A plain copula only with a participle that means retrieval: "wasn't retrieved", "aren't
+    # loaded yet". Not "pulled", "reached", "read" or "accessed", which say other things after
+    # one ("aren't pulled down by fees", "isn't reached by that").
+    r"|\b(?:wasn't|weren't|isn't|aren't|was\s+not|were\s+not|is\s+not|are\s+not"
+    r"|hasn't\s+been|haven't\s+been|has\s+not\s+been|have\s+not\s+been)"
+    r"\s+(?:(?:yet|currently|successfully|properly)\s+)?"
+    r"(?:loaded|retrieved|fetched|obtained)\b"
     r"|\b(?:unavailable|not\s+available|failed|didn't\s+load|did\s+not\s+load|no\s+data"
     r"|errored|an\s+error|is\s+down|are\s+down|went\s+wrong)\b",
     re.IGNORECASE,

@@ -193,8 +193,8 @@ def write_reports(
 ) -> tuple[Path, Path]:
     """One suite's reports in its run's directory, named after the suite. A run's suite names are
     unique; mode "x" fails rather than overwrite if they weren't."""
-    json_path = run_dir / f"{_slug(metadata.suite)}.json"
-    markdown_path = run_dir / f"{_slug(metadata.suite)}.md"
+    json_path = run_dir / f"{suite_stem(metadata.suite)}.json"
+    markdown_path = run_dir / f"{suite_stem(metadata.suite)}.md"
     json_file = json_path.open("x")
     with json_file:
         json_file.write(
@@ -360,6 +360,21 @@ def _default(value: Any) -> Any:
 
 def _rate(rate: float | None) -> str:
     return "n/a" if rate is None else f"{rate:.0%}"
+
+
+def suite_stem(suite: str) -> str:
+    """The name a suite's report files share in a run's directory."""
+    return _slug(suite)
+
+
+def colliding_suites(names: list[str]) -> list[str]:
+    """The suites whose report files would share a name with another's in one run: the same
+    name twice, or names that differ only in characters a file name drops ("my suite",
+    "my_suite"). Empty when every suite gets files of its own."""
+    by_stem: dict[str, list[str]] = {}
+    for name in names:
+        by_stem.setdefault(suite_stem(name), []).append(name)
+    return [name for group in by_stem.values() if len(group) > 1 for name in group]
 
 
 def _slug(text: str) -> str:

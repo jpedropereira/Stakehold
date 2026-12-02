@@ -166,3 +166,47 @@ def test_the_rendered_comparison_names_each_row_and_the_verdict():
     assert "| case | b | 67% | 67% | unchanged |" in text
     # The suite's rate fell with it: 5 of 6 to 2 of 6 is more than one run.
     assert "Regressed: suite all cases, case a" in text
+
+
+# --- errored runs ---
+
+
+def errored(report_: dict, case: str, n: int) -> dict:
+    """`report_` with `n` of `case`'s graded runs turned into errored ones."""
+    out = json.loads(json.dumps(report_))
+    summary = out["summary"]
+    for c in summary["cases"]:
+        if c["name"] == case:
+            for _ in range(n):
+                key = "passed" if c["passed"] else "failed"
+                c[key] -= 1
+                summary[key] -= 1
+                c["errored"] += 1
+                summary["errored"] += 1
+    return out
+
+
+def test_a_run_where_every_case_errored_regresses():
+    broken = errored(errored(BASE, "a", 3), "b", 3)
+    # No run was graded, so no grader applied.
+    broken["summary"]["graders"]["numeric_grounding"].update(applicable=0, passed=0, rate=None)
+
+    comparison = compare(broken, baseline_of(BASE))
+
+    assert statuses(comparison)[("suite", "all cases")] == "regressed"
+    assert statuses(comparison)[("case", "a")] == "regressed"
+    assert statuses(comparison)[("grader", "numeric_grounding")] == "regressed"
+    assert "Nothing regressed" not in render_comparison(comparison)
+
+
+def test_errored_runs_count_as_not_passing():
+    # Two of a's three passing runs errored: a moved from 3/3 to 1/3.
+    comparison = compare(errored(BASE, "a", 2), baseline_of(BASE))
+
+    assert statuses(comparison)[("case", "a")] == "regressed"
+
+
+def test_a_run_with_errored_cases_warns():
+    comparison = compare(errored(BASE, "b", 1), baseline_of(BASE))
+
+    assert any("errored" in w for w in comparison.warnings)

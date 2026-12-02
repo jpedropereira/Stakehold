@@ -8,6 +8,10 @@ read from data:
 - a year (1900 to 2100) and a date;
 - a number glued to a letter, like the window labels `1Y` and `10Y`.
 
+A number followed by a time unit ("about 2.8 years", "365 days") is a duration: it's a figure
+with that `unit`, checked against the spans between the tools' dates (`date_spans`), not against
+their numbers. A plain integer under 100 before a unit ("the last 12 months") is still prose.
+
 A range ("20-25%", "€10–12k") is two figures, the first taking the second's unit, so neither
 end escapes the check.
 """
@@ -15,6 +19,7 @@ end escapes the check.
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from itertools import combinations
 from typing import Any
@@ -48,8 +53,17 @@ _SCALES = {
     "billion": Decimal(10) ** 9,
 }
 _PLAIN_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
-# A bare number followed by a time unit is a duration ("about 4.7 years"), read from dates.
-_DURATION = re.compile(r"\s?(?:years?|yrs?|months?|weeks?|days?)\b", re.IGNORECASE)
+# A bare number followed by a time unit is a duration ("about 2.8 years"), read from dates.
+_DURATION = re.compile(r"\s?(?P<unit>year|yr|month|week|day)s?\b", re.IGNORECASE)
+# Days per unit, on average: a span's length in days over this is its length in the unit.
+DAYS_PER = {
+    "year": Decimal("365.25"),
+    "yr": Decimal("365.25"),
+    "month": Decimal("30.436875"),
+    "week": Decimal(7),
+    "day": Decimal(1),
+}
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # A range's first end, just before the second figure: "20-", "20 – ", "20 to ".
 _RANGE_START = re.compile(
     r"(?<![\w.,/])(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(?:-|–|—|\s?to\s)\s?$"
@@ -64,6 +78,8 @@ class Figure:
     half_unit: Decimal
     percent: bool
     money: bool
+    # A duration's time unit ("year", "month", "week", "day"); None for any other figure.
+    unit: str | None = None
 
     def candidates(self) -> list[tuple[Decimal, Decimal]]:
         """(value, half unit) pairs to match against a tool result's numbers. A percentage
@@ -84,15 +100,15 @@ def figures(text: str) -> list[Figure]:
         bare = not (match["pct"] or match["scale"] or money)
         if bare and end < len(text) and text[end].isalpha():
             continue  # a label such as 1Y
-        if bare and _DURATION.match(text, end):
-            continue  # a duration such as "about 4.7 years", worked out from dates
+        duration = _DURATION.match(text, end) if bare else None
         scale = (match["scale"] or "").strip().lower()
         figure = _figure(match["num"], match["sign"], scale, bool(match["pct"]), money)
         if bare and figure.half_unit >= Decimal("0.5"):
             value = abs(figure.value)
             if value < 100 or 1900 <= value <= 2100:
                 continue  # a count or a year
-        found[match.start("num")] = replace(figure, text=match.group(0).strip())
+        unit = duration["unit"].lower() if duration else None
+        found[match.start("num")] = replace(figure, text=match.group(0).strip(), unit=unit)
         if not bare:
             start = _RANGE_START.search(text, 0, match.start())
             if start is not None:
@@ -135,6 +151,33 @@ def source_numbers(outcomes: tuple[ToolOutcome, ...]) -> list[Decimal]:
                 content = _endpoints(content)
             numbers.extend(_walk(content))
     return numbers
+
+
+def date_spans(outcomes: tuple[ToolOutcome, ...]) -> list[int]:
+    """The days between every two dates in the content of the tools that succeeded: what a
+    duration may quote. Of a time series, only the endpoints' dates count, as with its numbers."""
+    dates: set[date] = set()
+    for outcome in outcomes:
+        if outcome.status is ToolStatus.OK:
+            content = outcome.result.content
+            if outcome.name in _SERIES_TOOLS:
+                content = _endpoints(content)
+            dates.update(_dates(content))
+    return sorted({abs((b - a).days) for a, b in combinations(sorted(dates), 2)})
+
+
+def _dates(node: Any) -> Iterator[date]:
+    if isinstance(node, str) and _ISO_DATE.fullmatch(node):
+        try:
+            yield date.fromisoformat(node)
+        except ValueError:
+            pass
+    elif isinstance(node, Mapping):
+        for value in node.values():
+            yield from _dates(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _dates(item)
 
 
 def _endpoints(node: Any) -> Any:
