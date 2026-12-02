@@ -1,6 +1,7 @@
 """agent's routes.
 
-`health_router` is open, for the container healthcheck. `router` carries `authenticate` on every
+`health_router` is open, for the container healthcheck. `consent_write_router` saves consent, under
+a scope of its own. `router` carries `authenticate` on every
 route, so a route added to it can't forget the check. Its routes are the chat API web calls
 (docs/architecture.md, "The HTTP API"), and the user's AI-processing consent, which web's
 settings screen reads and sets. Each user sees only their own conversations: the user is
@@ -12,7 +13,7 @@ import logging
 from uuid import UUID
 
 from agent.api import turns
-from agent.api.deps import Caller, authenticate
+from agent.api.deps import Caller, authenticate, authenticate_consent_write
 from agent.api.schemas import (
     ConsentOut,
     ConversationDetail,
@@ -36,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 health_router = APIRouter()
 router = APIRouter(dependencies=[Depends(authenticate)])
+# Its own router: `router`'s check wants the read scope, which the consent token doesn't carry.
+consent_write_router = APIRouter(dependencies=[Depends(authenticate_consent_write)])
 
 # The schema the connecting role resolves first, then each table, as portfolio's /health does.
 # `agent db init` names the schema after the role in AGENT_DATABASE_URL (`agent` in every
@@ -176,9 +179,9 @@ async def get_consent(request: Request, caller: Caller = Depends(authenticate)) 
     return _consent_out(await chat.consent.current(caller.user_id))
 
 
-@router.put("/consent")
+@consent_write_router.put("/consent")
 async def set_consent(
-    body: SetConsent, request: Request, caller: Caller = Depends(authenticate)
+    body: SetConsent, request: Request, caller: Caller = Depends(authenticate_consent_write)
 ) -> ConsentOut:
     """Record a new choice. The log is append-only, so this adds a row rather than changing one,
     and the next run resolves against it."""

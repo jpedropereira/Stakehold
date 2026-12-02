@@ -63,16 +63,16 @@ class DelegatedTokenVerifier:
         self._required_scope = required_scope
         self._leeway = leeway
 
-    def verify(self, token: str) -> VerifiedToken:
+    def verify(self, token: str, *, required_scope: str | None = None) -> VerifiedToken:
         """Raises a `TokenRejected` subclass for a bad token, or `JwksUnavailable` when auth's
-        keys can't be obtained."""
+        keys can't be obtained. `required_scope` replaces the verifier's own for this call."""
         try:
-            return self._verify(token)
+            return self._verify(token, required_scope or self._required_scope)
         except errors.TokenRejected as exc:
             logger.info("Delegated token rejected: %s (jti=%s).", exc.reason, _jti_for_log(token))
             raise
 
-    def _verify(self, token: str) -> VerifiedToken:
+    def _verify(self, token: str, required_scope: str) -> VerifiedToken:
         if not isinstance(token, str):
             raise errors.MalformedToken("token is not a string")
         try:
@@ -105,8 +105,8 @@ class DelegatedTokenVerifier:
             raise errors.MalformedToken(errors.MalformedToken.reason) from exc
 
         scope = claims["scope"]
-        if not isinstance(scope, str) or self._required_scope not in scope.split():
-            raise errors.InsufficientScope(f"scope {self._required_scope} is required")
+        if not isinstance(scope, str) or required_scope not in scope.split():
+            raise errors.InsufficientScope(f"scope {required_scope} is required")
         try:
             user_id = uuid.UUID(claims["sub"])
         except (ValueError, TypeError, AttributeError) as exc:

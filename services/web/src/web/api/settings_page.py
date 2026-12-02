@@ -15,6 +15,7 @@ is disabled on load, and a save says nothing was saved: a choice is never guesse
 import logging
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, status
+from shared.delegated_token import CONSENT_WRITE_SCOPE
 from web.agent_client.base import AgentClient, ConsentState
 from web.agent_client.errors import AgentClientError, AgentNotConfigured
 from web.api.csrf import ensure_csrf_cookie
@@ -150,7 +151,9 @@ async def ai_processing_submit(
         return await refuse("Choose Off or Allowed.", status.HTTP_400_BAD_REQUEST)
 
     try:
-        token = await auth_client.delegate_token(cookie_header=request.headers.get("cookie", ""))
+        token = await auth_client.delegate_token(
+            cookie_header=request.headers.get("cookie", ""), scope=CONSENT_WRITE_SCOPE
+        )
         await agent_client.set_consent(
             token=token, policy=policy, text_version=CONSENT_TEXT_VERSION
         )

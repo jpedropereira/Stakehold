@@ -401,6 +401,8 @@ Each module's job is in [`modules.md`](modules.md), split out of this file for s
 saves `off` or `cloud_allowed` (`PUT /consent`). `local_only` isn't offered until there's a local
 model.
 
+- **Saving uses its own permission.** The page asks `auth` for a `consent:write` token only on
+  Save; reading uses the same token as the chat. `agent` refuses to save with the chat's token.
 - **The text is versioned.** `templates/partials/_consent_text.html` says what leaves the
   deployment. Each save sends `CONSENT_TEXT_VERSION`, which `agent` stores, so a choice records the
   words it was made under. A test pins the file's hash to the version.

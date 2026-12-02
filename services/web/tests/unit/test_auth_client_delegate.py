@@ -1,6 +1,8 @@
 """HttpAuthClient.delegate_token: the short-lived token web hands agent for one chat request
 (PD-7, PD-25). Its own file: test_auth_client.py covers the session routes."""
 
+import json
+
 import httpx
 import pytest
 from web.auth_client.errors import AuthUnavailable, SessionInvalid
@@ -91,3 +93,18 @@ async def test_delegate_token_transport_error_raises_auth_unavailable():
 async def test_delegate_token_malformed_body_raises_auth_unavailable(response):
     with pytest.raises(AuthUnavailable):
         await _client(lambda request: response).delegate_token(cookie_header=COOKIE)
+
+
+async def test_delegate_token_asks_for_a_scope_only_when_given_one():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.content)
+        return _token_response()
+
+    client = _client(handler)
+    await client.delegate_token(cookie_header=COOKIE)
+    await client.delegate_token(cookie_header=COOKIE, scope="consent:write")
+
+    assert bodies[0] == b""
+    assert json.loads(bodies[1]) == {"scope": "consent:write"}

@@ -17,11 +17,13 @@ app without env vars or a network.
 import logging
 import secrets
 from dataclasses import dataclass, field
+from functools import partial
 from uuid import UUID
 
 import anyio.to_thread
 from fastapi import Header, HTTPException, Request, status
 from shared.delegated_token import (
+    CONSENT_WRITE_SCOPE,
     DelegatedTokenVerifier,
     JwksUnavailable,
     TokenRejected,
@@ -51,6 +53,27 @@ async def authenticate(
     x_internal_secret: str | None = Header(default=None, alias="X-Internal-Secret"),
     authorization: str | None = Header(default=None),
 ) -> Caller:
+    return await _authenticate(request, x_internal_secret, authorization)
+
+
+async def authenticate_consent_write(
+    request: Request,
+    x_internal_secret: str | None = Header(default=None, alias="X-Internal-Secret"),
+    authorization: str | None = Header(default=None),
+) -> Caller:
+    """For saving consent: a token with `consent:write`, which the chat's token lacks."""
+    return await _authenticate(
+        request, x_internal_secret, authorization, required_scope=CONSENT_WRITE_SCOPE
+    )
+
+
+async def _authenticate(
+    request: Request,
+    x_internal_secret: str | None,
+    authorization: str | None,
+    *,
+    required_scope: str | None = None,
+) -> Caller:
     settings = request.app.state.settings
     verifier: DelegatedTokenVerifier = request.app.state.token_verifier
 
@@ -60,7 +83,8 @@ async def authenticate(
     try:
         # A thread, not a direct call: a JWKS refetch is a blocking httpx call, which would stall
         # the event loop for every other request. JwksCache is safe to share across threads.
-        verified = await anyio.to_thread.run_sync(verifier.verify, token)
+        verify = partial(verifier.verify, token, required_scope=required_scope)
+        verified = await anyio.to_thread.run_sync(verify)
     except TokenRejected as exc:
         # The verifier has logged the reason; the message never carries the token.
         raise HTTPException(

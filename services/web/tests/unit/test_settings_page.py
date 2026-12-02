@@ -25,6 +25,7 @@ from web.settings import Settings
 SESSION_COOKIE = "stakehold_session=tok; Path=/; HttpOnly; SameSite=lax"
 CSRF_TOKEN = "csrf-tok"
 TOKEN = "delegated-jwt"
+WRITE_TOKEN = "consent-write-jwt"
 _TEMPLATES = Path(settings_page.__file__).resolve().parents[1] / "templates"
 
 
@@ -33,17 +34,19 @@ class FakeAuthClient:
         self.validate_result: AuthResult | None = None
         self.delegate_error: Exception | None = None
         self.delegated: list[str] = []
+        self.scopes: list[str | None] = []
 
     async def validate_session(self, *, cookie_header):
         if self.validate_result is None:
             raise SessionInvalid("no session")
         return self.validate_result
 
-    async def delegate_token(self, *, cookie_header):
+    async def delegate_token(self, *, cookie_header, scope=None):
+        self.scopes.append(scope)
         self.delegated.append(cookie_header)
         if self.delegate_error:
             raise self.delegate_error
-        return TOKEN
+        return TOKEN if scope is None else WRITE_TOKEN
 
 
 class FakeAgentClient:
@@ -213,7 +216,7 @@ def test_saving_a_choice_sends_it_with_the_text_version_and_goes_back(client, fa
 
     assert response.status_code == 303
     assert response.headers["location"] == "/settings?saved=1"
-    assert fake_agent.saved == [(TOKEN, policy, settings_page.CONSENT_TEXT_VERSION)]
+    assert fake_agent.saved == [(WRITE_TOKEN, policy, settings_page.CONSENT_TEXT_VERSION)]
 
 
 @pytest.mark.parametrize("policy", ["off", "cloud_allowed"])
@@ -254,6 +257,14 @@ def test_saving_needs_a_session(client, fake_auth, fake_agent):
     assert response.status_code == 303
     assert response.headers["location"] == "/login"
     assert fake_agent.saved == []
+
+
+def test_the_write_permission_is_asked_for_only_when_saving(client, fake_auth):
+    client.get("/settings")
+    assert fake_auth.scopes == [None]
+
+    _save(client, "cloud_allowed")
+    assert fake_auth.scopes == [None, "consent:write"]
 
 
 # -- agent down or not configured ---------------------------------------------------------------

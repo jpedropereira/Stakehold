@@ -1,4 +1,4 @@
-"""Minting the short-lived, read-scoped token `web` hands to `agent` for one chat request.
+"""Minting the short-lived, single-scope token `web` hands to `agent` for one request.
 
 Pure: the clock and the key are passed in. The claim set is agent/docs/architecture.md's
 "Identity and authorization: the delegated token", plus `iss` and `iat`, which the shared
@@ -13,7 +13,13 @@ import jwt
 from auth.signing import SigningKey
 
 # The claim contract lives in shared, next to the verifier that checks it, so the two can't drift.
-from shared.delegated_token import ALGORITHM, AUDIENCE, AUTHORIZED_PARTY, ISSUER, SCOPE
+from shared.delegated_token import (
+    ALGORITHM,
+    AUDIENCE_BY_SCOPE,
+    AUTHORIZED_PARTY,
+    ISSUER,
+    SCOPE,
+)
 
 
 @dataclass(frozen=True)
@@ -25,15 +31,23 @@ class DelegatedToken:
     jti: str
 
 
-def mint(key: SigningKey, *, user_id: uuid.UUID, now: datetime, ttl_seconds: int) -> DelegatedToken:
+def mint(
+    key: SigningKey,
+    *,
+    user_id: uuid.UUID,
+    now: datetime,
+    ttl_seconds: int,
+    scope: str = SCOPE,
+) -> DelegatedToken:
+    """KeyError for a scope outside the contract."""
     issued_at = int(now.timestamp())
     jti = uuid.uuid4().hex
     claims = {
         "iss": ISSUER,
         "sub": str(user_id),
-        "aud": list(AUDIENCE),
+        "aud": list(AUDIENCE_BY_SCOPE[scope]),
         "azp": AUTHORIZED_PARTY,
-        "scope": SCOPE,
+        "scope": scope,
         "iat": issued_at,
         "exp": issued_at + ttl_seconds,
         "jti": jti,

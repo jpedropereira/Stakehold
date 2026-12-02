@@ -180,11 +180,16 @@ Token shape, as `auth` builds it (PD-7; header `alg=EdDSA`, `kid`, `typ=JWT`, an
 | `sub` | the user's UUID | the **only** source of `user_id` in `agent` and on this path into `portfolio` |
 | `aud` | `["agent", "portfolio"]` | a token minted for this path is useless anywhere else |
 | `azp` | `agent` | names the party acting for the user, for logs and future policy |
-| `scope` | `portfolio:read` | stage 2 adds no write scope (see "Action proposals") |
+| `scope` | `portfolio:read`, or `consent:write` with `aud=["agent"]` | one scope per token. `consent:write` saves consent and nothing else (PD-26); stage 2 adds no portfolio write scope (see "Action proposals") |
 | `iat` | mint time | lets a verifier reject a token from the future |
 | `exp` | `iat` + 300 s (`AUTH_DELEGATED_TOKEN_TTL_SECONDS`) | bounds a leaked token; longer than a turn's wall-clock budget |
 | `jti` | random | traceability; no deny-list is needed at this TTL |
 
+- **Saving consent has its own token (PD-26).** `web` asks for `consent:write` only when the user
+  presses Save. A leaked chat token then can't switch sharing on, and a leaked consent token can't
+  read anything, or reach `portfolio` at all. `agent`'s tools never see one. Rejected: *saving with
+  the chat token*, which would let a read-only credential change the user's privacy choice; and
+  *one token with both scopes*, which is the same thing with a better label.
 - **Signing: EdDSA (Ed25519), asymmetric.** `auth` holds the private key, and `agent` and
   `portfolio` hold only public keys, fetched from an internal JWKS endpoint on `auth` and cached.
   A `kid` header allows key rotation without coordinated redeploys. HMAC was rejected: a shared
@@ -236,7 +241,8 @@ open part; PD-7 fixed them as above.
   helper. Both `agent` and `portfolio` use it, so it lives in `services/shared` rather than in two
   copies. `agent` builds a `DelegatedTokenVerifier` with `audience="agent"` and answers a
   `TokenRejected` with 401 and `JwksUnavailable` with 503.
-- **`web`:** mints the token per chat request and forwards it.
+- **`web`:** mints the token per chat request and forwards it. It mints a separate `consent:write`
+  token to save consent (PD-26).
 - **`portfolio`, for slice 2's tools:** a user-scoped read route that returns the holdings mix
   (its assets, plus the holdings left out and why). This moves `web`'s `build_default_mix` rule into
   `portfolio`, and `web` moves to the route in the same change so only one copy exists. `agent` then
@@ -442,7 +448,8 @@ would be testing something other than what ships.
 
 ## The HTTP API
 
-Built in PD-22, with the consent routes added in PD-26. Every route but `/health` takes `authenticate`, and the user is always the
+Built in PD-22, with the consent routes added in PD-26. Every route but `/health` takes `authenticate` (`PUT /consent` takes
+`authenticate_consent_write`), and the user is always the
 token's `sub`: a body naming a user is refused (`extra="forbid"`), and row-level security hides
 every other user's rows, so another user's conversation is a 404, the same as a missing one.
 
@@ -453,7 +460,7 @@ every other user's rows, so another user's conversation is a 404, the same as a 
 | `GET /conversations/{id}` | The conversation and its turns, oldest first, history cut or not: each user message with its run's `status` and `outcome`, the assistant's `reply` text (None when the run produced none), and `incomplete`. Tool calls and results stay internal. 404 if not the user's. |
 | `POST /conversations/{id}/messages` | `text/event-stream` of `AgentEvent`s. Body: `text`, 1 to 4,000 characters and not blank, and an optional `page_context`. 404 if not the user's, **409 `run_active`** while another message's run is streaming, 409 `unknown_persona` for a conversation pinned to a persona this deployment no longer has, 422 for a bad body. |
 | `GET /consent` | The user's AI-processing consent in force: `policy`, `text_version`, `set_at`. A user who never chose reads as `{"policy": "off", "text_version": null, "set_at": null}`. Built in PD-26. |
-| `PUT /consent` | Records a choice and returns it. Body: `policy` (`off`, `local_only`, `cloud_allowed`) and `text_version`, the version of the consent text `web` showed, 1 to 50 characters; 422 otherwise. It appends a row to the log; nothing is updated. Built in PD-26. |
+| `PUT /consent` | Records a choice and returns it. Body: `policy` (`off`, `local_only`, `cloud_allowed`) and `text_version`, the version of the consent text `web` showed, 1 to 50 characters; 422 otherwise. It appends a row to the log; nothing is updated. Needs a `consent:write` token, the one route that does; every other route refuses that token with a 401. Built in PD-26. |
 | `GET /health` | The schema check (PD-20, PD-21). Open. |
 
 **A turn has two phases, so every refusal before the stream is an ordinary status**
@@ -974,7 +981,7 @@ Pedro **proposes**, and the user **applies**.
   (`web/docs/labs-ui.md`). Applying a proposal goes through `web`'s normal route, with CSRF, form
   validation and `portfolio`'s own checks, exactly as if the user had typed it. An unknown or
   newer-version kind is shown as text only, never executed.
-- **Consequence: `agent` never needs a write scope.** No prompt injection can change a user's
+- **Consequence: `agent` never needs a portfolio write scope.** No prompt injection can change a user's
   data, because nothing `agent` holds is able to.
 - **Later:** a per-kind flag can let navigational, side-effect-free kinds (changing a backtest
   mix that's just a URL) apply automatically. Kinds that write data (recording a transaction)
@@ -1176,7 +1183,7 @@ that can achieve:
 | Threat | Mitigation |
 |---|---|
 | Read another user's data | identity only from the verified JWT's `sub`; no tool argument carries identity; `portfolio` re-verifies |
-| Modify data | no write scope exists; actions are proposals the user applies through `web` |
+| Modify data | no portfolio write scope exists, and the chat token can't change consent; actions are proposals the user applies through `web` |
 | Steal credentials | the token, cookie and API keys never enter model context, logs or traces |
 | XSS / phishing via output | `web` renders markdown with raw HTML off and same-origin links only |
 | Forged tokens | asymmetric signing: verifiers hold only public keys |

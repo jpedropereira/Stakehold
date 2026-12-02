@@ -92,6 +92,13 @@ def headers(signer):
 
 
 @pytest.fixture
+def write_headers(signer):
+    """What web sends to save consent: a token that can do that and nothing else."""
+    token = signer.mint(scope="consent:write", aud=["agent"])
+    return {"X-Internal-Secret": _SECRET, "Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
 async def allowed(consent, user_id):
     """The user has opted in to cloud models."""
     return await consent.record_change(user_id, Policy.CLOUD_ALLOWED, text_version=_CONSENT_TEXT)
@@ -394,9 +401,11 @@ async def test_a_user_who_never_chose_reads_as_off(client, headers):
 
 
 @pytest.mark.parametrize("policy", ["off", "local_only", "cloud_allowed"])
-async def test_a_consent_choice_is_saved_and_read_back(client, headers, consent, user_id, policy):
+async def test_a_consent_choice_is_saved_and_read_back(
+    client, headers, write_headers, consent, user_id, policy
+):
     saved = await client.put(
-        "/consent", headers=headers, json={"policy": policy, "text_version": _CONSENT_TEXT}
+        "/consent", headers=write_headers, json={"policy": policy, "text_version": _CONSENT_TEXT}
     )
     read = await client.get("/consent", headers=headers)
 
@@ -408,18 +417,22 @@ async def test_a_consent_choice_is_saved_and_read_back(client, headers, consent,
     assert (await consent.current_policy(user_id)) == Policy(policy)
 
 
-async def test_the_latest_consent_choice_is_the_one_in_force(client, headers):
+async def test_the_latest_consent_choice_is_the_one_in_force(client, headers, write_headers):
     for policy in ("cloud_allowed", "off"):
         await client.put(
-            "/consent", headers=headers, json={"policy": policy, "text_version": _CONSENT_TEXT}
+            "/consent",
+            headers=write_headers,
+            json={"policy": policy, "text_version": _CONSENT_TEXT},
         )
 
     assert (await client.get("/consent", headers=headers)).json()["policy"] == "off"
 
 
-async def test_consent_set_through_the_api_lets_a_turn_run(client, headers, models):
+async def test_consent_set_through_the_api_lets_a_turn_run(client, headers, write_headers, models):
     await client.put(
-        "/consent", headers=headers, json={"policy": "cloud_allowed", "text_version": _CONSENT_TEXT}
+        "/consent",
+        headers=write_headers,
+        json={"policy": "cloud_allowed", "text_version": _CONSENT_TEXT},
     )
     conversation_id = await new_conversation(client, headers)
     models.run(answer("You hold two funds."))
@@ -430,16 +443,40 @@ async def test_consent_set_through_the_api_lets_a_turn_run(client, headers, mode
     assert got[-1][0] == "run_completed"
 
 
-async def test_one_user_s_consent_is_not_another_s(client, headers, signer):
+async def test_one_user_s_consent_is_not_another_s(client, headers, write_headers, signer):
     other = {
         "X-Internal-Secret": _SECRET,
         "Authorization": f"Bearer {signer.mint(sub=str(uuid.uuid4()))}",
     }
     await client.put(
-        "/consent", headers=headers, json={"policy": "cloud_allowed", "text_version": _CONSENT_TEXT}
+        "/consent",
+        headers=write_headers,
+        json={"policy": "cloud_allowed", "text_version": _CONSENT_TEXT},
     )
 
     assert (await client.get("/consent", headers=other)).json()["policy"] == "off"
+
+
+async def test_the_chat_token_cannot_change_consent(client, headers, consent, user_id):
+    body = {"policy": "cloud_allowed", "text_version": _CONSENT_TEXT}
+
+    response = await client.put("/consent", headers=headers, json=body)
+
+    assert response.status_code == 401
+    assert (await consent.current(user_id)) is None
+
+
+async def test_the_consent_token_cannot_read_or_chat(client, write_headers):
+    assert (await client.get("/consent", headers=write_headers)).status_code == 401
+    assert (await client.get("/conversations", headers=write_headers)).status_code == 401
+    assert (await client.post("/conversations", headers=write_headers)).status_code == 401
+
+
+async def test_saving_consent_needs_the_internal_secret_too(client, write_headers):
+    partial = {k: v for k, v in write_headers.items() if k != "X-Internal-Secret"}
+    body = {"policy": "off", "text_version": _CONSENT_TEXT}
+
+    assert (await client.put("/consent", headers=partial, json=body)).status_code == 401
 
 
 @pytest.mark.parametrize(
@@ -452,9 +489,9 @@ async def test_one_user_s_consent_is_not_another_s(client, headers, signer):
     ],
 )
 async def test_a_bad_consent_body_is_refused_and_nothing_is_saved(
-    client, headers, consent, user_id, body
+    client, write_headers, consent, user_id, body
 ):
-    response = await client.put("/consent", headers=headers, json=body)
+    response = await client.put("/consent", headers=write_headers, json=body)
 
     assert response.status_code == 422
     assert (await consent.current(user_id)) is None

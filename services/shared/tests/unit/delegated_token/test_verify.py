@@ -230,3 +230,16 @@ def test_rejection_is_logged_with_its_reason_and_jti(signer, verifier, caplog):
 
     assert "Delegated token rejected: invalid audience" in caplog.text
     assert "jti=trace-me" in caplog.text
+
+
+def test_a_call_can_require_another_scope(signer, verifier, user_id):
+    token = signer.mint(scope="consent:write", aud=["agent", "portfolio"])
+
+    assert verifier.verify(token, required_scope="consent:write").user_id == user_id
+    with pytest.raises(InsufficientScope):
+        verifier.verify(token)
+
+
+def test_the_default_scope_does_not_satisfy_another(signer, verifier):
+    with pytest.raises(InsufficientScope):
+        verifier.verify(signer.mint(), required_scope="consent:write")

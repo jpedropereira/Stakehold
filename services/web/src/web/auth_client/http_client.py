@@ -148,11 +148,13 @@ class HttpAuthClient:
         if response.status_code != 204:
             raise AuthUnavailable(f"unexpected auth response: {response.status_code}")
 
-    async def delegate_token(self, *, cookie_header: str) -> str:
+    async def delegate_token(self, *, cookie_header: str, scope: str | None = None) -> str:
+        body = {} if scope is None else {"json": {"scope": scope}}
         response = await self._request(
             "POST",
             "/tokens/delegate",
             headers=self._headers(**{"Cookie": cookie_header}),
+            **body,
         )
         if response.status_code == 401:
             if _detail(response) == _SESSION_INVALID_DETAIL:
