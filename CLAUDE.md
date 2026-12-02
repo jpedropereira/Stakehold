@@ -39,7 +39,10 @@ possible improvements. It's a uv workspace containing five services plus two lib
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness
   for `agent` (depends on `agent`, never the reverse). Partly built: the pydantic-evals harness
   (synthetic worlds, the task over `AgentRunner`, code graders, cost guard, reports, the
-  `agent-evals run` CLI and a free fake-model smoke run), with no suites or baselines yet. It's
+  `agent-evals` CLI with `run`, `baseline` and `compare`, and a free fake-model smoke run) and
+  Pedro's four suites (`smoke`, `grounding`, `refusals`, `injection`) with their committed
+  baselines. How to run them is in
+  [`services/agent-evals/README.md`](services/agent-evals/README.md). It's
   the root `evals` extra, so service images don't install it. See
   [`services/agent-evals/docs/architecture.md`](services/agent-evals/docs/architecture.md). Has its
   own scoped rules under `services/agent-evals/.claude/rules/` and its own

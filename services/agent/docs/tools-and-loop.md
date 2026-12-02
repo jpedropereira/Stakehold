@@ -117,7 +117,10 @@ the persona covers: what's held, how it has done and how volatile it has been. S
 
 - `start` and `end` are dates, with `end` not before `start` and neither in the future. The
   future starts after today in the timezone furthest ahead of UTC (UTC+14), so a user ahead of
-  UTC can ask for their own today just after their midnight;
+  UTC can ask for their own today just after their midnight. "Now" comes from a clock the tool is
+  built with, the real UTC clock unless a driver passes one (`portfolio_read_tools(now=...)`).
+  The eval harness fixes it per case, so a case can say what today is; the check stays in the
+  input model, so the guard still refuses a future date as invalid arguments;
 - `window` is `portfolio`'s standard-window enum, 3Y by default as on the page.
 
 `get_risk` uses `portfolio`'s default benchmark in v1. A benchmark argument would let the model

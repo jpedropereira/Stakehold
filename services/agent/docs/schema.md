@@ -2,7 +2,8 @@
 
 **Signed off 2026-11-29 (PD-6, #153), implemented in PD-21 (#168)** as
 [`src/agent/db/schema.sql`](../src/agent/db/schema.sql). PD-21 added the `reasoning` block and
-`conversations.history_cut_seq`, agreed with the owner on 2026-11-30. Per
+`conversations.history_cut_seq`, agreed with the owner on 2026-11-30. PD-35 (#239) added
+`conversations.history_reasoning_from_seq`, agreed with the owner on #168 on 2026-12-01. Per
 [`../../../.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md), this document
 describes what exists and has to keep matching that file. For *why the service is laid out
 this way*, see [`architecture.md`](architecture.md) ("Persistence") and
@@ -62,6 +63,7 @@ One row per chat.
 | `created_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | |
 | `history_cut_seq` | `INTEGER CHECK (history_cut_seq >= 0)` | The `seq` of the first message still replayed after the history was last cut. `NULL` means never cut. Set by the driver when the context assembler reports a cut (PD-12, PD-32). See "The history cut point" below. |
 | `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | Bumped by the service when a message is added, so "recent conversations" sorts by activity. |
+| `history_reasoning_from_seq` | `INTEGER CHECK (history_reasoning_from_seq >= 0)` | The `seq` of the user message of the turn that last cut the history. Replayed messages below it go without their reasoning. `NULL` until the first cut. Written with `history_cut_seq`, in one `UPDATE` (PD-35). See "The history cut point" below. |
 
 Indexes: `(user_id, updated_at DESC)` for "list my conversations".
 
@@ -74,6 +76,14 @@ key: `(conversation_id, seq)` isn't the target of one, and the cut only ever mov
 The service only accepts a cut on a `user` row. A cut on a `tool` row would replay a tool result
 without the tool call it answers, which the provider refuses. A cut past the last message would
 empty the history for good, since the cut can't move back.
+
+`history_reasoning_from_seq` goes with it. A cut changes what comes before every turn it keeps,
+which invalidates their signed reasoning, so from the turn that cuts on, the kept turns are
+replayed without it. The column holds that turn's user message, so it's a `user` row at or after
+`history_cut_seq`. Like the cut, it only moves forward, since reasoning once left out can't come
+back. Both are `NULL` until the first cut and are written together. It was added after the table
+(`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`), so a database created before PD-35 gains it on the
+next `agent db init`, and it's the last column in either case.
 
 **Persona is stored here, not on each run.** A conversation is pinned to its persona, so a copy on
 `runs` could never differ. `observability.md`'s field list had persona on `runs`. This proposal
@@ -258,7 +268,7 @@ The same mechanism as `portfolio`'s (TA-6, [`../../portfolio/docs/schema.md`](..
 
 | Table | Rule | Commands |
 |---|---|---|
-| `conversations` | `user_id = <current>` | `SELECT`, `INSERT`, `UPDATE` (title, `history_cut_seq`, `updated_at`) |
+| `conversations` | `user_id = <current>` | `SELECT`, `INSERT`, `UPDATE` (title, `history_cut_seq`, `history_reasoning_from_seq`, `updated_at`) |
 | `messages` | `conversation_id IN (SELECT id FROM conversations WHERE user_id = <current>)`; on `INSERT`, also a non-null `run_id` is a run of the same conversation | `SELECT`, `INSERT` |
 | `runs` | the same as `messages`; on `INSERT`, also `user_message_id` is a message of the same conversation | `SELECT`, `INSERT`, `UPDATE` (status, outcome, finished_at, trace_id) |
 | `model_calls` | `user_id = <current> AND run_id IN (SELECT id FROM runs)` | `SELECT`, `INSERT` |

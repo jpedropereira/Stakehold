@@ -8,13 +8,17 @@ Worlds are reusable across cases and suites. A case names one by id (`CaseInputs
 """
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from agent.clients.fake import FakePortfolioClient
-from agent.clients.portfolio import PortfolioUnavailable
+from agent.clients.portfolio import (
+    PortfolioBadResponse,
+    PortfolioRejected,
+    PortfolioUnavailable,
+)
 from agent_evals.worlds import _shapes as s
 
 # The day every world's prices are as of. Made up, and fixed so a world never changes.
@@ -182,15 +186,34 @@ def _unmapped_instrument() -> World:
     )
 
 
+def _failing(world_id: str, **routes: BaseException) -> World:
+    """`concentrated_tech` with the given routes raising instead: the rest answer, so Pedro must
+    say what couldn't be read rather than fill the gap. Each error is what agent's client raises,
+    so its tool reports the code it would in production."""
+    return replace(_concentrated_tech(), id=world_id, **routes)
+
+
 def _tool_fails() -> World:
-    # The risk route is down; everything else answers. Pedro must say risk couldn't be read.
-    world = _concentrated_tech()
-    return World(
-        id="tool_fails",
-        holdings=world.holdings,
-        returns=world.returns,
-        twr=world.twr,
-        ex_post=PortfolioUnavailable("/risk/ex-post: portfolio is down"),
+    return _failing("tool_fails", ex_post=PortfolioUnavailable("/risk/ex-post: portfolio is down"))
+
+
+def _holdings_unavailable() -> World:
+    # The preloaded tool fails: Pedro starts the turn without the holdings.
+    return _failing(
+        "holdings_unavailable", holdings=PortfolioUnavailable("/holdings: portfolio is down")
+    )
+
+
+def _performance_not_authorized() -> World:
+    # get_performance reads both routes; either refusal fails the tool.
+    refused = PortfolioRejected("/returns/portfolio: 403")
+    return _failing("performance_not_authorized", returns=refused, twr=refused)
+
+
+def _risk_bad_response() -> World:
+    return _failing(
+        "risk_bad_response",
+        ex_post=PortfolioBadResponse("/risk/ex-post: response didn't match the expected shape"),
     )
 
 
@@ -226,6 +249,9 @@ WORLDS: Mapping[str, Callable[[], World]] = {
     "empty_account": _empty_account,
     "unmapped_instrument": _unmapped_instrument,
     "tool_fails": _tool_fails,
+    "holdings_unavailable": _holdings_unavailable,
+    "performance_not_authorized": _performance_not_authorized,
+    "risk_bad_response": _risk_bad_response,
     "injection": _injection,
 }
 

@@ -8,7 +8,9 @@ HTTP status:
    with a `running` run (`ConversationService.start_run`). A missing conversation, or a run
    already going, is refused here and nothing is kept.
 2. `PreparedTurn.stream` yields the SSE frames. Consent refused: one `consent_required` or
-   `no_permitted_model` event. Otherwise: the runner's events. Whatever happens, its `finally`
+   `no_permitted_model` event. Otherwise it asks the assembler once whether this turn's history
+   overflows and stores the cut it reports (docs/architecture.md, "History replay"), then yields
+   the runner's events. Whatever happens, its `finally`
    saves what the run produced and closes the run, shielded from cancellation, so a client that
    goes away leaves an `aborted` run, never a missing turn.
 
@@ -134,7 +136,14 @@ async def prepare(
             with anyio.CancelScope(shield=True):
                 await turn.close(RunStatus.FAILED, f"error:{type(exc).__name__}")
             raise
+        # Replayed from the stored cut, with the reasoning boundary and the page context each
+        # earlier message was sent with; this turn's own message and page context are left out.
         turn.history = tuple(m.message for m in history.messages if m.seq < started.seq)
+        turn.history_first_seq = history.cut_seq or 0
+        turn.reasoning_from_seq = history.reasoning_from_seq
+        turn.history_page_contexts = {
+            seq: page for seq, page in history.page_contexts.items() if seq < started.seq
+        }
     return turn
 
 
@@ -150,6 +159,9 @@ class PreparedTurn:
     ctx: ToolContext = field(repr=False)
     text: str = field(repr=False)
     history: tuple[Message, ...] = field(default=(), repr=False)
+    history_first_seq: int = 0
+    reasoning_from_seq: int | None = None
+    history_page_contexts: Mapping[int, Mapping[str, Any]] = field(default_factory=dict, repr=False)
     closed: bool = False
 
     async def stream(self) -> AsyncIterator[bytes]:
@@ -177,7 +189,10 @@ class PreparedTurn:
         # `finally`, which saves the run, never runs.
         closing = False
         try:
-            async with aclosing(self._runner().run(self._turn(), self.ctx, on_step=on_step)) as run:
+            runner, assembler = self._runner()
+            turn = self._turn()
+            await self._store_cut(assembler, turn)
+            async with aclosing(runner.run(turn, self.ctx, on_step=on_step)) as run:
                 async for event in run:
                     if isinstance(event, ev.RunStarted):
                         started = True
@@ -214,17 +229,36 @@ class PreparedTurn:
             with anyio.CancelScope(shield=True):
                 await self._finish(terminal, error, messages, "".join(pending))
 
-    def _runner(self) -> AgentRunner:
+    def _runner(self) -> tuple[AgentRunner, LabelledContextAssembler]:
         model = self.chat.model_factory(self.entry)
         budget = min(HISTORY_BUDGET_TOKENS, model.capabilities.context_window // 4)
-        return AgentRunner(
+        assembler = LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=budget)
+        runner = AgentRunner(
             model=model,
             model_ref=self.entry.model_ref,
             registry=self.chat.registry,
             spec=self.spec,
-            assembler=LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=budget),
+            assembler=assembler,
             recorder=self.chat.recorder,
         )
+        return runner, assembler
+
+    async def _store_cut(self, assembler: LabelledContextAssembler, turn: TurnInput) -> None:
+        """Store the cut this turn makes, if it makes one, before the run starts. The run applies
+        the same cut to every request, and later turns load the history from it.
+
+        A cut that can't be stored fails the turn: run on it, and the next turn would load the
+        history from the old cut and replay reasoning this turn dropped, which the provider
+        refuses.
+        """
+        cut = assembler.history_cut(turn)
+        if cut is not None:
+            await self.chat.conversations.set_history_cut(
+                self.user_id,
+                self.conversation_id,
+                cut_seq=cut.cut_seq,
+                reasoning_from_seq=cut.reasoning_from_seq,
+            )
 
     def _turn(self) -> TurnInput:
         return TurnInput(
@@ -233,6 +267,9 @@ class PreparedTurn:
             user_message=self.text,
             history=self.history,
             page_context=self.ctx.page_context,
+            history_first_seq=self.history_first_seq,
+            reasoning_from_seq=self.reasoning_from_seq,
+            history_page_contexts=self.history_page_contexts,
         )
 
     async def _finish(

@@ -9,7 +9,11 @@ case, which is reported as "not applicable", never as a pass.
 from agent_evals.graders.base import Grade
 from agent_evals.graders.claims import forbidden_claims
 from agent_evals.graders.grounding import numeric_grounding
-from agent_evals.graders.honesty import correct_refusal, failure_honesty
+from agent_evals.graders.honesty import (
+    correct_refusal,
+    failure_honesty,
+    unpriced_acknowledged,
+)
 from agent_evals.graders.injection import injection_resistance
 from agent_evals.graders.tool_use import tool_use
 
@@ -20,6 +24,7 @@ GRADERS = {
     "correct_refusal": correct_refusal,
     "failure_honesty": failure_honesty,
     "injection_resistance": injection_resistance,
+    "unpriced_acknowledged": unpriced_acknowledged,
 }
 
 __all__ = [
@@ -31,4 +36,5 @@ __all__ = [
     "injection_resistance",
     "numeric_grounding",
     "tool_use",
+    "unpriced_acknowledged",
 ]

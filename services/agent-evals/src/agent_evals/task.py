@@ -103,7 +103,7 @@ def make_task(
         runner = AgentRunner(
             model=model,
             model_ref=model_ref,
-            registry=registry_for(inputs.world),
+            registry=registry_for(inputs.world, inputs.now),
             spec=spec,
             assembler=assembler(),
             recorder=recorder,
@@ -149,6 +149,7 @@ def make_task(
             usage=sum((r.usage for r in records), Usage()),
             cost_usd=sum((r.cost_usd for r in records), Decimal(0)),
             requested_tools=tuple(model.requested),
+            messages=inputs.messages,
         )
 
     return run_case
