@@ -145,11 +145,18 @@ async def _token(request: Request, auth_client: AuthClient) -> str:
     return await auth_client.delegate_token(cookie_header=request.headers.get("cookie", ""))
 
 
-async def _latest(
-    request: Request, auth_client: AuthClient, agent_client: AgentClient
-) -> ConversationDetail | None:
+async def _consent_off(agent_client: AgentClient, token: str) -> bool:
+    """Whether the user has Pedro off. A failed read counts as no: agent checks consent before
+    every run, so showing the composer sends nothing, and the turn says if it's refused."""
+    try:
+        return (await agent_client.get_consent(token=token)).policy == "off"
+    except AgentClientError as exc:
+        logger.warning("pedro: couldn't read consent, showing the composer: %s", exc)
+        return False
+
+
+async def _latest(agent_client: AgentClient, token: str) -> ConversationDetail | None:
     """The user's latest conversation, or None if they have none. Raises on any failure."""
-    token = await _token(request, auth_client)
     conversations = await agent_client.list_conversations(token=token)
     if not conversations:
         return None
@@ -166,6 +173,7 @@ def _body_context(
     conversation_id: str | None = None,
     turns: list[TurnView] | None = None,
     load_failed: bool = False,
+    consent_off: bool = False,
     notice: str | None = None,
     draft: str = "",
 ) -> dict[str, Any]:
@@ -180,6 +188,7 @@ def _body_context(
         "turns": turns or [],
         "suggestions": suggestions_for(_route(page_path)),
         "load_failed": load_failed,
+        "consent_off": consent_off,
         "notice": notice,
         "draft": draft,
         "retry_url": (
@@ -198,15 +207,17 @@ async def _loaded_body(
     **context: Any,
 ) -> dict[str, Any]:
     """The body's context with the latest conversation, or the unavailable state. With a
-    notice to show, a failed load still shows the composer, so the user's text is kept."""
+    notice to show, the composer always shows, so the user's text is kept."""
     try:
-        detail = await _latest(request, auth_client, agent_client)
+        token = await _token(request, auth_client)
+        detail = await _latest(agent_client, token)
     except (AuthClientError, AgentClientError) as exc:
         logger.warning("pedro: couldn't load the conversation: %s", exc)
         return _body_context(load_failed=context.get("notice") is None, **context)
+    consent_off = context.get("notice") is None and await _consent_off(agent_client, token)
     tickers = await _known_tickers(portfolio_client) if detail and detail.turns else frozenset()
     turns = _turn_views(detail.turns, tickers) if detail else []
-    return _body_context(detail=detail, turns=turns, **context)
+    return _body_context(detail=detail, turns=turns, consent_off=consent_off, **context)
 
 
 async def _notice_page(
@@ -541,11 +552,13 @@ async def pedro_new_chat(
         return refused
 
     detail = None
+    consent_off = False
     try:
         token = await _token(request, auth_client)
         conversation = await agent_client.create_conversation(token=token)
         detail = ConversationDetail(id=conversation.id, turns=())
         logger.info("pedro: started a new conversation.")
+        consent_off = is_htmx(request) and await _consent_off(agent_client, token)
     except (AuthClientError, AgentClientError) as exc:
         logger.warning("pedro: couldn't start a new conversation: %s", exc)
 
@@ -558,5 +571,6 @@ async def pedro_new_chat(
         in_panel=bool(in_panel),
         detail=detail,
         load_failed=detail is None,
+        consent_off=consent_off,
     )
     return _render(request, response, templates, "partials/_pedro_body.html", context)

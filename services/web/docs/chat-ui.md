@@ -272,8 +272,8 @@ as a `run_failed` reason, the state names the reason.
   `off`, the block takes the place of the composer, the suggestions, the greeting and New chat;
   earlier messages stay. If the last message already ends in the block, it isn't shown twice. If
   the read fails, the panel shows the composer, and the turn's own `consent_required` catches it.
-  Consent is resolved before every run, so a missed read can't send anything. A panel showing a
-  notice, or a draft to keep, skips the check for the same reason. `local_only` shows the composer:
+  Consent is resolved before every run, so a missed read can't send anything. A page showing a
+  notice skips the check, so the user's text stays in the composer. `local_only` shows the composer:
   the turn says whether a model is available.
 - **The settings link** goes to `/settings/pedro`, the consent screen (web's
   [`architecture.md`](architecture.md), "Consent screen").

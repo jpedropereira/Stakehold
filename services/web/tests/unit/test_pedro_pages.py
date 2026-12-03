@@ -16,6 +16,7 @@ from web import settings as settings_module
 from web.agent_client.base import (
     BudgetExceeded,
     ConsentRequired,
+    ConsentState,
     Conversation,
     ConversationDetail,
     RunCompleted,
@@ -86,6 +87,8 @@ class FakeAgentClient:
         self.list_error: Exception | None = None
         self.get_error: Exception | None = None
         self.create_error: Exception | None = None
+        self.policy = "cloud_allowed"
+        self.consent_error: Exception | None = None
         self.stream_errors: list[Exception] = []
         self.gate: threading.Event | None = None
         self.calls: list[tuple] = []
@@ -110,6 +113,12 @@ class FakeAgentClient:
         conversation = Conversation(id=NEW_CONV)
         self.conversations.insert(0, conversation)
         return conversation
+
+    async def get_consent(self, *, token):
+        self.calls.append(("consent", token))
+        if self.consent_error is not None:
+            raise self.consent_error
+        return ConsentState(policy=self.policy, text_version=None, set_at=None)
 
     @asynccontextmanager
     async def stream_message(self, *, token, conversation_id, text, page_context):
@@ -897,3 +906,111 @@ def test_try_again_keeps_every_parameter_of_the_page(logged_in, fakes):
 
     assert f'hx-get="/pedro/panel?page={_MIX_ENCODED}"' in panel
     assert f'href="/pedro?from={_MIX_ENCODED}"' in page
+
+
+# --- consent on load (PD-26) -----------------------------------------------------------------
+
+PANEL_AND_PAGE = pytest.mark.parametrize("url", ["/pedro/panel?page=/risk", "/pedro?from=/risk"])
+
+
+def _has_composer(html) -> bool:
+    return "data-pedro-form" in html
+
+
+@PANEL_AND_PAGE
+def test_with_consent_off_the_block_replaces_the_composer(logged_in, fakes, url):
+    _, agent, _ = fakes
+    agent.policy = "off"
+
+    html = logged_in.get(url).text
+
+    assert html.count("Pedro is off.") == 1
+    assert '<a href="/settings/pedro">Choose in settings</a>' in html
+    assert not _has_composer(html)
+    assert "pedro-suggestions" not in html
+    assert "pedro-greeting" not in html
+    assert "New chat" not in html
+
+
+@PANEL_AND_PAGE
+@pytest.mark.parametrize("policy", ["cloud_allowed", "local_only"])
+def test_with_any_other_choice_the_composer_shows(logged_in, fakes, url, policy):
+    _, agent, _ = fakes
+    agent.policy = policy
+
+    html = logged_in.get(url).text
+
+    assert _has_composer(html)
+    assert "Pedro is off." not in html
+
+
+@PANEL_AND_PAGE
+def test_when_consent_cannot_be_read_the_composer_shows(logged_in, fakes, url):
+    _, agent, _ = fakes
+    agent.consent_error = AgentUnavailable("down")
+
+    html = logged_in.get(url).text
+
+    assert _has_composer(html)
+    assert "Pedro is off." not in html
+    assert "Pedro is unavailable" not in html
+
+
+def test_consent_is_read_with_the_panels_own_token(logged_in, fakes):
+    auth, agent, _ = fakes
+
+    logged_in.get("/pedro/panel?page=/risk")
+
+    assert ("consent", "jwt-abc") in agent.calls
+    assert len(auth.delegated_with) == 1
+
+
+def test_with_consent_off_earlier_messages_stay(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    agent.conversations = [Conversation(id=CONV)]
+    agent.turns = [_turn()]
+
+    html = logged_in.get("/pedro/panel?page=/risk").text
+
+    assert "How has my portfolio done?" in html
+    assert "Pedro is off." in html
+    assert not _has_composer(html)
+
+
+def test_the_block_is_not_shown_twice_after_a_refused_message(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    agent.conversations = [Conversation(id=CONV)]
+    agent.turns = [_turn(outcome="consent_required", reply=None)]
+
+    html = logged_in.get("/pedro/panel?page=/risk").text
+
+    assert html.count("Pedro is off.") == 1
+    assert not _has_composer(html)
+
+
+def test_a_new_chat_with_consent_off_shows_the_block(logged_in, fakes):
+    _, agent, _ = fakes
+    token = _csrf(logged_in)
+    agent.policy = "off"
+
+    html = logged_in.post(
+        "/pedro/conversations",
+        data={"csrf_token": token, "from": "/risk", "page": "/risk", "in_panel": "1"},
+        headers={"HX-Request": "true"},
+    ).text
+
+    assert "Pedro is off." in html
+    assert not _has_composer(html)
+
+
+def test_a_failed_send_keeps_the_users_text_even_with_consent_off(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    agent.stream_errors = [AgentUnavailable("down")]
+
+    html = _post(logged_in, message="my question", conversation_id=CONV).text
+
+    assert _has_composer(html)
+    assert "my question" in html

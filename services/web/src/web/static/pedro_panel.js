@@ -39,9 +39,11 @@
     });
   }
 
-  // The composer, or Try again when the body has none (Pedro unavailable).
+  // The composer, or when the body has none: Try again (Pedro unavailable) or the settings link
+  // (Pedro off).
   function focusInput() {
-    const target = document.querySelector("[data-pedro-input], [data-pedro-body] .pedro-notice .btn");
+    const find = (selector) => document.querySelector("[data-pedro-body] " + selector);
+    const target = find("[data-pedro-input]") || find(".pedro-notice .btn") || find(".pedro-consent:last-of-type a");
     if (target) {
       target.focus();
     }
