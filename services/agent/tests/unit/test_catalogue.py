@@ -30,8 +30,8 @@ def test_the_shipped_catalogue_lists_the_three_anthropic_models(shipped):
     assert set(shipped.ids) == {SONNET, HAIKU, OPUS}
 
 
-def test_the_default_model_is_sonnet(shipped):
-    assert shipped.default.id == SONNET
+def test_the_default_model_is_haiku(shipped):
+    assert shipped.default.id == HAIKU
 
 
 @pytest.mark.parametrize("model_id", [SONNET, HAIKU, OPUS])

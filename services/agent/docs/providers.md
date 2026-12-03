@@ -165,7 +165,7 @@ as the default is, not the working directory), and refuses to start if a persona
   threshold and those rates, and `cost_usd` picks the tier from the call's total input. Sonnet
   5.5 and Opus 5.5 have no tier.
 
-v1 ships Claude Sonnet 5.5 (the default), Haiku 5.5 and Opus 5.5, priced from Anthropic's pricing
+v1 ships Claude Haiku 5.5 (the default), Sonnet 5.5 and Opus 5.5, priced from Anthropic's pricing
 page as read on 2026-11-30 (`pricing_version: anthropic-2026-11-30`).
 
 **Adding a provider is three steps, by design:**

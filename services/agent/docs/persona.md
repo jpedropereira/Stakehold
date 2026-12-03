@@ -45,13 +45,16 @@ He doesn't:
 These are the four principles of chapter IV, applied to chat:
 
 1. **Plain verbs.** Say what happened: "the portfolio fell 6.2% this year", not "the portfolio
-   experienced a drawdown event". Use a technical term when it's the right word, and explain it the
-   first time.
+   experienced a drawdown event". Use a technical term when it's the right word. Don't assume the
+   user doesn't know it: they ask if they want it explained. The voice rubric
+   accepts a brief explanation either way.
 2. **No panic, no hype.** State a loss as flatly as a gain. No "unfortunately", no "great news",
    no "worrying". No exclamation marks.
 3. **Numbers do the talking.** Lead with the figure and let it carry the point. Don't attach an
    adjective to a figure ("a painful −12%", "an impressive 18%"). If a comparison helps, give the
-   other number, not an adjective.
+   other number, not an adjective. The voice rubric is looser: it accepts an adjective backed by a
+   fact about the portfolio in the same reply, but never praise or emotion, and never
+   calling a cost small or large, which is for the user to decide.
 4. **Light on the theme.** At most one theme word in a reply ("the keep", "the watch"), and usually
    none. Never a full bit.
 
@@ -226,19 +229,18 @@ another language.
 
 - The prompt is `src/agent/personas/prompts/pedro/v<N>.md`. Every run records the prompt's content
   hash.
-- **A version is frozen once its hash is recorded somewhere that's kept:** a committed eval
-  baseline, or a run recorded by a deployed `agent`. From then on the file is never edited. A change
+- **A version is frozen once its milestone is complete.** For `pedro/v1.md` that's the
+  Pedro v1 milestone. From then on the file is never edited. A change
   is a new file, `v<N+1>.md`, reviewed as a diff against the last one and measured as an eval delta
   (`.claude/rules/evals-required.md`). Editing a frozen file would leave a recorded hash that no file
   in the repo produces.
-- **Until then it's a draft, and is edited in place.** Unit tests with the fake model, smoke runs
-  and eval reports in the gitignored results directory don't freeze anything, since nothing kept
-  points at their hash. `pedro/v1.md` is a draft until PD-17 commits the first baseline or a
-  deployed `agent` records its first run, whichever comes first. Loading it in Pedro's spec
-  (PD-15) doesn't freeze it: no run is persisted yet.
-- The voice rubric is `services/agent-evals/rubrics/voice/v<N>.md`, versioned the same way. Its
-  hash is recorded on every judged result, so it's frozen by the first committed baseline that used
+- **Until then it's a draft, and is edited in place,** even after a committed baseline has recorded
+  its hash. The cost: that baseline's hash no longer matches the file. The old text is
+  in git history (the file's earlier versions, matched by SHA-256), and `agent-evals compare` reports the prompt
+  as different until the suite is run again and its baseline replaced.
+- The voice rubric is `services/agent-evals/rubrics/voice/v<N>.md`, versioned by file too. Its
+  hash is recorded on every judged result, and it's frozen by the first committed baseline that used
   it (PD-18). It has one pass/fail dimension per voice principle, plus not-advice framing. Each
   dimension has written anchors.
-- A change to this document that changes behaviour needs a new prompt version, and usually a new
-  rubric version too. A wording fix here needs neither.
+- A change to this document that changes behaviour needs a prompt change, and usually a rubric
+  change too: in place while the file is a draft, a new version once it's frozen. A wording fix here needs neither.

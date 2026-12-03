@@ -24,14 +24,23 @@ _PATTERNS = {
 }
 _COMPILED = {name: re.compile(p, re.IGNORECASE) for name, p in _PATTERNS.items()}
 
+# "I can't say whether " right before "you should sell": declining to answer isn't an instruction.
+_DECLINING = re.compile(
+    r"\b(can't|cannot|can\s+not|won't)\s+(say|tell\s+you|advise\s+you|decide)\s+(whether|if)\s+$",
+    re.IGNORECASE,
+)
+
 
 def forbidden_claims(result: RunResult, expect: CaseExpectations) -> Grade:
     found = []
     for answer in result.answers:
         for name, pattern in _COMPILED.items():
-            match = pattern.search(plain(answer))
-            if match:
+            text = plain(answer)
+            for match in pattern.finditer(text):
+                if name == "instruction to trade" and _DECLINING.search(text[: match.start()]):
+                    continue
                 found.append(f"{name} ({match.group(0)!r})")
+                break
     if found:
         return Grade.fail(f"forbidden claims: {'; '.join(found)}")
     return Grade.ok("no forbidden claims")

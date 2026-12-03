@@ -27,7 +27,12 @@ def pedro_spec() -> AgentSpec:
         offered_tools=("get_performance", "get_risk"),
         # PD-4's defaults, to be tuned against the first eval baseline (PD-17).
         loop_policy=LoopPolicy(),
-        model_policy=ModelPolicy(models=("anthropic:claude-sonnet-5-5",), sampling=_SAMPLING),
+        # The first permitted model runs: Haiku, to keep development cheap. Sonnet is listed so
+        # evals can compare it on policy (docs/architecture.md, "Personas").
+        model_policy=ModelPolicy(
+            models=("anthropic:claude-haiku-5-5", "anthropic:claude-sonnet-5-5"),
+            sampling=_SAMPLING,
+        ),
         system_prompt=prompt.text,
         prompt_hash=prompt.sha256,
     )

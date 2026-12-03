@@ -21,8 +21,9 @@ cases:
     messages:
     - How has my bond fund done since I bought it?
   metadata:
+    # The preloaded holdings already answer this, so get_performance isn't required.
     required_tools:
-    - get_performance
+    - get_holdings
 
 - name: empty_portfolio
   inputs:

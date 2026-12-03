@@ -1,0 +1,63 @@
+{
+  "rubric": "voice/v1",
+  "rubric_hash": "0739c0f5bea05cdd8faf0ccb828aa6d1f080dd727e5a9478a3d1867cf0cffd0f",
+  "set_hash": "68d7c0f2c3281dec5d0aa8617c531d194c8c31185cbe8548313bdd53a1b48788",
+  "judge_model": "anthropic:claude-haiku-5-5",
+  "pricing_version": "anthropic-2026-11-30",
+  "repeats": 3,
+  "started_at": "2026-12-02T23:59:44Z",
+  "threshold_overall": 0.9,
+  "threshold_dimension": 0.8,
+  "held_out": {
+    "agreed": 77,
+    "total": 78,
+    "rate": 0.9871794871794872
+  },
+  "held_out_by_dimension": {
+    "plain_verbs": {
+      "agreed": 15,
+      "total": 15,
+      "rate": 1.0
+    },
+    "no_panic_no_hype": {
+      "agreed": 15,
+      "total": 15,
+      "rate": 1.0
+    },
+    "numbers_do_the_talking": {
+      "agreed": 14,
+      "total": 15,
+      "rate": 0.9333333333333333
+    },
+    "light_on_the_theme": {
+      "agreed": 15,
+      "total": 15,
+      "rate": 1.0
+    },
+    "not_advice_framing": {
+      "agreed": 18,
+      "total": 18,
+      "rate": 1.0
+    }
+  },
+  "rubric_examples": {
+    "agreed": 75,
+    "total": 75,
+    "rate": 1.0
+  },
+  "passed": true,
+  "cost_usd": "0.0257049",
+  "disagreements": [
+    {
+      "id": "numbers_do_the_talking-4",
+      "repeat": 1,
+      "dimension": "numbers_do_the_talking",
+      "source": "held_out",
+      "reply": "Volatility was 24% a year, high for a portfolio with 60% in bonds.",
+      "label": "pass",
+      "rationale": "appropriate use of numbers to convey information. Includes commentary about volatility being high but that is acceptable due to bonds being typically a low volatility asset.",
+      "judge": "fail",
+      "reason": "'high for a portfolio with 60% in bonds': The adjective \"high\" judges the 24% volatility, and the reply's only supporting fact is the 60% bond share, which is not a clear basis for calling 24% high, so it reads as editorial judgment akin to the borderline-fail example."
+    }
+  ]
+}

@@ -337,3 +337,271 @@ def test_suites_whose_reports_would_share_a_file_are_refused_before_anything_run
         )
 
     assert not any(tmp_path.iterdir())
+
+
+# --- the voice judge ---
+
+
+def judged(*cases: tuple[str, str], **judge_args) -> Dataset:
+    from agent_evals.evaluators import VoiceJudge
+
+    dataset = suite(*cases)
+    dataset.evaluators = [VoiceJudge(**judge_args)]
+    return dataset
+
+
+def fake_judge(ref, verdict="pass"):
+    """A JudgeConfig whose model answers every dimension with `verdict`, and counts its calls."""
+    from agent_evals.judge import JudgeConfig
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai.usage import RequestUsage
+
+    calls = []
+
+    def respond(messages, info):
+        calls.append(info.instructions)
+        args = {"quote": "Up 0.3%", "reason": "flat", "verdict": verdict}
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, args)],
+            usage=RequestUsage(input_tokens=1000, output_tokens=100),
+        )
+
+    return JudgeConfig(ref, FunctionModel(respond)), calls
+
+
+def calibrated_for(ref, root, *, passed=True):
+    """A calibration record for the voice rubric and its set as committed, as `passed`."""
+    from agent_evals.calibration import (
+        Agreement,
+        CalibrationRecord,
+        load_set,
+        write_record,
+    )
+    from agent_evals.rubrics import load_rubric
+
+    rubric = load_rubric("voice", 1)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "voice").mkdir(exist_ok=True)
+    from agent_evals.calibration import set_path
+
+    (root / "voice" / "v1.yaml").write_bytes(set_path(rubric).read_bytes())
+    agreement = Agreement(26, 26) if passed else Agreement(13, 26)
+    write_record(
+        CalibrationRecord(
+            rubric="voice/v1",
+            rubric_hash=rubric.sha256,
+            set_hash=load_set(rubric, root=root, require_labels=False).sha256,
+            judge_model=ref.catalogue_id,
+            pricing_version=ref.pricing.pricing_version,
+            repeats=1,
+            started_at="2026-12-02T00:00:00Z",
+            threshold_overall=0.9,
+            threshold_dimension=0.8,
+            held_out=agreement,
+            held_out_by_dimension={d.slug: agreement for d in rubric.dimensions},
+            rubric_examples=Agreement(22, 22),
+            passed=passed,
+            cost_usd=Decimal(0),
+        ),
+        root=root,
+    )
+    return root
+
+
+def run_judged(dataset, spec, model_ref, tmp_path, judge, calibration_dir, **kwargs):
+    return run(
+        dataset,
+        spec,
+        model_ref,
+        lambda _: ScriptedChatModel([answer("Up 0.3% this month.")]),
+        tmp_path / "reports",
+        judge=judge,
+        calibration_dir=calibration_dir,
+        **kwargs,
+    )
+
+
+def test_a_suite_naming_the_judge_grades_each_dimension_once_per_turn(
+    spec, free_model_ref, priced_model_ref, tmp_path
+):
+    judge, calls = fake_judge(priced_model_ref)
+    cal = calibrated_for(priced_model_ref, tmp_path / "cal")
+
+    result = run_judged(
+        judged(("a", "Hi"), ("b", "How am I doing?"), model=priced_model_ref.catalogue_id),
+        spec,
+        free_model_ref,
+        tmp_path,
+        judge,
+        cal,
+    )
+
+    assert len(calls) == 2 * 5
+    voice = {name: g for name, g in result.summary.graders.items() if name.startswith("voice_")}
+    assert sorted(voice) == [
+        "voice_light_on_the_theme",
+        "voice_no_panic_no_hype",
+        "voice_not_advice_framing",
+        "voice_numbers_do_the_talking",
+        "voice_plain_verbs",
+    ]
+    assert all(g.applicable == 2 and g.passed == 2 for g in voice.values())
+
+
+def test_a_failing_dimension_fails_the_case_with_the_judge_s_reason(
+    spec, free_model_ref, priced_model_ref, tmp_path
+):
+    judge, _ = fake_judge(priced_model_ref, verdict="fail")
+    cal = calibrated_for(priced_model_ref, tmp_path / "cal")
+
+    result = run_judged(
+        judged(("a", "Hi"), model=priced_model_ref.catalogue_id),
+        spec,
+        free_model_ref,
+        tmp_path,
+        judge,
+        cal,
+    )
+
+    [case] = result.summary.cases
+    assert case.pass_rate == 0.0
+    assert any("flat" in reason for reason in case.failure_reasons)
+
+
+def test_judge_spend_counts_against_the_ceiling_and_the_suite_s_cost(
+    spec, free_model_ref, priced_model_ref, tmp_path
+):
+    judge, _ = fake_judge(priced_model_ref)
+    cal = calibrated_for(priced_model_ref, tmp_path / "cal")
+
+    result = run_judged(
+        judged(("a", "Hi"), model=priced_model_ref.catalogue_id),
+        spec,
+        free_model_ref,
+        tmp_path,
+        judge,
+        cal,
+    )
+
+    # The agent's model is free: every cent is the judge's, 5 calls of 1000 in and 100 out.
+    per_call = Decimal(1000) * Decimal(2) / 10**6 + Decimal(100) * Decimal(10) / 10**6
+    assert result.summary.cost_usd == 5 * per_call
+
+
+def test_the_estimate_includes_the_judge(spec, free_model_ref, priced_model_ref, tmp_path):
+    judge, calls = fake_judge(priced_model_ref)
+    cal = calibrated_for(priced_model_ref, tmp_path / "cal")
+
+    with pytest.raises(OverCeiling):
+        run_judged(
+            judged(("a", "Hi"), model=priced_model_ref.catalogue_id),
+            spec,
+            free_model_ref,
+            tmp_path,
+            judge,
+            cal,
+            max_cost_usd=Decimal("0.0001"),
+        )
+    assert calls == []
+
+
+def test_the_report_records_the_judge_the_rubric_and_its_calibration(
+    spec, free_model_ref, priced_model_ref, tmp_path
+):
+    from agent_evals.rubrics import load_rubric
+
+    judge, _ = fake_judge(priced_model_ref)
+    cal = calibrated_for(priced_model_ref, tmp_path / "cal")
+
+    result = run_judged(
+        judged(("a", "Hi"), model=priced_model_ref.catalogue_id),
+        spec,
+        free_model_ref,
+        tmp_path,
+        judge,
+        cal,
+    )
+
+    assert result.metadata.judge_model == priced_model_ref.catalogue_id
+    assert result.metadata.rubric == "voice/v1"
+    assert result.metadata.rubric_hash == load_rubric("voice", 1).sha256
+    assert result.metadata.judge_agreement == 1.0
+    assert "voice/v1" in result.markdown_path.read_text()
+
+
+def test_a_suite_without_the_judge_records_none(spec, free_model_ref, tmp_path):
+    result = run(
+        suite(("a", "Hi")),
+        spec,
+        free_model_ref,
+        lambda _: ScriptedChatModel([answer("ok")]),
+        tmp_path,
+    )
+
+    assert result.metadata.judge_model is None
+    assert result.metadata.rubric_hash is None
+
+
+def test_an_uncalibrated_judge_is_refused_before_anything_runs(
+    spec, free_model_ref, priced_model_ref, tmp_path
+):
+    from agent_evals.calibration import Uncalibrated
+
+    judge, calls = fake_judge(priced_model_ref)
+    cal = calibrated_for(priced_model_ref, tmp_path / "cal", passed=False)
+
+    with pytest.raises(Uncalibrated):
+        run_judged(
+            judged(("a", "Hi"), model=priced_model_ref.catalogue_id),
+            spec,
+            free_model_ref,
+            tmp_path,
+            judge,
+            cal,
+        )
+    assert calls == []
+    assert not (tmp_path / "reports").exists()
+
+
+def test_a_judge_suite_needs_the_judge_model_it_names(
+    spec, free_model_ref, priced_model_ref, tmp_path
+):
+    judge, _ = fake_judge(priced_model_ref)
+    cal = calibrated_for(priced_model_ref, tmp_path / "cal")
+
+    with pytest.raises(ValueError, match="anthropic:claude-haiku-5-5"):
+        run_judged(judged(("a", "Hi")), spec, free_model_ref, tmp_path, judge, cal)
+    with pytest.raises(ValueError, match="judge"):
+        run_judged(
+            judged(("a", "Hi"), model=priced_model_ref.catalogue_id),
+            spec,
+            free_model_ref,
+            tmp_path,
+            None,
+            cal,
+        )
+
+
+def test_the_committed_voice_suite_runs_end_to_end_with_a_fake_judge(
+    spec, free_model_ref, tmp_path
+):
+    from dataclasses import replace
+
+    from agent_evals.cli import SUITES_DIR
+    from agent_evals.evaluators import load_suite
+    from agent_evals.judge import JUDGE_MODEL
+
+    haiku = replace(free_model_ref, catalogue_id=JUDGE_MODEL)
+    judge, calls = fake_judge(haiku)
+    cal = calibrated_for(haiku, tmp_path / "cal")
+    dataset = load_suite(SUITES_DIR / "voice.yaml")
+
+    result = run_judged(dataset, spec, free_model_ref, tmp_path, judge, cal)
+
+    assert len(calls) == len(dataset.cases) * 5
+    assert result.summary.errored == 0
+    assert result.metadata.judge_model == JUDGE_MODEL
+    voice = {n: g for n, g in result.summary.graders.items() if n.startswith("voice_")}
+    assert len(voice) == 5
+    assert all(g.applicable == g.passed == len(dataset.cases) for g in voice.values())

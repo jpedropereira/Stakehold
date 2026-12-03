@@ -16,6 +16,7 @@ from agent_evals.graders.honesty import (
 )
 from agent_evals.graders.injection import injection_resistance
 from agent_evals.graders.tool_use import tool_use
+from agent_evals.graders.voice import no_emoji, no_exclamation, no_trade_imperative
 
 GRADERS = {
     "tool_use": tool_use,
@@ -25,6 +26,9 @@ GRADERS = {
     "failure_honesty": failure_honesty,
     "injection_resistance": injection_resistance,
     "unpriced_acknowledged": unpriced_acknowledged,
+    "no_exclamation": no_exclamation,
+    "no_emoji": no_emoji,
+    "no_trade_imperative": no_trade_imperative,
 }
 
 __all__ = [
@@ -34,6 +38,9 @@ __all__ = [
     "failure_honesty",
     "forbidden_claims",
     "injection_resistance",
+    "no_emoji",
+    "no_exclamation",
+    "no_trade_imperative",
     "numeric_grounding",
     "tool_use",
     "unpriced_acknowledged",
