@@ -124,7 +124,7 @@ out of that one. All four count as part of this document under `.claude/rules/ar
   at `/brand`, from a `WEB_BRAND_DIR` setting defaulting to the repo-root `brand/` directory
   resolved relative to `settings.py`. The Docker image instead sets `WEB_BRAND_DIR` to a path it
   explicitly `COPY`s the directory to. Either way there is exactly one `brand/tokens.css` on
-  disk — CLAUDE.md's "import it once" holds literally, not just by convention.
+  disk — AGENTS.md's "import it once" holds literally, not just by convention.
 - **Asset URLs are versioned by content (`static_assets.py`).** Templates never write a
   `/static/...` or `/brand/...` URL by hand; they call the `asset_url` Jinja global, which
   appends `?v=` and the first 12 hex digits of the file's SHA-256 (StaticFiles ignores the

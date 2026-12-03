@@ -1,4 +1,8 @@
-# CLAUDE.md (agent)
+# AGENTS.md (agent)
+
+Apply the repository root `AGENTS.md` and `.claude/rules/` as well as this service's
+`.claude/rules/`. If the root guidance is missing from the session, locate the checkout
+root with `git rev-parse --show-toplevel` and read it before working.
 
 The `agent` package hosts Stakehold's conversational agents. The first is **Pedro**, who reads a
 user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: the service
@@ -74,10 +78,10 @@ conversation recording. They apply on top of the root rules.
 
 ```bash
 uv run pytest services/agent                      # unit tests
-uv run pytest services/agent -m integration       # needs docker-compose.test.yml, see root CLAUDE.md
+uv run pytest services/agent -m integration       # needs docker-compose.test.yml, see root AGENTS.md
 ```
 
-- Unit tests live in `services/agent/tests/unit/`, with **no `__init__.py`** (root `CLAUDE.md`).
+- Unit tests live in `services/agent/tests/unit/`, with **no `__init__.py`** (root `AGENTS.md`).
 - Integration tests live in `services/agent/tests/integration/`. Their autouse fixture runs
   `agent db init` and truncates every agent table.
 - Drive the runner with the scripted fake `ChatModel` (`agent.models.scripted`), so loop

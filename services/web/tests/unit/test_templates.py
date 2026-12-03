@@ -34,7 +34,7 @@ _RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 
 
 def test_web_css_has_no_hardcoded_hex_colors():
-    """CLAUDE.md's brand rule: import brand/tokens.css and use its custom properties, never
+    """AGENTS.md's brand rule: import brand/tokens.css and use its custom properties, never
     hardcode hex values. Enforced mechanically here rather than only by review."""
     css = _all_css()
 

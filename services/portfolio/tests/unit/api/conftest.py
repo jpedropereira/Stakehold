@@ -49,7 +49,7 @@ def client():
 
 # --- delegated tokens: a stand-in for auth's signer and JWKS endpoint ---
 # Repeated from services/shared/tests/unit/delegated_token/conftest.py, which can't be imported
-# from here (test modules aren't packages; see CLAUDE.md).
+# from here (test modules aren't packages; see AGENTS.md).
 
 
 def _b64url(raw: bytes) -> str:

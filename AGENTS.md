@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -35,7 +35,7 @@ possible improvements. It's a uv workspace containing five services plus two lib
   under row-level security), and the chat API (conversation routes streaming `AgentEvent`s over
   SSE, consent checked before every run), which no web page calls yet. See
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
-  rules under `services/agent/.claude/rules/` and its own `services/agent/CLAUDE.md`.
+  rules under `services/agent/.claude/rules/` and its own `services/agent/AGENTS.md`.
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness
   for `agent` (depends on `agent`, never the reverse). Partly built: the pydantic-evals harness
   (synthetic worlds, the task over `AgentRunner`, code graders, cost guard, reports, the
@@ -46,7 +46,7 @@ possible improvements. It's a uv workspace containing five services plus two lib
   the root `evals` extra, so service images don't install it. See
   [`services/agent-evals/docs/architecture.md`](services/agent-evals/docs/architecture.md). Has its
   own scoped rules under `services/agent-evals/.claude/rules/` and its own
-  `services/agent-evals/CLAUDE.md`.
+  `services/agent-evals/AGENTS.md`.
 
 They share one virtual environment and one lockfile (`uv.lock`) at the workspace root. Python 3.14 is
 required.
@@ -145,12 +145,12 @@ structural there. What follows is workspace-level only.
 
 ## Working practices
 
-Adapted from [AI Blindspots](https://ezyang.github.io/ai-blindspots/) by ezyang. Debugging method,
-security boundaries, testing philosophy, observability/logging, data-schema ownership,
-architecture documentation, cross-service task tracking, and context/session management live in
-`.claude/rules/*.md` and apply automatically — some rules are service-scoped (e.g.
-`services/data-store/.claude/rules/`), layered on top of the root-level ones. The following aren't
-covered there:
+Read the Markdown files in `.claude/rules/` before working. Before working in
+`services/agent/`, `services/agent-evals/`, or `services/data-store/`, also read the Markdown
+files in that service's `.claude/rules/`. Apply those rules to work in that service even when
+the session started at the repository root. Read the service's `AGENTS.md` where present.
+
+The rules and the practices below are adapted from [AI Blindspots](https://ezyang.github.io/ai-blindspots/).
 
 - **Stop digging**: after 3 failed attempts at the same approach, stop and propose an alternative
   instead of persisting.

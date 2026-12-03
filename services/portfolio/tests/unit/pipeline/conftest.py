@@ -4,7 +4,7 @@ stand-ins for the repositories pipeline.py composes, patched onto the module by 
 `repos`/`returns_repo` fixtures.
 
 They live in a conftest, not a helper module, because test directories aren't packages (see
-CLAUDE.md's "Never add an `__init__.py` under a service's `tests/`"), so a sibling helper module
+AGENTS.md's "Never add an `__init__.py` under a service's `tests/`"), so a sibling helper module
 can't be imported. Putting them here rather than in `tests/unit/conftest.py` keeps them scoped
 to the pipeline tests.
 """

@@ -1,4 +1,8 @@
-# CLAUDE.md (agent-evals)
+# AGENTS.md (agent-evals)
+
+Apply the repository root `AGENTS.md` and `.claude/rules/` as well as this service's
+`.claude/rules/`. If the root guidance is missing from the session, locate the checkout
+root with `git rev-parse --show-toplevel` and read it before working.
 
 The `agent_evals` package is the offline eval harness for the agents in `agent`, Pedro first. It
 answers questions unit tests can't: is this prompt change better or worse, is this local model good
@@ -80,4 +84,4 @@ baseline in the same change.
 ## Rules
 
 Scoped rules live in `.claude/rules/`: cost, and synthetic data only. They apply on top of the root
-rules. Tests follow the root `CLAUDE.md`: no `__init__.py` under `tests/`.
+rules. Tests follow the root `AGENTS.md`: no `__init__.py` under `tests/`.

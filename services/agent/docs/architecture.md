@@ -1286,7 +1286,7 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
 
 ## Testing
 
-- **Unit tests:** `services/agent/tests/unit/`, with no `__init__.py`, per `CLAUDE.md`. The
+- **Unit tests:** `services/agent/tests/unit/`, with no `__init__.py`, per `AGENTS.md`. The
   runner is driven by a **scripted fake `ChatModel`** that replays a fixed sequence of events, so
   loop behaviour is deterministic and free. It's `agent.models.scripted.ScriptedChatModel`, in
   the package rather than in `tests/`, so the eval harness's free smoke run can use the same one.

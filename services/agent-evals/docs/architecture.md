@@ -260,7 +260,7 @@ Results with `uv sync --frozen --dry-run`:
 |---|---|---|
 | `uv sync --frozen` | the images | no |
 | `uv sync --frozen --no-dev` | — | no |
-| `uv sync --frozen --all-extras --dev` | `CLAUDE.md`'s setup and CI | yes |
+| `uv sync --frozen --all-extras --dev` | `AGENTS.md`'s setup and CI | yes |
 
 Neither the setup command nor CI changes. The Dockerfiles keep `COPY`ing `services/agent-evals`,
 because it's still a workspace member.
@@ -764,7 +764,7 @@ reports and the catalogue's pricing.
   smoke test (see "The tiers") is the exception: it's free and deterministic, and runs with the
   unit suite.
 - **Never in pre-commit**, apart from that free smoke test. Real-model evals aren't part of
-  `CLAUDE.md`'s "two-tier test gate", which stays deterministic.
+  `AGENTS.md`'s "two-tier test gate", which stays deterministic.
 
 ## Tier 3, later: online evals
 

@@ -1,4 +1,4 @@
-"""The package's dependency rules, checked on the source (services/agent/CLAUDE.md)."""
+"""The package's dependency rules, checked on the source (services/agent/AGENTS.md)."""
 
 import ast
 from pathlib import Path
@@ -86,7 +86,7 @@ def test_the_check_allows_permitted_imports(where, source):
     assert violations(SRC / where, source) == []
 
 
-# What context/ may take from tools/ (services/agent/CLAUDE.md): the ToolResult value types and
+# What context/ may take from tools/ (services/agent/AGENTS.md): the ToolResult value types and
 # the labelling of untrusted paths, which is part of ToolResult's contract. Never a tool, the
 # registry or the size cap's machinery.
 CONTEXT_MAY_IMPORT_FROM_TOOLS = {"ToolResult", "ToolStatus", "labelled_content"}

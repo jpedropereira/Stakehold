@@ -49,6 +49,8 @@ before that is recorded in [`docs/roadmap-archive/`](docs/roadmap-archive/).
 
 ## Development setup
 
+For Claude Code, Codex, and Cursor setup, see the [contributor harness guide](docs/contributor-harnesses.md).
+
 This project uses Python 3.14 and [uv](https://docs.astral.sh/uv/) for dependency
 management, with one virtual environment and lockfile shared by every workspace member.
 
