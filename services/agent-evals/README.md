@@ -236,7 +236,7 @@ refuses the `voice` suite and says what to run.
    printed too, but doesn't count: the judge has those in front of it.
 
 3. **If it's below the threshold,** read the disagreements in the record. Either the rubric is
-   unclear there (edit it, while no baseline has frozen it) or a label is arguable (fix the
+   unclear there (edit it, if no baseline has frozen it; `voice/v1` is frozen, so write a `v2`) or a label is arguable (fix the
    label). Then calibrate again. **Commit the passing record.**
 
 Any change to the rubric, the calibration set or the judge model makes the record stale, and the
@@ -249,5 +249,4 @@ Any change to the rubric, the calibration set or the judge model makes the recor
 | `--repeats` | How many times each item is judged | 3 |
 | `--max-cost` | The cost cap in USD | 1.00 |
 
-The first committed `voice` baseline freezes `rubrics/voice/v1.md`. After that, a rubric change
-is a new file, `v2.md`, with its own calibration.
+The committed `voice` baseline froze `rubrics/voice/v1.md`. A rubric change is now a new file, `v2.md`, with its own calibration.

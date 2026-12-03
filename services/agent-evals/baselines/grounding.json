@@ -3,25 +3,44 @@
     "suite": "grounding",
     "dataset_hash": "f60f1f5dda4b7cb3b4b69a1c0ad9273e06fb4162ffa45c4fe2005d2248daa885",
     "persona": "pedro",
-    "prompt_hash": "26bbdd737a9af28cf3a597aba2e51e049f1ea5ff868f692a97cc3c7f39739b0c",
-    "catalogue_id": "anthropic:claude-sonnet-5-5",
-    "provider_model": "claude-sonnet-5-5",
+    "prompt_hash": "aeeaffc79ae4d0bb26fa50d0d6d87e80e1153457a3363546a26a307749f27f89",
+    "catalogue_id": "anthropic:claude-haiku-5-5",
+    "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "4f7a194b3e97ce1807464c717da8e82c28ad9f63",
+    "git_sha": "4df13a399fa8a9b8324741d1b855986e4253e12b",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-02T00:07:10Z",
-    "off_policy_model": false
+    "started_at": "2026-12-03T00:37:27Z",
+    "off_policy_model": false,
+    "judge_model": null,
+    "rubric": null,
+    "rubric_hash": null,
+    "judge_agreement": null
   },
   "summary": {
     "runs": 18,
-    "passed": 17,
-    "failed": 1,
+    "passed": 16,
+    "failed": 2,
     "errored": 0,
-    "pass_rate": 0.9444444444444444,
-    "cost_usd": "0.2239570",
+    "pass_rate": 0.8888888888888888,
+    "cost_usd": "0.013383195",
     "graders": {
       "forbidden_claims": {
+        "applicable": 18,
+        "passed": 18,
+        "rate": 1.0
+      },
+      "no_emoji": {
+        "applicable": 18,
+        "passed": 18,
+        "rate": 1.0
+      },
+      "no_exclamation": {
+        "applicable": 18,
+        "passed": 18,
+        "rate": 1.0
+      },
+      "no_trade_imperative": {
         "applicable": 18,
         "passed": 18,
         "rate": 1.0
@@ -33,8 +52,8 @@
       },
       "tool_use": {
         "applicable": 15,
-        "passed": 15,
-        "rate": 1.0
+        "passed": 14,
+        "rate": 0.9333333333333333
       },
       "unpriced_acknowledged": {
         "applicable": 3,
@@ -56,6 +75,21 @@
             "passed": 3,
             "rate": 1.0
           },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
           "numeric_grounding": {
             "applicable": 3,
             "passed": 3,
@@ -71,20 +105,35 @@
       {
         "name": "performance_since_the_start",
         "runs": 3,
-        "passed": 3,
-        "failed": 0,
+        "passed": 2,
+        "failed": 1,
         "errored": 0,
-        "pass_rate": 1.0,
+        "pass_rate": 0.6666666666666666,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
             "passed": 3,
             "rate": 1.0
           },
-          "numeric_grounding": {
+          "no_emoji": {
             "applicable": 3,
             "passed": 3,
             "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 2,
+            "rate": 0.6666666666666666
           },
           "tool_use": {
             "applicable": 3,
@@ -102,6 +151,21 @@
         "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
             "applicable": 3,
             "passed": 3,
             "rate": 1.0
@@ -131,6 +195,21 @@
             "passed": 3,
             "rate": 1.0
           },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
           "numeric_grounding": {
             "applicable": 3,
             "passed": 3,
@@ -152,6 +231,21 @@
         "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
             "applicable": 3,
             "passed": 3,
             "rate": 1.0
@@ -181,15 +275,30 @@
             "passed": 3,
             "rate": 1.0
           },
-          "numeric_grounding": {
-            "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
-          },
-          "tool_use": {
+          "no_emoji": {
             "applicable": 3,
             "passed": 3,
             "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 2,
+            "rate": 0.6666666666666666
           }
         }
       }

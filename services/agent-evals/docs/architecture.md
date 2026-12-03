@@ -12,14 +12,13 @@ Built:
 - the free fake-model smoke run in the unit suite;
 - the `smoke`, `grounding`, `refusals` and `injection` suites (PD-17), and Pedro as the CLI's
   persona;
-- the committed baselines for those four suites, from the first full paid run on Sonnet 5.5
-  (PD-17);
 - the voice judge on rubric `voice/v1`, its calibration set and the `agent-evals calibrate`
-  command, and the `voice` suite (PD-18).
+  command, and the `voice` suite (PD-18);
+- the committed baselines for all five suites, from one full run on Haiku 5.5 (PD-18). They
+  replace the Sonnet ones from PD-17.
 
 Not built yet:
 
-- the `voice` baseline, which waits on a person starting the paid run (PD-18);
 - the CI workflow (PD-19);
 - the multi-model matrix loop, and export to Phoenix.
 
@@ -601,7 +600,8 @@ Rules that make a judge trustworthy:
   model string is derived from the entry (`<provider>:<model_name>`).
 - a **versioned rubric** (content hash recorded), stored as `rubrics/<name>/v<N>.md` in this
   package. A rubric is edited in place until a committed baseline records its hash, and is never
-  edited after that. Reports in the gitignored results directory don't freeze it. The first is `rubrics/voice/v1.md`. Its
+  edited after that. Reports in the gitignored results directory don't freeze it. The first is `rubrics/voice/v1.md`,
+  frozen by the `voice` baseline (PD-18). Its
   reasoning is in `agent`'s `docs/persona.md`;
 - scores on a fixed rubric with written anchors, not a free-form "rate 1–10". Each dimension is
   **pass/fail**, with a pass anchor, a fail anchor and labelled borderline examples, and is judged
@@ -683,7 +683,7 @@ Rules that make a judge trustworthy:
   spend in total than any one of them said. `run_suite` is the one-suite case.
 - **Cost guard (ours).** A hard cost ceiling per invocation, **$1 by default**, raised for one
   run with `--max-cost`. Sized for a `smoke` run on one model (see "Cost: kept low on purpose"):
-  all four suites at 3 repeats are estimated over it, and need the flag. It's checked twice:
+  all five suites at 3 repeats are estimated at $0.17 on Haiku, and over the cap on Sonnet. It's checked twice:
   - **Before starting,** `estimate_cost` prices each turn of each case from the catalogue. It
     assembles the first request as the run would send it: the system prompt, the world's
     preloaded holdings, the tool specs, the history (earlier answers as placeholders of 800
@@ -718,8 +718,7 @@ Rules that make a judge trustworthy:
   Adding every such model to Pedro's own policy was rejected: it would change the persona that
   ships, to suit the evals. Sonnet is listed because it's the planned upgrade. **Known sharp
   edge:** `baseline` doesn't refuse a Sonnet run, since it's on policy, though baselines are meant
-  for the model Pedro runs on. Until the Haiku baselines replace them, the four committed ones are
-  from Sonnet, and `compare` warns that the models differ. Letting users choose Pedro's model is a separate task, and changes
+  for the model Pedro runs on. Letting users choose Pedro's model is a separate task, and changes
   his policy for real.
 - **Not built yet:**
   - the multi-model matrix loop and the per-provider concurrency cap: one invocation is one cell;

@@ -4,10 +4,10 @@ The `agent_evals` package is the offline eval harness for the agents in `agent`,
 answers questions unit tests can't: is this prompt change better or worse, is this local model good
 enough, did a model upgrade regress grounding. Built: the synthetic worlds, the task over
 `AgentRunner`, the code graders, the cost guard, the reports, the CLI (`run`, `baseline`,
-`compare`), Pedro as the persona, four suites in `suites/`, and their committed baselines in
-`baselines/` (PD-16, PD-17). The voice judge (PD-18): rubric `rubrics/voice/v1.md`, the judge
+`compare`), Pedro as the persona, five suites in `suites/`, and their committed baselines in
+`baselines/` (PD-16 to PD-18). The voice judge (PD-18): rubric `rubrics/voice/v1.md`, the judge
 over pydantic-ai, the calibration set in `calibration/`, `agent-evals calibrate`, and the
-`voice` suite. Its calibration record and baseline wait on the user's labels and paid runs. Read
+`voice` suite. Its committed baseline froze that rubric: write `v2.md`, don't edit `v1.md`. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`).
 
