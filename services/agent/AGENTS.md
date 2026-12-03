@@ -1,8 +1,8 @@
 # AGENTS.md (agent)
 
-Apply the repository root `AGENTS.md` and `.claude/rules/` as well as this service's
-`.claude/rules/`. If the root guidance is missing from the session, locate the checkout
-root with `git rev-parse --show-toplevel` and read it before working.
+Follow the task-based rule guide in the repository root `AGENTS.md`. If it is missing from
+the session, locate the checkout root with `git rev-parse --show-toplevel` and read it before
+working.
 
 The `agent` package hosts Stakehold's conversational agents. The first is **Pedro**, who reads a
 user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: the service
@@ -71,8 +71,13 @@ make the evals test something other than what ships.
 
 ## Rules
 
-Scoped rules live in `.claude/rules/`: prompt injection, tools, evals required, consumption,
-conversation recording. They apply on top of the root rules.
+Read the rule that matches the change:
+
+- Prompts, personas, model policy, tools, the loop, or context assembly → [eval requirements](.claude/rules/evals-required.md).
+- Tool definitions or execution → [tools](.claude/rules/tools.md).
+- External content or context assembly → [prompt injection](.claude/rules/prompt-injection.md).
+- Usage, pricing, or cost accounting → [consumption](.claude/rules/consumption.md).
+- Conversation persistence or recorded test fixtures → [recording](.claude/rules/conversation-recording.md).
 
 ## Tests
 
