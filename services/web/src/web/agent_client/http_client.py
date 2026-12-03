@@ -2,15 +2,19 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import httpx
 from web.agent_client.base import (
+    POLICIES,
     TERMINAL_EVENTS,
     AgentEvent,
+    ConsentState,
     Conversation,
     ConversationDetail,
+    Policy,
     Turn,
 )
 from web.agent_client.errors import (
@@ -81,6 +85,22 @@ def _turn(item: Any) -> Turn:
         raise AgentUnavailable(f"malformed agent turn: {exc}") from exc
 
 
+def _consent(body: Any) -> ConsentState:
+    try:
+        policy, text_version, set_at = body["policy"], body["text_version"], body["set_at"]
+        if policy not in POLICIES:
+            raise ValueError(f"unknown policy {policy!r}")
+        if text_version is not None and not isinstance(text_version, str):
+            raise ValueError("text_version is not a string")
+        return ConsentState(
+            policy=policy,
+            text_version=text_version,
+            set_at=None if set_at is None else datetime.fromisoformat(set_at),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AgentUnavailable(f"malformed agent consent: {exc}") from exc
+
+
 class HttpAgentClient:
     """Every call sends X-Internal-Secret (agent's check that the caller is web) and the
     delegated token as a bearer (whose user it acts for), and an empty Cookie: the httpx client
@@ -89,6 +109,8 @@ class HttpAgentClient:
 
     The message stream gets its own read timeout, longer than agent's 120s turn wall clock, so
     a slow answer ends with agent's own terminal event rather than web's timeout."""
+
+    configured = True
 
     def __init__(
         self, client: httpx.AsyncClient, internal_secret: str, *, stream_timeout_seconds: float
@@ -136,6 +158,19 @@ class HttpAgentClient:
         if not isinstance(turns, list):
             raise AgentUnavailable("malformed agent response: turns is not a list")
         return ConversationDetail(id=conversation.id, turns=tuple(_turn(t) for t in turns))
+
+    async def get_consent(self, *, token: str) -> ConsentState:
+        response = await self._request("GET", "/consent", token)
+        if response.status_code != 200:
+            _raise_for_status(response)
+        return _consent(_json(response))
+
+    async def set_consent(self, *, token: str, policy: Policy, text_version: str) -> ConsentState:
+        body = {"policy": policy, "text_version": text_version}
+        response = await self._request("PUT", "/consent", token, json=body)
+        if response.status_code != 200:
+            _raise_for_status(response)
+        return _consent(_json(response))
 
     @asynccontextmanager
     async def stream_message(

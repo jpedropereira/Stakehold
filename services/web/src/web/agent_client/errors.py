@@ -16,6 +16,11 @@ class AgentUnavailable(AgentClientError):
     can't read -- before any answer began. Nothing was started, so the user can send again."""
 
 
+class AgentNotConfigured(AgentUnavailable):
+    """This deployment has no agent (settings.py). Unavailable to every caller; the settings page
+    tells it apart, since "try again in a moment" would be wrong."""
+
+
 class ConversationNotFound(AgentClientError):
     """agent returned 404 conversation_not_found: no such conversation for this user (row-level
     security hides another user's, so it's a 404, never a 403)."""

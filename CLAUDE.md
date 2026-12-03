@@ -16,7 +16,7 @@ possible improvements. It's a uv workspace containing five services plus two lib
   HTTP API and a CLI. See [`services/portfolio/docs/architecture.md`](services/portfolio/docs/architecture.md).
 - `services/web/` — the `web` package. Implemented: the user-facing FastAPI + Jinja2 + htmx app
   (auth pages, portfolio entry and view). It owns no data and calls `portfolio`, `data-store` and
-  `auth` on the user's behalf. See [`services/web/docs/architecture.md`](services/web/docs/architecture.md).
+  `auth` on the user's behalf, and `agent` for the AI-processing consent on its settings page. See [`services/web/docs/architecture.md`](services/web/docs/architecture.md).
 - `services/auth/` — the `auth` package. Implemented: Postgres schema (`users`, `sessions`), an
   `auth db init` CLI, and the identity HTTP API (signup, login, logout, session validation).
   See [`services/auth/docs/architecture.md`](services/auth/docs/architecture.md).
@@ -33,7 +33,8 @@ possible improvements. It's a uv workspace containing five services plus two lib
   over a `PortfolioClient`, Pedro's `AgentSpec` (versioned prompt and its hash, tools, model
   policy), persistence (conversations, runs, consent and per-call usage in `app-postgres`,
   under row-level security), and the chat API (conversation routes streaming `AgentEvent`s over
-  SSE, consent checked before every run), which `web`'s chat panel calls. See
+  SSE, consent checked before every run), which `web`'s chat panel calls, and the consent routes
+  `web`'s settings screen and panel use. See
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
   rules under `services/agent/.claude/rules/` and its own `services/agent/CLAUDE.md`.
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness

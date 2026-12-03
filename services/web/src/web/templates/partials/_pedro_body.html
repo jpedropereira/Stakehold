@@ -1,11 +1,11 @@
 {#- The panel's body (GET /pedro/panel) and the /pedro page's (chat-ui.md, "Anatomy"). Context:
     csrf_token, conversation_id, turns (pedro_view.TurnView), from_path, page_path, in_panel,
-    suggestions, draft, notice, load_failed, retry_url. -#}
-{% from "partials/_pedro.html" import user_message, answer, notice as pedro_notice %}
+    suggestions, draft, notice, load_failed, consent_off, retry_url. -#}
+{% from "partials/_pedro.html" import user_message, answer, consent_block, notice as pedro_notice %}
 <div id="pedro-panel-body" class="pedro-body" data-pedro-body>
   <div class="pedro-head">
     <h2 class="pedro-title">Pedro</h2>
-    {% if not load_failed %}
+    {% if not load_failed and not consent_off %}
     <form method="post" action="/pedro/conversations" class="pedro-new"
           hx-post="/pedro/conversations" hx-target="#pedro-panel-body" hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -25,14 +25,17 @@
   <div class="pedro-notice">{{ pedro_notice("unavailable", retry=("panel" if in_panel else "page"), retry_url=retry_url) }}</div>
   {% else %}
   <div class="pedro-log" data-pedro-log>
-    {% if not turns %}
+    {% if not turns and not consent_off %}
     <p class="pedro-greeting">Ask about your portfolio's holdings, performance or risk. I read the same figures this page shows.</p>
     {% endif %}
     {% for turn in turns %}
     {{ user_message(turn.user_text) }}
     {{ answer(turn.html, ending=turn.ending) }}
     {% endfor %}
+    {# Pedro is off (chat-ui.md, "Consent needed"). A refused last message already says so. #}
+    {% if consent_off and not (turns and turns[-1].ending.kind == "consent") %}{{ consent_block() }}{% endif %}
   </div>
+  {% if not consent_off %}
   <p class="pedro-status" data-pedro-status></p>
   <div class="pedro-notice" data-pedro-notice>{% if notice %}{{ pedro_notice(notice, retry="composer") }}{% endif %}</div>
   <form id="pedro-composer" class="pedro-composer" method="post" action="/pedro/messages" data-pedro-form>
@@ -58,6 +61,7 @@
   </form>
   {# After Stop the server can send nothing more, so the note's copy waits here, not in JS. #}
   <template data-pedro-stopped><p class="pedro-note">This answer is incomplete.</p></template>
+  {% endif %}
   {% endif %}
   <p class="pedro-footer">Pedro explains your figures. He doesn't give financial advice, and the decisions are yours.</p>
 </div>

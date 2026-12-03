@@ -4,7 +4,9 @@ portfolio), and the claim contract auth mints them with. See docs/architecture.m
 from shared.delegated_token.claims import (
     ALGORITHM,
     AUDIENCE,
+    AUDIENCE_BY_SCOPE,
     AUTHORIZED_PARTY,
+    CONSENT_WRITE_SCOPE,
     ISSUER,
     SCOPE,
 )
@@ -28,7 +30,9 @@ from shared.delegated_token.verify import DelegatedTokenVerifier, VerifiedToken
 __all__ = [
     "ALGORITHM",
     "AUDIENCE",
+    "AUDIENCE_BY_SCOPE",
     "AUTHORIZED_PARTY",
+    "CONSENT_WRITE_SCOPE",
     "ISSUER",
     "SCOPE",
     "DelegatedTokenVerifier",

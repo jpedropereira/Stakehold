@@ -7,6 +7,7 @@ agent's contract without a running agent.
 
 import re
 import threading
+import time
 from contextlib import asynccontextmanager
 
 import anyio
@@ -16,6 +17,7 @@ from web import settings as settings_module
 from web.agent_client.base import (
     BudgetExceeded,
     ConsentRequired,
+    ConsentState,
     Conversation,
     ConversationDetail,
     RunCompleted,
@@ -32,6 +34,7 @@ from web.agent_client.errors import (
     RunActive,
     StreamInterrupted,
 )
+from web.api import pedro
 from web.api.app import create_app
 from web.api.deps import get_agent_client, get_auth_client, get_portfolio_client
 from web.auth_client.base import AuthResult, AuthUser
@@ -86,6 +89,8 @@ class FakeAgentClient:
         self.list_error: Exception | None = None
         self.get_error: Exception | None = None
         self.create_error: Exception | None = None
+        self.policy = "cloud_allowed"
+        self.consent_error: Exception | None = None
         self.stream_errors: list[Exception] = []
         self.gate: threading.Event | None = None
         self.calls: list[tuple] = []
@@ -110,6 +115,12 @@ class FakeAgentClient:
         conversation = Conversation(id=NEW_CONV)
         self.conversations.insert(0, conversation)
         return conversation
+
+    async def get_consent(self, *, token):
+        self.calls.append(("consent", token))
+        if self.consent_error is not None:
+            raise self.consent_error
+        return ConsentState(policy=self.policy, text_version=None, set_at=None)
 
     @asynccontextmanager
     async def stream_message(self, *, token, conversation_id, text, page_context):
@@ -897,3 +908,214 @@ def test_try_again_keeps_every_parameter_of_the_page(logged_in, fakes):
 
     assert f'hx-get="/pedro/panel?page={_MIX_ENCODED}"' in panel
     assert f'href="/pedro?from={_MIX_ENCODED}"' in page
+
+
+# --- consent on load (PD-26) -----------------------------------------------------------------
+
+PANEL_AND_PAGE = pytest.mark.parametrize("url", ["/pedro/panel?page=/risk", "/pedro?from=/risk"])
+
+
+def _has_composer(html) -> bool:
+    return "data-pedro-form" in html
+
+
+@PANEL_AND_PAGE
+def test_with_consent_off_the_block_replaces_the_composer(logged_in, fakes, url):
+    _, agent, _ = fakes
+    agent.policy = "off"
+
+    html = logged_in.get(url).text
+
+    assert html.count("Pedro is off.") == 1
+    assert '<a href="/settings/pedro">Choose in settings</a>' in html
+    assert not _has_composer(html)
+    assert "pedro-suggestions" not in html
+    assert "pedro-greeting" not in html
+    assert "New chat" not in html
+
+
+@PANEL_AND_PAGE
+@pytest.mark.parametrize("policy", ["cloud_allowed", "local_only"])
+def test_with_any_other_choice_the_composer_shows(logged_in, fakes, url, policy):
+    _, agent, _ = fakes
+    agent.policy = policy
+
+    html = logged_in.get(url).text
+
+    assert _has_composer(html)
+    assert "Pedro is off." not in html
+
+
+@PANEL_AND_PAGE
+def test_when_consent_cannot_be_read_the_composer_shows(logged_in, fakes, url):
+    _, agent, _ = fakes
+    agent.consent_error = AgentUnavailable("down")
+
+    html = logged_in.get(url).text
+
+    assert _has_composer(html)
+    assert "Pedro is off." not in html
+    assert "Pedro is unavailable" not in html
+
+
+def test_consent_is_read_with_the_panels_own_token(logged_in, fakes):
+    auth, agent, _ = fakes
+
+    logged_in.get("/pedro/panel?page=/risk")
+
+    assert ("consent", "jwt-abc") in agent.calls
+    assert len(auth.delegated_with) == 1
+
+
+def test_with_consent_off_earlier_messages_stay(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    agent.conversations = [Conversation(id=CONV)]
+    agent.turns = [_turn()]
+
+    html = logged_in.get("/pedro/panel?page=/risk").text
+
+    assert "How has my portfolio done?" in html
+    assert "Pedro is off." in html
+    assert not _has_composer(html)
+
+
+def test_the_block_is_not_shown_twice_after_a_refused_message(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    agent.conversations = [Conversation(id=CONV)]
+    agent.turns = [_turn(outcome="consent_required", reply=None)]
+
+    html = logged_in.get("/pedro/panel?page=/risk").text
+
+    assert html.count("Pedro is off.") == 1
+    assert not _has_composer(html)
+
+
+@pytest.mark.parametrize("headers", [{}, {"HX-Request": "true"}])
+def test_a_new_chat_with_consent_off_creates_nothing(logged_in, fakes, headers):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    agent.conversations = [Conversation(id=CONV)]
+    agent.turns = [_turn()]
+
+    response = logged_in.post(
+        "/pedro/conversations",
+        data={"csrf_token": _csrf(logged_in), "page": "/risk", "in_panel": "1"},
+        headers=headers,
+    )
+
+    assert "create" not in [call[0] for call in agent.calls]
+    assert "Pedro is off." in response.text
+    assert "How has my portfolio done?" in response.text
+    assert "data-pedro-form" not in response.text
+
+
+@pytest.mark.parametrize("headers", [{}, {"HX-Request": "true"}])
+def test_a_new_chat_creates_nothing_when_consent_cannot_be_read(logged_in, fakes, headers):
+    """Pedro may be off, and an empty conversation would hide the earlier messages."""
+    _, agent, _ = fakes
+    agent.consent_error = AgentUnavailable("down")
+    agent.conversations = [Conversation(id=CONV)]
+    agent.turns = [_turn()]
+
+    response = logged_in.post(
+        "/pedro/conversations",
+        data={"csrf_token": _csrf(logged_in), "page": "/risk", "in_panel": "1"},
+        headers=headers,
+    )
+
+    assert response.status_code == 503
+    assert "create" not in [call[0] for call in agent.calls]
+    assert "Couldn't start a new chat." in response.text
+    assert "Try again in a moment." in response.text
+    assert "How has my portfolio done?" in response.text
+    assert f'name="conversation_id" value="{CONV}"' in response.text
+    # htmx swaps an error response only with this header.
+    assert response.headers.get("X-Form-Error") == ("true" if headers else None)
+
+
+def test_a_new_chat_waits_longer_for_consent_than_the_panel_does(logged_in, fakes, monkeypatch):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    token = _csrf(logged_in)
+    monkeypatch.setattr(pedro, "CONSENT_READ_SECONDS", 0.01)
+    read = agent.get_consent
+
+    async def slow(*, token):
+        await anyio.sleep(0.2)
+        return await read(token=token)
+
+    agent.get_consent = slow
+
+    logged_in.post(
+        "/pedro/conversations", data={"csrf_token": token}, headers={"HX-Request": "true"}
+    )
+
+    assert "create" not in [call[0] for call in agent.calls]
+
+
+@pytest.mark.parametrize("headers", [{}, {"HX-Request": "true"}])
+def test_a_new_chat_with_all_of_agent_down_shows_unavailable(logged_in, fakes, headers):
+    """Not an empty composer: sending from it would start the conversation refused here."""
+    _, agent, _ = fakes
+    token = _csrf(logged_in)
+    agent.consent_error = agent.list_error = AgentUnavailable("down")
+
+    response = logged_in.post("/pedro/conversations", data={"csrf_token": token}, headers=headers)
+
+    assert "Pedro is unavailable right now." in response.text
+    assert not _has_composer(response.text)
+
+
+def test_a_hanging_consent_read_does_not_hold_up_the_panel(logged_in, fakes, monkeypatch):
+    _, agent, _ = fakes
+    monkeypatch.setattr(pedro, "CONSENT_READ_SECONDS", 0.05)
+
+    async def hang(*, token):
+        await anyio.sleep(30)
+
+    agent.get_consent = hang
+    started = time.monotonic()
+
+    html = logged_in.get("/pedro/panel").text
+
+    assert time.monotonic() - started < 10
+    assert "data-pedro-form" in html
+
+
+def test_consent_is_read_alongside_the_conversation(logged_in, fakes):
+    """The conversation's answer waits for the consent read to start, so reading them one after
+    the other would time out."""
+    _, agent, _ = fakes
+    started = []
+
+    async def get_consent(*, token):
+        started.append(token)
+        return ConsentState(policy="off", text_version=None, set_at=None)
+
+    async def list_conversations(*, token):
+        with anyio.fail_after(5):
+            while not started:
+                await anyio.sleep(0.01)
+        return []
+
+    agent.get_consent = get_consent
+    agent.list_conversations = list_conversations
+
+    assert "Pedro is off." in logged_in.get("/pedro/panel").text
+
+
+def test_the_pedro_page_links_back_to_settings(logged_in):
+    assert "Back to Settings" in logged_in.get("/pedro?from=/settings/pedro").text
+
+
+def test_a_failed_send_keeps_the_users_text_even_with_consent_off(logged_in, fakes):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    agent.stream_errors = [AgentUnavailable("down")]
+
+    html = _post(logged_in, message="my question", conversation_id=CONV).text
+
+    assert _has_composer(html)
+    assert "my question" in html

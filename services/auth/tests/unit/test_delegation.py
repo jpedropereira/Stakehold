@@ -162,3 +162,17 @@ def test_minted_token_is_refused_by_the_shared_verifier_for_another_audience(key
 
     with pytest.raises(TokenRejected):
         _verifier(key, "data-store").verify(minted.token)
+
+
+def test_a_consent_write_token_carries_that_scope_only_and_is_for_agent_only(key):
+    minted = mint(key, user_id=USER_ID, now=NOW, ttl_seconds=TTL, scope="consent:write")
+
+    claims = _decode(minted.token, key, audience="agent")
+
+    assert claims["scope"] == "consent:write"
+    assert claims["aud"] == ["agent"]
+
+
+def test_an_unknown_scope_is_never_minted(key):
+    with pytest.raises(KeyError):
+        mint(key, user_id=USER_ID, now=NOW, ttl_seconds=TTL, scope="portfolio:write")

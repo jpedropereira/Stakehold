@@ -5,7 +5,7 @@
     string follows the charter's chapter IV: plain verbs, no alarm. -#}
 {% from "partials/_banner.html" import banner %}
 
-{# PD-26 builds the consent screen this links to. #}
+{# The consent screen (api/settings_page.py). #}
 {% set consent_url = "/settings/pedro" %}
 
 {% macro user_message(text) -%}
@@ -69,5 +69,7 @@
   {% call banner("warning") %}<strong>Couldn't send.</strong> The page was open too long. Send it again.{% endcall %}
   {%- elif kind == "expired_new_chat" %}
   {% call banner("warning") %}<strong>Couldn't start a new chat.</strong> The page was open too long. Try New chat again.{% endcall %}
+  {%- elif kind == "new_chat_unavailable" %}
+  {% call banner("warning") %}<strong>Couldn't start a new chat.</strong> Try again in a moment.{% endcall %}
   {%- endif %}
 {%- endmacro %}

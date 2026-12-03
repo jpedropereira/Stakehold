@@ -1,7 +1,7 @@
 # web chat panel (PD-24, PD-25)
 
-**Status: designed in PD-24, built in PD-25.** PD-26 builds the consent screen the panel links
-to, and the consent read the panel's on-load check needs (see "Consent needed"). This file is part
+**Status: designed in PD-24, built in PD-25.** PD-26 built the consent screen the panel
+links to and the panel's on-load check (see "Consent needed"). This file is part
 of web's architecture documentation, so a change to the panel updates it in the same change
 (`.claude/rules/architecture.md`). The code: `api/pedro.py` (routes), `pedro_view.py` (endings,
 tool labels, suggestions), `pedro_stream.py` (events to fragments), `pedro_markdown.py`,
@@ -262,18 +262,27 @@ as a `run_failed` reason, the state names the reason.
   When it's `off`, the composer is replaced by:
   > **Pedro is off.** To answer, Pedro sends your portfolio's figures to an AI model provider. You
   > choose whether that's allowed. [Choose in settings]
-  - The link goes to PD-26's settings screen.
+  - The link goes to `/settings/pedro`, PD-26's settings screen (its "AI processing" section,
+    `/settings/pedro#ai-processing`).
   - The screen, not the panel, says exactly what leaves the deployment
     (`architecture.md`, "Consent and model routing").
 - **On a turn.** A `consent_required` or `no_permitted_model` event renders the same block in the
   log. Consent can change between loading the panel and sending.
-- **Built in PD-25: the on-turn block only.** `agent` has no consent read yet, and PD-26 has to
-  add consent routes to save through anyway, so the owner moved the read, and the panel's
-  on-load check with it, to PD-26. Until then the panel always shows the composer, and a first
-  message gets the consent block from the turn's own `consent_required`. Consent is resolved
-  before every run, so the missing read can't send anything.
-- **The settings link** goes to `/settings/pedro`, the URL PD-26's screen takes
-  (`partials/_pedro.html`). Until PD-26 lands it's a 404.
+- **The on-load check** (PD-26) reads `agent`'s `GET /consent` with the panel's own token. With
+  `off`, the block takes the place of the composer, the suggestions, the greeting and New chat;
+  earlier messages stay. If the last message already ends in the block, it isn't shown twice. If
+  the read fails, the panel shows the composer, and the turn's own `consent_required` catches it.
+  Consent is resolved before every run, so a missed read can't send anything. A page showing a
+  notice skips the check, so the user's text stays in the composer. `local_only` shows the composer:
+  the turn says whether a model is available. The read runs alongside the conversation's and waits
+  2 seconds at most, so a slow one doesn't hold up the panel.
+- **New chat from a page opened before Pedro was turned off** creates nothing and shows the latest
+  conversation with the block. An empty conversation would become the latest one and hide the
+  user's earlier messages. For the same reason it creates nothing when consent can't be read: the
+  latest conversation shows with "**Couldn't start a new chat.** Try again in a moment." (or
+  Unavailable, if that can't be loaded either). This read has the full HTTP timeout, not 2 seconds.
+- **The settings link** goes to `/settings/pedro`, the consent screen (web's
+  [`architecture.md`](architecture.md), "Consent screen").
 
 ### Streaming and tool status
 

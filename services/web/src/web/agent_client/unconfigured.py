@@ -9,21 +9,29 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from web.agent_client.base import AgentEvent, Conversation, ConversationDetail
-from web.agent_client.errors import AgentUnavailable
+from web.agent_client.base import (
+    AgentEvent,
+    ConsentState,
+    Conversation,
+    ConversationDetail,
+    Policy,
+)
+from web.agent_client.errors import AgentNotConfigured
 
 _REASON = "agent is not configured (WEB_AGENT_API_URL / WEB_AGENT_INTERNAL_SECRET unset)"
 
 
 class UnconfiguredAgentClient:
+    configured = False
+
     async def list_conversations(self, *, token: str) -> list[Conversation]:
-        raise AgentUnavailable(_REASON)
+        raise AgentNotConfigured(_REASON)
 
     async def get_conversation(self, *, token: str, conversation_id: str) -> ConversationDetail:
-        raise AgentUnavailable(_REASON)
+        raise AgentNotConfigured(_REASON)
 
     async def create_conversation(self, *, token: str) -> Conversation:
-        raise AgentUnavailable(_REASON)
+        raise AgentNotConfigured(_REASON)
 
     @asynccontextmanager
     async def stream_message(
@@ -34,5 +42,11 @@ class UnconfiguredAgentClient:
         text: str,
         page_context: dict[str, Any] | None,
     ) -> AsyncIterator[AsyncIterator[AgentEvent]]:
-        raise AgentUnavailable(_REASON)
+        raise AgentNotConfigured(_REASON)
         yield  # pragma: no cover -- makes this a generator, as asynccontextmanager needs
+
+    async def get_consent(self, *, token: str) -> ConsentState:
+        raise AgentNotConfigured(_REASON)
+
+    async def set_consent(self, *, token: str, policy: Policy, text_version: str) -> ConsentState:
+        raise AgentNotConfigured(_REASON)

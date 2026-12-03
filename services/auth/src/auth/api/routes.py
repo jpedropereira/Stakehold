@@ -13,6 +13,7 @@ from auth.api.deps import (
 )
 from auth.api.schemas import (
     DelegatedTokenResponse,
+    DelegateRequest,
     LoginRequest,
     SignupRequest,
     UserResponse,
@@ -20,7 +21,7 @@ from auth.api.schemas import (
 from auth.service import AuthenticatedUser
 from auth.settings import Settings
 from auth.signing import public_jwks
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Body, Depends, Request, Response, status
 
 logger = logging.getLogger(__name__)
 
@@ -169,10 +170,11 @@ def validate(
 def delegate(
     request: Request,
     response: Response,
+    body: DelegateRequest = Body(default_factory=DelegateRequest),
     conn=Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> DelegatedTokenResponse:
-    """A short-lived, read-scoped token for `web` to hand to `agent` for one chat request.
+    """A short-lived, single-scope token for `web` to hand to `agent` for one request.
 
     Sets no cookie, unlike /sessions/validate: web forwards auth's Set-Cookie to the browser on
     the session routes, and this response must give it nothing to forward.
@@ -188,6 +190,7 @@ def delegate(
         ttl_days=settings.session_ttl_days,
         signing_key=settings.signing_key,
         token_ttl_seconds=settings.delegated_token_ttl_seconds,
+        scope=body.scope,
     )
     # A bearer credential: no proxy or client cache may keep it.
     response.headers["Cache-Control"] = "no-store"

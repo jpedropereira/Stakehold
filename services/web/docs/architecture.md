@@ -6,8 +6,10 @@
 ## Responsibility
 
 `web` is the user-facing surface of Stakehold. It renders the application in the browser and
-calls [`portfolio`](../../portfolio/docs/architecture.md), `data-store`, and
-[`auth`](../../auth/docs/architecture.md) on the user's behalf — it owns no data of its own.
+calls [`portfolio`](../../portfolio/docs/architecture.md), `data-store`,
+[`auth`](../../auth/docs/architecture.md) and [`agent`](../../agent/docs/architecture.md) on the
+user's behalf — it owns no data of its own. The AI-processing consent set on the settings page is
+`agent`'s.
 
 ## Stack
 
@@ -411,6 +413,28 @@ Every route `web` serves, with what it requires and which upstream calls it make
 
 Each module's job is in [`modules.md`](modules.md), split out of this file for size.
 
+## Consent screen
+
+`GET /settings/pedro` reads the choice in force (`GET /consent`), and `POST /settings/pedro/ai-processing`
+saves `off` or `cloud_allowed` (`PUT /consent`). `local_only` isn't offered until there's a local
+model.
+
+- **Saving uses its own permission.** The page asks `auth` for a `consent:write` token only on
+  Save; reading uses the same token as the chat. `agent` refuses to save with the chat's token.
+- **The text is versioned.** `templates/partials/_consent_text.html` says what leaves the
+  deployment. Each save sends `CONSENT_TEXT_VERSION`, which `agent` stores, so a choice records the
+  words it was made under. A test pins the file's hash to the version. The form posts back the
+  version it showed, and a save under another version is refused (409): a page opened before a
+  deploy must not record agreement to words the user never saw.
+- **Failures never guess a choice.** If the read fails, the form is disabled with nothing checked.
+  A save that was never sent says nothing was saved (503). If `agent`'s answer is lost, it may have
+  stored the choice, so the page reads consent again: the same choice under the same text counts
+  as saved, and anything else says the save couldn't be confirmed (503), because it may still
+  arrive. `agent` resolves consent before every run anyway.
+- **Not configured is its own error** (`AgentNotConfigured`, a kind of `AgentUnavailable`), because
+  "try again in a moment" would be wrong there. The page checks the client's `configured` before
+  asking `auth` for a token, so a failing `auth` can't hide the reason.
+
 ## Deployment
 
 `services/web/Dockerfile` mirrors `services/auth/Dockerfile`'s reasoning exactly: built from the
@@ -454,7 +478,8 @@ one-time network creation. See `docs/smoke-test.md` for the full bring-up sequen
   `WEB_AGENT_INTERNAL_SECRET` as `X-Internal-Secret` and a delegated token, asked of `auth`
   (`POST /tokens/delegate`) for that request, as `Authorization: Bearer`. agent takes the user's
   identity from the token alone. Optional: with `WEB_AGENT_API_URL` unset, the chat panel says
-  Pedro is unavailable and nothing else changes. No page view calls `agent`, and `/health` never
+  Pedro is unavailable and nothing else changes. Besides the chat, `/settings/pedro` reads and saves the user's consent
+  (PD-26). No other page view calls `agent`, and `/health` never
   probes it, so `agent` being slow or down costs the pages nothing (agent's
   [chat UX contract](../../agent/docs/architecture.md#chat-ux-contract-with-web)).
 - **`data-store`** — turns out not to be needed directly. This line previously anticipated task 12
