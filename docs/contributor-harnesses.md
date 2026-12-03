@@ -4,11 +4,10 @@ Use the Git checkout as the workspace for Claude Code, Codex, or Cursor. Use loc
 project instruction, hook, and permission support. The hooks require Git, Bash, Python 3, and jq
 on PATH.
 
-- **Claude Code.** Start `claude` from the checkout or a service directory. Use a client with
+- **Claude Code.** Start `claude` from the repository root. Use a client with
   native `AGENTS.md` support (verified with 2.1.330). If you keep a personal `CLAUDE.local.md`,
   set **Project instructions** to `claude-md-and-agents-md` in `/config`. Claude Code uses the
-  root policy and asks before it runs a recognized destructive command. Generated copies of
-  the root settings let the three service directories load the same policy when launched directly.
+  root policy and asks before it runs a recognized destructive command.
 - **Codex.** Trust the checkout, enable the repository hooks when Codex prompts, and use the
   `stakehold` permission profile (configuration verified with 0.173.0-alpha.4.1).
   Check that the selected profile and hooks are active
@@ -33,8 +32,7 @@ permit indirect access.
 - Update project guidance in the closest `AGENTS.md` and rule text in the corresponding
   `.claude/rules/`. Update the root Claude settings for path-denial changes and keep the existing
   shell checks aligned with those paths.
-- Run `python3 scripts/sync_agent_config.py` to refresh the Claude service settings and the
-  Codex and Cursor configuration.
+- Run `python3 scripts/sync_agent_config.py` to refresh the Codex and Cursor configuration.
   Run `python3 scripts/sync_agent_config.py --check` to detect drift.
 - When adding a skill, publish its `SKILL.md` and supporting files at the matching scope under
   `.claude/skills/`, `.agents/skills/` for Codex, and `.cursor/skills/`. Verify discovery in
@@ -42,8 +40,9 @@ permit indirect access.
 
 ## Verify a fresh checkout
 
-Run the following checks, then open a disposable checkout at the repository root and in
-`services/agent`, `services/agent-evals`, and `services/data-store` in each client.
+Run the following checks in a disposable checkout. Launch Claude Code from the repository root.
+Test Codex and Cursor from the root and from `services/agent`, `services/agent-evals`, and
+`services/data-store`.
 
 ```sh
 python3 scripts/sync_agent_config.py --check

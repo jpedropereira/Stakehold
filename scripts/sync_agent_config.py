@@ -49,8 +49,6 @@ def generated_files():
     for claude in scopes:
         scope = claude.parent
         cursor = scope / ".cursor"
-        if scope != ROOT:
-            yield claude / "settings.json", (ROOT / ".claude/settings.json").read_text()
         command = (
             'root=$(git -C "${CURSOR_PROJECT_DIR:-.}" rev-parse --show-toplevel) && '
             'python3 "$root/scripts/agent_guard.py"'
@@ -88,13 +86,11 @@ def generated_files():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check for configuration drift")
-    parser.add_argument("--only", choices=("claude", "codex", "cursor"))
+    parser.add_argument("--only", choices=("codex", "cursor"))
     args = parser.parse_args()
     drift = False
     for path, content in generated_files():
-        harness = path.parent.name.removeprefix(".")
-        if harness not in {"claude", "codex"}:
-            harness = "cursor"
+        harness = "codex" if path.parent == ROOT / ".codex" else "cursor"
         if args.only and args.only != harness:
             continue
         if args.check:

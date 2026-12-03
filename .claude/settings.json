@@ -54,11 +54,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "root=$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --show-toplevel) && \"$root/.claude/hooks/guard-credential-files.sh\""
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-credential-files.sh\""
           },
           {
             "type": "command",
-            "command": "root=$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --show-toplevel) && \"$root/.claude/hooks/guard-destructive-commands.sh\""
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-destructive-commands.sh\""
           }
         ]
       }
