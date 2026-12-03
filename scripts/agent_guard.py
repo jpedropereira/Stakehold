@@ -36,45 +36,157 @@ def protected_path(path, cwd, write):
     return False
 
 
-def shell_decision(command, cwd):
-    # Check explicit paths and operands of commands that take file paths. Bare names
-    # in search patterns, commit messages, and inline code are often just text.
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+FILE_COMMANDS = frozenset(
+    "basename cat cmp cp diff dirname file head less ls md5sum more mv realpath rm "
+    "sha256sum stat tail tee touch wc".split()
+)
+SEARCH_COMMANDS = {"grep", "egrep", "fgrep", "rg", "ag"}
+# Options whose value is always a separate word when no "=" is used. Leaving one out only
+# risks a false denial. Listing a flag that takes no value would hide a file operand.
+GREP_VALUE_OPTIONS = frozenset(
+    "-A -B -C -m -d -D --after-context --before-context --context --max-count --include "
+    "--exclude --exclude-dir --exclude-from --label --binary-files --directories "
+    "--devices".split()
+)
+SEARCH_VALUE_OPTIONS = {
+    "grep": GREP_VALUE_OPTIONS,
+    "egrep": GREP_VALUE_OPTIONS,
+    "fgrep": GREP_VALUE_OPTIONS,
+    "rg": frozenset(
+        "-A -B -C -m -M -g -t -T -j --after-context --before-context --context "
+        "--max-count --max-columns --max-depth --glob --iglob --type --type-not "
+        "--threads --color --encoding".split()
+    ),
+    "ag": frozenset("-G -m -p -W --max-count --depth --ignore --ignore-dir".split()),
+}
+COMMAND_SEPARATORS = frozenset(";&|()\n")
+REDIRECTIONS = frozenset("< > >> <> >| &> &>> >& <&".split())
+SHELL_OPERATOR = re.compile(r"&>>|&>|<<<|<<|<>|>>|>\||>&|<&|[<>;&|()\n]")
+# One quoted string, escaped character, or comment at a time, so a "#" inside quotes or
+# after an escape is kept.
+SHELL_TEXT = re.compile(
+    r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.#*|(?:^|(?<=[ \t\n;&|()<>]))#[^\n]*""", re.DOTALL
+)
+
+
+def join_lines_and_drop_comments(command):
+    def clean(match):
+        text = match[0]
+        if text.startswith("#"):
+            return ""
+        if text.startswith("'"):
+            return text
+        # Consume escapes in pairs so an escaped backslash does not join lines.
+        return re.sub(r"\\(.)", lambda m: "" if m[1] == "\n" else m[0], text, flags=re.DOTALL)
+
+    return SHELL_TEXT.sub(clean, command)
+
+
+def shell_words(command):
+    lexer = shlex.shlex(
+        join_lines_and_drop_comments(command), posix=True, punctuation_chars=";&|()\n<>"
+    )
+    lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
-    file_operands = False
-    at_command_start = True
+    lexer.commenters = ""
+    words = []
     for word in lexer:
-        if word and all(char in ";&|()<>" for char in word):
-            at_command_start = any(char in ";&|()" for char in word)
-            file_operands = not at_command_start
+        # shlex groups adjacent operators, such as "<(", into one word.
+        if word and all(char in ";&|()\n<>" for char in word):
+            words.extend(SHELL_OPERATOR.findall(word))
+        else:
+            words.append(word)
+    return words
+
+
+def command_paths(words):
+    """Recognize common file operands without interpreting shell expansions."""
+    name = Path(words[0]).name
+    search = name in SEARCH_COMMANDS
+    takes_expression = search or name == "jq"
+    needs_expression = takes_expression
+    options = True
+    arguments = iter(words[1:])
+    for word in arguments:
+        if word in REDIRECTIONS:
+            yield next(arguments, "")
             continue
-        if at_command_start:
-            file_operands = Path(word).name in {
-                "cat",
-                "cmp",
-                "cp",
-                "diff",
-                "file",
-                "head",
-                "less",
-                "ls",
-                "more",
-                "mv",
-                "rm",
-                "stat",
-                "tail",
-                "tee",
-                "touch",
-                "wc",
-            }
-            at_command_start = False
+        if word in {"<<", "<<<"}:
+            next(arguments, None)
             continue
-        _, _, option_value = word.partition("=") if word.startswith("-") else ("", "", "")
-        path = option_value or word
-        if "/" not in path and not file_operands:
+        if options and word == "--":
+            options = False
             continue
-        if protected_path(path, cwd, write=False):
-            return "deny", "Command references a protected credential path."
+        if options and word.startswith("-") and word != "-":
+            option, equals, value = word.partition("=")
+            if search:
+                # The common no-argument search flags can precede -e or -f in a bundle.
+                short = re.fullmatch(r"-[EFGPFivwxcqrsnHhlLoUZz]*([ef])(.*)", word)
+                if short:
+                    option = "-" + short[1]
+                    value = short[2]
+                    equals = value != ""
+                if option in {"-e", "--regexp", "-f", "--file"}:
+                    value = value if equals else next(arguments, "")
+                    if option in {"-f", "--file"}:
+                        yield value
+                    needs_expression = False
+                    continue
+                if option in SEARCH_VALUE_OPTIONS[name]:
+                    if not equals:
+                        next(arguments, None)
+                    continue
+            if name == "jq":
+                if option in {"-f", "--from-file"}:
+                    yield value if equals else next(arguments, "")
+                    needs_expression = False
+                    continue
+                if option in {"--arg", "--argjson", "--argfile", "--rawfile", "--slurpfile"}:
+                    next(arguments, None)  # Variable name
+                    value = next(arguments, "")
+                    if option in {"--argfile", "--rawfile", "--slurpfile"}:
+                        yield value
+                    continue
+            if equals and "/" in value:
+                yield value
+            continue
+        if needs_expression:
+            needs_expression = False
+        elif takes_expression or name in FILE_COMMANDS or "/" in word:
+            yield word
+
+
+def shell_paths(command, cwd):
+    try:
+        words = shell_words(command)
+    except ValueError:
+        # A simple final heredoc can contain apostrophes that shlex treats as shell syntax.
+        # Keep malformed input with any protected name on the fail-closed path.
+        heredoc = re.fullmatch(
+            r"(?P<head>[^\n]*<<[ \t]*'(?P<end>[A-Za-z_][A-Za-z_0-9]*)'[ \t]*)\n" r".*\n(?P=end)\n?",
+            command,
+            flags=re.DOTALL,
+        )
+        fragments = re.findall(r"[^\s'\"<>;&|()`=]+", command)
+        if not heredoc or any(protected_path(word, cwd, write=True) for word in fragments):
+            raise
+        words = shell_words(heredoc["head"])
+
+    segment = []
+    for word in words:
+        if word in COMMAND_SEPARATORS:
+            if segment:
+                yield from command_paths(segment)
+                segment = []
+        else:
+            segment.append(word)
+    if segment:
+        yield from command_paths(segment)
+
+
+def shell_decision(command, cwd):
+    if any(protected_path(path, cwd, write=False) for path in shell_paths(command, cwd) if path):
+        return "deny", "Command references a protected credential path."
 
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd})
     for name in ("guard-credential-files.sh", "guard-destructive-commands.sh"):

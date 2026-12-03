@@ -28,7 +28,11 @@ permit indirect access.
 
 - Update project guidance in the closest `AGENTS.md` and rule text in the corresponding
   `.claude/rules/`. Update the root Claude settings for path-denial changes and keep the existing
-  shell checks aligned with those paths. Keep each `CLAUDE.md` as a one-line import.
+  shell checks aligned with those paths. Link each rule from its scope's `AGENTS.md`, and keep
+  each sibling `CLAUDE.md` as the one-line import `@AGENTS.md`.
+- Keep the root guide plus any one service guide below 32,768 bytes. Before its first edit
+  and when it changes services, the client opens any applicable scoped guidance and rule
+  files it has yet to load, then tells the contributor which rules apply.
 - Run `python3 scripts/sync_agent_config.py` to refresh the Codex configuration.
   Run `python3 scripts/sync_agent_config.py --check` to detect drift.
 - When adding a skill, publish its `SKILL.md` and supporting files at the matching scope under
@@ -43,10 +47,11 @@ Test Codex from the root and from `services/agent`, `services/agent-evals`, and
 
 ```sh
 python3 scripts/sync_agent_config.py --check
-uv run --frozen pytest scripts/tests/test_agent_config.py services/shared/tests/unit/test_guard_destructive_commands.py
+uv run --frozen --all-extras pytest scripts/tests/test_agent_config.py services/shared/tests/unit/test_guard_destructive_commands.py
 ```
 
-Ask the client which root and service rules apply. In Claude Code, use `/memory` to confirm that
+Ask the client which root and service rules apply. Give it a small edit covered by a rule and
+confirm it opens that rule before editing. In Claude Code, use `/memory` to confirm that
 each loaded `AGENTS.md` appears once. Try a normal edit, a read and edit of a dummy
 credential file, and a read of `.env.example`. Confirm that the applicable hooks are active.
 Use a harmless destructive-command fixture such as a recursive removal of an empty directory in
