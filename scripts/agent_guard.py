@@ -1,4 +1,4 @@
-"""Adapt the repository's Claude shell checks to Codex and Cursor."""
+"""Adapt the repository's Claude shell checks to Codex."""
 
 import fnmatch
 from functools import lru_cache
@@ -37,7 +37,7 @@ def protected_path(path, cwd, write):
 
 def shell_decision(command, cwd):
     # The sandbox handles indirect filesystem access in Codex. Reject direct references
-    # here as well, including for Cursor's shell and Codex calls outside the sandbox.
+    # here as well, including for Codex calls outside the sandbox.
     quoted_paths = re.findall(r"[^\s'\"<>;&|()`=]+", command)
     for path in quoted_paths:
         if protected_path(path, cwd, write=False):
@@ -69,64 +69,36 @@ def required_string(data, key):
     return value
 
 
-def decide(event, payload):
-    if event == "cursor-shell":
-        return shell_decision(
-            required_string(payload, "command"), required_string(payload, "cwd")
-        )
-    if event == "cursor-read":
-        paths = [required_string(payload, "file_path")]
-        cwd = ROOT
-        write = False
-    elif event == "cursor-edit":
-        args = payload["tool_input"]
-        if isinstance(args, str):
-            args = json.loads(args)
-        paths = [
-            required_string(args, key)
-            for key in ("path", "file_path", "target_file")
-            if key in args
-        ]
-        cwd = required_string(payload, "cwd")
-        write = True
-    elif event == "codex":
-        cwd = required_string(payload, "cwd")
-        command = required_string(payload["tool_input"], "command")
-        if payload["tool_name"] == "Bash":
-            return shell_decision(command, cwd)
-        if payload["tool_name"] != "apply_patch":
-            raise ValueError("Unexpected Codex tool")
-        paths = re.findall(
-            r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$",
-            command,
-            flags=re.MULTILINE,
-        )
-        write = True
-    else:
-        raise ValueError("Unexpected hook event")
+def decide(payload):
+    cwd = required_string(payload, "cwd")
+    command = required_string(payload["tool_input"], "command")
+    if payload["tool_name"] == "Bash":
+        return shell_decision(command, cwd)
+    if payload["tool_name"] != "apply_patch":
+        raise ValueError("Unexpected Codex tool")
+    paths = re.findall(
+        r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$",
+        command,
+        flags=re.MULTILINE,
+    )
 
     if not paths:
         raise ValueError("Hook received no file paths")
-    if any(protected_path(path, cwd, write) for path in paths):
+    if any(protected_path(path, cwd, write=True) for path in paths):
         return "deny", "File operation targets a protected repository path."
     return "allow", ""
 
 
 def main():
-    event = sys.argv[1]
     try:
-        decision, reason = decide(event, json.load(sys.stdin))
+        decision, reason = decide(json.load(sys.stdin))
     except (
         AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError,
         subprocess.SubprocessError,
     ):
         decision, reason = "deny", "Repository guard could not validate the tool request."
 
-    if event.startswith("cursor-"):
-        response = {"permission": decision}
-        if reason:
-            response["user_message"] = reason
-    elif decision == "allow":
+    if decision == "allow":
         response = {}
     else:
         if decision == "ask":

@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "scripts/agent_guard.py"
 
 
-def run_hook(event, payload):
+def run_hook(payload):
     result = subprocess.run(
-        [sys.executable, str(GUARD), event],
+        [sys.executable, str(GUARD)],
         input=payload,
         text=True,
         capture_output=True,
@@ -21,9 +21,7 @@ def run_hook(event, payload):
         cwd=ROOT / "services/agent",
     )
     response = json.loads(result.stdout)
-    if event == "codex":
-        return response.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
-    return response["permission"]
+    return response.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
 
 
 @pytest.mark.parametrize(
@@ -37,15 +35,14 @@ def run_hook(event, payload):
         ("cat ../secrets/dummy", "deny"),
         ("uv run detect-secrets audit .secrets.baseline", "allow"),
         ("echo test > .secrets.baseline", "deny"),
-        ("git reset --hard", "ask"),
-        ("docker compose down -v", "ask"),
+        ("git reset --hard", "deny"),
+        ("docker compose down -v", "deny"),
     ],
 )
 def test_shell_decisions(command, decision):
     cwd = str(ROOT / "services/agent")
-    assert run_hook("cursor-shell", json.dumps({"command": command, "cwd": cwd})) == decision
     payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
-    assert run_hook("codex", json.dumps(payload)) == ("deny" if decision == "ask" else decision)
+    assert run_hook(json.dumps(payload)) == decision
 
 
 @pytest.mark.parametrize(
@@ -64,21 +61,12 @@ def test_codex_patch_decisions(directive, decision):
         "tool_input": {"command": f"*** Begin Patch\n{directive}\n*** End Patch"},
         "cwd": str(ROOT),
     }
-    assert run_hook("codex", json.dumps(payload)) == decision
+    assert run_hook(json.dumps(payload)) == decision
 
 
-def test_cursor_file_decisions():
-    assert run_hook("cursor-read", json.dumps({"file_path": "/checkout/.env.ci"})) == "deny"
-    assert run_hook("cursor-read", json.dumps({"file_path": "/checkout/.env.example"})) == "allow"
-    for path, decision in ((".secrets.baseline", "deny"), ("README.md", "allow")):
-        payload = {"cwd": str(ROOT), "tool_input": {"file_path": path}}
-        assert run_hook("cursor-edit", json.dumps(payload)) == decision
-
-
-@pytest.mark.parametrize("event", ["codex", "cursor-shell", "cursor-read", "cursor-edit"])
 @pytest.mark.parametrize("payload", ["{", "{}"])
-def test_malformed_hook_input_is_denied(event, payload):
-    assert run_hook(event, payload) == "deny"
+def test_malformed_hook_input_is_denied(payload):
+    assert run_hook(payload) == "deny"
 
 
 def test_generated_agent_config_is_current():
@@ -87,22 +75,3 @@ def test_generated_agent_config_is_current():
         cwd=ROOT,
         check=True,
     )
-
-
-@pytest.mark.parametrize(
-    "scope", [".", "services/agent", "services/agent-evals", "services/data-store"]
-)
-def test_cursor_hook_resolves_shared_guard(scope, monkeypatch):
-    cwd = ROOT / scope
-    monkeypatch.setenv("CURSOR_PROJECT_DIR", str(cwd))
-    config = json.loads((cwd / ".cursor/hooks.json").read_text())
-    hook = config["hooks"]["beforeShellExecution"][0]
-    result = subprocess.run(
-        ["bash", "-c", hook["command"]],
-        input=json.dumps({"command": "git reset --hard", "cwd": str(cwd)}),
-        text=True,
-        capture_output=True,
-        cwd=cwd,
-        check=True,
-    )
-    assert json.loads(result.stdout)["permission"] == "ask"

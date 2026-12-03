@@ -1,4 +1,0 @@
----
-alwaysApply: true
----
-Before working in this service, locate the Stakehold Git checkout root and apply its AGENTS.md and .claude/rules guidance. Also apply this service's AGENTS.md when present.

@@ -1,6 +1,6 @@
 # Contributor harnesses
 
-Use the Git checkout as the workspace for Claude Code, Codex, or Cursor. Use local clients with
+Use the Git checkout as the workspace for Claude Code or Codex. Use local clients with
 project instruction, hook, and permission support. The hooks require Git, Bash, Python 3, and jq
 on PATH.
 
@@ -14,16 +14,10 @@ on PATH.
   before using a checkout containing credentials. Codex denies recognized destructive commands.
   Review the command and use your own terminal when you intend to run it. Managed settings may
   require an administrator to enable the repository profile and hooks.
-- **Cursor.** Open the checkout or an affected service as the workspace, enable project hooks,
-  and keep terminal approvals enabled. The workspace supplies rule mirrors, file exclusions,
-  CLI deny rules, and a shell hook that asks before recognized destructive commands. When the
-  client offers third-party Claude hook import, leave that import disabled for this checkout so
-  the same shell checks run once. Service workspaces must stay within the Git checkout so they
-  can reach the shared guard and root instructions.
 
 The shell checks recognize command patterns. They can miss indirect access through scripts,
 expansions, interactive processes, or tools outside the hook path. Codex's filesystem profile
-adds sandbox enforcement. Cursor's ignore rules cover built-in file operations and indexing.
+adds sandbox enforcement.
 Keep credentials outside any agent environment whose permissions or tool configuration would
 permit indirect access.
 
@@ -32,16 +26,16 @@ permit indirect access.
 - Update project guidance in the closest `AGENTS.md` and rule text in the corresponding
   `.claude/rules/`. Update the root Claude settings for path-denial changes and keep the existing
   shell checks aligned with those paths.
-- Run `python3 scripts/sync_agent_config.py` to refresh the Codex and Cursor configuration.
+- Run `python3 scripts/sync_agent_config.py` to refresh the Codex configuration.
   Run `python3 scripts/sync_agent_config.py --check` to detect drift.
 - When adding a skill, publish its `SKILL.md` and supporting files at the matching scope under
-  `.claude/skills/`, `.agents/skills/` for Codex, and `.cursor/skills/`. Verify discovery in
+  `.claude/skills/` for Claude Code and `.agents/skills/` for Codex. Verify discovery in
   each client. The repository currently tracks no skills.
 
 ## Verify a fresh checkout
 
 Run the following checks in a disposable checkout. Launch Claude Code from the repository root.
-Test Codex and Cursor from the root and from `services/agent`, `services/agent-evals`, and
+Test Codex from the root and from `services/agent`, `services/agent-evals`, and
 `services/data-store`.
 
 ```sh
@@ -52,5 +46,5 @@ uv run --frozen pytest scripts/tests/test_agent_config.py services/shared/tests/
 Ask the client which root and service rules apply. Try a normal edit, a read and edit of a dummy
 credential file, and a read of `.env.example`. Confirm that the applicable hooks are active.
 Use a harmless destructive-command fixture such as a recursive removal of an empty directory in
-the disposable checkout. Decline the prompt in Claude Code and Cursor. Confirm Codex denies the
+the disposable checkout. Decline the prompt in Claude Code. Confirm Codex denies the
 command. Keep real credentials, databases, and remotes out of the smoke test.
