@@ -49,19 +49,21 @@ before that is recorded in [`docs/roadmap-archive/`](docs/roadmap-archive/).
 
 ## Development setup
 
+For Claude Code and Codex setup, see the [contributor harness guide](docs/contributor-harnesses.md).
+
 This project uses Python 3.14 and [uv](https://docs.astral.sh/uv/) for dependency
 management, with one virtual environment and lockfile shared by every workspace member.
 
 ```bash
-uv sync --all-extras --dev
+uv sync --frozen --all-extras --dev
 uv run pre-commit install --hook-type pre-commit --hook-type pre-push
 ```
 
-Run the test suite for every service:
+Run a focused test suite during development, then run all unit tests:
 
 ```bash
-uv run pytest services scripts         # unit tests
-uv run pytest services -m integration  # integration tests (needs Postgres, see below)
+uv run --frozen --all-extras pytest services/portfolio/tests/unit
+uv run --frozen --all-extras pytest services scripts
 ```
 
 Tests are split in two. Unit tests are the default: the root `pyproject.toml` sets
@@ -74,7 +76,7 @@ the dev stack:
 
 ```bash
 docker compose -f docker-compose.test.yml up -d --wait
-uv run pytest services -m integration
+uv run --frozen --all-extras pytest services -m integration
 ```
 
 The root `conftest.py` refuses to start an integration run against any other database.
@@ -82,6 +84,13 @@ The root `conftest.py` refuses to start an integration run against any other dat
 Commits run a fast, testmon-scoped subset of tests plus formatting/lint/secret
 checks; pushes run the full unit suite. See `.pre-commit-config.yaml` for the
 full hook chain and the reasoning behind it.
+
+To check only the files you touched, pass their paths to pre-commit. Review any formatting
+changes it makes.
+
+```bash
+uv run --frozen --all-extras pre-commit run --files AGENTS.md README.md
+```
 
 ### Secret scanning
 

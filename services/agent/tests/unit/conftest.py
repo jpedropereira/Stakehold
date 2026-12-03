@@ -7,7 +7,7 @@
 The signer, the fake JWKS fetch and portfolio's payloads are in `tests/conftest.py`, shared with
 the integration tests.
 
-Test files can't import from each other (root CLAUDE.md), so everything shared is a fixture.
+Test files can't import from each other (root AGENTS.md), so everything shared is a fixture.
 """
 
 import json

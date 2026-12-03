@@ -1,6 +1,6 @@
 """risk_jobs.get_look_through: runs look_through/flows.py, logs its summary, and returns plain
 builtins the API's LookThroughResponse accepts. Small helpers are repeated here rather than
-shared (no test packages: see CLAUDE.md)."""
+shared (no test packages: see AGENTS.md)."""
 
 import logging
 from datetime import date

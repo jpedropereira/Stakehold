@@ -5,7 +5,7 @@
   imported.
 - portfolio's response shapes, for the fake and HTTP portfolio clients.
 
-Test files can't import from each other (root CLAUDE.md), so everything shared is a fixture.
+Test files can't import from each other (root AGENTS.md), so everything shared is a fixture.
 """
 
 import base64
