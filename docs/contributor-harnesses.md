@@ -4,12 +4,14 @@ Use the Git checkout as the workspace for Claude Code or Codex. Use local client
 project instruction, hook, and permission support. The hooks require Git, Bash, Python 3, and jq
 on PATH.
 
-- **Claude Code.** Start `claude` from the repository root. Use a client with
-  native `AGENTS.md` support (verified with 2.1.330). If you keep a personal `CLAUDE.local.md`,
-  set **Project instructions** to `claude-md-and-agents-md` in `/config`. Claude Code uses the
-  root policy and asks before it runs a recognized destructive command.
+- **Claude Code.** Start `claude` from the repository root. The root and service `CLAUDE.md`
+  files import their matching `AGENTS.md`, including on clients that rely on `CLAUDE.md`
+  discovery. Claude Code uses the root policy and asks before running a recognized destructive
+  command.
 - **Codex.** Trust the checkout, enable the repository hooks when Codex prompts, and use the
   `stakehold` permission profile (configuration verified with 0.173.0-alpha.4.1).
+  Include the checkout root in Codex's workspace roots. For a CLI launch from a service
+  directory, pass `--add-dir "$(git rev-parse --show-toplevel)"`.
   Check that the selected profile and hooks are active
   before using a checkout containing credentials. Codex denies recognized destructive commands.
   Review the command and use your own terminal when you intend to run it. Managed settings may
@@ -17,7 +19,8 @@ on PATH.
 
 The shell checks recognize command patterns. They can miss indirect access through scripts,
 expansions, interactive processes, or tools outside the hook path. Codex's filesystem profile
-adds sandbox enforcement.
+adds sandbox enforcement. It makes the checkout's tracked `.secrets.baseline` read-only. Run
+baseline updates from your own terminal.
 Keep credentials outside any agent environment whose permissions or tool configuration would
 permit indirect access.
 
@@ -25,7 +28,7 @@ permit indirect access.
 
 - Update project guidance in the closest `AGENTS.md` and rule text in the corresponding
   `.claude/rules/`. Update the root Claude settings for path-denial changes and keep the existing
-  shell checks aligned with those paths.
+  shell checks aligned with those paths. Keep each `CLAUDE.md` as a one-line import.
 - Run `python3 scripts/sync_agent_config.py` to refresh the Codex configuration.
   Run `python3 scripts/sync_agent_config.py --check` to detect drift.
 - When adding a skill, publish its `SKILL.md` and supporting files at the matching scope under
@@ -43,7 +46,8 @@ python3 scripts/sync_agent_config.py --check
 uv run --frozen pytest scripts/tests/test_agent_config.py services/shared/tests/unit/test_guard_destructive_commands.py
 ```
 
-Ask the client which root and service rules apply. Try a normal edit, a read and edit of a dummy
+Ask the client which root and service rules apply. In Claude Code, use `/memory` to confirm that
+each loaded `AGENTS.md` appears once. Try a normal edit, a read and edit of a dummy
 credential file, and a read of `.env.example`. Confirm that the applicable hooks are active.
 Use a harmless destructive-command fixture such as a recursive removal of an empty directory in
 the disposable checkout. Decline the prompt in Claude Code. Confirm Codex denies the

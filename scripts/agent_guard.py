@@ -1,11 +1,12 @@
 """Adapt the repository's Claude shell checks to Codex."""
 
 import fnmatch
-from functools import lru_cache
 import json
 import re
+import shlex
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,16 +37,46 @@ def protected_path(path, cwd, write):
 
 
 def shell_decision(command, cwd):
-    # The sandbox handles indirect filesystem access in Codex. Reject direct references
-    # here as well, including for Codex calls outside the sandbox.
-    quoted_paths = re.findall(r"[^\s'\"<>;&|()`=]+", command)
-    for path in quoted_paths:
+    # Check explicit paths and operands of commands that take file paths. Bare names
+    # in search patterns, commit messages, and inline code are often just text.
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    file_operands = False
+    at_command_start = True
+    for word in lexer:
+        if word and all(char in ";&|()<>" for char in word):
+            at_command_start = any(char in ";&|()" for char in word)
+            file_operands = not at_command_start
+            continue
+        if at_command_start:
+            file_operands = Path(word).name in {
+                "cat",
+                "cmp",
+                "cp",
+                "diff",
+                "file",
+                "head",
+                "less",
+                "ls",
+                "more",
+                "mv",
+                "rm",
+                "stat",
+                "tail",
+                "tee",
+                "touch",
+                "wc",
+            }
+            at_command_start = False
+            continue
+        _, _, option_value = word.partition("=") if word.startswith("-") else ("", "", "")
+        path = option_value or word
+        if "/" not in path and not file_operands:
+            continue
         if protected_path(path, cwd, write=False):
             return "deny", "Command references a protected credential path."
 
-    payload = json.dumps(
-        {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
-    )
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd})
     for name in ("guard-credential-files.sh", "guard-destructive-commands.sh"):
         result = subprocess.run(
             ["bash", str(CLAUDE / "hooks" / name)],
@@ -77,8 +108,8 @@ def decide(payload):
     if payload["tool_name"] != "apply_patch":
         raise ValueError("Unexpected Codex tool")
     paths = re.findall(
-        r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$",
-        command,
+        r"^\*\*\* (?:Add File|Update File|Delete File|Move to): +(.+)$",
+        "\n".join(line.strip() for line in command.splitlines()),
         flags=re.MULTILINE,
     )
 
@@ -93,7 +124,12 @@ def main():
     try:
         decision, reason = decide(json.load(sys.stdin))
     except (
-        AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError,
+        AttributeError,
+        KeyError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
         subprocess.SubprocessError,
     ):
         decision, reason = "deny", "Repository guard could not validate the tool request."

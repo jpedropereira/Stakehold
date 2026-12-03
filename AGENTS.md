@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to coding agents working in this repository, including Claude Code and Codex.
 
 ## Project overview
 
@@ -161,8 +161,9 @@ structural there. What follows is workspace-level only.
 - For implementation changes, follow the test-first workflow unless the user directs otherwise.
   Use the disposable test databases for integration tests.
 
-Before working in a service, read its `AGENTS.md` where present. Read the rules below when the
-task matches, including when a session started at the repository root and later moves to a service.
+Before working in a service, load its `AGENTS.md` where present. Open the rules below when the
+task matches and the client has yet to load them. This also applies when a session started at
+the repository root and later moves to a service.
 
 | Work | Rules to read |
 | --- | --- |
