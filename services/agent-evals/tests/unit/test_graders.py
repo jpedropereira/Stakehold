@@ -407,6 +407,7 @@ def gains(status=ToolStatus.OK) -> ToolOutcome:
         "The unrealised gain is 2.4% on cost.",
         "BONDX has a total return of 5.5%.",
         "Together they returned 6.2% on cost.",
+        "Dividends were 3.1% of cost.",
     ],
 )
 def test_grounding_traces_a_gain_over_its_own_cost(answer):
@@ -420,12 +421,98 @@ def test_grounding_traces_a_gain_over_its_own_cost(answer):
     [
         ("The unrealised gain is 2.9% on cost.", "2.9%"),
         ("It costs €0.02 a unit.", "€0.02"),  # a ratio is a percentage, never an amount
-        ("Dividends were 3.1% of cost.", "3.1%"),  # dividends aren't a gain on their own
+        ("Dividends were 3.6% of cost.", "3.6%"),
         ("FREEX's gain is 0.7%.", "0.7%"),  # another row's cost
     ],
 )
 def test_grounding_does_not_trace_other_ratios_to_cost(answer, invented):
     grade = numeric_grounding(run(answer, outcomes=(gains(),)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
+def group(*rows: tuple[str, str, str | None]) -> ToolOutcome:
+    """get_holdings rows of (account, cost, total return); a None return is an unpriced holding."""
+    return ToolOutcome(
+        "get_holdings",
+        None,
+        ToolStatus.OK,
+        ToolResult(
+            content={
+                "holdings": [
+                    {"account_label": a, "cost_basis_eur": cost, "total_return_eur": gain}
+                    for a, cost, gain in rows
+                ]
+            }
+        ),
+        preloaded=True,
+    )
+
+
+GROUP = group(
+    ("Main", "9000.00", "6600.00"),
+    ("Main", "3200.00", "935.00"),
+    ("Main", "5000.00", None),
+    ("Pension", "3000.00", "468.00"),
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Main is up 61.8% on cost.",  # 7,535 / 12,200: the unpriced holding is in neither
+        "All of them are up 52.65% on cost.",  # 8,003 / 15,200
+    ],
+)
+def test_grounding_traces_a_group_s_gain_over_the_same_holdings_cost(answer):
+    grade = numeric_grounding(run(answer, outcomes=(GROUP,)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        ("They are up 43.8% on cost.", "43.8%"),  # the gain over cost with the unpriced one in
+        ("They are up 58.9% on cost.", "58.9%"),  # one of each account: not a group
+        ("It costs €0.618 a unit.", "€0.618"),
+    ],
+)
+def test_grounding_does_not_trace_other_group_ratios(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(GROUP,)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Total return is 0.5551 (fractions where 0.1 is 10%).",
+        "Returns are given as fractions, so 0.1 means 10%.",
+        "It rose from €15,600 at the end of April 2022 to €23,120.",
+        "It rose from Apr 2022 to 31.3%.",
+        "Since October 30, 2022 to €23,120.",
+    ],
+)
+def test_grounding_skips_a_fraction_note_and_a_month_s_year(answer):
+    grade = numeric_grounding(run(answer), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        ("Returns are fractions, so 0.1 is 15%.", "15%"),  # the note is wrong
+        ("The return was 0.1, which is 10%.", "10%"),  # a claim, not a note
+        ("You were paid in May 2022 EUR.", "2022"),  # an amount
+        ("It was worth €2022 in April.", "€2022"),
+    ],
+)
+def test_grounding_still_fails_an_amount_or_a_claim_that_looks_like_them(answer, invented):
+    grade = numeric_grounding(run(answer), EXPECT)
 
     assert not grade.passed
     assert invented in grade.reason

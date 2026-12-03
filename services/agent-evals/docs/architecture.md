@@ -19,9 +19,7 @@ Built:
 
 Not built yet:
 
-- the voice judge's calibration record and the `voice` baseline: both wait on a person starting
-  the paid runs (PD-18). Expect calibration to overstate the judge: the rubric was edited to match
-  some labels, and some of its examples resemble held-out items;
+- the `voice` baseline, which waits on a person starting the paid run (PD-18);
 - the CI workflow (PD-19);
 - the multi-model matrix loop, and export to Phoenix.
 
@@ -520,10 +518,13 @@ Decisions, and what each grader doesn't do yet:
   - **A TWR growth factor quoted as a return is traceable**, as a percentage only: g at a
     series endpoint gives g − 1 ("1.6125, so 61.25%"). Haiku 5.5 quoted it that way, correctly,
     in two cases. The endpoint rule above still holds: a mid-series factor traces nothing.
-  - **A gain over its own cost is traceable**, as a percentage only: `unrealized_return_eur` or
-    `total_return_eur` over the `cost_basis_eur` of the same record. `get_holdings` leaves out the
-    unrealized return's percentage, and Haiku 5.5 worked it out correctly ("2.4% on cost"). Never
-    one record's gain over another's cost, and never dividends over cost.
+  - **A gain over its own cost is traceable**, as a percentage only: `unrealized_return_eur`,
+    `dividends_received_eur` or `total_return_eur` over the `cost_basis_eur` of the same record, or
+    summed over one account's records or all of them ("Main is up 61.8%"). Haiku 5.5 worked these
+    out correctly. Never over any other subset, which would let coincidences in, and never one
+    record's gain over another's cost. An unpriced holding is left out of both sums.
+  - **"April 2022" is a date**, so "April 2022 to €23,120" isn't a range of amounts. A true note
+    such as "fractions where 0.1 is 10%" isn't a figure either; a false one is.
   - **A series column's change between its endpoints is traceable**, as an amount: the last
     `_eur` value less the first ("€22,976.00 → €23,120.00, up €144.00"). Asked how the value
     moved through today, Sonnet 5.5 narrowed the series to September–October and quoted exactly
@@ -649,6 +650,14 @@ Rules that make a judge trustworthy:
   pydantic-ai gives no usage for it; the run errors, so its cost is small and visible. The
   calibration set is small: about five held-out items per dimension, so one disagreement moves a
   dimension by about 20 points. The set grows where disagreements cluster.
+- **The judge is lenient on Pedro's real answers in ways calibration doesn't show.** It agreed with
+  77 of 78 held-out judgements, but some rubric examples resemble held-out items and the rubric
+  was edited to match some labels. On real answers it passed "A 31% figure means large moves in
+  both directions, and the largest falls are the part of that you would feel most", which a person
+  fails on "numbers do the talking" (an adjective with nothing to compare). The rubric already
+  covers that, so no example was added: it would teach the one case. So a 100% voice rate means
+  the judge found nothing, not that the voice is right. The calibration set should grow from real
+  answers like this one.
 
 ## Runner
 
