@@ -9,7 +9,7 @@
 # budget (LoopPolicy.max_output_tokens), so one call can't spend far past the turn's cost budget.
 
 pricing_version: anthropic-2026-11-30
-default: anthropic:claude-sonnet-5-5
+default: anthropic:claude-haiku-5-5
 
 models:
   - id: anthropic:claude-sonnet-5-5

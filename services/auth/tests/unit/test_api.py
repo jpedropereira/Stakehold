@@ -562,3 +562,42 @@ def test_a_delegated_token_verifies_against_the_published_jwks(client, audience)
     jwks = test_client.get("/.well-known/jwks.json").json()
 
     assert _verify(token, jwks, audience=audience)["sub"] == user_id
+
+
+# --- consent:write tokens (PD-26) ---------------------------------------------
+
+
+def test_delegate_mints_a_consent_write_token_only_when_asked(client):
+    test_client, settings = client
+    _signup(test_client, settings)
+
+    response = test_client.post(
+        "/tokens/delegate",
+        headers={"X-Internal-Secret": settings.internal_secret},
+        json={"scope": "consent:write"},
+    )
+
+    assert response.status_code == 200
+    claims = jwt.decode(
+        response.json()["access_token"],
+        SIGNING_KEY.private_key.public_key(),
+        algorithms=["EdDSA"],
+        audience="agent",
+    )
+    assert claims["scope"] == "consent:write"
+    assert claims["aud"] == ["agent"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"scope": "portfolio:write"}, {"scope": "portfolio:read consent:write"}, {"user_id": "x"}],
+)
+def test_delegate_refuses_a_scope_it_does_not_mint(client, body):
+    test_client, settings = client
+    _signup(test_client, settings)
+
+    response = test_client.post(
+        "/tokens/delegate", headers={"X-Internal-Secret": settings.internal_secret}, json=body
+    )
+
+    assert response.status_code == 422

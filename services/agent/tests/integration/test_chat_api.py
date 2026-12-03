@@ -92,6 +92,13 @@ def headers(signer):
 
 
 @pytest.fixture
+def write_headers(signer):
+    """What web sends to save consent: a token that can do that and nothing else."""
+    token = signer.mint(scope="consent:write", aud=["agent"])
+    return {"X-Internal-Secret": _SECRET, "Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
 async def allowed(consent, user_id):
     """The user has opted in to cloud models."""
     return await consent.record_change(user_id, Policy.CLOUD_ALLOWED, text_version=_CONSENT_TEXT)
@@ -206,6 +213,9 @@ async def test_every_chat_route_needs_the_secret_and_the_token(client, headers, 
 
     assert (await client.post("/conversations", headers=partial)).status_code == 401
     assert (await client.get("/conversations", headers=partial)).status_code == 401
+    assert (await client.get("/consent", headers=partial)).status_code == 401
+    consent_body = {"policy": "off", "text_version": _CONSENT_TEXT}
+    assert (await client.put("/consent", headers=partial, json=consent_body)).status_code == 401
 
 
 async def test_a_conversation_whose_persona_is_gone_refuses_messages_and_keeps_nothing(
@@ -248,7 +258,7 @@ async def test_a_message_streams_the_run_and_records_it(
         "text_delta",
         "run_completed",
     ]
-    assert got[0][1]["model"] == "anthropic:claude-sonnet-5-5"
+    assert got[0][1]["model"] == "anthropic:claude-haiku-5-5"
     assert got[1][1] == {
         "type": "tool_started",
         "name": "get_holdings",
@@ -265,7 +275,7 @@ async def test_a_message_streams_the_run_and_records_it(
     run_id = got[0][1]["run_id"]
     status, outcome, model, adapter, prompt_hash, consent_id, page = run_row(pg_connect, run_id)
     assert (status, outcome) == ("completed", "answered")
-    assert (model, adapter) == ("anthropic:claude-sonnet-5-5", "anthropic")
+    assert (model, adapter) == ("anthropic:claude-haiku-5-5", "anthropic")
     assert len(prompt_hash) == 64
     assert consent_id == allowed.id
     assert page == {"route": "/risk"}
@@ -383,6 +393,110 @@ async def test_local_only_with_no_local_model_ends_with_no_permitted_model(
     assert run_row(pg_connect, turn["run_id"])[5] == change.id
 
 
+async def test_a_user_who_never_chose_reads_as_off(client, headers):
+    response = await client.get("/consent", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == {"policy": "off", "text_version": None, "set_at": None}
+
+
+@pytest.mark.parametrize("policy", ["off", "local_only", "cloud_allowed"])
+async def test_a_consent_choice_is_saved_and_read_back(
+    client, headers, write_headers, consent, user_id, policy
+):
+    saved = await client.put(
+        "/consent", headers=write_headers, json={"policy": policy, "text_version": _CONSENT_TEXT}
+    )
+    read = await client.get("/consent", headers=headers)
+
+    assert saved.status_code == 200
+    assert saved.json()["policy"] == policy
+    assert saved.json()["text_version"] == _CONSENT_TEXT
+    assert saved.json()["set_at"] is not None
+    assert read.json() == saved.json()
+    assert (await consent.current_policy(user_id)) == Policy(policy)
+
+
+async def test_the_latest_consent_choice_is_the_one_in_force(client, headers, write_headers):
+    for policy in ("cloud_allowed", "off"):
+        await client.put(
+            "/consent",
+            headers=write_headers,
+            json={"policy": policy, "text_version": _CONSENT_TEXT},
+        )
+
+    assert (await client.get("/consent", headers=headers)).json()["policy"] == "off"
+
+
+async def test_consent_set_through_the_api_lets_a_turn_run(client, headers, write_headers, models):
+    await client.put(
+        "/consent",
+        headers=write_headers,
+        json={"policy": "cloud_allowed", "text_version": _CONSENT_TEXT},
+    )
+    conversation_id = await new_conversation(client, headers)
+    models.run(answer("You hold two funds."))
+
+    got = events(await send(client, headers, conversation_id))
+
+    assert got[0][0] == "run_started"
+    assert got[-1][0] == "run_completed"
+
+
+async def test_one_user_s_consent_is_not_another_s(client, headers, write_headers, signer):
+    other = {
+        "X-Internal-Secret": _SECRET,
+        "Authorization": f"Bearer {signer.mint(sub=str(uuid.uuid4()))}",
+    }
+    await client.put(
+        "/consent",
+        headers=write_headers,
+        json={"policy": "cloud_allowed", "text_version": _CONSENT_TEXT},
+    )
+
+    assert (await client.get("/consent", headers=other)).json()["policy"] == "off"
+
+
+async def test_the_chat_token_cannot_change_consent(client, headers, consent, user_id):
+    body = {"policy": "cloud_allowed", "text_version": _CONSENT_TEXT}
+
+    response = await client.put("/consent", headers=headers, json=body)
+
+    assert response.status_code == 401
+    assert (await consent.current(user_id)) is None
+
+
+async def test_the_consent_token_cannot_read_or_chat(client, write_headers):
+    assert (await client.get("/consent", headers=write_headers)).status_code == 401
+    assert (await client.get("/conversations", headers=write_headers)).status_code == 401
+    assert (await client.post("/conversations", headers=write_headers)).status_code == 401
+
+
+async def test_saving_consent_needs_the_internal_secret_too(client, write_headers):
+    partial = {k: v for k, v in write_headers.items() if k != "X-Internal-Secret"}
+    body = {"policy": "off", "text_version": _CONSENT_TEXT}
+
+    assert (await client.put("/consent", headers=partial, json=body)).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"policy": "everything", "text_version": _CONSENT_TEXT},
+        {"policy": "off", "text_version": ""},
+        {"policy": "off"},
+        {"policy": "off", "text_version": _CONSENT_TEXT, "user_id": str(uuid.uuid4())},
+    ],
+)
+async def test_a_bad_consent_body_is_refused_and_nothing_is_saved(
+    client, write_headers, consent, user_id, body
+):
+    response = await client.put("/consent", headers=write_headers, json=body)
+
+    assert response.status_code == 422
+    assert (await consent.current(user_id)) is None
+
+
 # -- one run per conversation -------------------------------------------------------------------
 
 
@@ -470,7 +584,7 @@ async def test_a_model_that_can_t_be_built_ends_the_run_failed_after_run_started
 
     # Every run starts with run_started, even one that fails before the runner exists.
     assert [name for name, _ in got] == ["run_started", "run_failed"]
-    assert got[0][1]["model"] == "anthropic:claude-sonnet-5-5"
+    assert got[0][1]["model"] == "anthropic:claude-haiku-5-5"
     assert got[1][1]["reason"] == "error:RuntimeError"
     assert run_row(pg_connect, got[0][1]["run_id"])[:2] == ("failed", "error:RuntimeError")
 

@@ -20,11 +20,13 @@ from web.api.holdings import router as holdings_router
 from web.api.htmx import htmx_or_redirect
 from web.api.labs import router as labs_router
 from web.api.overview import router as overview_router
+from web.api.pedro import router as pedro_router
 from web.api.portfolio import router as portfolio_router
 from web.api.risk import router as risk_router
 from web.api.routes import health_router, router
 from web.api.saved_labs import router as saved_labs_router
 from web.api.security_headers import SecurityHeadersMiddleware, apply_security_headers
+from web.api.settings_page import router as settings_page_router
 from web.api.theme import router as theme_router
 from web.api.theme import theme_context
 from web.api.tickers import router as tickers_router
@@ -136,8 +138,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(editing_router)
     app.include_router(account_rename_router)
     app.include_router(theme_router)
+    app.include_router(settings_page_router)
     app.include_router(tickers_router)
     app.include_router(glossary_router)
+    app.include_router(pedro_router)
 
     @app.exception_handler(AuthRequired)
     async def _auth_required(request: Request, _exc: AuthRequired) -> Response:

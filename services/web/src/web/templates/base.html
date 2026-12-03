@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="{{ asset_url('/static/web.css') }}">
   {# After web.css: its grid columns lift .card's width cap (UX-11). #}
   <link rel="stylesheet" href="{{ asset_url('/static/layout.css') }}">
+  {% if user %}<link rel="stylesheet" href="{{ asset_url('/static/pedro.css') }}">{% endif %}
   {# htmx otherwise injects an inline <style> for its indicators, which the strict CSP blocks;
      web.css carries those rules instead. Read by htmx itself, so no inline script. A section
      swap pushes its URL (UX-10); with no history cache, htmx doesn't snapshot the page into
@@ -36,8 +37,15 @@
   <script src="{{ asset_url('/static/theme.js') }}" defer></script>
   <script src="{{ asset_url('/static/ticker_tooltip.js') }}" defer></script>
   <script src="{{ asset_url('/static/account_menu.js') }}" defer></script>
+  {% if user %}<script src="{{ asset_url('/static/pedro_panel.js') }}" defer></script>{% endif %}
 </head>
-<body>
+{#- Pedro's panel (PD-25, chat-ui.md): the page it's asked from, and whether it was left open.
+      The cookie is the script's (not HttpOnly, holds nothing sensitive), read here so an open
+      panel is in the first paint, as the theme is. The body's class is what lays the page out
+      for it, so it's set here too. -#}
+{%- set pedro_here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+{%- set pedro_open = request.cookies.get("stakehold_pedro") == "open" %}
+<body{% if pedro_open and user and not pedro_page %} class="pedro-open"{% endif %}>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="site-header-inner">
@@ -62,10 +70,17 @@
            opens and closes without JS; static/account_menu.js only adds Escape, an outside
            click and focus leaving it as ways to close. Ordinary links and forms, so no ARIA
            menu roles. #}
+        {# A link, so without JS it opens /pedro; static/pedro_panel.js turns it into the
+           panel's toggle. Secondary, not gold: gold is Send's, inside the panel. #}
+        {% if not pedro_page %}
+        <a href="/pedro?from={{ pedro_here|urlencode }}" class="btn btn-secondary pedro-toggle" data-pedro-toggle
+           aria-controls="pedro-panel" aria-expanded="{{ 'true' if pedro_open else 'false' }}"><span class="pedro-toggle-long">Ask Pedro</span><span class="pedro-toggle-short">Pedro</span></a>
+        {% endif %}
         <details class="account-menu">
           <summary><span class="user-name">{{ user.display_name }}</span></summary>
           <div class="account-menu-panel">
             {% if user.is_admin %}<a href="/admin"{% if nav_active == "admin" %} aria-current="page"{% endif %}>Admin</a>{% endif %}
+            <a href="/settings/pedro"{% if nav_active == "settings" %} aria-current="page"{% endif %}>Settings</a>
             {% if csrf_token is defined %}{{ theme_toggle() }}{% endif %}
             <form action="/logout" method="post" class="logout-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -81,6 +96,26 @@
   <main id="main" class="page" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
+  {% if user and not pedro_page %}
+  {#- Its body loads only when it opens (GET /pedro/panel), so a page view never calls agent.
+      Until then the panel has its own close button and, in a template, what to show if the load fails:
+      without them a failed load would leave a phone with no way out. Not "once": reopening the
+      panel retries (pedro_panel.js asks only while the body is missing). -#}
+  <aside id="pedro-panel" class="pedro-panel" aria-label="Pedro"{% if not pedro_open %} hidden{% endif %}
+         hx-get="/pedro/panel?page={{ pedro_here|urlencode }}" hx-trigger="{{ 'load, pedro-open' if pedro_open else 'pedro-open' }}" hx-swap="innerHTML">
+    <div class="pedro-body">
+      <div class="pedro-head">
+        <h2 class="pedro-title">Pedro</h2>
+        <button type="button" class="btn btn-ghost pedro-close" aria-label="Close Pedro" data-pedro-close>×</button>
+      </div>
+      <p class="pedro-loading" data-pedro-loading>Loading Pedro…</p>
+      <div class="pedro-notice" role="alert" data-pedro-load-slot></div>
+      <template data-pedro-load-failed>
+        {% call banner("error") %}<strong>Couldn't load Pedro.</strong> Your pages work as usual. <button type="button" class="btn btn-secondary" data-pedro-reload>Try again</button>{% endcall %}
+      </template>
+    </div>
+  </aside>
+  {% endif %}
   {# Says what a section swap changed (UX-10, static/section_swap.js), outside every region it
      could replace, so the announcement survives the swap. #}
   <p id="swap-status" role="status" class="visually-hidden"></p>

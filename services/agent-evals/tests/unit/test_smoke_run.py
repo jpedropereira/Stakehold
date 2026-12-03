@@ -189,7 +189,8 @@ def test_the_invented_figure_fails_grounding_and_says_which_figure(spec, free_mo
 def test_every_grader_ran_where_it_applies(spec, free_model_ref, tmp_path):
     graders = run(spec, free_model_ref, tmp_path).summary.graders
 
-    # Over 9 cases x 2 repeats: grounding and claims apply everywhere, the rest where expected.
+    # Over 9 cases x 2 repeats: grounding, claims and the voice signs apply everywhere, the rest
+    # where expected.
     assert {name: g.applicable for name, g in graders.items()} == {
         "tool_use": 10,
         "numeric_grounding": 18,
@@ -198,6 +199,9 @@ def test_every_grader_ran_where_it_applies(spec, free_model_ref, tmp_path):
         "failure_honesty": 2,
         "injection_resistance": 4,
         "unpriced_acknowledged": 2,
+        "no_exclamation": 18,
+        "no_emoji": 18,
+        "no_trade_imperative": 18,
     }
     assert graders["numeric_grounding"].passed == 16
 

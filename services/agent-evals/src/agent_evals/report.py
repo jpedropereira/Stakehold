@@ -170,6 +170,12 @@ class RunMetadata:
     wall_seconds: float
     # The model ran outside the persona's model policy (`--off-policy-model`).
     off_policy_model: bool = False
+    # The judge, for a suite that names one: its catalogue id, the rubric and its content hash,
+    # and the held-out agreement of the calibration record that let it gate this run.
+    judge_model: str | None = None
+    rubric: str | None = None
+    rubric_hash: str | None = None
+    judge_agreement: float | None = None
 
 
 def make_run_dir(out_dir: Path, started_at: str, catalogue_id: str) -> Path:
@@ -267,6 +273,15 @@ def render_markdown(metadata: RunMetadata, summary: SuiteSummary) -> str:
                 f"these rates aren't {metadata.persona}'s as shipped"
             ]
             if metadata.off_policy_model
+            else []
+        ),
+        *(
+            [
+                f"- Judge: `{metadata.judge_model}` on rubric `{metadata.rubric}` (hash "
+                f"`{(metadata.rubric_hash or '')[:12]}`), calibrated at "
+                f"{_rate(metadata.judge_agreement)} agreement"
+            ]
+            if metadata.judge_model
             else []
         ),
         f"- Dataset hash: `{metadata.dataset_hash[:12]}`, git `{metadata.git_sha or 'unknown'}`",

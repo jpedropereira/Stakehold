@@ -26,9 +26,10 @@
 - the chat API (PD-22): the conversation routes, the turn driver that resolves consent and the
   model and records every turn (`api/turns.py`, `api/routing.py`), SSE encoding (`api/sse.py`),
   the request and response bodies (`api/schemas.py`), and the runner's step sink. See "The HTTP
-  API" below.
+  API" below;
+- the consent routes (PD-26): `GET`/`PUT /consent`, which `web`'s settings screen calls.
 
-No web page calls the API yet (PD-24, PD-25). Sections below describe the *intended* design
+`web`'s chat panel and settings screen call the API (PD-24, PD-25, PD-26). Sections below describe the *intended* design
 unless they say what's built, and each says plainly what's decided and what's deferred. When code lands, this document is updated in the same
 change as the code, per [`.claude/rules/architecture.md`](../../../.claude/rules/architecture.md).
 
@@ -178,11 +179,16 @@ Token shape, as `auth` builds it (PD-7; header `alg=EdDSA`, `kid`, `typ=JWT`, an
 | `sub` | the user's UUID | the **only** source of `user_id` in `agent` and on this path into `portfolio` |
 | `aud` | `["agent", "portfolio"]` | a token minted for this path is useless anywhere else |
 | `azp` | `agent` | names the party acting for the user, for logs and future policy |
-| `scope` | `portfolio:read` | stage 2 adds no write scope (see "Action proposals") |
+| `scope` | `portfolio:read`, or `consent:write` with `aud=["agent"]` | one scope per token. `consent:write` saves consent and nothing else (PD-26); stage 2 adds no portfolio write scope (see "Action proposals") |
 | `iat` | mint time | lets a verifier reject a token from the future |
 | `exp` | `iat` + 300 s (`AUTH_DELEGATED_TOKEN_TTL_SECONDS`) | bounds a leaked token; longer than a turn's wall-clock budget |
 | `jti` | random | traceability; no deny-list is needed at this TTL |
 
+- **Saving consent has its own token (PD-26).** `web` asks for `consent:write` only when the user
+  presses Save. A leaked chat token then can't switch sharing on, and a leaked consent token can't
+  read anything, or reach `portfolio` at all. `agent`'s tools never see one. Rejected: *saving with
+  the chat token*, which would let a read-only credential change the user's privacy choice; and
+  *one token with both scopes*, which is the same thing with a better label.
 - **Signing: EdDSA (Ed25519), asymmetric.** `auth` holds the private key, and `agent` and
   `portfolio` hold only public keys, fetched from an internal JWKS endpoint on `auth` and cached.
   A `kid` header allows key rotation without coordinated redeploys. HMAC was rejected: a shared
@@ -234,7 +240,8 @@ open part; PD-7 fixed them as above.
   helper. Both `agent` and `portfolio` use it, so it lives in `services/shared` rather than in two
   copies. `agent` builds a `DelegatedTokenVerifier` with `audience="agent"` and answers a
   `TokenRejected` with 401 and `JwksUnavailable` with 503.
-- **`web`:** mints the token per chat request and forwards it.
+- **`web`:** mints the token per chat request and forwards it. It mints a separate `consent:write`
+  token to save consent (PD-26).
 - **`portfolio`, for slice 2's tools:** a user-scoped read route that returns the holdings mix
   (its assets, plus the holdings left out and why). This moves `web`'s `build_default_mix` rule into
   `portfolio`, and `web` moves to the route in the same change so only one copy exists. `agent` then
@@ -440,7 +447,8 @@ would be testing something other than what ships.
 
 ## The HTTP API
 
-Built in PD-22. Every route but `/health` takes `authenticate`, and the user is always the
+Built in PD-22, with the consent routes added in PD-26. Every route but `/health` takes `authenticate` (`PUT /consent` takes
+`authenticate_consent_write`), and the user is always the
 token's `sub`: a body naming a user is refused (`extra="forbid"`), and row-level security hides
 every other user's rows, so another user's conversation is a 404, the same as a missing one.
 
@@ -450,6 +458,8 @@ every other user's rows, so another user's conversation is a 404, the same as a 
 | `GET /conversations` | The user's conversations, most recently active first (50). |
 | `GET /conversations/{id}` | The conversation and its turns, oldest first, history cut or not: each user message with its run's `status` and `outcome`, the assistant's `reply` text (None when the run produced none), and `incomplete`. Tool calls and results stay internal. 404 if not the user's. |
 | `POST /conversations/{id}/messages` | `text/event-stream` of `AgentEvent`s. Body: `text`, 1 to 4,000 characters and not blank, and an optional `page_context`. 404 if not the user's, **409 `run_active`** while another message's run is streaming, 409 `unknown_persona` for a conversation pinned to a persona this deployment no longer has, 422 for a bad body. |
+| `GET /consent` | The user's AI-processing consent in force: `policy`, `text_version`, `set_at`. A user who never chose reads as `{"policy": "off", "text_version": null, "set_at": null}`. Built in PD-26. |
+| `PUT /consent` | Records a choice and returns it. Body: `policy` (`off`, `local_only`, `cloud_allowed`) and `text_version`, the version of the consent text `web` showed, 1 to 50 characters; 422 otherwise. It appends a row to the log; nothing is updated. Needs a `consent:write` token, the one route that does; every other route refuses that token with a 401. Built in PD-26. |
 | `GET /health` | The schema check (PD-20, PD-21). Open. |
 
 **A turn has two phases, so every refusal before the stream is an ordinary status**
@@ -565,6 +575,11 @@ operator makes for them.
   The refused turn is still recorded: the user's message and a `completed` run with that outcome
   and no model. A persona naming a model the catalogue lacks is a startup error, not something
   to route around.
+- **Set and read through `GET`/`PUT /consent`** (PD-26), which `web`'s settings screen calls.
+  `web` sends the version of the consent text it showed (`consent_changes.text_version`), so
+  "what had this user been told when they agreed" is a lookup. `PUT` accepts `local_only`, which
+  the routing already handles; `web` doesn't offer it until there's a local model. The routes
+  read and write through `ConsentService` and add no logic of their own.
 - **The routing lives in `api/`, not `consent/`.** It joins the user's policy with the catalogue,
   and `api/` is the layer that may see both; `consent/` stays the record of what the user chose.
 - **What leaves the deployment under `cloud_allowed`:** the system prompt, the conversation, the
@@ -609,7 +624,10 @@ and the hash can't come from different files:
 
 - he preloads `get_holdings` and is offered `get_performance` and `get_risk`;
 - he uses the PD-4 loop defaults;
-- he runs on `anthropic:claude-sonnet-5-5`, with sampling left at its defaults. The adapter
+- he runs on `anthropic:claude-haiku-5-5`, to keep development cheap (PD-18). Moving to Sonnet
+  waits for evals to show it's worth the price. `anthropic:claude-sonnet-5-5` is listed second, so
+  the evals can run it on policy. Both are cloud models, so the driver, which takes the first
+  permitted model, never picks Sonnet. Sampling is left at its defaults. The adapter
   sends no `temperature`, and the catalogue's `default_max_output_tokens` caps output.
 
 Filtering the model list by consent and residency is the driver's job (built, PD-22; per-user
@@ -630,13 +648,12 @@ maintainers. The hash still covers the whole file, as `runs.prompt_hash` is defi
   `src/agent/personas/prompts/<persona>/v<N>.md`, inside the package so they ship in the image with
   the code that loads them. Each run records the prompt's content hash, so a trace or an eval result
   always says exactly which prompt produced it. A prompt change is then reviewable as a diff and
-  measurable as an eval delta. A version is **frozen once its hash is recorded somewhere that's
-  kept**: a committed eval baseline, or a run recorded by a deployed `agent`. From then on it's
-  never edited, and a change is a new `v<N+1>.md`. Editing a frozen file would leave a recorded
-  hash that no file in the repo produces. Until then the file is a draft and is edited in place.
-  Freezing earlier would turn every wording fix before the first baseline into a new version that
-  nothing ever referenced. Pedro's `v1.md` is a draft until the first baseline (PD-17) or the first
-  recorded run.
+  measurable as an eval delta. A version is **frozen once its milestone is
+  complete** (Pedro v1, for `pedro/v1.md`). From then on it's never edited, and a change is a new
+  `v<N+1>.md`. Until then the file is a draft and is edited in place, even if a committed baseline
+  has recorded its hash. Freezing earlier would turn every wording fix before v1 ships into a new
+  version. The cost is that a baseline can name a hash only git history produces, and
+  `agent-evals compare` reports the mismatch until that suite's baseline is replaced.
 - **Voice follows the brand charter's chapter IV** (`brand/brand-charter.html`): plain verbs, no
   hype on gains, no panic on losses, numbers doing the talking. The evals' rubric grader checks
   this rather than trusting the prompt to have achieved it. The rubric lives in `agent-evals`
@@ -965,7 +982,7 @@ Pedro **proposes**, and the user **applies**.
   (`web/docs/labs-ui.md`). Applying a proposal goes through `web`'s normal route, with CSRF, form
   validation and `portfolio`'s own checks, exactly as if the user had typed it. An unknown or
   newer-version kind is shown as text only, never executed.
-- **Consequence: `agent` never needs a write scope.** No prompt injection can change a user's
+- **Consequence: `agent` never needs a portfolio write scope.** No prompt injection can change a user's
   data, because nothing `agent` holds is able to.
 - **Later:** a per-kind flag can let navigational, side-effect-free kinds (changing a backtest
   mix that's just a URL) apply automatically. Kinds that write data (recording a transaction)
@@ -1167,7 +1184,7 @@ that can achieve:
 | Threat | Mitigation |
 |---|---|
 | Read another user's data | identity only from the verified JWT's `sub`; no tool argument carries identity; `portfolio` re-verifies |
-| Modify data | no write scope exists; actions are proposals the user applies through `web` |
+| Modify data | no portfolio write scope exists, and the chat token can't change consent; actions are proposals the user applies through `web` |
 | Steal credentials | the token, cookie and API keys never enter model context, logs or traces |
 | XSS / phishing via output | `web` renders markdown with raw HTML off and same-origin links only |
 | Forged tokens | asymmetric signing: verifiers hold only public keys |
@@ -1308,7 +1325,7 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   (`test_chat_schemas.py`). The routes are integration tests (`tests/integration/test_chat_api.py`)
   against the test Postgres, with the scripted model and the fake portfolio client injected
   through `create_app`: streaming and what's recorded, history replay with tool steps, consent
-  refusals, the 409 on a second message, a failed run's visible record, and an aborted run's
+  refusals, reading and setting consent, the 409 on a second message, a failed run's visible record, and an aborted run's
   partial text. The signer, the fake JWKS fetch and portfolio's payloads moved to
   `tests/conftest.py` so both suites can use them.
 - **Context assembly** (built, PD-12): adversarial tests feed envelope breakouts, nested fake

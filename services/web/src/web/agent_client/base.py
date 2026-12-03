@@ -12,7 +12,22 @@ it's stage 2, nothing emits it in v1, and the parser skips it (chat-ui.md, "Acti
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal, Protocol
+
+# agent's consent policies (agent/docs/architecture.md, "Consent and model routing").
+Policy = Literal["off", "local_only", "cloud_allowed"]
+POLICIES: tuple[Policy, ...] = ("off", "local_only", "cloud_allowed")
+
+
+@dataclass(frozen=True)
+class ConsentState:
+    """The user's AI-processing consent in force. A user who never chose is `off`, with no
+    version or time."""
+
+    policy: Policy
+    text_version: str | None
+    set_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -106,8 +121,11 @@ TERMINAL_EVENTS = (RunCompleted, BudgetExceeded, RunFailed, ConsentRequired, NoP
 
 
 class AgentClient(Protocol):
-    """agent's chat API. Every call carries the delegated token for the user it acts for: agent
-    takes the user's identity from the token's subject and from nothing else."""
+    """agent's chat API and consent routes. Every call carries the delegated token for the user it
+    acts for: agent takes the user's identity from the token's subject and from nothing else."""
+
+    # Whether this deployment has an agent at all, known without a call or a token.
+    configured: bool
 
     async def list_conversations(self, *, token: str) -> list[Conversation]:
         """Newest first, by last activity."""
@@ -131,3 +149,9 @@ class AgentClient(Protocol):
         answer began; iterating raises StreamInterrupted when one began and broke. Leaving the
         context early closes the stream, which agent records as an aborted run."""
         ...
+
+    async def get_consent(self, *, token: str) -> ConsentState: ...
+
+    async def set_consent(
+        self, *, token: str, policy: Policy, text_version: str
+    ) -> ConsentState: ...

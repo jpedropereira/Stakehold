@@ -188,6 +188,7 @@ _ERROR_LEADS = {
     "account_rename.html": "Couldn't rename.",
     "labs_save.html": "Couldn't save the lab.",
     "labs_saved_delete.html": "Couldn't delete.",
+    "settings.html": "Couldn't save.",
 }
 
 

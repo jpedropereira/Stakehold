@@ -1321,6 +1321,41 @@ img.logo-on-dark {
   accent-color: var(--text);
 }
 
+/* The settings page's choices (PD-26): one radio per line, the label beside it. The fieldset
+   only groups them, so it carries no box; disabled, it greys the lot while consent can't be
+   read. Ink radios, for the reason the Labs checkboxes give above. */
+.settings-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.settings-form legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+.choice {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.choice input {
+  accent-color: var(--text);
+}
+
+.settings-form fieldset:disabled .choice {
+  cursor: default;
+  color: var(--text-muted);
+}
+
 .labs-series label:has(input:disabled) {
   cursor: default;
 }

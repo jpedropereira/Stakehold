@@ -16,7 +16,7 @@ possible improvements. It's a uv workspace containing five services plus two lib
   HTTP API and a CLI. See [`services/portfolio/docs/architecture.md`](services/portfolio/docs/architecture.md).
 - `services/web/` — the `web` package. Implemented: the user-facing FastAPI + Jinja2 + htmx app
   (auth pages, portfolio entry and view). It owns no data and calls `portfolio`, `data-store` and
-  `auth` on the user's behalf. See [`services/web/docs/architecture.md`](services/web/docs/architecture.md).
+  `auth` on the user's behalf, and `agent` for the AI-processing consent on its settings page. See [`services/web/docs/architecture.md`](services/web/docs/architecture.md).
 - `services/auth/` — the `auth` package. Implemented: Postgres schema (`users`, `sessions`), an
   `auth db init` CLI, and the identity HTTP API (signup, login, logout, session validation).
   See [`services/auth/docs/architecture.md`](services/auth/docs/architecture.md).
@@ -33,15 +33,16 @@ possible improvements. It's a uv workspace containing five services plus two lib
   over a `PortfolioClient`, Pedro's `AgentSpec` (versioned prompt and its hash, tools, model
   policy), persistence (conversations, runs, consent and per-call usage in `app-postgres`,
   under row-level security), and the chat API (conversation routes streaming `AgentEvent`s over
-  SSE, consent checked before every run), which no web page calls yet. See
+  SSE, consent checked before every run), which `web`'s chat panel calls, and the consent routes
+  `web`'s settings screen and panel use. See
   [`services/agent/docs/architecture.md`](services/agent/docs/architecture.md). Has its own scoped
   rules under `services/agent/.claude/rules/` and its own `services/agent/AGENTS.md`.
 - `services/agent-evals/` — the `agent_evals` package. Not a service: the offline eval harness
   for `agent` (depends on `agent`, never the reverse). Partly built: the pydantic-evals harness
-  (synthetic worlds, the task over `AgentRunner`, code graders, cost guard, reports, the
-  `agent-evals` CLI with `run`, `baseline` and `compare`, and a free fake-model smoke run) and
-  Pedro's four suites (`smoke`, `grounding`, `refusals`, `injection`) with their committed
-  baselines. How to run them is in
+  (synthetic worlds, the task over `AgentRunner`, code graders, a calibrated voice judge, cost
+  guard, reports, the `agent-evals` CLI with `run`, `calibrate`, `baseline` and `compare`, and a
+  free fake-model smoke run) and Pedro's five suites (`smoke`, `grounding`, `refusals`,
+  `injection`, `voice`) with their committed baselines. How to run them is in
   [`services/agent-evals/README.md`](services/agent-evals/README.md). It's
   the root `evals` extra, so service images don't install it. See
   [`services/agent-evals/docs/architecture.md`](services/agent-evals/docs/architecture.md). Has its

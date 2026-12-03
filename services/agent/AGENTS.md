@@ -14,7 +14,8 @@ read tools over the `PortfolioClient` port (`clients/`: the HTTP client and an i
 Pedro's `AgentSpec` (`personas/`: the versioned prompt, its hash, his tools and model policy),
 persistence (`db/`, `conversations/`, `consent/` and the Postgres `UsageRecorder`; see
 [`docs/schema.md`](docs/schema.md)), and the chat API (`api/`: the conversation routes, SSE, and
-the turn driver that resolves consent and records every turn). No web page calls it yet. Read
+the turn driver that resolves consent and records every turn), which `web`'s chat panel calls, and
+the consent routes (`GET`/`PUT /consent`), which its settings screen and panel use. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
 pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md). The model port, the

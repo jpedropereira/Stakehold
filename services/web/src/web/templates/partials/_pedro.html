@@ -1,0 +1,75 @@
+{#- Pedro's messages and what an answer's ending adds (chat-ui.md, "Anatomy" and "States").
+    The live stream (api/pedro.py's fragments) and a reloaded conversation both render through
+    these macros, so an ending reads the same either way. `html` is always Markup from
+    pedro_markdown.render_markdown: model text never reaches a template unrendered. Every fixed
+    string follows the charter's chapter IV: plain verbs, no alarm. -#}
+{% from "partials/_banner.html" import banner %}
+
+{# The consent screen (api/settings_page.py). #}
+{% set consent_url = "/settings/pedro" %}
+
+{% macro user_message(text) -%}
+<article class="pedro-msg pedro-msg-user">
+  <span class="visually-hidden">You said:</span>
+  <p>{{ text }}</p>
+</article>
+{%- endmacro %}
+
+{% macro consent_block() -%}
+<div class="pedro-msg pedro-consent">
+  {% call banner("warning") %}<strong>Pedro is off.</strong> To answer, Pedro sends your portfolio's figures to an AI model provider. You choose whether that's allowed. <a href="{{ consent_url }}">Choose in settings</a>{% endcall %}
+</div>
+{%- endmacro %}
+
+{% macro ending_note(ending) -%}
+  {%- if ending.incomplete %}<p class="pedro-note">This answer is incomplete.</p>{% endif %}
+  {%- if ending.kind == "budget" %}
+  <p class="pedro-note">Pedro reached his limit for one answer. A narrower question can go further.</p>
+  {%- elif ending.kind == "running" %}
+  <p class="pedro-note">Pedro is still answering this in another tab. Reload to see the rest.</p>
+  {%- elif ending.kind == "provider" %}
+  {% call banner("error") %}<strong>The AI model provider isn't answering.</strong> Pedro couldn't finish this answer. Send it again, or ask something else.{% endcall %}
+  {%- elif ending.kind == "failed" %}
+  {% call banner("error") %}<strong>Pedro couldn't finish this answer.</strong> Send it again, or ask something else.{% endcall %}
+  {%- endif %}
+{%- endmacro %}
+
+{#- Pedro's message. `live` is the one still streaming: the script replaces it by id, and
+    aria-busy keeps a screen reader from reading it until `done` replaces it without either. -#}
+{% macro answer(html, ending=none, live=false) -%}
+{%- if ending and ending.kind == "consent" %}{{ consent_block() }}
+{%- else -%}
+<article class="pedro-msg pedro-msg-pedro"{% if live %} id="pedro-live" aria-busy="true"{% endif %}>
+  <span class="visually-hidden">Pedro said:</span>
+  {%- if html %}
+  <div class="pedro-text">{{ html }}</div>
+  {%- endif %}
+  {%- if ending %}{{ ending_note(ending) }}{% endif %}
+</article>
+{%- endif %}
+{%- endmacro %}
+
+{#- Why no answer could start. `retry` says what Try again does: "composer" re-sends the
+    textarea's text (a submit button for the composer form, so it works without JS too),
+    "panel" reloads the panel, "page" reloads /pedro. -#}
+{% macro notice(kind, retry=none, retry_url=none) -%}
+  {%- if kind == "unavailable" %}
+  {% call banner("warning") %}<strong>Pedro is unavailable right now.</strong> Your pages work as usual.
+    {%- if retry == "composer" %} <button type="submit" form="pedro-composer" class="btn btn-secondary">Try again</button>
+    {%- elif retry == "panel" %} <button type="button" class="btn btn-secondary" hx-get="{{ retry_url }}" hx-target="#pedro-panel" hx-swap="innerHTML">Try again</button>
+    {%- elif retry == "page" %} <a href="{{ retry_url }}">Try again</a>
+    {%- endif %}{% endcall %}
+  {%- elif kind == "busy" %}
+  {% call banner("warning") %}<strong>Pedro is still answering in another tab.</strong> Send this once that answer finishes.{% endcall %}
+  {%- elif kind == "too_long" %}
+  {% call banner("warning") %}<strong>That message is too long.</strong> Keep it under 4,000 characters.{% endcall %}
+  {%- elif kind == "empty" %}
+  {% call banner("warning") %}<strong>Type a question first.</strong> Or pick one of the suggestions.{% endcall %}
+  {%- elif kind == "expired" %}
+  {% call banner("warning") %}<strong>Couldn't send.</strong> The page was open too long. Send it again.{% endcall %}
+  {%- elif kind == "expired_new_chat" %}
+  {% call banner("warning") %}<strong>Couldn't start a new chat.</strong> The page was open too long. Try New chat again.{% endcall %}
+  {%- elif kind == "new_chat_unavailable" %}
+  {% call banner("warning") %}<strong>Couldn't start a new chat.</strong> Try again in a moment.{% endcall %}
+  {%- endif %}
+{%- endmacro %}

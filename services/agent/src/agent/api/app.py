@@ -20,7 +20,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from agent.api.routes import health_router, router
+from agent.api.routes import consent_write_router, health_router, router
 from agent.api.turns import Chat
 from agent.clients.http import HttpPortfolioClient, portfolio_http_client
 from agent.clients.portfolio import PortfolioClient
@@ -167,6 +167,7 @@ def create_app(
     app.state.schema = conninfo_to_dict(settings.database_url).get("user")
     app.include_router(health_router)
     app.include_router(router)
+    app.include_router(consent_write_router)
     return app
 
 

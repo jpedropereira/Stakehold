@@ -136,6 +136,8 @@ its own database would have made it three.
 - `shared.db.aio` — `agent.api`, its pool opened and closed in the FastAPI lifespan.
 - `auth.settings` and `web.settings` — `int_env`/`bool_env` (`web.settings` also uses
   `float_env`).
+- A verifier checks one scope, `portfolio:read` by default; `verify(required_scope=...)` asks for
+  another on one call (agent's consent route, PD-26).
 - `auth.delegation` and `auth.signing` — the claim constants from `delegated_token`.
   `DelegatedTokenVerifier` is used by `portfolio` (on its read routes) and `agent` (on its API),
   each with its own name as `audience`.

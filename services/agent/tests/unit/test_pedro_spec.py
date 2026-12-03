@@ -49,10 +49,10 @@ def test_pedros_prompt_and_its_hash_come_from_one_load_of_v1():
     assert spec.prompt_hash == prompt.sha256
 
 
-def test_pedro_runs_on_sonnet_with_the_default_sampling():
+def test_pedro_runs_on_haiku_first_and_allows_sonnet_with_the_default_sampling():
     policy = pedro_spec().model_policy
 
-    assert policy.models == ("anthropic:claude-sonnet-5-5",)
+    assert policy.models == ("anthropic:claude-haiku-5-5", "anthropic:claude-sonnet-5-5")
     assert policy.sampling == Sampling()
 
 
@@ -122,7 +122,7 @@ async def test_pedro_answers_a_turn_end_to_end(harness, payloads, spans):
         RunCompleted,
     ]
     assert events[0].persona == "pedro"
-    assert events[0].model == "anthropic:claude-sonnet-5-5"
+    assert events[0].model == "anthropic:claude-haiku-5-5"
     finished = h.of(ToolFinished)
     assert [(f.name, f.preloaded, f.status) for f in finished] == [
         ("get_holdings", True, ToolStatus.OK),

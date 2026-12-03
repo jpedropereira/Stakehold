@@ -38,6 +38,10 @@ _METADATA = (
     "pydantic_evals_version",
     "started_at",
     "off_policy_model",
+    "judge_model",
+    "rubric",
+    "rubric_hash",
+    "judge_agreement",
 )
 # A difference here means the two runs didn't measure the same thing.
 _LIKE_FOR_LIKE = {
@@ -46,6 +50,8 @@ _LIKE_FOR_LIKE = {
     "catalogue_id": "model",
     "repeats": "repeats",
     "off_policy_model": "off-policy model",
+    "judge_model": "judge model",
+    "rubric_hash": "rubric",
 }
 
 

@@ -25,8 +25,14 @@ from pathlib import Path
 
 from agent.models.binding import ModelRef
 from agent.personas.spec import AgentSpec
+from agent_evals.calibration import (
+    CALIBRATION_DIR,
+    CalibrationRecord,
+    require_calibrated,
+)
 from agent_evals.cost import DEFAULT_MAX_COST_USD, CostGuard, estimate_cost
-from agent_evals.evaluators import CODE_EVALUATORS, Suite
+from agent_evals.evaluators import CODE_EVALUATORS, BoundVoiceJudge, Suite, VoiceJudge
+from agent_evals.judge import Judge, JudgeConfig, estimate_judge_cost
 from agent_evals.report import (
     RunMetadata,
     RunRecord,
@@ -38,6 +44,7 @@ from agent_evals.report import (
     write_reports,
     write_run_summary,
 )
+from agent_evals.rubrics import Rubric, load_rubric
 from agent_evals.task import ModelFactory, make_task
 from pydantic_evals.lifecycle import CaseLifecycle
 
@@ -52,6 +59,15 @@ class OverCeiling(Exception):
         )
         self.estimate_usd = estimate_usd
         self.ceiling_usd = ceiling_usd
+
+
+@dataclass(frozen=True)
+class _Judged:
+    """A suite's judge, checked before the run: its rubric and the calibration that admits it."""
+
+    config: JudgeConfig
+    rubric: Rubric
+    calibration: CalibrationRecord
 
 
 @dataclass(frozen=True)
@@ -94,6 +110,8 @@ async def run_suites(
     max_concurrency: int = 1,
     prompt_hash: str | None = None,
     off_policy_model: bool = False,
+    judge: JudgeConfig | None = None,
+    calibration_dir: Path = CALIBRATION_DIR,
     clock: Callable[[], float] = time.monotonic,
 ) -> EvalRun:
     names = [d.name for d in datasets]
@@ -114,6 +132,9 @@ async def run_suites(
             spec, model_policy=replace(spec.model_policy, models=(model_ref.catalogue_id,))
         )
 
+    # A judge gates nothing until it's calibrated: checked for every suite before anything runs.
+    judged = {d.name: judge_for(d, judge, calibration_dir) for d in datasets}
+
     # One estimate and one ceiling for the whole run: the suites are one decision to spend.
     estimates: dict[str, Decimal] = {}
     for dataset in datasets:
@@ -122,6 +143,14 @@ async def run_suites(
             estimates[dataset.name] = await estimate_cost(
                 cases, repeats=repeats, spec=spec, model_ref=model_ref
             )
+            suite_judge = judged[dataset.name]
+            if suite_judge is not None:
+                estimates[dataset.name] += estimate_judge_cost(
+                    cases,
+                    rubric=suite_judge.rubric,
+                    model_ref=suite_judge.config.model_ref,
+                    repeats=repeats,
+                )
     estimate = sum(estimates.values(), Decimal(0))
     if estimate > max_cost_usd:
         logger.warning(
@@ -182,6 +211,7 @@ async def run_suites(
                 run_dir=run_dir,
                 estimate=estimates[dataset.name],
                 common=common,
+                judged=judged[dataset.name],
                 clock=clock,
             )
         )
@@ -214,6 +244,7 @@ async def _run_one(
     run_dir: Path,
     estimate: Decimal,
     common: dict,
+    judged: _Judged | None,
     clock: Callable[[], float],
 ) -> SuiteRun:
     suite = dataset.name
@@ -235,12 +266,21 @@ async def _run_one(
     task = make_task(spec=spec, model_factory=model_factory, model_ref=model_ref, guard=guard)
     # Every code grader runs on every suite; a suite file adds only what's its own (a judge).
     # A code grader the suite names as well is dropped, or it would run twice under two names.
+    # The judge, checked calibrated, is bound to this run's guard so its calls count against it.
+    own = [
+        (
+            BoundVoiceJudge(Judge(judged.rubric, judged.config, guard=guard))
+            if isinstance(e, VoiceJudge) and judged is not None
+            else e
+        )
+        for e in _own_evaluators(dataset.evaluators)
+    ]
     graded = Suite(
         name=suite,
         cases=[
             replace(case, evaluators=_own_evaluators(case.evaluators)) for case in dataset.cases
         ],
-        evaluators=[*CODE_EVALUATORS, *_own_evaluators(dataset.evaluators)],
+        evaluators=[*CODE_EVALUATORS, *own],
         report_evaluators=dataset.report_evaluators,
     )
     report = await graded.evaluate(
@@ -269,6 +309,16 @@ async def _run_one(
         started_at=started_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         wall_seconds=round(clock() - start, 3),
         **common,
+        **(
+            {
+                "judge_model": judged.config.model_ref.catalogue_id,
+                "rubric": judged.rubric.ref,
+                "rubric_hash": judged.rubric.sha256,
+                "judge_agreement": judged.calibration.held_out.rate,
+            }
+            if judged is not None
+            else {}
+        ),
     )
     json_path, markdown_path = write_reports(metadata, summary, records, run_dir)
     logger.info(
@@ -284,6 +334,35 @@ async def _run_one(
         json_path,
     )
     return SuiteRun(summary, records, metadata, json_path, markdown_path)
+
+
+def judge_for(dataset: Suite, judge: JudgeConfig | None, calibration_dir: Path) -> _Judged | None:
+    """The suite's judge, checked: the model it names, its rubric, and a passing calibration.
+
+    Raises `ValueError` for a suite the run can't judge as written, and `Uncalibrated` for a
+    judge not shown to agree with the human labels.
+    """
+    if any(isinstance(e, VoiceJudge) for case in dataset.cases for e in case.evaluators):
+        raise ValueError(f"suite {dataset.name!r}: name VoiceJudge for the suite, not per case")
+    named = [e for e in dataset.evaluators if isinstance(e, VoiceJudge)]
+    if not named:
+        return None
+    if len(named) > 1:
+        raise ValueError(f"suite {dataset.name!r} names VoiceJudge more than once")
+    [voice] = named
+    if judge is None:
+        raise ValueError(
+            f"suite {dataset.name!r} names a judge ({voice.model}); pass a judge model"
+        )
+    if judge.model_ref.catalogue_id != voice.model:
+        raise ValueError(
+            f"suite {dataset.name!r} names judge {voice.model}, but the run's judge is "
+            f"{judge.model_ref.catalogue_id}"
+        )
+    name, version = voice.rubric_name_version
+    rubric = load_rubric(name, version)
+    record = require_calibrated(rubric, voice.model, root=calibration_dir)
+    return _Judged(judge, rubric, record)
 
 
 def _own_evaluators(evaluators):

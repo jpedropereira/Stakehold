@@ -148,6 +148,34 @@ def test_a_comparison_that_is_not_like_for_like_says_so():
         assert differs in warnings
 
 
+def judged(report_: dict, *, judge_model="anthropic:claude-haiku-5-5", rubric_hash="r" * 64):
+    report_["metadata"].update(
+        judge_model=judge_model, rubric="voice/v1", rubric_hash=rubric_hash, judge_agreement=0.92
+    )
+    return report_
+
+
+def test_a_baseline_keeps_the_judge_and_rubric_it_was_graded_with():
+    baseline = baseline_of(judged(report(cases={"a": (3, 3)})))
+
+    assert baseline["metadata"]["judge_model"] == "anthropic:claude-haiku-5-5"
+    assert baseline["metadata"]["rubric"] == "voice/v1"
+    assert baseline["metadata"]["rubric_hash"] == "r" * 64
+    assert baseline["metadata"]["judge_agreement"] == 0.92
+
+
+def test_a_comparison_judged_by_another_judge_or_rubric_says_so():
+    before = baseline_of(judged(report(cases={"a": (3, 3)})))
+    other = judged(
+        report(cases={"a": (3, 3)}), judge_model="anthropic:claude-sonnet-5-5", rubric_hash="s" * 64
+    )
+
+    warnings = " ".join(compare(other, before).warnings)
+
+    assert "judge model" in warnings
+    assert "rubric" in warnings
+
+
 def test_a_comparison_with_an_off_policy_run_says_so():
     off_policy = report(cases={"a": (3, 3), "b": (2, 3)})
     off_policy["metadata"]["off_policy_model"] = True

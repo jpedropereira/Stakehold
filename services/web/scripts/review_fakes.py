@@ -333,6 +333,13 @@ def fakes():
                     return AuthResult(user=user, set_cookie=f"stakehold_session={token}; Path=/")
             raise SessionInvalid("no session")
 
+        async def delegate_token(self, *, cookie_header):
+            # review_pedro.FakeAgent answers by token: the review_pedro cookie names the state.
+            for state in ("empty", "down"):
+                if f"review_pedro={state}" in (cookie_header or ""):
+                    return f"pedro-{state}"
+            return "pedro-chat"
+
     # (ticker, quantity, average cost, currency, market value or None while waiting for prices)
     holdings = [
         ("VWCE.DE", "42", "98.40", "EUR", "5124.84"),

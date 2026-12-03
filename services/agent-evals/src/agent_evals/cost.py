@@ -58,7 +58,11 @@ class CostGuard:
         self.spent = Decimal(0)
 
     async def record(self, record: UsageRecord) -> None:
-        self.spent += record.cost_usd
+        self.add(record.cost_usd)
+
+    def add(self, cost_usd: Decimal) -> None:
+        """Spend that isn't an agent run's model call, such as a judge call."""
+        self.spent += cost_usd
 
     @property
     def reached(self) -> bool:

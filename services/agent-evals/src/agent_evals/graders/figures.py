@@ -5,7 +5,8 @@ number with decimals. What isn't treated as a figure, because it's prose rather 
 read from data:
 
 - a plain integer under 100 ("3 holdings", "the last 12 months");
-- a year (1900 to 2100) and a date;
+- a year (1900 to 2100) and a date, "April 2022" included;
+- a true note on how to read a fraction ("fractions where 0.1 is 10%");
 - a number glued to a letter, like the window labels `1Y` and `10Y`.
 
 A number followed by a time unit ("about 2.8 years", "365 days") is a duration: it's a figure
@@ -28,6 +29,17 @@ from agent.context.types import ToolOutcome
 from agent.tools.base import ToolStatus
 
 _DATES = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
+# "April 2022", "Oct 30, 2026": a date, unless the number is an amount or a percentage.
+_MONTH_YEARS = re.compile(
+    r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
+    r"|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s(?:\d{1,2},?\s)?"
+    r"(?:19|20)\d{2}\b(?![.,]\d|\s?(?:%|€|\$|EUR\b|euros?\b|percent\b|per\s+cent\b))"
+)
+# "fractions where 0.1 is 10%": how to read the tools' numbers, not a claim about the portfolio.
+_FRACTION_NOTE = re.compile(
+    r"\bfractions?,?\s(?:where|so)\s(?P<fraction>0\.\d+)\s(?:is|means|=)\s"
+    r"(?P<percent>\d+(?:\.\d+)?)\s?%"
+)
 _FIGURE = re.compile(
     r"""
     (?<![\w.,/])
@@ -91,7 +103,8 @@ class Figure:
 
 
 def figures(text: str) -> list[Figure]:
-    text = _DATES.sub(" ", text)
+    text = _MONTH_YEARS.sub(" ", _DATES.sub(" ", text))
+    text = _FRACTION_NOTE.sub(_drop_true_note, text)
     # Keyed by where the number starts, so a range's first end replaces its bare reading.
     found: dict[int, Figure] = {}
     for match in _FIGURE.finditer(text):
@@ -115,6 +128,11 @@ def figures(text: str) -> list[Figure]:
                 first = _figure(start["num"], None, scale, figure.percent, figure.money)
                 found[start.start("num")] = replace(first, text=start["num"])
     return [found[k] for k in sorted(found)]
+
+
+def _drop_true_note(note: re.Match[str]) -> str:
+    same = Decimal(note["fraction"]) * 100 == Decimal(note["percent"])
+    return " " if same else note.group(0)
 
 
 def _figure(num: str, sign: str | None, scale: str, percent: bool, money: bool) -> Figure:
@@ -227,12 +245,13 @@ class Derived:
     """What simple arithmetic over a run's tool results gives (docs/architecture.md, "The code
     graders as built"). `sums` are amounts, so any figure may quote one: sums of a column's rows,
     and a series column's change from its first row to its last; `shares` are fractions
-    of a total and `returns` are growth factors less one, so only a percentage may quote
-    those."""
+    of a total and `returns` are growth factors less one or a gain over its own cost, so only a
+    percentage may quote those."""
 
     sums: list[Decimal]
     shares: list[Decimal]
-    # A TWR growth factor g at a series endpoint, as the return g - 1: also only a percentage.
+    # A TWR growth factor g at a series endpoint, as the return g - 1, and a gain over the cost
+    # in the same record: also only a percentage.
     returns: list[Decimal]
 
 
@@ -250,6 +269,7 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
             returns.extend(abs(g - 1) for g in _growth_endpoints(outcome.result.content))
             sums.extend(_endpoint_changes(outcome.result.content))
             continue
+        returns.extend(_gains_on_cost(outcome.result.content))
         for column in _columns(outcome.result.content).values():
             if len(column) < 2:
                 continue
@@ -262,6 +282,44 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
             if total:
                 shares.extend(abs(p / total) for p in parts)
     return Derived(sums=[abs(n) for n in sums], shares=shares, returns=returns)
+
+
+# A gain, and the cost it's measured on, as one record (a holding, or the totals) names them.
+_GAINS = ("unrealized_return_eur", "dividends_received_eur", "total_return_eur")
+_COST = "cost_basis_eur"
+
+
+def _gains_on_cost(node: Any) -> Iterator[Decimal]:
+    """Each gain over the cost in the same record ("€240 on a €10,000 cost, 2.4%"), and over the
+    records of one account, or all of a list's ("Main is up 61.8%"): the same records in both.
+    Not over any other subset, since many holdings' subsets would cover nearly any percentage."""
+    if isinstance(node, Mapping):
+        cost = _amount(node.get(_COST))
+        if cost:
+            for key in _GAINS:
+                gain = _amount(node.get(key))
+                if gain is not None:
+                    yield abs(gain / cost)
+        for value in node.values():
+            yield from _gains_on_cost(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _gains_on_cost(item)
+        records = [item for item in node if isinstance(item, Mapping)]
+        labels = {r.get("account_label") for r in records} - {None}
+        groups = [[r for r in records if r.get("account_label") == label] for label in labels]
+        for members in [records, *groups]:
+            yield from _group_gains(members)
+
+
+def _group_gains(records: list[Mapping[str, Any]]) -> Iterator[Decimal]:
+    for key in _GAINS:
+        pairs = [(_amount(r.get(key)), _amount(r.get(_COST))) for r in records]
+        # An unpriced holding has a cost and no gain: it's left out of both.
+        known = [(gain, cost) for gain, cost in pairs if gain is not None and cost is not None]
+        cost = sum((c for _, c in known), Decimal(0))
+        if len(known) > 1 and cost:
+            yield abs(sum((g for g, _ in known), Decimal(0)) / cost)
 
 
 def _endpoint_changes(node: Any) -> Iterator[Decimal]:

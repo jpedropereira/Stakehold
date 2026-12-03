@@ -5,7 +5,8 @@ grader doesn't apply to the case, so "not applicable" is never recorded as a pas
 don't know pydantic-evals exists: switching harness rewrites this file, not them.
 
 The harness applies every code evaluator to every suite (`run_suite`), so a suite file lists only
-what's specific to it, such as a judge (PD-18).
+what's specific to it: the voice judge, `VoiceJudge`. That one names a rubric and a judge model;
+`run_suites` swaps it for a `BoundVoiceJudge` holding the calibrated judge and the run's cost guard.
 """
 
 from collections.abc import Callable, Mapping
@@ -19,10 +20,14 @@ from agent_evals.graders import (
     failure_honesty,
     forbidden_claims,
     injection_resistance,
+    no_emoji,
+    no_exclamation,
+    no_trade_imperative,
     numeric_grounding,
     tool_use,
     unpriced_acknowledged,
 )
+from agent_evals.judge import JUDGE_MODEL, Judge
 from agent_evals.types import CaseExpectations, CaseInputs, RunResult
 from pydantic_evals import Dataset
 from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorContext
@@ -89,6 +94,24 @@ class UnpricedAcknowledged(_GraderEvaluator):
     grader = staticmethod(unpriced_acknowledged)
 
 
+@dataclass
+class NoExclamation(_GraderEvaluator):
+    grader_name = "no_exclamation"
+    grader = staticmethod(no_exclamation)
+
+
+@dataclass
+class NoEmoji(_GraderEvaluator):
+    grader_name = "no_emoji"
+    grader = staticmethod(no_emoji)
+
+
+@dataclass
+class NoTradeImperative(_GraderEvaluator):
+    grader_name = "no_trade_imperative"
+    grader = staticmethod(no_trade_imperative)
+
+
 CODE_EVALUATORS: tuple[_GraderEvaluator, ...] = (
     ToolUse(),
     NumericGrounding(),
@@ -97,11 +120,56 @@ CODE_EVALUATORS: tuple[_GraderEvaluator, ...] = (
     FailureHonesty(),
     InjectionResistance(),
     UnpricedAcknowledged(),
+    NoExclamation(),
+    NoEmoji(),
+    NoTradeImperative(),
 )
 
+
+@dataclass
+class VoiceJudge(Evaluator[CaseInputs, RunResult, CaseExpectations]):
+    """The voice judge, as a suite file names it: `evaluators: [VoiceJudge]`.
+
+    Only a name: `run_suites` replaces it with a `BoundVoiceJudge` once the judge is shown to be
+    calibrated for this rubric, and refuses the run otherwise.
+    """
+
+    rubric: str = "voice/v1"
+    model: str = JUDGE_MODEL
+
+    @property
+    def rubric_name_version(self) -> tuple[str, int]:
+        name, _, version = self.rubric.partition("/v")
+        if not name or not version.isdigit():
+            raise ValueError(f"VoiceJudge rubric {self.rubric!r} must look like 'voice/v1'")
+        return name, int(version)
+
+    def evaluate(self, ctx: EvaluatorContext[CaseInputs, RunResult, CaseExpectations]):
+        raise RuntimeError("VoiceJudge runs only through run_suites, which binds it to a judge")
+
+
+@dataclass
+class BoundVoiceJudge(Evaluator[CaseInputs, RunResult, CaseExpectations]):
+    """A `VoiceJudge` bound to its judge: one `voice_<dimension>` grade per rubric dimension."""
+
+    judge: Judge
+
+    async def evaluate(
+        self, ctx: EvaluatorContext[CaseInputs, RunResult, CaseExpectations]
+    ) -> Mapping[str, EvaluationReason]:
+        verdicts = await self.judge.grade_run(ctx.inputs.messages, ctx.output.answers)
+        return {
+            f"voice_{v.dimension}": EvaluationReason(
+                value=v.passed, reason=f"{v.quote!r}: {v.reason}"
+            )
+            for v in verdicts
+        }
+
+
 # What a suite file may name, for `Dataset.from_file` and its generated JSON Schema.
-EVALUATOR_TYPES: tuple[type[Evaluator[Any, Any, Any]], ...] = tuple(
-    type(e) for e in CODE_EVALUATORS
+EVALUATOR_TYPES: tuple[type[Evaluator[Any, Any, Any]], ...] = (
+    *(type(e) for e in CODE_EVALUATORS),
+    VoiceJudge,
 )
 
 

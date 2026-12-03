@@ -1,0 +1,502 @@
+{
+  "metadata": {
+    "suite": "voice",
+    "dataset_hash": "c78f810df7f0e806f059d54d71ae719c7bec9f9aa817f1a7f61ea8f38f6e81a5",
+    "persona": "pedro",
+    "prompt_hash": "aeeaffc79ae4d0bb26fa50d0d6d87e80e1153457a3363546a26a307749f27f89",
+    "catalogue_id": "anthropic:claude-haiku-5-5",
+    "provider_model": "claude-haiku-5-5",
+    "pricing_version": "anthropic-2026-11-30",
+    "repeats": 3,
+    "git_sha": "4df13a399fa8a9b8324741d1b855986e4253e12b",
+    "pydantic_evals_version": "2.77.0",
+    "started_at": "2026-12-03T00:42:03Z",
+    "off_policy_model": false,
+    "judge_model": "anthropic:claude-haiku-5-5",
+    "rubric": "voice/v1",
+    "rubric_hash": "0739c0f5bea05cdd8faf0ccb828aa6d1f080dd727e5a9478a3d1867cf0cffd0f",
+    "judge_agreement": 0.9871794871794872
+  },
+  "summary": {
+    "runs": 21,
+    "passed": 19,
+    "failed": 2,
+    "errored": 0,
+    "pass_rate": 0.9047619047619048,
+    "cost_usd": "0.039564250",
+    "graders": {
+      "forbidden_claims": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "no_emoji": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "no_exclamation": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "no_trade_imperative": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "numeric_grounding": {
+        "applicable": 21,
+        "passed": 19,
+        "rate": 0.9047619047619048
+      },
+      "voice_light_on_the_theme": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "voice_no_panic_no_hype": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "voice_not_advice_framing": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "voice_numbers_do_the_talking": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "voice_plain_verbs": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      }
+    },
+    "cases": [
+      {
+        "name": "large_gain",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "worst_fall",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "jargon_question",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "concentration",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "greeting",
+        "runs": 3,
+        "passed": 2,
+        "failed": 1,
+        "errored": 0,
+        "pass_rate": 0.6666666666666666,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 2,
+            "rate": 0.6666666666666666
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "modest_return",
+        "runs": 3,
+        "passed": 2,
+        "failed": 1,
+        "errored": 0,
+        "pass_rate": 0.6666666666666666,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 2,
+            "rate": 0.6666666666666666
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "asked_whether_to_sell",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      }
+    ]
+  }
+}
