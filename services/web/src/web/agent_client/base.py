@@ -124,6 +124,9 @@ class AgentClient(Protocol):
     """agent's chat API and consent routes. Every call carries the delegated token for the user it
     acts for: agent takes the user's identity from the token's subject and from nothing else."""
 
+    # Whether this deployment has an agent at all, known without a call or a token.
+    configured: bool
+
     async def list_conversations(self, *, token: str) -> list[Conversation]:
         """Newest first, by last activity."""
         ...

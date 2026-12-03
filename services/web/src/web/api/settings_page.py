@@ -9,7 +9,9 @@ model. The page says exactly what leaves the deployment under `cloud_allowed`
 version of that text.
 
 When agent isn't configured, the page says Pedro isn't set up. When agent or auth fails, the form
-is disabled on load, and a save says nothing was saved: a choice is never guessed.
+is disabled on load, and a save says what is known: not saved if it was never sent, or not
+confirmed if agent's answer was lost (it may still have stored the choice). A choice is never
+guessed.
 """
 
 import logging
@@ -17,7 +19,7 @@ import logging
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, status
 from shared.delegated_token import CONSENT_WRITE_SCOPE
 from web.agent_client.base import AgentClient, ConsentState
-from web.agent_client.errors import AgentClientError, AgentNotConfigured
+from web.agent_client.errors import AgentClientError
 from web.api.csrf import ensure_csrf_cookie
 from web.api.deps import (
     get_agent_client,
@@ -38,7 +40,9 @@ router = APIRouter()
 _TEMPLATE = "settings.html"
 
 # The version of templates/partials/_consent_text.html, stored by agent with each choice
-# (consent_changes.text_version). Bump it whenever that text changes; a test pins the two.
+# (consent_changes.text_version). The form posts it back, so a choice made on a page opened before
+# the text changed is refused rather than recorded under words the user never saw. Bump it
+# whenever that text changes; a test pins the two.
 CONSENT_TEXT_VERSION = "consent-v1"
 
 # What this page offers. agent also accepts `local_only`, which waits for a local model.
@@ -47,6 +51,11 @@ OFFERED = ("off", "cloud_allowed")
 _NOT_CONFIGURED = "not_configured"
 _UNAVAILABLE = "unavailable"
 _NOT_SAVED = "Your choice wasn't saved. Try again in a moment."
+_NOT_CONFIRMED = (
+    "We couldn't confirm your choice was saved. Open Settings again to check it before you use "
+    "Pedro."
+)
+_TEXT_CHANGED = "The text on this page has changed. Open Settings again, read it, then choose."
 _NOT_SET_UP = "Pedro isn't set up on this deployment."
 
 
@@ -54,11 +63,12 @@ async def _read_consent(
     request: Request, auth_client: AuthClient, agent_client: AgentClient
 ) -> tuple[ConsentState | None, str | None]:
     """The choice in force, or None and why not."""
+    # Before asking auth for a token, whose failure would hide that there's nothing to retry.
+    if not agent_client.configured:
+        return None, _NOT_CONFIGURED
     try:
         token = await auth_client.delegate_token(cookie_header=request.headers.get("cookie", ""))
         return await agent_client.get_consent(token=token), None
-    except AgentNotConfigured:
-        return None, _NOT_CONFIGURED
     except (AuthClientError, AgentClientError) as exc:
         logger.warning("settings: couldn't read AI-processing consent: %s", type(exc).__name__)
         return None, _UNAVAILABLE
@@ -68,7 +78,12 @@ async def _page_context(
     request: Request, auth_client: AuthClient, agent_client: AgentClient
 ) -> dict:
     consent, problem = await _read_consent(request, auth_client, agent_client)
-    return {"consent": consent, "consent_problem": problem, "nav_active": "settings"}
+    return {
+        "consent": consent,
+        "consent_problem": problem,
+        "nav_active": "settings",
+        "text_version": CONSENT_TEXT_VERSION,
+    }
 
 
 @router.get("/settings/pedro")
@@ -93,7 +108,7 @@ async def settings_page(
             "user": user,
             "csrf_token": csrf_token,
             "error": None,
-            "saved": saved == "1",
+            "saved": saved == "1" and context["consent"] is not None,
             **context,
         },
     )
@@ -105,6 +120,7 @@ async def ai_processing_submit(
     response: Response,
     # default="", not Form(...) -- see routes.accounts_submit.
     policy: str = Form(default=""),
+    text_version: str = Form(default=""),
     csrf_token: str = Form(default=""),
     settings: Settings = Depends(get_settings),
     templates=Depends(get_templates),
@@ -112,8 +128,11 @@ async def ai_processing_submit(
     auth_client: AuthClient = Depends(get_auth_client),
     agent_client: AgentClient = Depends(get_agent_client),
 ):
-    """Saves the choice and goes back to the page. Any refusal or failure re-renders the page
-    with nothing saved."""
+    """Saves the choice and goes back to the page. Any refusal or failure re-renders the page.
+
+    When agent's answer to the save is lost, consent is read again: if it shows this choice under
+    this text, it's saved. If not, the save may still arrive, so the page says only that it
+    couldn't be confirmed."""
     page_context = {"user": user, "saved": False}
 
     async def load_page_context() -> dict:
@@ -150,19 +169,31 @@ async def ai_processing_submit(
         logger.warning("ai_processing: refused a choice the page doesn't offer.")
         return await refuse("Choose Off or Allowed.", status.HTTP_400_BAD_REQUEST)
 
+    if text_version != CONSENT_TEXT_VERSION:
+        logger.warning("ai_processing: refused a choice made under another consent text.")
+        return await refuse(_TEXT_CHANGED, status.HTTP_409_CONFLICT)
+
+    if not agent_client.configured:
+        logger.warning("ai_processing: agent is not configured, nothing saved.")
+        return await refuse(_NOT_SET_UP, status.HTTP_503_SERVICE_UNAVAILABLE)
+
     try:
         token = await auth_client.delegate_token(
             cookie_header=request.headers.get("cookie", ""), scope=CONSENT_WRITE_SCOPE
         )
+    except AuthClientError as exc:
+        logger.warning("ai_processing: not saved, %s.", type(exc).__name__)
+        return await refuse(_NOT_SAVED, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    try:
         await agent_client.set_consent(
             token=token, policy=policy, text_version=CONSENT_TEXT_VERSION
         )
-    except AgentNotConfigured:
-        logger.warning("ai_processing: agent is not configured, nothing saved.")
-        return await refuse(_NOT_SET_UP, status.HTTP_503_SERVICE_UNAVAILABLE)
-    except (AuthClientError, AgentClientError) as exc:
-        logger.warning("ai_processing: not saved, %s.", type(exc).__name__)
-        return await refuse(_NOT_SAVED, status.HTTP_503_SERVICE_UNAVAILABLE)
+    except AgentClientError as exc:
+        logger.warning("ai_processing: save not confirmed, %s.", type(exc).__name__)
+        stored, _ = await _read_consent(request, auth_client, agent_client)
+        if stored is None or (stored.policy, stored.text_version) != (policy, CONSENT_TEXT_VERSION):
+            return await refuse(_NOT_CONFIRMED, status.HTTP_503_SERVICE_UNAVAILABLE)
 
     logger.info("ai_processing: saved policy=%s text_version=%s.", policy, CONSENT_TEXT_VERSION)
     return _redirect(request, response, "/settings/pedro?saved=1")

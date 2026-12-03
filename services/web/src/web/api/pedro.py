@@ -18,6 +18,7 @@ Routes:
 - POST /pedro/conversations: New chat.
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator
@@ -60,6 +61,9 @@ router = APIRouter()
 # over-long message gets a notice instead of agent's 422 reading as "unavailable".
 MESSAGE_MAX = 4000
 
+# How long a body waits for consent. Short, because a failed read only shows the composer.
+CONSENT_READ_SECONDS = 2.0
+
 # What the screen-reader region says for each notice: its lead.
 _NOTICE_LEADS = {
     "unavailable": "Pedro is unavailable right now.",
@@ -89,6 +93,7 @@ _PAGE_NAMES = {
     "transactions": "Accounts",
     "tickers": "Tickers",
     "glossary": "Glossary",
+    "settings": "Settings",
     "admin": "Admin",
 }
 
@@ -146,12 +151,13 @@ async def _token(request: Request, auth_client: AuthClient) -> str:
 
 
 async def _consent_off(agent_client: AgentClient, token: str) -> bool:
-    """Whether the user has Pedro off. A failed read counts as no: agent checks consent before
-    every run, so showing the composer sends nothing, and the turn says if it's refused."""
+    """Whether the user has Pedro off. A failed or slow read counts as no: agent checks consent
+    before every run, so showing the composer sends nothing, and the turn says if it's refused."""
     try:
-        return (await agent_client.get_consent(token=token)).policy == "off"
-    except AgentClientError as exc:
-        logger.warning("pedro: couldn't read consent, showing the composer: %s", exc)
+        async with asyncio.timeout(CONSENT_READ_SECONDS):
+            return (await agent_client.get_consent(token=token)).policy == "off"
+    except (AgentClientError, TimeoutError) as exc:
+        logger.warning("pedro: couldn't read consent, counting it as not off: %r", exc)
         return False
 
 
@@ -208,13 +214,20 @@ async def _loaded_body(
 ) -> dict[str, Any]:
     """The body's context with the latest conversation, or the unavailable state. With a
     notice to show, the composer always shows, so the user's text is kept."""
+    consent_read = None
     try:
         token = await _token(request, auth_client)
+        if context.get("notice") is None:
+            # Alongside the conversation's reads, so it adds no wait of its own.
+            consent_read = asyncio.create_task(_consent_off(agent_client, token))
         detail = await _latest(agent_client, token)
+        consent_off = consent_read is not None and await consent_read
     except (AuthClientError, AgentClientError) as exc:
         logger.warning("pedro: couldn't load the conversation: %s", exc)
         return _body_context(load_failed=context.get("notice") is None, **context)
-    consent_off = context.get("notice") is None and await _consent_off(agent_client, token)
+    finally:
+        if consent_read is not None:
+            consent_read.cancel()  # Does nothing once it's finished.
     tickers = await _known_tickers(portfolio_client) if detail and detail.turns else frozenset()
     turns = _turn_views(detail.turns, tickers) if detail else []
     return _body_context(detail=detail, turns=turns, consent_off=consent_off, **context)
@@ -506,7 +519,10 @@ async def pedro_new_chat(
     agent_client: AgentClient = Depends(get_agent_client),
     portfolio_client: PortfolioClient = Depends(get_portfolio_client),
 ):
-    """Starts a new conversation. agent keeps the old ones; v1 has no list of them."""
+    """Starts a new conversation. agent keeps the old ones; v1 has no list of them.
+
+    With Pedro off it creates nothing: an empty conversation would become the latest and hide the
+    user's earlier messages, so the latest one is shown instead."""
     from_path = safe_next(from_)
     page_path = safe_next(page) if page else from_path
     try:
@@ -555,22 +571,26 @@ async def pedro_new_chat(
     consent_off = False
     try:
         token = await _token(request, auth_client)
-        conversation = await agent_client.create_conversation(token=token)
-        detail = ConversationDetail(id=conversation.id, turns=())
-        logger.info("pedro: started a new conversation.")
-        consent_off = is_htmx(request) and await _consent_off(agent_client, token)
+        consent_off = await _consent_off(agent_client, token)
+        if consent_off:
+            logger.info("pedro: Pedro is off, no new conversation started.")
+        else:
+            conversation = await agent_client.create_conversation(token=token)
+            detail = ConversationDetail(id=conversation.id, turns=())
+            logger.info("pedro: started a new conversation.")
     except (AuthClientError, AgentClientError) as exc:
         logger.warning("pedro: couldn't start a new conversation: %s", exc)
 
     if not is_htmx(request):
         return _redirect(request, response, f"/pedro?from={quote(from_path)}")
-    context = _body_context(
-        csrf_token=ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure),
-        from_path=from_path,
-        page_path=page_path,
-        in_panel=bool(in_panel),
-        detail=detail,
-        load_failed=detail is None,
-        consent_off=consent_off,
-    )
+    shared = {
+        "csrf_token": ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure),
+        "from_path": from_path,
+        "page_path": page_path,
+        "in_panel": bool(in_panel),
+    }
+    if consent_off:
+        context = await _loaded_body(request, auth_client, agent_client, portfolio_client, **shared)
+    else:
+        context = _body_context(detail=detail, load_failed=detail is None, **shared)
     return _render(request, response, templates, "partials/_pedro_body.html", context)

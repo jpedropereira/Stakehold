@@ -50,10 +50,14 @@ class FakeAuthClient:
 
 
 class FakeAgentClient:
+    configured = True
+
     def __init__(self):
         self.state = ConsentState(policy="off", text_version=None, set_at=None)
         self.get_error: Exception | None = None
         self.set_error: Exception | None = None
+        # agent stored the choice, then its answer was lost.
+        self.stores_before_error = False
         self.saved: list[tuple] = []
 
     async def get_consent(self, *, token):
@@ -63,11 +67,13 @@ class FakeAgentClient:
 
     async def set_consent(self, *, token, policy, text_version):
         self.saved.append((token, policy, text_version))
-        if self.set_error:
+        if self.set_error and not self.stores_before_error:
             raise self.set_error
         self.state = ConsentState(
             policy=policy, text_version=text_version, set_at=datetime(2026, 12, 2, tzinfo=UTC)
         )
+        if self.set_error:
+            raise self.set_error
         return self.state
 
 
@@ -124,10 +130,17 @@ def _logged_in(test_client, fake_auth):
     test_client.cookies.set("stakehold_csrf", CSRF_TOKEN)
 
 
-def _save(test_client, policy, *, csrf_token=CSRF_TOKEN, **headers):
+def _save(
+    test_client,
+    policy,
+    *,
+    csrf_token=CSRF_TOKEN,
+    text_version=settings_page.CONSENT_TEXT_VERSION,
+    **headers,
+):
     return test_client.post(
         "/settings/pedro/ai-processing",
-        data={"policy": policy, "csrf_token": csrf_token},
+        data={"policy": policy, "csrf_token": csrf_token, "text_version": text_version},
         headers=headers,
         follow_redirects=False,
     )
@@ -292,21 +305,119 @@ def test_when_a_token_can_t_be_minted_the_form_is_disabled(client, fake_auth):
     assert "<fieldset disabled" in client.get("/settings/pedro").text
 
 
-@pytest.mark.parametrize(
-    "fail",
-    [
-        lambda auth, agent: setattr(agent, "set_error", AgentUnavailable("down")),
-        lambda auth, agent: setattr(auth, "delegate_error", AuthUnavailable("down")),
-    ],
-)
-def test_when_saving_fails_the_page_says_nothing_was_saved(client, fake_auth, fake_agent, fail):
-    fail(fake_auth, fake_agent)
+def test_when_a_token_can_t_be_minted_the_save_says_nothing_was_saved(
+    client, fake_auth, fake_agent
+):
+    fake_auth.delegate_error = AuthUnavailable("down")
 
     response = _save(client, "cloud_allowed")
 
     assert response.status_code == 503
     assert "Couldn't save." in _text(response.text)
     assert "Your choice wasn't saved." in _text(response.text)
+    assert fake_agent.saved == []
+
+
+@pytest.mark.parametrize("read_error", [None, AgentUnavailable("down")])
+def test_a_save_that_can_t_be_confirmed_never_says_it_wasn_t_saved(client, fake_agent, read_error):
+    """agent may still store the choice after web stops waiting for its answer."""
+    fake_agent.set_error = AgentUnavailable("timed out")
+    fake_agent.get_error = read_error
+
+    response = _save(client, "cloud_allowed", **{"HX-Request": "true"})
+
+    assert response.status_code == 503
+    assert "We couldn't confirm your choice was saved." in _text(response.text)
+    assert "wasn't saved" not in _text(response.text)
+
+
+def test_a_choice_stored_before_the_answer_was_lost_counts_as_saved(client, fake_agent):
+    fake_agent.set_error = AgentUnavailable("timed out")
+    fake_agent.stores_before_error = True
+
+    response = _save(client, "cloud_allowed")
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings/pedro?saved=1"
+
+
+def test_the_same_choice_under_an_older_text_does_not_count_as_saved(client, fake_agent):
+    fake_agent.state = ConsentState(
+        policy="cloud_allowed", text_version="consent-v0", set_at=datetime(2026, 1, 1, tzinfo=UTC)
+    )
+    fake_agent.set_error = AgentUnavailable("timed out")
+
+    assert _save(client, "cloud_allowed").status_code == 503
+
+
+# -- the version of the text the user read ------------------------------------------------------
+
+
+def test_the_form_carries_the_version_of_the_text_it_shows(client):
+    html = client.get("/settings/pedro").text
+
+    assert (
+        f'<input type="hidden" name="text_version" value="{settings_page.CONSENT_TEXT_VERSION}">'
+        in html
+    )
+
+
+@pytest.mark.parametrize("policy", ["off", "cloud_allowed"])
+@pytest.mark.parametrize("text_version", ["consent-v0", ""])
+def test_a_choice_made_under_another_text_is_refused(client, fake_agent, policy, text_version):
+    response = _save(client, policy, text_version=text_version)
+
+    assert response.status_code == 409
+    assert fake_agent.saved == []
+    assert "The text on this page has changed." in _text(response.text)
+
+
+# -- "Saved." -----------------------------------------------------------------------------------
+
+
+def test_saved_sits_where_the_next_saves_error_replaces_it(client):
+    html = client.get("/settings/pedro?saved=1").text
+
+    slot = re.search(r'<div id="form-errors"[^>]*>(.*?)<input', html, re.S).group(1)
+    assert "Saved." in slot
+    assert html.count("Saved.") == 1
+
+
+def test_saved_is_not_shown_when_the_choice_can_t_be_read(client, fake_agent):
+    fake_agent.get_error = AgentUnavailable("down")
+
+    assert "Saved." not in client.get("/settings/pedro?saved=1").text
+
+
+def test_saved_is_not_shown_without_agent(unconfigured):
+    assert "Saved." not in unconfigured.get("/settings/pedro?saved=1").text
+
+
+# -- a choice the page doesn't offer ------------------------------------------------------------
+
+
+def test_a_stored_local_only_choice_is_named(client, fake_agent):
+    fake_agent.state = ConsentState(
+        policy="local_only", text_version="consent-v1", set_at=datetime(2026, 11, 30, tzinfo=UTC)
+    )
+
+    html = client.get("/settings/pedro").text
+
+    assert _checked(html) == []
+    assert "Your choice is Local models only" in _text(html)
+    assert "2026-11-30" in html
+
+
+# -- not configured -----------------------------------------------------------------------------
+
+
+def test_without_agent_a_failing_auth_does_not_hide_the_reason(unconfigured, fake_auth):
+    fake_auth.delegate_error = AuthUnavailable("down")
+
+    assert "Pedro isn't set up on this deployment." in unconfigured.get("/settings/pedro").text
+    saved = _save(unconfigured, "cloud_allowed")
+    assert saved.status_code == 503
+    assert "Couldn't save. Pedro isn't set up on this deployment." in _text(saved.text)
 
 
 def test_without_agent_the_page_says_pedro_is_not_set_up(unconfigured):

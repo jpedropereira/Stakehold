@@ -110,6 +110,8 @@ class HttpAgentClient:
     The message stream gets its own read timeout, longer than agent's 120s turn wall clock, so
     a slow answer ends with agent's own terminal event rather than web's timeout."""
 
+    configured = True
+
     def __init__(
         self, client: httpx.AsyncClient, internal_secret: str, *, stream_timeout_seconds: float
     ):

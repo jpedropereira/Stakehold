@@ -423,11 +423,17 @@ model.
   Save; reading uses the same token as the chat. `agent` refuses to save with the chat's token.
 - **The text is versioned.** `templates/partials/_consent_text.html` says what leaves the
   deployment. Each save sends `CONSENT_TEXT_VERSION`, which `agent` stores, so a choice records the
-  words it was made under. A test pins the file's hash to the version.
+  words it was made under. A test pins the file's hash to the version. The form posts back the
+  version it showed, and a save under another version is refused (409): a page opened before a
+  deploy must not record agreement to words the user never saw.
 - **Failures never guess a choice.** If the read fails, the form is disabled with nothing checked.
-  A failed save says nothing was saved (503). `agent` resolves consent before every run anyway.
+  A save that was never sent says nothing was saved (503). If `agent`'s answer is lost, it may have
+  stored the choice, so the page reads consent again: the same choice under the same text counts
+  as saved, and anything else says the save couldn't be confirmed (503), because it may still
+  arrive. `agent` resolves consent before every run anyway.
 - **Not configured is its own error** (`AgentNotConfigured`, a kind of `AgentUnavailable`), because
-  "try again in a moment" would be wrong there.
+  "try again in a moment" would be wrong there. The page checks the client's `configured` before
+  asking `auth` for a token, so a failing `auth` can't hide the reason.
 
 ## Deployment
 

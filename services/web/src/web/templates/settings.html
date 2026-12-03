@@ -7,7 +7,6 @@
    the form posts and redirects back; with htmx an error lands in #form-errors. #}
 <section class="card" id="ai-processing" aria-labelledby="ai-processing-heading">
   <h2 id="ai-processing-heading">AI processing</h2>
-  {% if saved %}{% call banner("success") %}<strong>Saved.</strong> Pedro uses this from your next question.{% endcall %}{% endif %}
   {% include "partials/_consent_text.html" %}
   {% if consent_problem == "not_configured" %}
     {% call banner("warning") %}<strong>Pedro isn't set up on this deployment.</strong> There's nothing to choose yet.{% endcall %}
@@ -18,9 +17,12 @@
     {% endif %}
     <form class="settings-form" hx-post="/settings/pedro/ai-processing" hx-target="#form-errors" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" method="post" action="/settings/pedro/ai-processing">
       <div id="form-errors" aria-live="polite">
+        {# In this slot so that a later save's error replaces it. #}
+        {% if saved %}{% call banner("success") %}<strong>Saved.</strong> Pedro uses this from your next question.{% endcall %}{% endif %}
         {% include "partials/_form_errors.html" %}
       </div>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="text_version" value="{{ text_version }}">
       <fieldset{% if consent is none %} disabled{% endif %}>
         <legend>Send my portfolio to the AI model provider</legend>
         {% set current = consent.policy if consent else none %}
@@ -35,6 +37,7 @@
         {% if consent %}
           <p class="field-hint">
             {%- if consent.set_at is none %}You haven't chosen yet, so Pedro is off.
+            {%- elif current == "local_only" %}Your choice is <strong>Local models only</strong>, which this page doesn't offer. Chosen on <span class="num">{{ consent.set_at | date }}</span>.
             {%- else %}Chosen on <span class="num">{{ consent.set_at | date }}</span>.{% endif -%}
           </p>
         {% endif %}

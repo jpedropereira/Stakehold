@@ -54,6 +54,8 @@ def _turns():
 
 
 class FakeAgent:
+    configured = True
+
     def _check(self, token: str) -> None:
         from web.agent_client.errors import AgentUnavailable
 

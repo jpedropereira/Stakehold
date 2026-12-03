@@ -22,6 +22,8 @@ _REASON = "agent is not configured (WEB_AGENT_API_URL / WEB_AGENT_INTERNAL_SECRE
 
 
 class UnconfiguredAgentClient:
+    configured = False
+
     async def list_conversations(self, *, token: str) -> list[Conversation]:
         raise AgentNotConfigured(_REASON)
 

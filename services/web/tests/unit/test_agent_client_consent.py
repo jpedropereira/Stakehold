@@ -102,3 +102,8 @@ async def test_without_agent_both_calls_say_it_is_not_configured():
         await client.get_consent(token=TOKEN)
     with pytest.raises(AgentNotConfigured):
         await client.set_consent(token=TOKEN, policy="off", text_version="v")
+
+
+async def test_each_client_says_whether_agent_is_configured():
+    assert _client(lambda r: httpx.Response(200)).configured is True
+    assert UnconfiguredAgentClient().configured is False

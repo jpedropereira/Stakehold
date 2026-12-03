@@ -39,7 +39,7 @@ change.
   when either agent setting is unset: it reports Pedro unavailable on every call, so a deployment
   without agent needs nothing else. agent gets its own `httpx.AsyncClient`, so a long-lived
   stream never holds a connection in the pools the pages use. PD-26 added `get_consent` and
-  `set_consent`, and `AgentNotConfigured`, which `unconfigured.py` raises.
+  `set_consent`, and `AgentNotConfigured`, which `unconfigured.py` raises; `configured` says the same without a call.
 - `api/settings_page.py` (PD-26) — `/settings/pedro` and its AI-processing section ([`architecture.md`](architecture.md),
   "Consent screen").
 - `pedro_markdown.py` (PD-25) — pure: `render_markdown`, Pedro's text as safe HTML
