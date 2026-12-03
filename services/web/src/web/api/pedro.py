@@ -72,6 +72,7 @@ _NOTICE_LEADS = {
     "empty": "Type a question first.",
     "expired": "Couldn't send.",
     "expired_new_chat": "Couldn't start a new chat.",
+    "new_chat_unavailable": "Couldn't start a new chat.",
 }
 # The status each notice gets on a plain post's re-rendered page.
 _NOTICE_STATUS = {
@@ -81,6 +82,7 @@ _NOTICE_STATUS = {
     "empty": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "expired": status.HTTP_403_FORBIDDEN,
     "expired_new_chat": status.HTTP_403_FORBIDDEN,
+    "new_chat_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 # "Back to <page>" on /pedro, by the from path's first segment.
@@ -213,7 +215,9 @@ async def _loaded_body(
     **context: Any,
 ) -> dict[str, Any]:
     """The body's context with the latest conversation, or the unavailable state. With a
-    notice to show, the composer always shows, so the user's text is kept."""
+    notice to show, the composer always shows, so the user's text is kept. Except after a New
+    chat that couldn't read consent: with no conversation to show, a message sent from the
+    composer would start the one just refused."""
     consent_read = None
     try:
         token = await _token(request, auth_client)
@@ -224,7 +228,8 @@ async def _loaded_body(
         consent_off = consent_read is not None and await consent_read
     except (AuthClientError, AgentClientError) as exc:
         logger.warning("pedro: couldn't load the conversation: %s", exc)
-        return _body_context(load_failed=context.get("notice") is None, **context)
+        load_failed = context.get("notice") in (None, "new_chat_unavailable")
+        return _body_context(load_failed=load_failed, **context)
     finally:
         if consent_read is not None:
             consent_read.cancel()  # Does nothing once it's finished.
@@ -522,14 +527,12 @@ async def pedro_new_chat(
     """Starts a new conversation. agent keeps the old ones; v1 has no list of them.
 
     With Pedro off it creates nothing: an empty conversation would become the latest and hide the
-    user's earlier messages, so the latest one is shown instead."""
+    user's earlier messages, so the latest one is shown instead. The same when consent can't be
+    read, with a notice: only a user known not to be off gets a new conversation."""
     from_path = safe_next(from_)
     page_path = safe_next(page) if page else from_path
-    try:
-        verify_csrf(request, form_token=csrf_token, cookie_secure=settings.cookie_secure)
-    except CsrfInvalid:
-        logger.warning("pedro: refused a new conversation: CSRF check failed.")
-        notice = "expired_new_chat"
+
+    async def refuse(notice: str) -> Response:
         if not is_htmx(request):
             return await _notice_page(
                 request,
@@ -567,11 +570,22 @@ async def pedro_new_chat(
         refused.headers["X-Form-Error"] = "true"
         return refused
 
+    try:
+        verify_csrf(request, form_token=csrf_token, cookie_secure=settings.cookie_secure)
+    except CsrfInvalid:
+        logger.warning("pedro: refused a new conversation: CSRF check failed.")
+        return await refuse("expired_new_chat")
+
     detail = None
     consent_off = False
     try:
         token = await _token(request, auth_client)
-        consent_off = await _consent_off(agent_client, token)
+        try:
+            # Not _consent_off: here a failed read can't count as "not off".
+            consent_off = (await agent_client.get_consent(token=token)).policy == "off"
+        except AgentClientError as exc:
+            logger.warning("pedro: no new conversation, couldn't read consent: %s", exc)
+            return await refuse("new_chat_unavailable")
         if consent_off:
             logger.info("pedro: Pedro is off, no new conversation started.")
         else:

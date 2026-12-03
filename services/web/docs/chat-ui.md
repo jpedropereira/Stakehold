@@ -278,7 +278,9 @@ as a `run_failed` reason, the state names the reason.
   2 seconds at most, so a slow one doesn't hold up the panel.
 - **New chat from a page opened before Pedro was turned off** creates nothing and shows the latest
   conversation with the block. An empty conversation would become the latest one and hide the
-  user's earlier messages.
+  user's earlier messages. For the same reason it creates nothing when consent can't be read: the
+  latest conversation shows with "**Couldn't start a new chat.** Try again in a moment." (or
+  Unavailable, if that can't be loaded either). This read has the full HTTP timeout, not 2 seconds.
 - **The settings link** goes to `/settings/pedro`, the consent screen (web's
   [`architecture.md`](architecture.md), "Consent screen").
 

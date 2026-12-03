@@ -1011,6 +1011,63 @@ def test_a_new_chat_with_consent_off_creates_nothing(logged_in, fakes, headers):
     assert "data-pedro-form" not in response.text
 
 
+@pytest.mark.parametrize("headers", [{}, {"HX-Request": "true"}])
+def test_a_new_chat_creates_nothing_when_consent_cannot_be_read(logged_in, fakes, headers):
+    """Pedro may be off, and an empty conversation would hide the earlier messages."""
+    _, agent, _ = fakes
+    agent.consent_error = AgentUnavailable("down")
+    agent.conversations = [Conversation(id=CONV)]
+    agent.turns = [_turn()]
+
+    response = logged_in.post(
+        "/pedro/conversations",
+        data={"csrf_token": _csrf(logged_in), "page": "/risk", "in_panel": "1"},
+        headers=headers,
+    )
+
+    assert response.status_code == 503
+    assert "create" not in [call[0] for call in agent.calls]
+    assert "Couldn't start a new chat." in response.text
+    assert "Try again in a moment." in response.text
+    assert "How has my portfolio done?" in response.text
+    assert f'name="conversation_id" value="{CONV}"' in response.text
+    # htmx swaps an error response only with this header.
+    assert response.headers.get("X-Form-Error") == ("true" if headers else None)
+
+
+def test_a_new_chat_waits_longer_for_consent_than_the_panel_does(logged_in, fakes, monkeypatch):
+    _, agent, _ = fakes
+    agent.policy = "off"
+    token = _csrf(logged_in)
+    monkeypatch.setattr(pedro, "CONSENT_READ_SECONDS", 0.01)
+    read = agent.get_consent
+
+    async def slow(*, token):
+        await anyio.sleep(0.2)
+        return await read(token=token)
+
+    agent.get_consent = slow
+
+    logged_in.post(
+        "/pedro/conversations", data={"csrf_token": token}, headers={"HX-Request": "true"}
+    )
+
+    assert "create" not in [call[0] for call in agent.calls]
+
+
+@pytest.mark.parametrize("headers", [{}, {"HX-Request": "true"}])
+def test_a_new_chat_with_all_of_agent_down_shows_unavailable(logged_in, fakes, headers):
+    """Not an empty composer: sending from it would start the conversation refused here."""
+    _, agent, _ = fakes
+    token = _csrf(logged_in)
+    agent.consent_error = agent.list_error = AgentUnavailable("down")
+
+    response = logged_in.post("/pedro/conversations", data={"csrf_token": token}, headers=headers)
+
+    assert "Pedro is unavailable right now." in response.text
+    assert not _has_composer(response.text)
+
+
 def test_a_hanging_consent_read_does_not_hold_up_the_panel(logged_in, fakes, monkeypatch):
     _, agent, _ = fakes
     monkeypatch.setattr(pedro, "CONSENT_READ_SECONDS", 0.05)
