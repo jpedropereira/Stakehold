@@ -141,12 +141,14 @@ def test_generated_profile_preserves_read_access_to_the_baseline():
     assert paths["**/.env"] == "deny"
 
 
-def test_generated_profile_allows_host_access_and_live_web_search():
+def test_generated_profile_allows_network_and_live_web_search():
     config = tomllib.loads((ROOT / ".codex/config.toml").read_text())
     assert config["web_search"] == "live"
     assert config["features"]["network_proxy"] is False
     profile = config["permissions"]["stakehold"]
-    assert profile["filesystem"][":root"] == "write"
+    # Codex's Linux sandbox makes .git, .codex and .agents read-only inside each writable root.
+    # With "/" writable, bwrap must create /.git, which fails, so Codex cannot start.
+    assert ":root" not in profile["filesystem"]
     assert profile["network"] == {"enabled": True}
 
 

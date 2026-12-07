@@ -9,7 +9,6 @@ network_proxy = false
 extends = ":workspace"
 
 [permissions.stakehold.filesystem]
-":root" = "write"
 glob_scan_max_depth = 8
 
 [permissions.stakehold.filesystem.":workspace_roots"]

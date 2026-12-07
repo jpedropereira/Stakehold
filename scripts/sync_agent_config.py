@@ -27,7 +27,6 @@ def generated_files():
         "[permissions.stakehold]\n"
         'extends = ":workspace"\n\n'
         "[permissions.stakehold.filesystem]\n"
-        '":root" = "write"\n'
         "glob_scan_max_depth = 8\n\n"
         '[permissions.stakehold.filesystem.":workspace_roots"]\n'
     )
