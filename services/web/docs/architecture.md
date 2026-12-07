@@ -437,6 +437,10 @@ model.
 
 ## Deployment
 
+The [linked worktree workflow](../../../docs/contributor-harnesses.md#isolated-worktrees)
+uses the existing service image in a worktree-owned Compose project. Compose publishes web on the worktree's allocated loopback port and resolves upstream APIs
+through service DNS. The shared worktree command verifies that binding before browser tests.
+
 `services/web/Dockerfile` mirrors `services/auth/Dockerfile`'s reasoning exactly: built from the
 repo root (not `services/web`) so `uv sync --frozen` can resolve the whole workspace lock, since
 root `pyproject.toml` depends on every service. It additionally `COPY`s `brand/` and sets

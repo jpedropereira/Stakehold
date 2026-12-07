@@ -716,6 +716,11 @@ separated out. FRED's US data ingests regardless; only the Eurostat half of a ru
 
 ## Deployment
 
+The [linked worktree workflow](../../../docs/contributor-harnesses.md#isolated-worktrees)
+uses the existing service image in a worktree-owned Compose project. Each worktree has its own Postgres instance with synthetic market history loaded through
+the normal repositories. The optional Airflow profile uses a separate metadata database
+and starts with DAGs paused.
+
 ```mermaid
 flowchart TB
     subgraph host["docker compose"]

@@ -248,6 +248,10 @@ Consequences worth knowing:
 
 ## Deployment
 
+The [linked worktree workflow](../../../docs/contributor-harnesses.md#isolated-worktrees)
+uses the existing service image in a worktree-owned Compose project. Each worktree has a dedicated Postgres instance and disposable Ed25519 signing key.
+The bootstrap job initializes its schema before the API starts on the private service network.
+
 `auth-postgres` is a dedicated Postgres 17 container (`services/auth/docker-compose.yml`), separate
 from `data-store-postgres` and `app-postgres` — see
 [`portfolio`'s deployment section](../../portfolio/docs/deployment.md) for the

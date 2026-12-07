@@ -26,6 +26,8 @@ name: stakehold-test
 
 x-test-postgres: &test-postgres
   image: postgres:17
+  labels:
+    stakehold.worktree: "${WT_OWNER:-standalone}"
   command: ["postgres", "-c", "stakehold.purpose=integration-test"]
   tmpfs:
     - /var/lib/postgresql/data
@@ -35,6 +37,11 @@ x-test-postgres: &test-postgres
     timeout: 5s
     retries: 30
 
+networks:
+  default:
+    labels:
+      stakehold.worktree: "${WT_OWNER:-standalone}"
+
 services:
   data-store-postgres-test:
     <<: *test-postgres
@@ -43,7 +50,7 @@ services:
       POSTGRES_USER: data_store
       POSTGRES_PASSWORD: test-throwaway  # pragma: allowlist secret
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${STAKEHOLD_TEST_DATA_PORT:-55432}:5432"
 
   auth-postgres-test:
     <<: *test-postgres
@@ -52,7 +59,7 @@ services:
       POSTGRES_USER: auth
       POSTGRES_PASSWORD: test-throwaway  # pragma: allowlist secret
     ports:
-      - "127.0.0.1:55434:5432"
+      - "127.0.0.1:${STAKEHOLD_TEST_AUTH_PORT:-55434}:5432"
 
   # The bootstrap (admin) role, not portfolio's own: portfolio's `db init` creates the scoped
   # `portfolio` role itself, as it does outside tests.
@@ -63,4 +70,4 @@ services:
       POSTGRES_USER: app_postgres_admin
       POSTGRES_PASSWORD: test-throwaway-admin  # pragma: allowlist secret
     ports:
-      - "127.0.0.1:55435:5432"
+      - "127.0.0.1:${STAKEHOLD_TEST_APP_PORT:-55435}:5432"

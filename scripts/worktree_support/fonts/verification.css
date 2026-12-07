@@ -1,0 +1,31 @@
+@font-face {
+    font-family: Fraunces;
+    font-style: normal;
+    font-weight: 500 700;
+    font-display: swap;
+    src: url(https://fonts.gstatic.com/stakehold-worktree/fraunces-500-700.woff2) format("woff2");
+}
+
+@font-face {
+    font-family: Inter;
+    font-style: normal;
+    font-weight: 400 600;
+    font-display: swap;
+    src: url(https://fonts.gstatic.com/stakehold-worktree/inter-400-600.woff2) format("woff2");
+}
+
+@font-face {
+    font-family: "IBM Plex Mono";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url(https://fonts.gstatic.com/stakehold-worktree/ibmplexmono-400.woff2) format("woff2");
+}
+
+@font-face {
+    font-family: "IBM Plex Mono";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url(https://fonts.gstatic.com/stakehold-worktree/ibmplexmono-500.woff2) format("woff2");
+}

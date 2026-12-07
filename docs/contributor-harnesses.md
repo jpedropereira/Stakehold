@@ -68,3 +68,74 @@ credential file, and a read of `.env.example`. Confirm that the applicable hooks
 Use a harmless destructive-command fixture such as a recursive removal of an empty directory in
 the disposable checkout. Decline the prompt in Claude Code. Confirm Codex denies the
 command. Keep real credentials, databases, and remotes out of the smoke test.
+
+## Isolated worktrees
+
+The workflow supports trusted linked checkouts with Bash, Python 3, Git, uv, OpenSSL, and a
+local Docker daemon with Compose v2 or later. Playwright also needs Chromium's Linux host
+libraries. Install them once from your terminal with the locked Playwright CLI
+(`uv run --frozen --all-extras playwright install --with-deps chromium`). The stack runs auth,
+data-store, portfolio, web, and Pedro's API with synthetic market history for `WTDEMO`.
+Database bootstrap, migrations, and market fixtures run as one-shot jobs. Only web is published
+on the host. Development volumes persist across stop/start. The disposable integration servers
+get separate loopback ports and keep pytest's database purpose guard.
+
+From the primary checkout, create a worktree and open it in a separate editor window.
+
+```sh
+./scripts/worktree create ../Stakehold-my-task my-task
+cd ../Stakehold-my-task
+./scripts/worktree start
+./scripts/worktree url --json
+./scripts/worktree test unit
+./scripts/worktree test integration
+./scripts/worktree test-e2e
+./scripts/worktree screenshot
+```
+
+Use `screenshot --path /portfolio` to capture a specific page. Open both PNG paths and inspect
+the accompanying `report.json`. Browser
+tests use fresh synthetic accounts and a pinned Chromium revision from `uv.lock`. Captures use
+local Latin subsets of the brand fonts so Playwright can load them offline. Browser contexts are separate even
+when host cookies could otherwise overlap between ports. If using a browser manually, open a fresh profile or
+private session for each worktree.
+
+- **Codex desktop.** In the project's Local Environment settings, set the worktree setup script
+  to `./scripts/worktree setup`. Use the default local sandbox and approve only the command
+  you reviewed if Git metadata or the private state directory needs broader access.
+- **Codex CLI and VS Code.** Use the shared `create` command, then launch Codex in the resulting
+  checkout or open it in VS Code. The generated startup hook identifies a checkout that needs
+  setup. Run the command from a user terminal when workspace policy blocks the state or Docker
+  paths.
+- **Claude Code.** The project's native create/remove hooks delegate to the same command.
+  `claude --worktree <name>` creates a branch and sets up the checkout. The IDE can also open a
+  checkout created with the wrapper. The remove hook retains the branch for later review and
+  refuses removal when local files would be lost.
+- **Manual Git.** Run `./scripts/worktree setup` after `git worktree add`. An interrupted setup
+  can be repeated.
+
+The state root defaults to `~/.local/state/stakehold-worktrees` and respects `XDG_STATE_HOME`.
+The Git worktree administrative directory holds its installation ID. Stack ownership is also
+recorded in Docker resource labels. Port blocks use 24000–27999 to stay below the default
+ephemeral ranges on the supported hosts. The state root stores only disposable runtime credentials
+and private browser artifacts. Keep real development credentials outside worktrees.
+`start --live-provider` explicitly loads `ANTHROPIC_API_KEY` from the private JSON file at
+`STAKEHOLD_WORKTREE_PROVIDER_FILE`. The user creates and rotates that file. Stop and start
+with the same flag to apply a rotation. `start --ingestion` adds worktree-local Airflow services
+with DAGs initially paused. The default stack runs without live ingestion or a model key.
+
+Use `doctor --json` to check tooling, the local Docker context, and port availability.
+`status --json` shows the identity, web URL when ready, test port block, and artifact directory.
+If a port is taken, use `start --reallocate-ports` to register a different block. If startup
+fails after creating containers, rerun `start` after resolving the reported failure.
+Use `stop` to release listeners while preserving the database volumes and allocation.
+`reset --confirm <id>` recreates worktree development volumes and fixtures.
+`cleanup --confirm <id>` removes the stack and releases the allocation. If Git has already
+removed a worktree, use `prune` to preview and `prune --apply` to remove its verified resources.
+Use `remove <path> --confirm <id>` from a user terminal for managed removal. It rejects dirty
+checkouts and unfamiliar ignored files. Screenshot artifacts remain available in the private
+state directory.
+
+To roll back the workflow, remove registered projects with the current wrapper before reverting
+it and clear the Codex Local Environment setup command. The primary checkout's Compose commands
+and default integration ports follow the existing smoke-test runbook.
