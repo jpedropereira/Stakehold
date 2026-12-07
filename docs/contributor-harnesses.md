@@ -16,6 +16,8 @@ on PATH.
   before using a checkout containing credentials. Codex denies recognized destructive commands.
   Review the command and use your own terminal when you intend to run it. Managed settings may
   require an administrator to enable the repository profile and hooks.
+  The profile requests host-wide filesystem access and direct shell networking. Live web
+  search is enabled separately.
 
 The shell checks recognize command patterns. They can miss indirect access through scripts,
 expansions, interactive processes, or tools outside the hook path. Codex's filesystem profile

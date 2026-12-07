@@ -141,6 +141,15 @@ def test_generated_profile_preserves_read_access_to_the_baseline():
     assert paths["**/.env"] == "deny"
 
 
+def test_generated_profile_allows_host_access_and_live_web_search():
+    config = tomllib.loads((ROOT / ".codex/config.toml").read_text())
+    assert config["web_search"] == "live"
+    assert config["features"]["network_proxy"] is False
+    profile = config["permissions"]["stakehold"]
+    assert profile["filesystem"][":root"] == "write"
+    assert profile["network"] == {"enabled": True}
+
+
 @pytest.fixture(scope="module")
 def project_paths():
     # Git's ignore rules exclude local dependency directories, including the workspace venv.
