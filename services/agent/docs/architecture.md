@@ -431,7 +431,10 @@ would be testing something other than what ships.
   until a driver installs the SDK, so the runner still doesn't know Postgres exists. The attribute
   constants (`semconv.py`) and the `UsageRecorder` port, with an in-memory recorder
   (`usage.py`), are built (PD-11), and so is the Postgres recorder (`postgres_usage.py`, PD-21).
-  PD-23 adds driver-owned tracing and the read-only SQL rollups. The runner takes its tracer as
+  PD-23 adds driver-owned tracing and the read-only SQL rollups, split like the rest: a domain
+  model (`usage_rollup.py`), a repository (`usage_rollup_repository.py`), a service that owns the
+  cross-user read-only transaction (`usage_rollup_service.py`), and the CLI's formatting
+  (`usage_report.py`). The runner takes its tracer as
   an argument so the API, evals and tests can choose exporters without changing global state. See [`observability.md`](observability.md).
 - **`settings.py`, `cli.py`:** `agent serve` and `agent db init` (built, PD-20 and PD-21), and
   `agent usage` (the consumption report, PD-23), with `shared.logging_config` for output. Only
@@ -1058,7 +1061,13 @@ flowchart LR
     TR["conversations/transcript.py<br/><i>Step → messages</i>"]
     TX["db/session.py<br/><i>user_transaction</i>"]
     PG[("app-postgres<br/>schema agent")]
+    CLI["agent usage<br/><i>observability/usage_report.py</i>"]
+    RS["observability/usage_rollup_service.py<br/><i>read_rollup, read-only</i>"]
+    RR["observability/usage_rollup_repository.py"]
 
+    CLI --> RS
+    RS --> RR
+    RS -->|"agent_cross_user, no app.user_id (PD-23)"| PG
     DRV --> CS
     DRV --> KS
     DRV -.->|"given to the runner"| UR
@@ -1292,9 +1301,13 @@ and its `docker-compose.stakehold-net.yml` overlay. PD-23 adds the optional Phoe
   - The compose file builds the three database URLs from `APP_POSTGRES_*`,
     `AGENT_POSTGRES_USER` / `AGENT_POSTGRES_PASSWORD` and `AGENT_CROSS_USER_POSTGRES_USER` /
     `AGENT_CROSS_USER_POSTGRES_PASSWORD`, pointed at `app-postgres:5432`.
-  - Planned credentials: other providers' API keys, and the Phoenix API key in
-    `OTEL_EXPORTER_OTLP_HEADERS`. Phoenix's own: `PHOENIX_SECRET`,
-    `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD` and its database URL.
+  - The Phoenix API key in `OTEL_EXPORTER_OTLP_HEADERS` (built, PD-23), in `.env`: it's the
+    agent's own. Planned: other providers' API keys.
+  - Phoenix's own secrets (`PHOENIX_SQL_DATABASE_URL`, `PHOENIX_SECRET`,
+    `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD`) are not the agent's and never go in its `.env`,
+    which is the agent containers' `env_file` and is loaded by every host-run `agent` command.
+    They live in `.env.phoenix.local`, which only the overlay's `phoenix` container reads
+    ([`observability.md`](observability.md), "Start Phoenix and look up a trace").
   - Planned behaviour-changing: a local-runtime base URL.
   - Tracing, the standard OpenTelemetry variables rather than our own:
     `OTEL_EXPORTER_OTLP_ENDPOINT` (Phoenix), `OTEL_SERVICE_NAME=agent`,

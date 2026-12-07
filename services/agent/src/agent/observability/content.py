@@ -1,4 +1,8 @@
-"""Explicit GenAI content fields for synthetic eval traces."""
+"""Explicit GenAI content fields for synthetic eval traces.
+
+Best-effort, like the rest of tracing: a value JSON can't encode (a date in a scripted model's
+arguments) is written as its `str`, never raised into the run.
+"""
 
 import json
 from collections.abc import Sequence
@@ -12,6 +16,10 @@ from agent.models.types import (
 )
 from agent.observability import semconv as sc
 from opentelemetry.trace import Span
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, default=str)
 
 
 def _parts(blocks: Sequence[ContentBlock]) -> list[dict]:
@@ -44,10 +52,10 @@ def record_request(span: Span, request: ModelRequest) -> None:
                 messages[-1]["parts"].append(part)
             else:
                 messages.append({"role": role, "parts": [part]})
-    span.set_attribute(sc.GEN_AI_INPUT_MESSAGES, json.dumps(messages))
+    span.set_attribute(sc.GEN_AI_INPUT_MESSAGES, _json(messages))
     span.set_attribute(
         sc.GEN_AI_SYSTEM_INSTRUCTIONS,
-        json.dumps([{"type": "text", "content": block.text} for block in request.system]),
+        _json([{"type": "text", "content": block.text} for block in request.system]),
     )
 
 
@@ -56,5 +64,5 @@ def record_response(span: Span, blocks: Sequence[ContentBlock], finish_reason: s
     if parts:
         span.set_attribute(
             sc.GEN_AI_OUTPUT_MESSAGES,
-            json.dumps([{"role": "assistant", "parts": parts, "finish_reason": finish_reason}]),
+            _json([{"role": "assistant", "parts": parts, "finish_reason": finish_reason}]),
         )

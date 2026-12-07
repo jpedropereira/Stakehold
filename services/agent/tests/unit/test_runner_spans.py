@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 from agent.models.port import ProviderUnavailable
 from agent.models.scripted import ScriptedChatModel, answer, tool_step
@@ -193,3 +195,28 @@ async def test_synthetic_trace_opt_in_captures_content_without_the_token(
     token = h.ctx.token.get_secret_value()
     assert all(token not in str(span.attributes) for span in spans.finished())
     assert token not in caplog.text
+
+
+async def test_content_recording_never_fails_a_run_on_arguments_json_cannot_encode(
+    harness, spans, fake_tool
+):
+    # Content recording is best-effort: a scripted model's arguments may hold a date.
+    model = ScriptedChatModel(
+        [
+            tool_step(ToolCall("c1", "get_risk", {"as_of": date(2026, 11, 30)})),
+            answer(MODEL_TEXT),
+        ]
+    )
+    h = harness(
+        model,
+        tools=[fake_tool("get_holdings"), fake_tool("get_risk")],
+        spec=pedro(),
+        tracer=spans.tracer,
+        record_content=True,
+    )
+    await h.run()
+
+    first, second = spans.named("chat test-model")
+    assert "2026-11-30" in first.attributes["gen_ai.output.messages"]
+    assert "2026-11-30" in second.attributes["gen_ai.input.messages"]
+    assert MODEL_TEXT in second.attributes["gen_ai.output.messages"]
