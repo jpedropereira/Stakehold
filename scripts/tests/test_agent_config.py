@@ -1,6 +1,7 @@
 """Exercise the actual hook entry points without running the sampled commands."""
 
 import json
+import runpy
 import subprocess
 import sys
 import tomllib
@@ -23,6 +24,22 @@ def run_hook(payload):
     )
     response = json.loads(result.stdout)
     return response.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+
+@pytest.mark.parametrize(
+    ("suffix", "keeps_body"),
+    [
+        (" | wc -c", True),
+        (" |& wc -c", True),
+        (" || true", False),
+        (" >| notes.txt", False),
+        (" # | wc -c", False),
+    ],
+)
+def test_heredoc_body_is_kept_for_pipeline_review(suffix, keeps_body):
+    drop_heredoc_text = runpy.run_path(str(GUARD))["drop_heredoc_text"]
+    command = f"cat <<'EOF'{suffix}\nreview this text\nEOF"
+    assert ("review this text" in drop_heredoc_text(command)) is keeps_body
 
 
 @pytest.mark.parametrize(

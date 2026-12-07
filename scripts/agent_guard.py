@@ -114,6 +114,7 @@ def drop_heredoc_text(command):
     quote = None
     arithmetic = 0
     segment_start = 0
+    pipeline = False
     i = 0
     while i < len(command):
         char = command[i]
@@ -141,6 +142,13 @@ def drop_heredoc_text(command):
             output.append("<<<")
             i += 3
             continue
+        elif command.startswith(("||", ">|"), i):
+            operator = command[i : i + 2]
+            output.append(operator)
+            i += 2
+            if operator == "||":
+                segment_start = i
+            continue
         elif command.startswith("<<", i) and not arithmetic:
             strip_tabs = command.startswith("<<-", i)
             start = i + (3 if strip_tabs else 2)
@@ -153,8 +161,10 @@ def drop_heredoc_text(command):
                 output.append(command[i : match.end()])
                 i = match.end()
                 continue
-        elif char in ";&|()" or (char == "\n" and not pending):
+        elif char in ";&|()":
             segment_start = i + 1
+            if char == "|" and not arithmetic:
+                pipeline = True
         elif char == "\n":
             output.append(char)
             i += 1
@@ -170,11 +180,13 @@ def drop_heredoc_text(command):
                     # Without a closing line, leave the text to be checked as commands.
                     break
                 body = "\n".join(lines[: ends[0]])
-                output.append(heredoc_body(body, quoted, as_text))
+                # A downstream command can interpret text that the first command copies.
+                output.append(heredoc_body(body, quoted, as_text and not pipeline))
                 i += len(body) + len(lines[ends[0]]) + (1 if ends[0] else 0) + 1
                 i = min(i, len(command))
                 segment_start = i
             pending = []
+            pipeline = False
             continue
         output.append(char)
         i += 1
