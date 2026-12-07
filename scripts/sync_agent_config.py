@@ -30,7 +30,15 @@ def generated_files():
         "glob_scan_max_depth = 8\n\n"
         '[permissions.stakehold.filesystem.":workspace_roots"]\n'
     )
-    for path in credential_paths:
+    # Exact names cover each workspace root even when a file appears after a command starts,
+    # which the globs miss on Linux. They name no folder: Codex resolves them against every
+    # workspace root, and two missing files under one missing folder stop its sandbox starting.
+    exact_names = sorted(
+        path.removeprefix("**/")
+        for path in credential_paths
+        if path.startswith("**/") and not any(char in path[3:] for char in "/*")
+    )
+    for path in credential_paths + exact_names:
         # This policy glob is a directory name, which detect-secrets flags as a keyword.
         allowlist = "  # pragma: allowlist secret" if path == "**/secrets" else ""
         profile += f'{json.dumps(path)} = "deny"{allowlist}\n'

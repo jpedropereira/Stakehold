@@ -71,6 +71,19 @@ def run_hook(payload):
         ("echo x#; cat secrets", "deny"),
         ("echo '#'; cat secrets", "deny"),
         ('echo " # "; cat secrets', "deny"),
+        ("bash <<'EOF'\ncat secrets\nEOF", "deny"),
+        ("cat secrets/x | sh <<'EOF'\nIt's ready.\nEOF", "deny"),
+        ("git apply <<'EOF'\n+++ b/secrets/x\nEOF", "deny"),
+        ("cat > notes.md <<'EOF'\nDocument cat secrets/x\nEOF", "allow"),
+        ("tee notes.md <<'EOF'\nDocument cat secrets/x\nEOF", "allow"),
+        ("git commit -F - <<'EOF'\nDocument cat secrets/x\nEOF", "allow"),
+        ("cat > notes.md <<'EOF'\nCopy .env.example to .env\nEOF", "allow"),
+        ("git commit -F - <<'EOF'\nDocument .env handling\nEOF", "allow"),
+        ("cat <<'EOF'\ngit reset --hard\nEOF", "allow"),
+        ("cat > .env <<'EOF'\nKEY=dummy\nEOF", "deny"),
+        ("cat <<EOF\n$(cat .env)\nEOF", "deny"),
+        ("bash <<'EOF'\nrm .env\nEOF", "deny"),
+        ("sh <<'EOF'\ngit reset --hard\nEOF", "deny"),
         ("cat <<EOF\nIt's ready.\nEOF", "allow"),
         ("git commit -F - <<EOF\nFix the user's bug\nEOF", "allow"),
         ('cat <<"EOF"\nIt\'s ready.\nEOF\ngit status', "allow"),
@@ -152,6 +165,26 @@ def test_generated_profile_preserves_read_access_to_the_baseline():
     paths = profile["permissions"]["stakehold"]["filesystem"][":workspace_roots"]
     assert paths[".secrets.baseline"] == "read"
     assert paths["**/.env"] == "deny"
+
+
+def test_generated_profile_denies_credential_names_at_each_workspace_root():
+    paths = tomllib.loads((ROOT / ".codex/config.toml").read_text())["permissions"]["stakehold"][
+        "filesystem"
+    ][":workspace_roots"]
+    settings = json.loads((ROOT / ".claude/settings.json").read_text())
+    names = {
+        rule.removeprefix("Read(**/").removesuffix(")")
+        for rule in settings["permissions"]["deny"]
+        if rule.startswith("Read(**/") and "/" not in rule.removeprefix("Read(**/")
+    }
+    names = {name for name in names if "*" not in name}
+    assert ".env" in names
+    for name in names:
+        assert paths[name] == "deny", name
+    # Exact entries must not name a folder. Codex resolves them against every workspace root,
+    # and two missing files under one missing folder stop its Linux sandbox from starting.
+    assert not [path for path in paths if "*" not in path and "/" in path]
+    assert ".env.example" not in paths
 
 
 def test_generated_profile_allows_network_and_live_web_search():

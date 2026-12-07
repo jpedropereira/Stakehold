@@ -86,8 +86,18 @@ HEREDOC_DELIMITER = re.compile(r"""[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|()<>
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 
 
-def heredoc_body(body, quoted):
-    """Keep only the parts of a heredoc body that the shell runs."""
+def reads_heredoc_as_text(command):
+    """Recognize commands that copy their input rather than run or apply it."""
+    words = [word for word in command.split() if not re.fullmatch(r"\w+=\S*", word)]
+    name = Path(words[0]).name if words else ""
+    return name in {"cat", "tee"} or (name == "git" and words[1:2] == ["commit"])
+
+
+def heredoc_body(body, quoted, as_text):
+    """Keep the parts of a heredoc body that can run a command or name a file."""
+    if not as_text:
+        # An interpreter such as bash or python runs the body, and git apply applies it.
+        return body
     if quoted:
         return ""
     commands = [inner or quoted_inner for inner, quoted_inner in SUBSTITUTION.findall(body)]
@@ -103,6 +113,7 @@ def drop_heredoc_text(command):
     pending = []
     quote = None
     arithmetic = 0
+    segment_start = 0
     i = 0
     while i < len(command):
         char = command[i]
@@ -137,14 +148,18 @@ def drop_heredoc_text(command):
             if match:
                 word = match[1]
                 delimiter = re.sub(r"""\\(.)|['"]""", r"\1", word)
-                pending.append((delimiter, word != delimiter, strip_tabs))
+                as_text = reads_heredoc_as_text(command[segment_start:i])
+                pending.append((delimiter, word != delimiter, strip_tabs, as_text))
                 output.append(command[i : match.end()])
                 i = match.end()
                 continue
-        elif char == "\n" and pending:
+        elif char in ";&|()" or (char == "\n" and not pending):
+            segment_start = i + 1
+        elif char == "\n":
             output.append(char)
             i += 1
-            for delimiter, quoted, strip_tabs in pending:
+            segment_start = i
+            for delimiter, quoted, strip_tabs, as_text in pending:
                 lines = command[i:].split("\n")
                 ends = [
                     n
@@ -155,9 +170,10 @@ def drop_heredoc_text(command):
                     # Without a closing line, leave the text to be checked as commands.
                     break
                 body = "\n".join(lines[: ends[0]])
-                output.append(heredoc_body(body, quoted))
+                output.append(heredoc_body(body, quoted, as_text))
                 i += len(body) + len(lines[ends[0]]) + (1 if ends[0] else 0) + 1
                 i = min(i, len(command))
+                segment_start = i
             pending = []
             continue
         output.append(char)
@@ -260,6 +276,9 @@ def shell_decision(command, cwd):
     if any(protected_path(path, cwd, write=False) for path in shell_paths(command, cwd) if path):
         return "deny", "Command references a protected credential path."
 
+    # The shared hooks match on command text, so give them only the text the shell runs.
+    # Bodies that an interpreter runs stay in place.
+    command = drop_heredoc_text(command)
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd})
     for name in ("guard-credential-files.sh", "guard-destructive-commands.sh"):
         result = subprocess.run(

@@ -24,10 +24,13 @@ The shell checks recognize command patterns. They can miss indirect access throu
 expansions, interactive processes, or tools outside the hook path. Codex's filesystem profile
 adds sandbox enforcement. It makes the checkout's tracked `.secrets.baseline` read-only. Run
 baseline updates from your own terminal.
-On Linux, Codex expands the credential deny globs when each sandboxed command starts, up to
-`glob_scan_max_depth` (8) directories deep. A credential file created after a command starts
-stays readable to that command, so restart long-running commands, such as servers, after
-adding one. The repository's credential locations sit well within that depth.
+The profile denies each protected file name exactly at every workspace root, which is the
+checkout root and the folder Codex starts in. Elsewhere, the recursive globs apply. On Linux,
+Codex expands those when each sandboxed command starts, up to `glob_scan_max_depth` (8)
+directories deep, so a credential file created after a command starts stays readable to that
+command. Restart long-running commands, such as servers, after adding one. Exact entries
+name no folder: Codex resolves them against every workspace root, and two missing files under
+one missing folder stop its Linux sandbox from starting.
 Keep credentials outside any agent environment whose permissions or tool configuration would
 permit indirect access.
 
