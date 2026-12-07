@@ -24,6 +24,10 @@ The shell checks recognize command patterns. They can miss indirect access throu
 expansions, interactive processes, or tools outside the hook path. Codex's filesystem profile
 adds sandbox enforcement. It makes the checkout's tracked `.secrets.baseline` read-only. Run
 baseline updates from your own terminal.
+On Linux, Codex expands the credential deny globs when each sandboxed command starts, up to
+`glob_scan_max_depth` (8) directories deep. A credential file created after a command starts
+stays readable to that command, so restart long-running commands, such as servers, after
+adding one. The repository's credential locations sit well within that depth.
 Keep credentials outside any agent environment whose permissions or tool configuration would
 permit indirect access.
 
@@ -36,8 +40,9 @@ permit indirect access.
 - Keep the root guide plus any one service guide below 32,768 bytes. Before its first edit
   and when it changes services, the client opens any applicable scoped guidance and rule
   files it has yet to load, then tells the contributor which rules apply.
-- Run `python3 scripts/sync_agent_config.py` to refresh the Codex configuration.
-  Run `python3 scripts/sync_agent_config.py --check` to detect drift.
+- Run `python3 scripts/sync_agent_config.py` from your own terminal to refresh the Codex
+  configuration. Codex's sandbox keeps `.codex/` read-only, so a Codex session can only run
+  `python3 scripts/sync_agent_config.py --check` to detect drift.
 - When adding a skill, publish its `SKILL.md` and supporting files at the matching scope under
   `.claude/skills/` for Claude Code and `.agents/skills/` for Codex. Verify discovery in
   each client. The repository currently tracks no skills.

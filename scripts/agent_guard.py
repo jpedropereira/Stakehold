@@ -82,9 +82,94 @@ def join_lines_and_drop_comments(command):
     return SHELL_TEXT.sub(clean, command)
 
 
+HEREDOC_DELIMITER = re.compile(r"""[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|()<>'"\\])+)""")
+SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+
+
+def heredoc_body(body, quoted):
+    """Keep only the parts of a heredoc body that the shell runs."""
+    if quoted:
+        return ""
+    commands = [inner or quoted_inner for inner, quoted_inner in SUBSTITUTION.findall(body)]
+    if body.count("$(") + body.count("`") // 2 != len(commands) or body.count("`") % 2:
+        # Nested or unusual substitutions: check the whole body as before.
+        return body
+    return "".join(command + "\n" for command in commands)
+
+
+def drop_heredoc_text(command):
+    """Remove heredoc text that the shell treats as data rather than commands."""
+    output = []
+    pending = []
+    quote = None
+    arithmetic = 0
+    i = 0
+    while i < len(command):
+        char = command[i]
+        if quote == "'":
+            quote = None if char == "'" else quote
+        elif char == "\\":
+            output.append(command[i : i + 2])
+            i += 2
+            continue
+        elif quote == '"':
+            quote = None if char == '"' else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>"):
+            end = command.find("\n", i)
+            end = len(command) if end < 0 else end
+            output.append(command[i:end])
+            i = end
+            continue
+        elif command.startswith("((", i):
+            arithmetic += 1
+        elif command.startswith("))", i) and arithmetic:
+            arithmetic -= 1
+        elif command.startswith("<<<", i):
+            output.append("<<<")
+            i += 3
+            continue
+        elif command.startswith("<<", i) and not arithmetic:
+            strip_tabs = command.startswith("<<-", i)
+            start = i + (3 if strip_tabs else 2)
+            match = HEREDOC_DELIMITER.match(command, start)
+            if match:
+                word = match[1]
+                delimiter = re.sub(r"""\\(.)|['"]""", r"\1", word)
+                pending.append((delimiter, word != delimiter, strip_tabs))
+                output.append(command[i : match.end()])
+                i = match.end()
+                continue
+        elif char == "\n" and pending:
+            output.append(char)
+            i += 1
+            for delimiter, quoted, strip_tabs in pending:
+                lines = command[i:].split("\n")
+                ends = [
+                    n
+                    for n, line in enumerate(lines)
+                    if (line.lstrip("\t") if strip_tabs else line) == delimiter
+                ]
+                if not ends:
+                    # Without a closing line, leave the text to be checked as commands.
+                    break
+                body = "\n".join(lines[: ends[0]])
+                output.append(heredoc_body(body, quoted))
+                i += len(body) + len(lines[ends[0]]) + (1 if ends[0] else 0) + 1
+                i = min(i, len(command))
+            pending = []
+            continue
+        output.append(char)
+        i += 1
+    return "".join(output)
+
+
 def shell_words(command):
     lexer = shlex.shlex(
-        join_lines_and_drop_comments(command), posix=True, punctuation_chars=";&|()\n<>"
+        join_lines_and_drop_comments(drop_heredoc_text(command)),
+        posix=True,
+        punctuation_chars=";&|()\n<>",
     )
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -157,20 +242,7 @@ def command_paths(words):
 
 
 def shell_paths(command, cwd):
-    try:
-        words = shell_words(command)
-    except ValueError:
-        # A simple final heredoc can contain apostrophes that shlex treats as shell syntax.
-        # Keep malformed input with any protected name on the fail-closed path.
-        heredoc = re.fullmatch(
-            r"(?P<head>[^\n]*<<[ \t]*'(?P<end>[A-Za-z_][A-Za-z_0-9]*)'[ \t]*)\n" r".*\n(?P=end)\n?",
-            command,
-            flags=re.DOTALL,
-        )
-        fragments = re.findall(r"[^\s'\"<>;&|()`=]+", command)
-        if not heredoc or any(protected_path(word, cwd, write=True) for word in fragments):
-            raise
-        words = shell_words(heredoc["head"])
+    words = shell_words(command)
 
     segment = []
     for word in words:
