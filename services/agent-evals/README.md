@@ -250,3 +250,16 @@ Any change to the rubric, the calibration set or the judge model makes the recor
 | `--max-cost` | The cost cap in USD | 1.00 |
 
 The committed `voice` baseline froze `rubrics/voice/v1.md`. A rubric change is now a new file, `v2.md`, with its own calibration.
+
+With `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` exported in your shell,
+`agent-evals run` exports synthetic transcripts and tools to the `agent-evals` project.
+`agent-evals` reads no dotenv file, so a key set only in `services/agent/.env` doesn't reach it:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:6006
+export OTEL_EXPORTER_OTLP_HEADERS='authorization=Bearer%20<system-api-key>'
+```
+
+The run's first stderr line says where its spans go, or that tracing is off. It warns when it
+exports without the headers: Phoenix runs with auth on and refuses every span without the key.
+See [agent observability](../agent/docs/observability.md) for authentication and retention.

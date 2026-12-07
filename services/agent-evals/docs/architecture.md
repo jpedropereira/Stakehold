@@ -20,7 +20,7 @@ Built:
 Not built yet:
 
 - the CI workflow (PD-19);
-- the multi-model matrix loop, and export to Phoenix.
+- the multi-model matrix loop.
 
 How a person runs a suite and reads its report is in [`../README.md`](../README.md). The harness,
 **pydantic-evals**, was chosen by a spike against Inspect AI on 2026-11-22 (see "Harness
@@ -742,10 +742,6 @@ Rules that make a judge trustworthy:
 
 ## Viewing runs in Phoenix
 
-**Not built yet.** The CLI installs no OpenTelemetry SDK, so a run's spans go nowhere and the
-reports' `trace_id`s are empty. It's needed only to browse a paid run's transcripts. It comes with
-or after `agent`'s own SDK setup (PD-23), which it reuses. The design:
-
 `agent`'s runner emits OpenTelemetry spans whichever driver runs it (see `agent`'s
 [`observability.md`](../../agent/docs/observability.md)). The harness's CLI installs the SDK the
 same way the API does, with two differences:
@@ -753,13 +749,13 @@ same way the API does, with two differences:
 - **Content is recorded.** The harness sets `record_content`, which production never does, so a
   case's spans hold the user message, the model's answer and the tool results. The worlds are
   synthetic by rule, so that's safe, and it's what makes a failed case readable.
-- **The spans go to the `agent-evals` project**, set through
-  `OTEL_RESOURCE_ATTRIBUTES=openinference.project.name=agent-evals`, apart from production runs.
+- **The spans go to the `agent-evals` project.** The driver sets the resource attribute and
+  shuts down its batched provider when the command exits. Opaque reasoning blocks stay out of
+  exported attributes.
 
-**Export is optional.** The harness exports only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. The
-free fake-model smoke test, the unit run and CI set nothing and need no Phoenix. A paid run on a
-developer's machine sets the endpoint and the Phoenix API key to browse its transcripts. Each JSON
-report records the trace ids of its cases, so a failed case in the report can be found in Phoenix.
+**Export is optional.** Configure `OTEL_EXPORTER_OTLP_ENDPOINT` or
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and the Phoenix API key to browse transcripts. The free
+fake-model smoke test, the unit run and CI need no Phoenix.
 
 Phoenix is a viewer here, not the record: pass rates, baselines and costs still come from our
 reports and the catalogue's pricing.

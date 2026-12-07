@@ -10,9 +10,8 @@ The adapter's part is built too (PD-13): the `anthropic` adapter's usage mapping
 per-attempt reports, its `model_retry` line, and the catalogue's pricing, long-context tier
 included.
 
-The SDK setup, the exporter, `record_content` and the usage report aren't built yet. The Postgres
-recorder is (PD-21, `observability/postgres_usage.py`); the startup sweep isn't. This document decides how every run is made visible and how its consumption is
-recorded and reported.
+PD-23 adds the SDK setup, optional OTLP/HTTP export, run trace IDs, synthetic eval content,
+and the usage report. The Postgres recorder was built in PD-21. The startup sweep is pending.
 PD-6 turns section "Fields PD-6's schema must hold" into DDL. PD-11 (runner), PD-13 (Anthropic
 adapter and catalogue), PD-21 (persistence) and PD-23 (traces and the usage report) build the
 rest. When one of them changes a decision here, it changes this document in the same PR, per
@@ -154,18 +153,21 @@ the layering intact:
     stream.
   - the eval harness: the same OTLP exporter to the same Phoenix, under the project
     `agent-evals`, **only when an OTLP endpoint is configured**. Without one, evals export
-    nothing. The free fake-model smoke test and CI need no Phoenix.
+    nothing. The free fake-model smoke test and CI need no Phoenix. `agent-evals` loads no
+    dotenv file, so the endpoint and `OTEL_EXPORTER_OTLP_HEADERS` must be exported in its own
+    shell: a key set only in `services/agent/.env` never reaches it. `agent-evals run` says on
+    stderr where its spans go, and warns when it exports without the headers, since a Phoenix
+    with auth on answers every batch with 401 and the spans are dropped without an error.
   - tests: a `SimpleSpanProcessor` around the SDK's in-memory exporter, so assertions read spans
     with nothing running.
 - **Configuration is the standard OTel environment**, read by the SDK, not settings of ours:
-  - `OTEL_EXPORTER_OTLP_ENDPOINT`: Phoenix's address on `stakehold-net`;
+  - `OTEL_EXPORTER_OTLP_ENDPOINT`: Phoenix's address on the agent Compose network;
   - `OTEL_EXPORTER_OTLP_HEADERS`: `authorization=Bearer <Phoenix API key>`, a credential;
   - `OTEL_SERVICE_NAME=agent`;
-  - `OTEL_RESOURCE_ATTRIBUTES=openinference.project.name=agent` (or `agent-evals`): the Phoenix
-    project the spans land in. Verified in the spike;
+  - The driver sets the Phoenix project to `agent` or `agent-evals` using the
+    `openinference.project.name` resource attribute;
   - `OTEL_BSP_*` to tune the batch processor;
-  - `OTEL_SDK_DISABLED=true` to turn tracing off (spec-defined; confirm the Python SDK honours it
-    when PD-23 wires it).
+  - `OTEL_SDK_DISABLED=true` to turn tracing off.
 
 **What we accept by batching.** The batch processor's defaults are a 2048-span queue, a 5 s
 schedule, 512 spans per export and a 30 s export timeout (`OTEL_BSP_*`). "After the size is
@@ -289,9 +291,8 @@ them are **Opt-In**, with a warning that they're "likely to contain sensitive in
   look the run up in `messages`.
 - **The eval harness opts in.** Its worlds are synthetic by rule
   ([`synthetic-data-only.md`](../../agent-evals/.claude/rules/synthetic-data-only.md)), so there's
-  nothing to protect, and a readable transcript is the point of the viewer. The SDK setup in
-  `observability/` takes a `record_content` flag, false by default. Only the eval driver sets
-  it, and the content attributes are written only when it's on.
+  nothing to protect, and a readable transcript is the point of the viewer. The runner takes a `record_content` flag that defaults to false. The eval driver
+  enables it when tracing is configured. The serialized messages omit opaque reasoning blocks.
 - **The guard is a test.** The sentinel test under "Never logged, never traced" runs the runner as
   the API wires it, and asserts that no span attribute holds content.
 
@@ -305,16 +306,17 @@ model name.
 
 - **Image:** `arizephoenix/phoenix`, pinned to an exact version tag (the spike used
   `version-22.0.1`). Upgrades are deliberate, like any other pin.
-- **Where:** a `phoenix` container in `services/agent/docker-compose.yml`, on `stakehold-net`.
-  `agent-api` reaches it there. Its UI and API port is published to the host on `127.0.0.1` only,
+- **Where:** a `phoenix` container in the optional `services/agent/docker-compose.phoenix.yml` overlay.
+  `agent-api` reaches it over their private Compose network. Its UI and API port is published to the host on `127.0.0.1` only,
   for the developer. The gRPC OTLP port isn't used or published.
 - **Storage:** `app-postgres`, under its own role and schema `phoenix`
-  (`PHOENIX_SQL_DATABASE_URL`, `PHOENIX_SQL_DATABASE_SCHEMA=phoenix`). Phoenix's migrations own
-  that schema's tables. They aren't `agent`'s schema and aren't in `agent/docs/schema.md`. The
-  role and schema are created by the same admin-role step that creates `agent`'s. A fourth
+  (`PHOENIX_SQL_DATABASE_URL`). Set the role's search path to `phoenix` in the application
+  database. Phoenix uses that schema for its tables. Setting `PHOENIX_SQL_DATABASE_SCHEMA`
+  explicitly makes Phoenix attempt to create the schema at startup, which requires database-wide
+  `CREATE` privilege even when the schema already exists. A fourth
   Postgres instance would be one more thing to run for data that's best-effort anyway.
 - **Auth on:** `PHOENIX_ENABLE_AUTH=true`, with `PHOENIX_SECRET` and
-  `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD` from the environment, never the default
+  `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD` from `.env.phoenix.local`, never the default
   `admin`/`admin`. The spike confirmed that with auth on, both OTLP ingest and the REST API answer
   401 without an API key. `agent-api` and the eval harness each send a Phoenix system API key in
   `OTEL_EXPORTER_OTLP_HEADERS`.
@@ -327,11 +329,47 @@ model name.
   it priced every cache write at the 5-minute rate, so a run with 1-hour writes shows too little.
   The authoritative cost is `model_calls.cost_usd`, which `agent usage` reports. Our cost is also
   on each `chat` span as `stakehold.cost_usd`.
-- **Retention:** `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS` defaults to 0, which means forever. We set
-  a number of days; which number is an open question below.
+- **Retention:** `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS` defaults to 0, which means forever. The overlay sets a 30-day default. Set the `agent-evals` project override to 90 days in Phoenix.
 - **Licence:** the server is under the Elastic License 2.0, which forbids offering it to others as
   a hosted service. Running it for ourselves is allowed. `agent` depends on none of Phoenix's
   packages; it only speaks OTLP to it.
+
+### Start Phoenix and look up a trace
+
+Phoenix's three secrets, `PHOENIX_SQL_DATABASE_URL`, `PHOENIX_SECRET` and
+`PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD`, live in `services/agent/.env.phoenix.local`
+(gitignored; template `.env.phoenix.local.example`), which only the `phoenix` container reads, through
+its `env_file`. **Never put them in `services/agent/.env`.** That file is `agent-db-init`'s and
+`agent-api`'s `env_file`, and `load_settings()` loads it into every host-run `agent` command, so
+anything in it lands in the environment of the process that runs model output and tool calls.
+The agent has no use for credentials to Phoenix's database role or admin account.
+
+After provisioning the dedicated role and schema, copy `.env.phoenix.local.example` to
+`.env.phoenix.local` and fill it in. Write the database URL literally, with the role's password
+and the value of `APP_POSTGRES_DB`: nothing in that file is expanded from `.env`. Generate the
+password and the two secrets with `openssl rand -hex 32`, so the URL needs no encoding and no
+value holds a `$`, which Compose reads as a variable. Compose refuses to start the overlay
+without the file, but doesn't check that its values are filled in. From `services/agent`, apply
+the Phoenix overlay after any other agent overlay:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.stakehold-net.yml \
+  -f docker-compose.phoenix.yml up -d phoenix
+```
+
+Sign in on `http://127.0.0.1:6006`, create a Phoenix system API key, then set
+`OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<system-api-key>` in `services/agent/.env`.
+That one belongs there: it's the agent's own key, which `agent-api` sends with its spans. Start
+or recreate `api` with the same Compose files. For `agent-evals run`, export the endpoint
+(`http://127.0.0.1:6006`) and the same header in that shell. The exporter appends
+`/v1/traces` to the generic endpoint. If using `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` instead,
+supply the full path.
+
+Find a run in the Phoenix `agent` project by searching for the root span's `stakehold.run.id`.
+The corresponding `runs.trace_id` is a 16-byte ID stored when the turn closes. If querying as a
+database operator, use `encode(trace_id, 'hex')` to match the ID displayed in Phoenix. With no
+export configured, the run trace ID is unset. A trace ID may also refer to a batch that was
+dropped during an outage.
 
 ## Token accounting
 
@@ -448,9 +486,9 @@ makes "nothing hides spend" survive a crash.
 - **A run row exists before its first model call.** It's inserted with status `running` in the
   same transaction that saves the user's message, then updated when the run ends. A
   `model_calls` row needs a run to belong to, and this gives it one.
-- **A crash mid-run** leaves a `running` run with the calls it already paid for. On startup, `agent
-  serve` marks runs left `running` for longer than the wall-clock budget as `failed` with reason
-  `interrupted`, and logs how many it found. The spend stays recorded, and the turn shows as failed,
+- **A crash mid-run** leaves a `running` run with the calls it already paid for. The planned
+  startup sweep will mark runs left `running` for longer than the wall-clock budget as `failed`
+  with reason `interrupted` and log how many it found. The spend stays recorded, and the turn shows as failed,
   not missing.
 - **If a recorder write fails**, the run carries on (the user's answer shouldn't die because a
   bookkeeping insert failed), and the failure is logged as a `warning` with the run id. The
@@ -484,7 +522,15 @@ agent usage [--user <uuid>] [--since <date>] [--until <date>]
             [--by day|user|conversation|run] [--format table|csv]
 ```
 
-- Defaults: all users, the last 7 UTC days, grouped by day.
+- Defaults: all users, grouped by day, from six days before the last date through that
+  date. The last date defaults to today in UTC. `--since` and `--until` are inclusive UTC dates.
+- The report requires `AGENT_CROSS_USER_DATABASE_URL` and uses a read-only transaction with
+  access to runs and model attempts. A run counts once in each group in which it has attempts.
+  By day, a run whose calls straddle UTC midnight counts on both days, so the daily `runs` don't
+  sum to the number of runs in the window, and `--by day` says so on stderr. Counting each run
+  on one day only (its first call's, say) would make `runs` disagree with the same row's token
+  and cost columns, which are cut by each call's `finished_at`, as the daily budget is.
+  Cache efficiency is the fraction of total input read from cache, or zero when input is zero.
 - Columns: the group key, runs, model calls, failed or aborted calls, the four token counts,
   cost (USD), and cache efficiency. `--by run` adds outcome and the catalogue model id.
 - **The result goes to stdout and progress to stderr**, as in every other service's CLI, so
@@ -494,6 +540,19 @@ agent usage [--user <uuid>] [--since <date>] [--until <date>]
 - A footer line on stderr names the window and the pricing versions the rows were priced with,
   and repeats that the cost of a stream that failed part-way is a lower bound.
 - It reads through the sync `shared.db.pool`, since a CLI has no event loop to block.
+- It's split like the other persistence modules: `usage_rollup.py` is the domain model,
+  `usage_rollup_repository.py` only executes the SQL, `usage_rollup_service.py` owns the pool and
+  the read-only transaction, and `usage_report.py` only parses the window and formats the output.
+  The service opens its own transaction rather than `user_transaction` because it reads across
+  users as `agent_cross_user`, so there's no one user to set `app.user_id` to.
+
+For example, use `agent usage --by run` to inspect the outcome and cost of recent runs,
+including recorded attempts from a run that is still open. To download one conversation
+rollup per row for a UTC date range:
+
+```bash
+agent usage --since 2026-11-24 --until 2026-11-30 --by conversation --format csv > usage.csv
+```
 
 ## Never logged, never traced
 
@@ -523,8 +582,8 @@ attribute. A second case turns `record_content` on and asserts that the figure a
 do appear but the token still doesn't, so the test can't pass by recording nothing.
 
 PD-11 built the first case, with fake tools standing in for `PortfolioClient` (PD-14):
-`test_runner_identity.py`, `test_runner_logging.py` and `test_runner_spans.py`. The second case
-needs `record_content`, so it comes with PD-23.
+`test_runner_identity.py`, `test_runner_logging.py` and `test_runner_spans.py`. PD-23 adds the
+synthetic opt-in case and exercises the production API wiring against Postgres.
 
 ## Fields PD-6's schema must hold
 
@@ -615,10 +674,6 @@ without a cross-database foreign key, as everywhere else in `agent`. Recommended
 
 ## Open questions
 
-- **Span retention in Phoenix.** Spans are debugging data and can be kept for less time than
-  conversations. The proposal is 30 days for the `agent` project and 90 for `agent-evals`, set
-  through Phoenix's per-project retention policies. It goes with the architecture doc's open
-  retention question.
 - **Phoenix's annotation UI for the voice judge's calibration set (PD-18).** Labelling eval
   transcripts in Phoenix might be easier than a hand-edited file. Decide when PD-18 starts.
 - **Tier-3 online evals** (see the eval doc) would read a run's content from `messages` and its

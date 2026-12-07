@@ -166,12 +166,15 @@ async def running_run_conversation(conn: AsyncConnection, *, run_id: int) -> UUI
     return None if row is None else row[0]
 
 
-async def close_run(conn: AsyncConnection, *, run_id: int, status: str, outcome: str) -> bool:
+async def close_run(
+    conn: AsyncConnection, *, run_id: int, status: str, outcome: str, trace_id: bytes | None = None
+) -> bool:
     """Close a running run. False when it wasn't running (anymore)."""
     cur = await conn.execute(
-        "UPDATE runs SET status = %s, outcome = %s, finished_at = now() "
+        "UPDATE runs SET status = %s, outcome = %s, finished_at = now(), "
+        "trace_id = coalesce(%s, trace_id) "
         "WHERE id = %s AND status = 'running'",
-        (status, outcome, run_id),
+        (status, outcome, trace_id, run_id),
     )
     return cur.rowcount == 1
 

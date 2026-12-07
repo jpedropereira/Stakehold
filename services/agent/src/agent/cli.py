@@ -1,4 +1,4 @@
-"""The `agent` command: `agent db init` and `agent serve`.
+"""The `agent` command: database maintenance, serving and usage reporting.
 
 Results go to stdout and everything else to stderr (`shared.logging_config`). A configuration
 error is one line on stderr and exit code 1, not a traceback.
@@ -6,6 +6,8 @@ error is one line on stderr and exit code 1, not a traceback.
 
 import argparse
 import sys
+from datetime import UTC, date, datetime
+from uuid import UUID
 
 from agent.settings import SettingsError
 
@@ -53,6 +55,22 @@ def _serve(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _usage(args: argparse.Namespace) -> int:
+    from agent.observability.usage_report import report
+
+    return report(args)
+
+
+def _date(value: str) -> date:
+    try:
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() == value:
+            return parsed
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected a date in YYYY-MM-DD format")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -65,11 +83,27 @@ def _build_parser() -> argparse.ArgumentParser:
     serve_parser = subparsers.add_parser("serve", help="Run the HTTP API")
     serve_parser.set_defaults(handler=_serve)
 
+    usage_parser = subparsers.add_parser("usage", help="Report recorded model consumption")
+    usage_parser.add_argument("--user", type=UUID)
+    usage_parser.add_argument("--since", type=_date, help="first UTC date, inclusive")
+    usage_parser.add_argument("--until", type=_date, help="last UTC date, inclusive")
+    usage_parser.add_argument("--by", choices=("day", "user", "conversation", "run"), default="day")
+    usage_parser.add_argument("--format", choices=("table", "csv"), default="table")
+    usage_parser.set_defaults(handler=_usage)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "usage":
+        from agent.observability.usage_report import report_window
+
+        try:
+            args.window = report_window(args.since, args.until, today=datetime.now(UTC).date())
+        except ValueError as exc:
+            parser.error(str(exc))
     try:
         return args.handler(args)
     except SettingsError as exc:

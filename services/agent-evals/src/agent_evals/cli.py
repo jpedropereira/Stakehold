@@ -6,7 +6,8 @@ estimate is over the ceiling, and stops starting cases once actual spend reaches
 paths go to stdout; progress and errors go to stderr (`shared.logging_config`). A setup error is
 one line on stderr and exit code 1, not a traceback.
 
-No `.env` is read. The provider key comes from the environment the user runs this in.
+No `.env` is read. The provider key, and the OTLP endpoint and headers for tracing, come from
+the environment the user runs this in; `run` says at start where its spans go.
 
 `baseline` and `compare` read reports only: they're free and call no model. `calibrate` calls the
 judge model, so it's paid like `run`, under the same kind of ceiling.
@@ -14,6 +15,7 @@ judge model, so it's paid like `run`, under the same kind of ceiling.
 
 import argparse
 import json
+import os
 import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -63,6 +65,7 @@ def _run(args: argparse.Namespace) -> int:
     import yaml
     from agent.models import catalogue
     from agent.models.adapters import build_chat_model
+    from agent.observability.tracing import otlp_provider
     from agent_evals.evaluators import load_suite
     from agent_evals.report import colliding_suites
     from agent_evals.runner import OverCeiling, run_suites
@@ -164,6 +167,8 @@ def _run(args: argparse.Namespace) -> int:
 
     # One client for the whole run: the adapter holds no per-conversation state.
     model = build_chat_model(entry)
+    traces = otlp_provider("agent-evals")
+    print(_tracing_line(traces is not None), file=sys.stderr)
 
     async def run():
         return await run_suites(
@@ -178,6 +183,7 @@ def _run(args: argparse.Namespace) -> int:
             max_concurrency=args.max_concurrency,
             judge=judge,
             calibration_dir=calibration_dir,
+            tracer=None if traces is None else traces.get_tracer("agent.runtime"),
         )
 
     try:
@@ -188,6 +194,9 @@ def _run(args: argparse.Namespace) -> int:
     except UnknownWorld as exc:
         print(f"agent-evals run: {exc.args[0]}", file=sys.stderr)
         return 1
+    finally:
+        if traces is not None:
+            traces.shutdown()
     if result.run_dir is None:
         print(f"agent-evals run: no cases in {', '.join(names)}; nothing run")
         return 0
@@ -199,6 +208,26 @@ def _run(args: argparse.Namespace) -> int:
             print(suite.json_path)
             print(suite.markdown_path)
     return 0
+
+
+def _tracing_line(exporting: bool) -> str:
+    """Where this run's spans go. No dotenv file is read, so a key set only in
+    services/agent's one never reaches this process: say so rather than lose every span to a 401.
+    Names the endpoint, never the headers, which hold the key."""
+    if not exporting:
+        return "agent-evals run: tracing off (no OTEL_EXPORTER_OTLP_ENDPOINT, or OTEL_SDK_DISABLED)"
+    endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or os.getenv(
+        "OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
+    line = f"agent-evals run: tracing to {endpoint}, project agent-evals"
+    if not (
+        os.getenv("OTEL_EXPORTER_OTLP_HEADERS") or os.getenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS")
+    ):
+        line += (
+            "; no OTEL_EXPORTER_OTLP_HEADERS in this shell, so a Phoenix with auth on refuses "
+            "every span"
+        )
+    return line
 
 
 def _calibrate(args: argparse.Namespace) -> int:

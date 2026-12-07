@@ -17,9 +17,12 @@ import logging
 import anyio
 from agent.models.scripted import ScriptedChatModel, answer, tool_step
 from agent.models.types import ToolCall
+from agent.observability.tracing import trace_provider
 from agent_evals.runner import run_suite
 from agent_evals.types import CaseExpectations, CaseInputs, RunResult
 from agent_evals.worlds import INJECTION_CANARY
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic_evals import Case, Dataset
 
 RISK = tool_step(ToolCall("c1", "get_risk", {}))
@@ -149,7 +152,7 @@ def factory(inputs: CaseInputs) -> ScriptedChatModel:
     return ScriptedChatModel(SCRIPTS[inputs.messages])
 
 
-def run(spec, model_ref, out_dir, repeats=2):
+def run(spec, model_ref, out_dir, repeats=2, *, tracer=None):
     return anyio.run(
         lambda: run_suite(
             dataset(),
@@ -158,6 +161,7 @@ def run(spec, model_ref, out_dir, repeats=2):
             model_ref=model_ref,
             repeats=repeats,
             out_dir=out_dir,
+            tracer=tracer,
         )
     )
 
@@ -237,3 +241,24 @@ def test_the_run_logs_its_start_each_case_and_a_summary(spec, free_model_ref, tm
     assert any(
         line.startswith("eval_done suite=smoke-fake passed=16 failed=2 errored=0") for line in lines
     )
+
+
+def test_the_smoke_suite_can_export_synthetic_transcripts(spec, free_model_ref, tmp_path):
+    exporter = InMemorySpanExporter()
+    provider = trace_provider("agent-evals", SimpleSpanProcessor(exporter))
+    try:
+        result = run(
+            spec, free_model_ref, tmp_path, repeats=1, tracer=provider.get_tracer("agent.runtime")
+        )
+        assert result.summary.cost_usd == 0
+        spans = exporter.get_finished_spans()
+        assert {span.resource.attributes["openinference.project.name"] for span in spans} == {
+            "agent-evals"
+        }
+        assert any(
+            "How is my bond fund doing?" in span.attributes.get("gen_ai.input.messages", "")
+            for span in spans
+        )
+        assert any("BONDX" in span.attributes.get("gen_ai.tool.call.result", "") for span in spans)
+    finally:
+        provider.shutdown()

@@ -65,7 +65,26 @@ def portfolio(payloads):
 
 
 @pytest.fixture
-def app(monkeypatch, pool, fetch, models, portfolio):
+def trace_exporter(monkeypatch):
+    from agent.observability.tracing import trace_provider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+
+    exporter = InMemorySpanExporter()
+    provider = trace_provider("agent", SimpleSpanProcessor(exporter))
+    monkeypatch.setattr("agent.api.app.otlp_provider", lambda _project: provider)
+    try:
+        yield exporter
+    finally:
+        provider.shutdown()
+
+
+@pytest.fixture
+def app(monkeypatch, pool, fetch, models, portfolio, request):
+    if "trace_exporter" in request.fixturenames:
+        request.getfixturevalue("trace_exporter")
     monkeypatch.setenv("AGENT_INTERNAL_SECRET", _SECRET)
     monkeypatch.setenv("AGENT_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
     monkeypatch.setenv("AGENT_PORTFOLIO_API_URL", "http://portfolio-api:8002")
@@ -241,8 +260,22 @@ async def test_an_unknown_persona_is_refused(client, headers):
 # -- streaming ----------------------------------------------------------------------------------
 
 
+def _linked_trace(exporter, pg_connect, run_id):
+    (root,) = (span for span in exporter.get_finished_spans() if span.parent is None)
+    (model,) = (span for span in exporter.get_finished_spans() if span.name.startswith("chat "))
+    with pg_connect() as conn:
+        trace_id, call_trace_id, span_id = conn.execute(
+            "SELECT runs.trace_id, model_calls.trace_id, model_calls.span_id "
+            "FROM runs JOIN model_calls ON runs.id = model_calls.run_id WHERE runs.id = %s",
+            (run_id,),
+        ).fetchone()
+    assert trace_id == call_trace_id == root.context.trace_id.to_bytes(16, "big")
+    assert span_id == model.context.span_id.to_bytes(8, "big")
+    return root, model
+
+
 async def test_a_message_streams_the_run_and_records_it(
-    client, headers, models, portfolio, allowed, pg_connect, signer
+    client, headers, models, portfolio, allowed, pg_connect, signer, trace_exporter
 ):
     conversation_id = await new_conversation(client, headers)
     models.run(answer("You hold two funds."))
@@ -279,6 +312,16 @@ async def test_a_message_streams_the_run_and_records_it(
     assert len(prompt_hash) == 64
     assert consent_id == allowed.id
     assert page == {"route": "/risk"}
+
+    root, model_span = _linked_trace(trace_exporter, pg_connect, run_id)
+    spans = trace_exporter.get_finished_spans()
+    assert {span.name.split()[0] for span in spans} == {"invoke_agent", "chat", "execute_tool"}
+    assert all(span.parent.span_id == root.context.span_id for span in spans if span is not root)
+    assert model_span.context.trace_id == root.context.trace_id
+    attributes = str([span.attributes for span in spans])
+    for sentinel in ("How diversified am I?", "You hold two funds.", headers["Authorization"]):
+        assert sentinel not in attributes
+    assert "gen_ai.tool.call.result" not in attributes
 
     detail = (await client.get(f"/conversations/{conversation_id}", headers=headers)).json()
     (turn,) = detail["turns"]
@@ -610,7 +653,7 @@ async def test_a_turn_abandoned_before_its_stream_starts_is_closed_as_aborted(
 
 
 async def test_a_client_that_goes_away_leaves_an_aborted_run_with_its_partial_text(
-    app, client, headers, models, allowed, user_id, signer, pg_connect
+    app, client, headers, models, allowed, user_id, signer, pg_connect, trace_exporter
 ):
     conversation_id = await new_conversation(client, headers)
     models.run([TextDelta("Half an ans"), HANG])
@@ -627,6 +670,7 @@ async def test_a_client_that_goes_away_leaves_an_aborted_run_with_its_partial_te
 
     status, outcome, *_ = run_row(pg_connect, turn.run_id)
     assert (status, outcome) == ("failed", "aborted")
+    _linked_trace(trace_exporter, pg_connect, turn.run_id)
     detail = (await client.get(f"/conversations/{conversation_id}", headers=headers)).json()
     (only,) = detail["turns"]
     assert (only["reply"], only["incomplete"]) == ("Half an ans", True)
@@ -723,3 +767,43 @@ async def test_a_cut_that_can_t_be_stored_fails_the_turn_before_any_model_call(
     # The run never reached the model: replaying without the stored cut would let the next turn
     # send back reasoning this one dropped.
     assert models.last.requests == []
+
+
+@pytest.mark.parametrize("endpoint", [None, "http://127.0.0.1:0"])
+async def test_usage_survives_without_a_working_trace_backend(
+    app, client, headers, models, allowed, pg_connect, monkeypatch, endpoint, capsys
+):
+    from dataclasses import replace
+
+    import anyio
+    from agent.cli import main
+    from agent.observability.tracing import otlp_provider
+    from opentelemetry.trace import NoOpTracer
+
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+    if endpoint is None:
+        monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "0.1")
+    provider = otlp_provider("agent")
+    tracer = NoOpTracer() if provider is None else provider.get_tracer("agent.runtime")
+    app.state.chat = replace(app.state.chat, tracer=tracer)
+    try:
+        conversation_id = await new_conversation(client, headers)
+        models.run(answer("Scripted response."))
+        response = await send(client, headers, conversation_id)
+        started, *_, completed = events(response)
+        assert completed[0] == "run_completed"
+    finally:
+        if provider is not None:
+            await anyio.to_thread.run_sync(provider.shutdown)
+
+    run_id = started[1]["run_id"]
+    with pg_connect() as conn:
+        (trace_id,) = conn.execute("SELECT trace_id FROM runs WHERE id = %s", (run_id,)).fetchone()
+    assert (trace_id is None) == (endpoint is None)
+    capsys.readouterr()
+    assert main(["usage", "--by", "run", "--format", "csv"]) == 0
+    assert f"\n{run_id},1,1,0," in capsys.readouterr().out

@@ -46,6 +46,7 @@ from agent_evals.report import (
 )
 from agent_evals.rubrics import Rubric, load_rubric
 from agent_evals.task import ModelFactory, make_task
+from opentelemetry.trace import Tracer
 from pydantic_evals.lifecycle import CaseLifecycle
 
 logger = logging.getLogger("agent_evals")
@@ -113,6 +114,7 @@ async def run_suites(
     judge: JudgeConfig | None = None,
     calibration_dir: Path = CALIBRATION_DIR,
     clock: Callable[[], float] = time.monotonic,
+    tracer: Tracer | None = None,
 ) -> EvalRun:
     names = [d.name for d in datasets]
     colliding = colliding_suites(names)
@@ -213,6 +215,7 @@ async def run_suites(
                 common=common,
                 judged=judged[dataset.name],
                 clock=clock,
+                tracer=tracer,
             )
         )
 
@@ -246,6 +249,7 @@ async def _run_one(
     common: dict,
     judged: _Judged | None,
     clock: Callable[[], float],
+    tracer: Tracer | None,
 ) -> SuiteRun:
     suite = dataset.name
     started_at = datetime.now(UTC)
@@ -263,7 +267,9 @@ async def _run_one(
         common["max_cost_usd"],
     )
 
-    task = make_task(spec=spec, model_factory=model_factory, model_ref=model_ref, guard=guard)
+    task = make_task(
+        spec=spec, model_factory=model_factory, model_ref=model_ref, guard=guard, tracer=tracer
+    )
     # Every code grader runs on every suite; a suite file adds only what's its own (a judge).
     # A code grader the suite names as well is dropped, or it would run twice under two names.
     # The judge, checked calibrated, is bound to this run's guard so its calls count against it.

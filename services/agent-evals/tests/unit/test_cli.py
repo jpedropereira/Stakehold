@@ -496,3 +496,67 @@ def test_run_refuses_a_judged_suite_whose_judge_is_uncalibrated(
 
     assert code == 1
     assert "agent-evals calibrate" in capsys.readouterr().err
+
+
+# --- tracing: agent-evals loads no dotenv file, so it says at start where its spans go ---
+
+
+def _run_reaching_the_suites(monkeypatch, spec, tmp_path):
+    """`run` past every check, with no model built and no case run."""
+    from types import SimpleNamespace
+
+    import agent.models.adapters as adapters
+    from agent_evals import runner
+
+    monkeypatch.setattr(personas, "PERSONAS", {"pedro": lambda: spec})
+    monkeypatch.setattr(adapters, "build_chat_model", lambda _entry: object())
+
+    async def run_suites(*_args, **_kwargs):
+        return SimpleNamespace(run_dir=None, summary_path=None, suites=())
+
+    monkeypatch.setattr(runner, "run_suites", run_suites)
+    for name in (
+        "OTEL_SDK_DISABLED",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_HEADERS",
+        "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    suite = tmp_path / "s.yaml"
+    suite.write_text("name: s\ncases: []\n")
+    return ["run", "--suite", str(suite), "--model", "anthropic:claude-haiku-5-5"]
+
+
+def test_run_says_tracing_is_off_without_an_endpoint(capsys, monkeypatch, spec, tmp_path):
+    argv = _run_reaching_the_suites(monkeypatch, spec, tmp_path)
+
+    assert cli.main(argv) == 0
+
+    assert "tracing off" in capsys.readouterr().err
+
+
+def test_run_warns_when_it_exports_without_an_api_key(capsys, monkeypatch, spec, tmp_path):
+    argv = _run_reaching_the_suites(monkeypatch, spec, tmp_path)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:6006")
+
+    assert cli.main(argv) == 0
+
+    err = capsys.readouterr().err
+    assert "tracing to http://127.0.0.1:6006" in err
+    assert "no OTEL_EXPORTER_OTLP_HEADERS" in err
+
+
+def test_run_with_endpoint_and_key_names_the_endpoint_and_never_the_key(
+    capsys, monkeypatch, spec, tmp_path
+):
+    argv = _run_reaching_the_suites(monkeypatch, spec, tmp_path)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:6006")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20SENTINEL-KEY")
+
+    assert cli.main(argv) == 0
+
+    err = capsys.readouterr().err
+    assert "tracing to http://127.0.0.1:6006" in err
+    assert "SENTINEL-KEY" not in err
+    assert "no OTEL_EXPORTER_OTLP_HEADERS" not in err

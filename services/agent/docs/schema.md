@@ -177,7 +177,7 @@ One per user turn, written when the user's message is saved and updated when the
 | `adapter` | `VARCHAR(50)` | e.g. `'anthropic'`. `NULL` when no model was resolved. |
 | `prompt_hash` | `CHAR(64)` | SHA-256 hex of the persona prompt file's content (`architecture.md`, "Personas"). `NULL` only when the run ended before a prompt was assembled. |
 | `page_context` | `JSONB` | The schema-validated page description `web` sent with the message (route, parameters, account filter). Kept so an answer about "this backtest" can be explained later. It's descriptive, holds no figures, and is `NULL` when `web` sent none. |
-| `trace_id` | `BYTEA CHECK (octet_length(trace_id) = 16)` | The run's OpenTelemetry trace id, the link to Phoenix. A plain reference with no foreign key. `NULL` when tracing is off (`OTEL_SDK_DISABLED`), because the API's invalid all-zero id would link to nothing. |
+| `trace_id` | `BYTEA CHECK (octet_length(trace_id) = 16)` | The run's OpenTelemetry trace id, the link to Phoenix. A plain reference with no foreign key. `NULL` when tracing is off, because the API's invalid all-zero id would link to nothing. Tracing is off when no OTLP endpoint is configured (neither `OTEL_EXPORTER_OTLP_ENDPOINT` nor `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`), the default, or when `OTEL_SDK_DISABLED=true`. |
 | `status` | `VARCHAR(20) NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'completed', 'failed'))` | A consent refusal or a tripped budget is `completed`: the run ended as designed, and `outcome` says how. The outcome fixes the status, checked in code: `answered`, `consent_required`, `no_permitted_model` and `budget_exceeded:<which>` are `completed`, and `provider_unavailable`, `aborted`, `error:<type>` and `interrupted` are `failed`. |
 | `outcome` | `VARCHAR(64)` | The `run_finished` outcome (`observability.md`, "Log lines"): `answered`, `budget_exceeded:<which>`, `consent_required`, `no_permitted_model`, `provider_unavailable`, `aborted`, `error:<type>`, and `interrupted` from the startup sweep. Validated in code, because `<which>` and `<type>` are open-ended. |
 | `started_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | |
@@ -206,8 +206,8 @@ the reasoning are in [`observability.md`](observability.md) ("Token accounting",
 | `id` | `BIGSERIAL PRIMARY KEY` | |
 | `run_id` | `BIGINT NOT NULL REFERENCES runs(id)` | |
 | `user_id` | `UUID NOT NULL` | Copied from the conversation so the per-user daily budget, checked before every turn, doesn't join through `runs → conversations`. A conversation's owner never changes, so the copy can't go stale, and the RLS policy below rejects a row whose `run_id` isn't the user's own. |
-| `trace_id` | `BYTEA CHECK (octet_length(trace_id) = 16)` | The `chat` span's trace. No foreign key. `NULL` when tracing is off. |
-| `span_id` | `BYTEA CHECK (octet_length(span_id) = 8)` | The `chat` span. `NULL` when tracing is off. |
+| `trace_id` | `BYTEA CHECK (octet_length(trace_id) = 16)` | The `chat` span's trace. No foreign key. `NULL` when tracing is off (no OTLP endpoint configured, or `OTEL_SDK_DISABLED=true`; see `runs.trace_id`). |
+| `span_id` | `BYTEA CHECK (octet_length(span_id) = 8)` | The `chat` span. `NULL` when tracing is off (no OTLP endpoint configured, or `OTEL_SDK_DISABLED=true`; see `runs.trace_id`). |
 | `step` | `SMALLINT NOT NULL CHECK (step >= 1)` | The loop step, from 1. Step 0 is the preloaded tools, which make no model call. |
 | `attempt` | `SMALLINT NOT NULL CHECK (attempt >= 1)` | `UNIQUE (run_id, step, attempt)`. |
 | `catalogue_model_id` | `VARCHAR(100) NOT NULL` | |

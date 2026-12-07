@@ -4,8 +4,6 @@ The GenAI conventions are still Development status and were being renamed when t
 so the names are constants here rather than imports from `opentelemetry-semantic-conventions`. An
 upstream rename is a change to this file (docs/observability.md, "Attributes").
 
-Content attributes (`gen_ai.input.messages` and the like) aren't here: production spans carry no
-content, and PD-23 adds them behind the eval driver's `record_content` flag.
 """
 
 GEN_AI_OPERATION_NAME = "gen_ai.operation.name"
@@ -24,6 +22,11 @@ GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS = "gen_ai.usage.cache_write.input_tokens"
 GEN_AI_TOOL_NAME = "gen_ai.tool.name"
 GEN_AI_TOOL_CALL_ID = "gen_ai.tool.call.id"
 GEN_AI_TOOL_TYPE = "gen_ai.tool.type"
+GEN_AI_INPUT_MESSAGES = "gen_ai.input.messages"
+GEN_AI_OUTPUT_MESSAGES = "gen_ai.output.messages"
+GEN_AI_SYSTEM_INSTRUCTIONS = "gen_ai.system_instructions"
+GEN_AI_TOOL_ARGUMENTS = "gen_ai.tool.call.arguments"
+GEN_AI_TOOL_RESULT = "gen_ai.tool.call.result"
 ERROR_TYPE = "error.type"
 
 STAKEHOLD_RUN_ID = "stakehold.run.id"
