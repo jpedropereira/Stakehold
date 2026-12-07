@@ -156,7 +156,9 @@ def drop_heredoc_text(command):
             if match:
                 word = match[1]
                 delimiter = re.sub(r"""\\(.)|['"]""", r"\1", word)
-                as_text = reads_heredoc_as_text(command[segment_start:i])
+                # Inside $(...), <(...) or a subshell, another command may run the copied text.
+                substituted = segment_start > 0 and command[segment_start - 1] == "("
+                as_text = not substituted and reads_heredoc_as_text(command[segment_start:i])
                 pending.append((delimiter, word != delimiter, strip_tabs, as_text))
                 output.append(command[i : match.end()])
                 i = match.end()
