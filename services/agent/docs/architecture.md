@@ -88,6 +88,9 @@ flowchart LR
         AU["auth-api<br/><i>sessions, delegated tokens, JWKS</i>"]
         AG["agent-api<br/><i>runner, personas, tools,<br/>provider adapters</i>"]
         PF["portfolio-api<br/><i>positions, returns, risk, labs</i>"]
+    end
+
+    subgraph tracing["agent Compose network"]
         PX["phoenix<br/><i>trace store + UI<br/>(UI on host 127.0.0.1 only)</i>"]
     end
 
@@ -428,13 +431,13 @@ would be testing something other than what ships.
   until a driver installs the SDK, so the runner still doesn't know Postgres exists. The attribute
   constants (`semconv.py`) and the `UsageRecorder` port, with an in-memory recorder
   (`usage.py`), are built (PD-11), and so is the Postgres recorder (`postgres_usage.py`, PD-21).
-  The SDK setup and the usage report are PD-23. The runner takes its `Tracer` as an argument (the global one by default), so
-  tests read spans without touching global state. See [`observability.md`](observability.md).
+  PD-23 adds driver-owned tracing and the read-only SQL rollups. The runner takes its tracer as
+  an argument so the API, evals and tests can choose exporters without changing global state. See [`observability.md`](observability.md).
 - **`settings.py`, `cli.py`:** `agent serve` and `agent db init` (built, PD-20 and PD-21), and
   `agent usage` (the consumption report, PD-23), with `shared.logging_config` for output. Only
   `AGENT_DATABASE_URL` is required by every command. `db init` checks the admin URL, and the
-  cross-user URL when it's set, and
-  `create_app()` refuses to start without the internal secret, the JWKS URL or portfolio's URL,
+  cross-user URL when it's set. `agent usage` requires the existing cross-user URL and reads only
+  runs and attempts. `create_app()` refuses to start without the internal secret, the JWKS URL or portfolio's URL,
   or with a model catalogue that lacks a model a persona names. Unlike `portfolio`, which still
   serves `web` without a JWKS URL, every `agent` route but `/health` needs the first two and every
   run needs portfolio, so a deployment missing any of them should fail at startup and not on the
@@ -1109,13 +1112,14 @@ sink (`step_messages` on each step) plus any text streamed after the last one, a
 run's status and outcome and the assistant's text, from `list_runs` and `list_messages`, with no
 schema change.
 
+The runner passes the root trace ID to the API before the first event. `finish_run` stores
+it with the transcript and outcome, including on disconnect. A process crash can leave that
+run-level ID unset while the committed attempts retain their own trace and span IDs.
+
 **Known gaps:**
 - The startup sweep that closes runs left `running` (`agent_cross_user`'s `UPDATE` grant exists
   for it) isn't built. A crash mid-run, or a failed `finish_run`, leaves the run `running`, and
   its conversation refuses messages with 409 until the sweep exists.
-- `runs.trace_id` stays NULL: the runner starts the root span itself and doesn't expose its trace
-  id to the driver. The fix is for the runner to hand it over before the first event, with an
-  update of the run (the `UPDATE` policy allows `trace_id`).
 - The persona name is checked against the API's registry (`{"pedro": ...}`), which is a literal
   in `create_app` and `api/schemas.py`. A second persona needs a registry both read.
 - Retention and deletion are undecided (see "Open questions"). No `DELETE` policy exists, and
@@ -1217,8 +1221,8 @@ are in `agent-evals`' suites (PD-17):
 ## Deployment
 
 **Built (PD-20):** `agent-db-init`, `agent-api`, the Dockerfile, `services/agent/docker-compose.yml`
-and its `docker-compose.stakehold-net.yml` overlay. **Not built yet:** `phoenix` (with the traces
-work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27).
+and its `docker-compose.stakehold-net.yml` overlay. PD-23 adds the optional Phoenix overlay.
+`agent`'s place in `scripts/stack.sh` and the smoke test are PD-27.
 
 - **`agent-api`** runs `agent serve` on port 8003 (web is 8000, auth 8001, portfolio 8002).
   **It's never published to the host, in either compose file.** `web` is its only caller, over
@@ -1255,11 +1259,11 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   with its overlay, must be up before `agent`'s. A `db-init` run before `app-postgres` is up fails
   with a connection error, and `api` then doesn't start. `agent`'s compose file says so. PD-27
   puts the order in `scripts/stack.sh`, which already creates the network.
-- **`phoenix`** (not built), the trace store and UI, from the `arizephoenix/phoenix` image pinned
-  to an exact version, in the same compose file and on `stakehold-net`. It stores to
-  `app-postgres` under its own role and schema `phoenix`, created by the same admin-role step as
-  `agent`'s. Its UI port is published on `127.0.0.1` only. `agent-api` doesn't wait on it: a
-  missing Phoenix loses spans, never a run. Its hardened settings are in
+- **`phoenix`**, the trace store and UI, runs the pinned image via the optional
+  `docker-compose.phoenix.yml` overlay. It shares the private Compose network with `api` and
+  stores spans in `app-postgres` under the dedicated `phoenix` role and schema. Its UI port is
+  published on `127.0.0.1` only. During a Phoenix outage, the API keeps serving and its exporter
+  can drop spans. See
   [`observability.md`](observability.md) ("Phoenix deployment and configuration").
 - **Dockerfile** built from the repo root with the multi-`COPY` of every workspace member, because
   `uv sync --frozen` resolves the whole workspace lock. Adding `agent` and `agent-evals` as
@@ -1294,7 +1298,6 @@ work, PD-23) and `agent`'s place in `scripts/stack.sh` and the smoke test (PD-27
   - Planned behaviour-changing: a local-runtime base URL.
   - Tracing, the standard OpenTelemetry variables rather than our own:
     `OTEL_EXPORTER_OTLP_ENDPOINT` (Phoenix), `OTEL_SERVICE_NAME=agent`,
-    `OTEL_RESOURCE_ATTRIBUTES=openinference.project.name=agent` (the Phoenix project),
     `OTEL_SDK_DISABLED` to turn tracing off, and `OTEL_BSP_*` to tune the batch processor. The
     exporter is wired in code, not chosen by `OTEL_TRACES_EXPORTER` (see
     [`observability.md`](observability.md)).

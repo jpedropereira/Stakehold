@@ -170,3 +170,26 @@ async def test_usage_records_carry_their_chat_spans_ids(harness, fake_tool, span
     for record, span in zip(h.records, chats, strict=True):
         assert record.trace_id == span.context.trace_id.to_bytes(16, "big")
         assert record.span_id == span.context.span_id.to_bytes(8, "big")
+
+
+async def test_synthetic_trace_opt_in_captures_content_without_the_token(
+    harness, spans, fake_tool, sentinels, caplog
+):
+    model = ScriptedChatModel([answer(MODEL_TEXT, Usage(10, 5))])
+    tool = fake_tool("get_holdings", content={"v": TOOL_FIGURE})
+    h = harness(
+        model,
+        tools=[tool, fake_tool("get_risk")],
+        spec=pedro(),
+        tracer=spans.tracer,
+        record_content=True,
+    )
+    await h.run()
+    (chat,) = spans.named("chat test-model")
+    (preload,) = spans.named("execute_tool get_holdings")
+    assert h.turn.user_message in chat.attributes["gen_ai.input.messages"]
+    assert MODEL_TEXT in chat.attributes["gen_ai.output.messages"]
+    assert TOOL_FIGURE in preload.attributes["gen_ai.tool.call.result"]
+    token = h.ctx.token.get_secret_value()
+    assert all(token not in str(span.attributes) for span in spans.finished())
+    assert token not in caplog.text

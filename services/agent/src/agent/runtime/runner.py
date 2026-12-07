@@ -39,6 +39,7 @@ from agent.models.binding import ModelRef
 from agent.models.port import ChatModel, ModelError, ProviderUnavailable
 from agent.models.pricing import cost_usd, estimate_request_cost
 from agent.observability import semconv as sc
+from agent.observability.content import record_request, record_response
 from agent.observability.usage import UsageRecord, UsageRecorder
 from agent.personas.spec import AgentSpec
 from agent.runtime import events as ev
@@ -192,6 +193,7 @@ class AgentRunner:
         pre_hooks: Sequence[PreToolHook] = (),
         post_hooks: Sequence[PostToolHook] = (),
         tracer: Tracer | None = None,
+        record_content: bool = False,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = _utc_now,
     ) -> None:
@@ -206,6 +208,7 @@ class AgentRunner:
         self._pre_hooks = tuple(pre_hooks)
         self._post_hooks = tuple(post_hooks)
         self._tracer = tracer or trace.get_tracer("agent.runtime")
+        self._record_content = record_content
         self._clock = clock
         self._now = now
         # Fail at construction, not mid-turn, if the model isn't one the spec lists (an empty list
@@ -225,6 +228,7 @@ class AgentRunner:
         ctx: ToolContext,
         *,
         on_step: Callable[[Step], None] | None = None,
+        on_trace: Callable[[bytes | None], None] | None = None,
     ) -> AsyncIterator[ev.AgentEvent]:
         """Run one turn. Closing the iterator early (the client went away) aborts the run: the
         attempt in progress is recorded as `aborted` and no terminal event is sent.
@@ -233,11 +237,15 @@ class AgentRunner:
         transcript: every tool step with its outcomes, then the answer that ended the turn as a
         step with no tool calls. A call that failed or was cut short by the wall clock or an abort
         hands over nothing; the driver keeps the text it streamed instead.
+
+        `on_trace` receives the root span's trace ID before the first event, or None when no trace
+        was created.
         """
         sink = on_step or (lambda _step: None)
         state = _Turn(run_id=turn.run_id, user_id=ctx.user_id, started=self._clock())
         root = self._tracer.start_span(
             f"{sc.OPERATION_INVOKE_AGENT} {self._spec.name}",
+            context=Context(),
             kind=SpanKind.INTERNAL,
             attributes={
                 sc.GEN_AI_OPERATION_NAME: sc.OPERATION_INVOKE_AGENT,
@@ -252,6 +260,8 @@ class AgentRunner:
         parent = trace.set_span_in_context(root)
         self._log_started(turn, ctx)
         try:
+            if on_trace is not None:
+                on_trace(_ids(root)[0])
             async with _closing(self._turn(turn, ctx, state, parent, sink)) as body:
                 async for event in body:
                     if isinstance(event, ev.TERMINAL_EVENTS):
@@ -315,6 +325,8 @@ class AgentRunner:
 
                 call = self._open_call(step, state, turn, parent)
                 try:
+                    if self._record_content and call.span.is_recording():
+                        record_request(call.span, request)
                     async with _closing(self._stream(request, call, state)) as deltas:
                         async for delta in deltas:
                             yield delta
@@ -520,6 +532,9 @@ class AgentRunner:
             attempt = call.open_attempt or call.last_attempt + 1
             await self._finish_attempt(state, call, attempt, status, call.open_usage)
         span = call.span
+        if self._record_content and span.is_recording():
+            reason = str(call.stop.reason) if call.stop is not None else str(status)
+            record_response(span, call.content, reason)
         span.set_attributes(
             {
                 sc.GEN_AI_USAGE_INPUT_TOKENS: call.usage.total_input_tokens,
@@ -628,6 +643,8 @@ class AgentRunner:
         canonical = json.dumps(
             decision.args.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
         )
+        if self._record_content and span.is_recording():
+            span.set_attribute(sc.GEN_AI_TOOL_ARGUMENTS, canonical)
         p.key = f"{name}:{canonical}"
         return p
 
@@ -693,6 +710,8 @@ class AgentRunner:
                 sc.ERROR_TYPE,
                 "tool_refused" if outcome.status is ToolStatus.REFUSED else (error or "tool_error"),
             )
+        if self._record_content and p.span.is_recording():
+            p.span.set_attribute(sc.GEN_AI_TOOL_RESULT, serialized(outcome.result.content))
         p.span.end()
         p.ended = True
         return outcome

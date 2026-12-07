@@ -124,6 +124,7 @@ class ConversationService:
         status: RunStatus,
         outcome: str,
         incomplete: bool = False,
+        trace_id: bytes | None = None,
     ) -> None:
         """Append what the run produced (assistant messages and tool results, in order) and close
         the run with its status and outcome.
@@ -149,7 +150,7 @@ class ConversationService:
                 raise RunNotRunning(str(run_id))
             await _conversation(conn, conversation_id, for_update=True)
             if not await repository.close_run(
-                conn, run_id=run_id, status=status.value, outcome=outcome
+                conn, run_id=run_id, status=status.value, outcome=outcome, trace_id=trace_id
             ):
                 raise RunNotRunning(str(run_id))
             seq = await repository.next_seq(conn, conversation_id=conversation_id)

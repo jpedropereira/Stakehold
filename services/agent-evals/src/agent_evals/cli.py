@@ -63,6 +63,7 @@ def _run(args: argparse.Namespace) -> int:
     import yaml
     from agent.models import catalogue
     from agent.models.adapters import build_chat_model
+    from agent.observability.tracing import otlp_provider
     from agent_evals.evaluators import load_suite
     from agent_evals.report import colliding_suites
     from agent_evals.runner import OverCeiling, run_suites
@@ -164,6 +165,7 @@ def _run(args: argparse.Namespace) -> int:
 
     # One client for the whole run: the adapter holds no per-conversation state.
     model = build_chat_model(entry)
+    traces = otlp_provider("agent-evals")
 
     async def run():
         return await run_suites(
@@ -178,6 +180,7 @@ def _run(args: argparse.Namespace) -> int:
             max_concurrency=args.max_concurrency,
             judge=judge,
             calibration_dir=calibration_dir,
+            tracer=None if traces is None else traces.get_tracer("agent.runtime"),
         )
 
     try:
@@ -188,6 +191,9 @@ def _run(args: argparse.Namespace) -> int:
     except UnknownWorld as exc:
         print(f"agent-evals run: {exc.args[0]}", file=sys.stderr)
         return 1
+    finally:
+        if traces is not None:
+            traces.shutdown()
     if result.run_dir is None:
         print(f"agent-evals run: no cases in {', '.join(names)}; nothing run")
         return 0

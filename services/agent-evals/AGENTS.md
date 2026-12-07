@@ -79,8 +79,7 @@ fails there would have drifted from the real API.
 ## Results
 
 A run's reports (`summary.md`, and each suite's JSON and markdown) go to one directory,
-`reports/<time>-<model>/`, which is gitignored. Export to Phoenix
-isn't built yet. Once it is, a run with `OTEL_EXPORTER_OTLP_ENDPOINT` set will send its spans,
+`reports/<time>-<model>/`, which is gitignored. A run with `OTEL_EXPORTER_OTLP_ENDPOINT` set sends its spans,
 with their synthetic content, to `agent`'s self-hosted Phoenix under the `agent-evals` project,
 for reading transcripts. That's optional: the smoke test and CI never need Phoenix, and Phoenix
 is never the record of a result. Baselines are committed, one per suite, in `baselines/`, written

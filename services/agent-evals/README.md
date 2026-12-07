@@ -250,3 +250,7 @@ Any change to the rubric, the calibration set or the judge model makes the recor
 | `--max-cost` | The cost cap in USD | 1.00 |
 
 The committed `voice` baseline froze `rubrics/voice/v1.md`. A rubric change is now a new file, `v2.md`, with its own calibration.
+
+With `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` configured,
+`agent-evals run` exports synthetic transcripts and tools to the `agent-evals` project.
+See [agent observability](../agent/docs/observability.md) for authentication and retention.

@@ -20,6 +20,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
+import anyio
 from agent.api.routes import consent_write_router, health_router, router
 from agent.api.turns import Chat
 from agent.clients.http import HttpPortfolioClient, portfolio_http_client
@@ -35,12 +36,14 @@ from agent.models.catalogue import (
 )
 from agent.models.port import ChatModel
 from agent.observability.postgres_usage import PostgresUsageRecorder
+from agent.observability.tracing import otlp_provider
 from agent.personas.pedro import pedro_spec
 from agent.personas.spec import AgentSpec
 from agent.settings import Settings, SettingsError, load_settings
 from agent.tools.portfolio_read import portfolio_read_tools
 from agent.tools.registry import ToolRegistry
 from fastapi import FastAPI
+from opentelemetry.trace import NoOpTracer
 from psycopg.conninfo import conninfo_to_dict
 from shared.db import aio
 from shared.delegated_token import DelegatedTokenVerifier, JwksCache, http_fetcher
@@ -139,6 +142,14 @@ def create_app(
         closers.append(cache.aclose)
         model_factory = cache
 
+    trace_provider = otlp_provider("agent")
+    if trace_provider is not None:
+
+        async def shutdown_tracing() -> None:
+            await anyio.to_thread.run_sync(trace_provider.shutdown)
+
+        closers.append(shutdown_tracing)
+
     chat = Chat(
         conversations=ConversationService(pool),
         consent=ConsentService(pool),
@@ -147,6 +158,9 @@ def create_app(
         registry=ToolRegistry(portfolio_read_tools(portfolio_client)),
         model_factory=model_factory,
         recorder=PostgresUsageRecorder(pool),
+        tracer=(
+            NoOpTracer() if trace_provider is None else trace_provider.get_tracer("agent.runtime")
+        ),
     )
 
     # No /docs, /redoc or /openapi.json, as in portfolio and data-store: they'd mount as plain

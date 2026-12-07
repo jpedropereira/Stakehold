@@ -39,6 +39,7 @@ from agent_evals.environment import (
     tool_context,
 )
 from agent_evals.types import CaseInputs, RunResult
+from opentelemetry.trace import Tracer
 
 ModelFactory = Callable[[CaseInputs], ChatModel]
 Task = Callable[[CaseInputs], Awaitable[RunResult]]
@@ -93,7 +94,12 @@ class _RunRecorder:
 
 
 def make_task(
-    *, spec: AgentSpec, model_factory: ModelFactory, model_ref: ModelRef, guard: CostGuard
+    *,
+    spec: AgentSpec,
+    model_factory: ModelFactory,
+    model_ref: ModelRef,
+    guard: CostGuard,
+    tracer: Tracer | None = None,
 ) -> Task:
     async def run_case(inputs: CaseInputs) -> RunResult:
         guard.check()
@@ -108,6 +114,8 @@ def make_task(
             assembler=assembler(),
             recorder=recorder,
             post_hooks=(hook,),
+            tracer=tracer,
+            record_content=tracer is not None,
         )
         ctx = tool_context(inputs.page_context)
         conversation = EvalConversation(assembler())

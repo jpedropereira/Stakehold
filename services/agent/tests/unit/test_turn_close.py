@@ -27,9 +27,17 @@ class FakeConversations:
         self.failures = failures
         self.calls: list[dict] = []
 
-    async def finish_run(self, user_id, run_id, *, messages, status, outcome, incomplete=False):
+    async def finish_run(
+        self, user_id, run_id, *, messages, status, outcome, incomplete=False, trace_id=None
+    ):
         self.calls.append(
-            {"status": status, "outcome": outcome, "messages": messages, "incomplete": incomplete}
+            {
+                "status": status,
+                "outcome": outcome,
+                "messages": messages,
+                "incomplete": incomplete,
+                "trace_id": trace_id,
+            }
         )
         if self.failures:
             self.failures -= 1
@@ -43,6 +51,7 @@ def make_turn(conversations, *, refusal=None) -> PreparedTurn:
         model_factory=lambda entry: model,
         registry=None,
         recorder=None,
+        tracer=None,
     )
     return PreparedTurn(
         chat=chat,
@@ -102,7 +111,8 @@ class _RunnerWhoseCloseFails:
     def __init__(self, **kwargs) -> None:
         pass
 
-    async def run(self, turn, ctx, *, on_step):
+    async def run(self, turn, ctx, *, on_step, on_trace):
+        on_trace(bytes(range(16)))
         yield ev.RunStarted(
             run_id=turn.run_id, conversation_id=turn.conversation_id, persona="pedro", model="m"
         )
@@ -132,4 +142,5 @@ async def test_a_stream_closed_early_still_records_the_run_when_the_runner_s_cle
     [call] = conversations.calls
     assert (call["status"], call["outcome"]) == (RunStatus.FAILED, "aborted")
     assert call["incomplete"] is True
+    assert call["trace_id"] == bytes(range(16))
     assert call["messages"][-1].content[0].text == "Two funds"

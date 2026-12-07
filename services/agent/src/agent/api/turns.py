@@ -46,6 +46,7 @@ from agent.runtime import events as ev
 from agent.runtime.runner import AgentRunner, raised_at
 from agent.tools.base import ToolContext
 from agent.tools.registry import ToolRegistry
+from opentelemetry.trace import Tracer
 from pydantic import SecretStr
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,7 @@ class Chat:
     registry: ToolRegistry
     model_factory: Callable[[CatalogueEntry], ChatModel]
     recorder: UsageRecorder
+    tracer: Tracer | None = None
 
 
 async def prepare(
@@ -163,6 +165,10 @@ class PreparedTurn:
     reasoning_from_seq: int | None = None
     history_page_contexts: Mapping[int, Mapping[str, Any]] = field(default_factory=dict, repr=False)
     closed: bool = False
+    trace_id: bytes | None = None
+
+    def _capture_trace(self, trace_id: bytes | None) -> None:
+        self.trace_id = trace_id
 
     async def stream(self) -> AsyncIterator[bytes]:
         if self.refusal is not None:
@@ -192,7 +198,9 @@ class PreparedTurn:
             runner, assembler = self._runner()
             turn = self._turn()
             await self._store_cut(assembler, turn)
-            async with aclosing(runner.run(turn, self.ctx, on_step=on_step)) as run:
+            async with aclosing(
+                runner.run(turn, self.ctx, on_step=on_step, on_trace=self._capture_trace)
+            ) as run:
                 async for event in run:
                     if isinstance(event, ev.RunStarted):
                         started = True
@@ -240,6 +248,7 @@ class PreparedTurn:
             spec=self.spec,
             assembler=assembler,
             recorder=self.chat.recorder,
+            tracer=self.chat.tracer,
         )
         return runner, assembler
 
@@ -324,6 +333,7 @@ class PreparedTurn:
                 status=status,
                 outcome=outcome,
                 incomplete=incomplete,
+                trace_id=self.trace_id,
             )
         except Exception as exc:
             logger.error(
