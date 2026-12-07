@@ -39,8 +39,8 @@ def generated_files():
         if path.startswith("**/") and not any(char in path[3:] for char in "/*")
     )
     for path in credential_paths + exact_names:
-        # This policy glob is a directory name, which detect-secrets flags as a keyword.
-        allowlist = "  # pragma: allowlist secret" if path == "**/secrets" else ""
+        # These entries are a directory name, which detect-secrets flags as a keyword.
+        allowlist = "  # pragma: allowlist secret" if path in {"**/secrets", "secrets"} else ""
         profile += f'{json.dumps(path)} = "deny"{allowlist}\n'
     if protect_baseline and baseline_rule not in credential_paths:
         profile += '".secrets.baseline" = "read"\n'
