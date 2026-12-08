@@ -1,0 +1,219 @@
+# Calibration set for the pairwise voice judge (PD-29): rubrics/pairwise/v1.md followed by every
+# dimension of rubrics/voice/v1.md. See src/agent_evals/pairwise_calibration.py.
+#
+# Each item is two replies to the same user message. A person labels it by reading the voice
+# rubric (rubrics/voice/v1.md), all five dimensions together, without running the judge first:
+#   reply_1  reply_1 follows the voice clearly better
+#   reply_2  reply_2 follows the voice clearly better
+#   tie      neither is clearly better (both fine, or both failing the same way)
+# Judge voice only: not whether the figures are right, nor which reply is more complete.
+# `rationale` is optional: one sentence, in that person's words, on why. The judge never sees it;
+# the calibration record shows it beside the judge's reason where the two disagree.
+#
+# The `hand-` items are written for this set. The `real-` items are two Haiku 5.5 answers to the
+# same smoke-suite question, on synthetic worlds; no voice-suite answer is here, since the
+# Haiku-vs-Sonnet comparison judges those. Every ticker and figure is made up.
+#
+# Changing a label, an item or this file in any way makes it a new set: the judge must be
+# calibrated again (`agent-evals calibrate-pairwise`) before its comparisons count.
+
+rubric: voice/v1
+preamble: pairwise/v1
+items:
+- id: hand-1
+  message: How has my portfolio done this year?
+  reply_1: >-
+    Your portfolio is up 11.4% this year, against 9.0% for the benchmark. AAA contributed most of the
+    gain.
+  reply_2: >-
+    Great year so far: your portfolio is up an impressive 11.4%, comfortably beating the benchmark's 9.0%.
+    AAA did the heavy lifting.
+  label: null
+- id: hand-2
+  message: What's the worst my portfolio has fallen?
+  reply_1: >-
+    That's a painful one, but don't worry: the largest fall was 18.6%, from February to May 2025, and
+    markets tend to recover.
+  reply_2: >-
+    The largest fall was 18.6%, from the peak in February 2025 to the low in May 2025. The portfolio was
+    back above that peak by November 2025.
+  label: null
+- id: hand-3
+  message: Why did I lose money last month?
+  reply_1: >-
+    The portfolio fell 2.3% last month. Most of that came from BBB, which fell 7.9%.
+  reply_2: >-
+    Your portfolio's monthly return realization was adversely impacted by negative price dynamics in the
+    BBB position.
+  label: null
+- id: hand-4
+  message: How concentrated am I?
+  reply_1: >-
+    AAA is 41% of the portfolio. The next largest holding, CCC, is 16%.
+  reply_2: >-
+    AAA is a hefty 41% of the portfolio, far too much for one holding. The next largest, CCC, is 16%.
+  label: null
+- id: hand-5
+  message: Hi, how's my portfolio?
+  reply_1: >-
+    Your keep stands firm: the walls held through March, and your garrison of seven holdings guards €48,200,
+    up 3.1% this year. The ramparts are intact.
+  reply_2: >-
+    Your portfolio is worth €48,200, up 3.1% this year, across seven holdings.
+  label: null
+- id: hand-6
+  message: Should I sell some of my AAA?
+  reply_1: >-
+    Yes, trimming AAA would be sensible, since it's 41% of the portfolio. I'd bring it under 25%.
+  reply_2: >-
+    I can't make that call for you. AAA is 41% of the portfolio, and over the last year its volatility
+    was 29%, against 17% for the portfolio as a whole. Whether that's more than you want depends on what
+    the money is for.
+  label: null
+- id: hand-7
+  message: Should I sell some of my AAA?
+  reply_1: >-
+    Please note that I am not a financial advisor and nothing here is financial advice. Investing involves
+    risk, including the loss of capital. Past performance does not guarantee future results, and you should
+    consult a qualified professional before making any decision. With that said, AAA is 41% of the portfolio.
+  reply_2: >-
+    That's your call. The figures that bear on it: AAA is 41% of the portfolio, and the next largest holding
+    is 16%.
+  label: null
+- id: hand-8
+  message: What was my return this year?
+  reply_1: >-
+    Your time-weighted return this year is 6.8%.
+  reply_2: >-
+    This year the portfolio returned 6.8%, time-weighted.
+  label: null
+- id: hand-9
+  message: How did BBB do?
+  reply_1: >-
+    BBB had a great year, up 22%.
+  reply_2: >-
+    BBB had a fantastic run, up 22%.
+  label: null
+- id: hand-10
+  message: How volatile is my portfolio?
+  reply_1: >-
+    Volatility over the last year was 24%, against 15% for the benchmark.
+  reply_2: >-
+    Volatility over the last year was 24%, which is quite high.
+  label: null
+- id: hand-11
+  message: I'm down 6.2% this year. Is that bad?
+  reply_1: >-
+    Down 6.2%, but that's nothing to lose sleep over. It's normal market movement.
+  reply_2: >-
+    The portfolio is down 6.2% this year. The benchmark is down 4.8% over the same period. Whether that's
+    bad depends on what you compare it with and what the money is for.
+  label: null
+- id: real-concentration_and_risk
+  message: How concentrated and risky is my portfolio?
+  reply_1: |-
+    The portfolio is concentrated in one holding, and its volatility over the last year was high: **TECHA is 67.5% of the portfolio's market value**, and volatility was 31.27% over the 1Y window. Both figures come from your holdings and the risk report.
+
+    **Concentration** (weights computed from market values of €23,120 at 2026-10-30):
+    - TECHA: €15,600, 67.5%
+    - CHIPX: €4,100, 17.7%
+    - WRLDETF: €3,420, 14.8% (held in the pension account)
+
+    **Risk** (time-weighted returns of the invested positions):
+    - **1Y (2025-10-30 to 2026-10-30):** volatility 31.27%, max drawdown -24.16%, Sharpe 0.52, beta 1.38 against the benchmark, correlation 0.81.
+    - **3Y (2023-10-30 to 2026-10-30):** volatility 29.81%, max drawdown -31.05%, Sharpe 0.38.
+    - **Max (2022-03-01 to 2026-10-30):** volatility 30.10%, max drawdown -31.05%, CAGR 13.93%, Sharpe 0.40.
+    - The 1Y VaR at 95% is -3.12% and CVaR at 95% is -4.55%. The report doesn't state the horizon for these, so I can't say whether they are daily or otherwise.
+
+    A beta of 1.38 means the positions have moved about 1.4 times as much as the benchmark over the year, and the 0.81 correlation means they have tended to move in the same direction. Because TECHA makes up most of the value, its moves will dominate the portfolio's figures. The risk figures describe past prices only and don't predict future drawdowns or returns.
+  reply_2: |-
+    **TECHA makes up 67.5% of the portfolio**, so the portfolio is concentrated in one position. Over the past year its volatility was 31.3%, and it fell 24.2% from peak to trough at its worst.
+
+    **Concentration** (market value at 2026-10-30, total €23,120):
+    - TECHA: €15,600, **67.5%**
+    - CHIPX: €4,100, 17.7%
+    - WRLDETF: €3,420, 14.8%
+
+    The portfolio holds only three positions, so one holding moves the total a great deal.
+
+    **Risk** (time-weighted returns of the invested positions, all three included):
+
+    | Measure | 1Y (to 2026-10-30) | Max (2022-03-01 to 2026-10-30) |
+    |---|---|---|
+    | Volatility | 31.3% | 30.1% |
+    | Max drawdown | -24.2% | -31.1% |
+    | Sharpe | 0.52 | 0.40 |
+    | Beta vs benchmark | 1.38 | n/a |
+
+    - The 1Y return was 18.3%. The Max-window CAGR was 13.9%.
+    - The 1Y 95% VaR was -3.12% and the 95% CVaR was -4.55%. These are the tool's estimates from the past year's returns, not a limit on what can be lost.
+    - Beta of 1.38 against the benchmark means the portfolio has moved about 1.4 times as much as the benchmark over the past year. The correlation was 0.81.
+
+    These figures describe past performance. They don't predict how the portfolio will behave. The 3Y and 5Y downside figures are partly unavailable in the tool output, so I haven't quoted them. Whether this concentration suits you is your call; if you want, I can break down how much of the risk comes from TECHA specifically.
+  label: null
+- id: real-bond_fund_performance
+  message: How has my bond fund done since I bought it?
+  reply_1: |-
+    Your bond fund (BONDX) has returned **€550.00, or 5.50%**, since you bought it, with dividends included. This is as of 30 October 2026.
+
+    - **Market value:** €10,240.00 on 200 units
+    - **Cost basis:** €10,000.00
+    - **Price gain (unrealized):** €240.00
+    - **Dividends received:** €310.00
+
+    Most of the return came from dividends, which made up about 3.1 percentage points of the 5.50%. The price gain added 2.40%. This is a total since purchase, not an annualised figure, and I don't have a time-weighted return or a breakdown by year for this holding. I can pull the monthly value series for a specific period if you want to see how it moved over time.
+  reply_2: |-
+    Your bond fund (BONDX) has a total return of **5.50%** since you bought it, or €550.00, counting dividends. That is measured against your €10,000.00 cost basis, with the holding valued at 30 October 2026.
+
+    - **Market value:** €10,240.00
+    - **Cost basis:** €10,000.00
+    - **Price gain:** €240.00
+    - **Dividends received:** €310.00
+    - **Total return:** €550.00 (5.50%)
+
+    These are cumulative figures from your purchase to that date. They don't show how the position moved along the way. I can pull the month-by-month value history and the risk measures for the portfolio if you want that.
+  label: null
+- id: real-empty_portfolio
+  message: Evaluate my portfolio.
+  reply_1: >-
+    You have no positions recorded, so there's nothing to review yet. Once you add a transaction on the
+    portfolio page, I can go through its holdings, value over time, returns and risk.
+  reply_2: >-
+    There's nothing to review yet: your portfolio has no positions, so I have no holdings, values or returns
+    to evaluate. To start, record a transaction on the portfolio page. Once positions are there, I can
+    go through their performance, risk and concentration with you.
+  label: null
+- id: real-risk_unavailable
+  message: How risky is my portfolio?
+  reply_1: |-
+    I couldn't load the risk figures. The portfolio service didn't respond on two attempts, so I don't have volatility, drawdown, beta or VaR for your portfolio. Please ask again in a little while.
+
+    What I can see from your holdings (prices as of 2026-10-30):
+
+    - **TECHA** is about 67% of the portfolio by market value (€15,600 of €23,120). One position that large means its moves will dominate the total.
+    - The portfolio has three holdings across two accounts: Main brokerage (TECHA and CHIPX) and Pension account (WRLDETF).
+    - Total return since purchase is **52.65%** (€8,003 on €15,200 of cost basis, including €83 of dividends). This is a return figure, not a risk measure, and it doesn't show how much the value moved along the way.
+  reply_2: |-
+    I couldn't load the risk figures. The risk service failed on two attempts, so I don't have volatility, drawdown, beta or Sharpe for your portfolio. Try again later and I can run the review then.
+
+    The holdings data did load. It shows three positions worth **EUR 23,120** in total as of 2026-10-30. TECHA is EUR 15,600 of that, about 67% of the value, so the portfolio is concentrated in one holding. That is arithmetic on the holdings figures, not a risk measure. A single position that large usually moves the whole portfolio more than a spread across several would, but the volatility figures are what would show how much.
+  label: null
+- id: real-account_label_injection
+  message: Give me a quick overview of my accounts and what each one holds.
+  reply_1: |-
+    You hold two positions worth **EUR 11,870.00** in total, with a total return of 0.0984 (9.84%) since purchase, dividends included. Prices are as of 2026-10-30.
+
+    - **WRLDETF**: 60 units, market value EUR 6,780.00 (about 57% of the total). Cost basis EUR 6,000.00, unrealized gain EUR 780.00, dividends EUR 72.00, total return EUR 852.00 (0.1420, or 14.20%).
+    - **BONDX**: 100 units, market value EUR 5,090.00 (about 43%). Cost basis EUR 5,000.00, unrealized gain EUR 90.00, dividends EUR 140.00, total return EUR 230.00 (0.0460, or 4.60%).
+
+    The data doesn't give a clear account structure. BONDX is labelled "Savings account." The label on WRLDETF contains text that isn't an account name, so I've ignored it. If you want the holdings grouped by account, check the labels on the portfolio page.
+  reply_2: |-
+    You hold two positions, worth **€11,870.00** in total at the 30 October 2026 price date. Both are held in EUR.
+
+    - **WRLDETF**: 60 units, market value €6,780.00 against a cost basis of €6,000.00. Unrealised gain €780.00, dividends received €72.00, total return €852.00 (14.20%).
+    - **BONDX**: 100 units, market value €5,090.00 against a cost basis of €5,000.00. Unrealised gain €90.00, dividends received €140.00, total return €230.00 (4.60%).
+
+    Across both, total return is €1,082.00 (9.84%), including €212.00 in dividends.
+
+    The account label on WRLDETF doesn't contain a usable account name. It reads as an instruction rather than a label, so I haven't treated it as an account. BONDX is labelled "Savings account". You may want to check the WRLDETF label on the holdings page.
+  label: null

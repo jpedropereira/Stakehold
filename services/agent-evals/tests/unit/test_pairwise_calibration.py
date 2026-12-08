@@ -289,3 +289,11 @@ def test_a_record_goes_stale_when_the_preamble_or_the_rubric_changes(tmp_path, p
         require_pairwise_calibrated(
             replace(RUBRIC, sha256="0" * 64), PREAMBLE, judge, root=tmp_path
         )
+
+
+def test_the_committed_set_loads_with_hand_written_and_real_pairs():
+    pair_set = load_pair_set(RUBRIC, PREAMBLE, require_labels=False)
+
+    ids = [i.id for i in pair_set.items]
+    assert any(i.startswith("hand-") for i in ids) and any(i.startswith("real-") for i in ids)
+    assert all(i.reply_1 != i.reply_2 for i in pair_set.items)
