@@ -209,12 +209,8 @@ change.
   saved lab `/labs` shows, and the `saved`/`lab_deleted` flags every link drops. Its own router
   for `routes.py`'s size. Client: `list_saved_labs`, `save_lab`, `delete_saved_lab`, with their
   own 404/409 errors (`SavedLabNotFound`, `SavedLabNameTaken`). See [`labs-ui.md`](labs-ui.md).
-- `labs_view.py` (LB-6) — pure: `build_default_mix`, the mix `/labs` sends when the visitor
-  hasn't edited one. Reuses `portfolio_view.build_portfolio_holdings` for the weights, so
-  `/labs` and `/portfolio` can't disagree about them, and mirrors `portfolio`'s 50-asset cap
-  (`MAX_BACKTEST_ASSETS`) so a large portfolio is cut to its largest holdings, not rejected.
-  LB-8 added `build_growth_payload`, the growth chart's data island, rounded to six
-  significant digits. RK-14 added the benchmark's line to it, or the reason it has none.
+- `labs_view.py` formats the growth chart's data island and the backtest's coverage notes.
+  `api/labs.py` reads the default weights from portfolio through `PortfolioClient.get_holdings_mix`.
 - `api/risk.py` (RK-12) — the Risk pages, on their own router for the same file-size reason.
   UX-6 split the one page into four routes under one sub-nav: `/risk` (ex-post),
   `/risk/ex-ante`, `/risk/what-if` (the what-if and the ranking) and `/risk/concentration`.
@@ -223,9 +219,8 @@ change.
   separate no-JS fallback (see [`risk-ui.md`](risk-ui.md)). Each section has its own loader
   returning its data or the notice to show in its place, so one failing section never takes
   its page down. Every page but ex-post measures today's mix, so each starts with one
-  `GET /holdings` (`_load_mix`, through `labs_view.build_default_mix`, so the weights are
-  worked out in one place); a failed holdings call shows its notice in each of that page's
-  sections. The what-if page's two loaders then run concurrently on that one mix. A stale or
+  `GET /holdings/mix` (`_load_mix`); a failed mix call shows its notice in each of that
+  page's sections. The what-if page's two loaders then run concurrently on that one mix. A stale or
   all-covering `?exclude=` is dropped in web and logged (`_sent_exclusions`), so an old link
   never becomes portfolio's 422. It is ex-ante's, and the what-if and the ranking resolve it
   the same way, so their "before" is the mix the ex-ante page shows; the look-through always

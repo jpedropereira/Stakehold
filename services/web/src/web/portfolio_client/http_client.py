@@ -13,6 +13,7 @@ from web.portfolio_client.base import (
     Backtest,
     Broker,
     CandidateRanking,
+    DefaultMix,
     ExAnteRisk,
     ExPostRisk,
     Holding,
@@ -338,6 +339,42 @@ def _holdings(body: dict) -> Holdings:
         raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
 
 
+def _holdings_mix(body: dict) -> DefaultMix:
+    try:
+        assets: list[tuple[str, Decimal]] = []
+        market_values: dict[str, Decimal] = {}
+        for item in body["assets"]:
+            ticker = item["ticker"]
+            weight = Decimal(item["weight"])
+            value = Decimal(item["market_value_eur"])
+            if not isinstance(ticker, str) or not weight.is_finite() or weight <= 0:
+                raise ValueError("invalid holdings mix asset")
+            if not value.is_finite():
+                raise ValueError("invalid holdings mix market value")
+            assets.append((ticker, weight))
+            market_values[ticker] = value
+
+        excluded: dict[str, list[str]] = {
+            "unpriced": [],
+            "non_positive_weight": [],
+            "over_cap": [],
+        }
+        for item in body["excluded"]:
+            ticker = item["ticker"]
+            if not isinstance(ticker, str):
+                raise ValueError("invalid holdings mix exclusion")
+            excluded[item["reason"]].append(ticker)
+        return DefaultMix(
+            assets=tuple(assets),
+            market_values=market_values,
+            unpriced=tuple(excluded["unpriced"]),
+            unweighted=tuple(excluded["non_positive_weight"]),
+            dropped=tuple(excluded["over_cap"]),
+        )
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
+
+
 def _portfolio_returns(body: dict) -> PortfolioReturns:
     try:
         return PortfolioReturns(
@@ -622,6 +659,14 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         return _holdings(_json_body(response))
+
+    async def get_holdings_mix(self, *, user_id: str) -> DefaultMix:
+        response = await self._request("GET", "/holdings/mix", params={"user_id": user_id})
+        if response.status_code != 200:
+            raise PortfolioUnavailable(
+                f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
+            )
+        return _holdings_mix(_json_body(response))
 
     async def list_portfolio_returns(self, *, user_id: str) -> PortfolioReturns:
         response = await self._request("GET", "/returns/portfolio", params={"user_id": user_id})

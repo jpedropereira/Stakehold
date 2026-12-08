@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from portfolio.benchmark.base import DEFAULT_BENCHMARK
+from portfolio.holdings.mix import MAX_BACKTEST_ASSETS, MixExclusionReason
 from portfolio.labs.calculator import Period, Rebalance
 from portfolio.risk.windows import StandardWindow
 from portfolio.transactions.base import TRANSACTION_TYPES
@@ -216,6 +217,22 @@ class HoldingsResponse(BaseModel):
     totals: HoldingsTotalsResponse | None
 
 
+class HoldingsMixAssetResponse(BaseModel):
+    ticker: str
+    weight: Decimal
+    market_value_eur: Decimal
+
+
+class HoldingsMixExclusionResponse(BaseModel):
+    ticker: str
+    reason: MixExclusionReason
+
+
+class HoldingsMixResponse(BaseModel):
+    assets: list[HoldingsMixAssetResponse]
+    excluded: list[HoldingsMixExclusionResponse]
+
+
 class BrokerResponse(BaseModel):
     broker: str
     # Which import routes this broker has a parser for: "transactions" (POST
@@ -403,10 +420,6 @@ class RebuildReturnsResponse(BaseModel):
 
 # --- labs (LB-4) ---
 
-# Above any realistic personal portfolio, since web's default mix is the user's whole holdings,
-# while bounding one request's fan-out (about two data-store calls per asset, plus one per
-# currency) and its growth payload (one point per trading day per asset for Max).
-MAX_BACKTEST_ASSETS = 50
 # A benchmark is a ticker, so it takes data-store's 20-character limit too (RK-13).
 BenchmarkTicker = Annotated[str, Field(min_length=1, max_length=20)]
 
@@ -719,7 +732,7 @@ class RollingCorrelationRequest(BaseModel):
 
 
 class ExAnteRiskRequest(BaseModel):
-    # web's default mix is the user's holdings with their weights (labs_view.build_default_mix);
+    # The default mix comes from GET /holdings/mix;
     # weights are normalised over the holdings that can be measured.
     assets: list[BacktestAssetRequest] = Field(min_length=1, max_length=MAX_BACKTEST_ASSETS)
     window: StandardWindow = StandardWindow.Y3  # spec §7.1's default
@@ -1081,7 +1094,7 @@ class RankingResponse(BaseModel):
 
 
 class LookThroughRequest(BaseModel):
-    # web's default mix is the user's holdings with their weights (labs_view.build_default_mix);
+    # The default mix comes from GET /holdings/mix;
     # weights are normalised over the holdings data-store knows.
     assets: list[BacktestAssetRequest] = Field(min_length=1, max_length=MAX_BACKTEST_ASSETS)
 

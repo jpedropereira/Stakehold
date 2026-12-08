@@ -42,7 +42,7 @@ def _pair(a="IWDA.AS", b=PORTFOLIO, points=(), reason=None):
     )
 
 
-MIX = ("IWDA.AS", "VWCE.DE", "AAPL")  # heaviest first, as build_default_mix orders it
+MIX = ("IWDA.AS", "VWCE.DE", "AAPL")  # heaviest first, as portfolio orders the mix
 
 
 # --- chosen_pair ---

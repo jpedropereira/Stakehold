@@ -44,9 +44,9 @@ TITLES = {
 # when their form is sent.
 CALLS = {
     "/risk": {"ex_post_risk", "list_tickers", "list_tracked_tickers"},
-    "/risk/ex-ante": {"list_holdings", "ex_ante_risk", "list_tickers", "list_tracked_tickers"},
-    "/risk/what-if": {"list_holdings", "list_tickers", "list_tracked_tickers"},
-    "/risk/concentration": {"list_holdings", "look_through", "list_tracked_tickers"},
+    "/risk/ex-ante": {"get_holdings_mix", "ex_ante_risk", "list_tickers", "list_tracked_tickers"},
+    "/risk/what-if": {"get_holdings_mix", "list_tickers", "list_tracked_tickers"},
+    "/risk/concentration": {"get_holdings_mix", "look_through", "list_tracked_tickers"},
 }
 
 
@@ -83,7 +83,8 @@ class FakeAuthClient:
 
 
 class FakePortfolioClient:
-    def __init__(self):
+    def __init__(self, holdings_mix_from):
+        self.holdings_mix_from = holdings_mix_from
         self.calls: list[str] = []
         self.holdings = Holdings(
             holdings=(_held("IWDA.AS", "7000"), _held("AAPL", "2000"), _held("TSLA", "1000")),
@@ -103,11 +104,11 @@ class FakePortfolioClient:
         self.calls.append("ex_post_risk")
         raise PortfolioUnavailable("down")
 
-    async def list_holdings(self, *, user_id):
-        self.calls.append("list_holdings")
+    async def get_holdings_mix(self, *, user_id):
+        self.calls.append("get_holdings_mix")
         if self.holdings_error:
             raise self.holdings_error
-        return self.holdings
+        return self.holdings_mix_from(self.holdings.holdings)
 
     async def ex_ante_risk(self, *, assets, window, benchmark, exclude, rolling_pair=None):
         self.calls.append("ex_ante_risk")
@@ -141,8 +142,8 @@ def _settings() -> Settings:
 
 
 @pytest.fixture
-def client():
-    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient()
+def client(holdings_mix_from):
+    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient(holdings_mix_from)
     app = create_app(_settings())
     app.dependency_overrides[get_auth_client] = lambda: fake_auth
     app.dependency_overrides[get_portfolio_client] = lambda: fake_portfolio

@@ -91,7 +91,7 @@ flowchart TD
         TXN["transactions/<br/>base · repository"]
         POS["positions/<br/>calculator · repository"]
         RET["returns/<br/>calculator · performance · repository"]
-        HOLD["holdings/<br/>aggregator"]
+        HOLD["holdings/<br/>aggregator · mix"]
         LABS["labs/<br/>calculator · risk<br/><i>backtests (LB-3); their risk table (RK-8)</i>"]
         TWR["twr/<br/>calculator<br/><i>holdings-based daily TWR (RK-10)</i>"]
         EURR["eur_returns/<br/>calculator · fetch · eligibility<br/><i>daily EUR returns, shared with risk (RK-5);<br/>data-store fan-out (RK-10);<br/>risk path's wording (RK-17)</i>"]
@@ -231,6 +231,13 @@ and every flow there is per account while these span all of a user's accounts. I
 `list_holdings` and PF-5's `list_portfolio_returns`. `jobs.get_holdings` and
 `jobs.get_portfolio_returns` call it the way the other `get_*` jobs call `pipeline.py`. It
 doesn't call into `pipeline.py` at all, and nothing in `pipeline.py` imports `holdings/`.
+
+**Portfolio owns the default holdings mix (PD-30).** `GET /holdings/mix` uses the
+same user-scoped holdings read as `GET /holdings`. Labs, Risk, and Pedro can share
+one definition of the starting weights. The mix divides by the sum of the priced
+open holdings, preserving the original shares after exclusions and the 50-asset
+cap. It reports exclusions with their reasons and includes the retained assets'
+EUR values so Risk can calculate monetary figures from the same snapshot.
 
 **The portfolio TWR's orchestration lives in `twr/flows.py` (RK-10)**, not in
 `holdings/flows.py`, because it is the first read of user data that also calls data-store: it
@@ -549,11 +556,11 @@ which that output reached a `user_id` would read another user's data
 The token is minted per chat request by `auth` for one user, and portfolio checks it offline
 with `shared.delegated_token` against `auth`'s JWKS, with `audience="portfolio"`.
 
-**The read set is the 7 routes Pedro's tools call**: `GET /holdings`, `GET /returns/portfolio`,
-`GET /returns/portfolio/twr`, `GET /risk/ex-post`, and the mix routes `POST /risk/ex-ante`,
-`POST /risk/look-through`, `POST /labs/backtest`. The holdings-mix route (PD-30) joins it when it's
-built. The mix routes take no `user_id`, so the token there only authenticates the caller. Every
-other route, writes included, stays on the secret-only `router`, because agent has no write path
+**Eight routes accept delegated reads.** The user-scoped reads are `GET /holdings`,
+`GET /holdings/mix`, `GET /returns/portfolio`, `GET /returns/portfolio/twr`, and
+`GET /risk/ex-post`. The simulation routes `POST /risk/ex-ante`, `POST /risk/look-through`,
+and `POST /labs/backtest` take a caller-supplied mix and use the token to authenticate the caller.
+Every other route, writes included, stays on the secret-only `router`, because agent has no write path
 into portfolio at any stage. The set is a router rather than a per-route flag so it's one list
 `test_delegated_tokens.py` pins: widening it shows up as a test change.
 

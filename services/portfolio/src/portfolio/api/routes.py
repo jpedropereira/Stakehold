@@ -46,6 +46,7 @@ from portfolio.api.models import (
     ExAnteRiskRequest,
     ExAnteRiskResponse,
     ExPostRiskResponse,
+    HoldingsMixResponse,
     HoldingsResponse,
     LookThroughRequest,
     LookThroughResponse,
@@ -565,6 +566,14 @@ def list_holdings(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     return jobs.get_holdings(user_id=user_id, settings=settings)
+
+
+@delegated_read_router.get("/holdings/mix", response_model=HoldingsMixResponse)
+def get_holdings_mix(
+    user_id: UUID = Depends(resolve_user_id),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return jobs.get_holdings_mix(user_id=user_id, settings=settings)
 
 
 # --- returns ---

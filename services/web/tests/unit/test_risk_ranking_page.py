@@ -158,7 +158,8 @@ class FakeAuthClient:
 
 
 class FakePortfolioClient:
-    def __init__(self):
+    def __init__(self, holdings_mix_from):
+        self.holdings_mix_from = holdings_mix_from
         self.calls = []
         self.holdings = HOLDINGS
         self.holdings_error: Exception | None = None
@@ -184,10 +185,10 @@ class FakePortfolioClient:
     async def ex_post_risk(self, *, user_id, benchmark):
         return ExPostRisk("ex-post · invested assets", None, None, False, BENCHMARK, (), ())
 
-    async def list_holdings(self, *, user_id):
+    async def get_holdings_mix(self, *, user_id):
         if self.holdings_error:
             raise self.holdings_error
-        return self.holdings
+        return self.holdings_mix_from(self.holdings.holdings)
 
     async def ex_ante_risk(self, *, assets, window, benchmark, exclude, rolling_pair=None):
         statuses = tuple(BacktestAssetStatus(t, "excluded", "excluded") for t, _ in assets)
@@ -222,8 +223,8 @@ def _settings() -> Settings:
 
 
 @pytest.fixture
-def client():
-    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient()
+def client(holdings_mix_from):
+    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient(holdings_mix_from)
     app = create_app(_settings())
     app.dependency_overrides[get_auth_client] = lambda: fake_auth
     app.dependency_overrides[get_portfolio_client] = lambda: fake_portfolio

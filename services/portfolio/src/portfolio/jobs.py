@@ -25,6 +25,8 @@ from portfolio.datastore_client.http_client import HttpDataStoreClient
 from portfolio.db.connection import cross_user_connection, user_connection
 from portfolio.db.roles import grant_cross_user_reads
 from portfolio.holdings import flows as holdings_flows
+from portfolio.holdings.aggregator import HoldingsResult
+from portfolio.holdings.mix import build_holdings_mix
 from portfolio.labs import flows as labs_flows
 from portfolio.labs.calculator import BacktestResult, Period, Rebalance
 from portfolio.run_result import build_run_result
@@ -1379,17 +1381,21 @@ def get_latest_returns(
     return [asdict(snapshot) for snapshot in returns]
 
 
+def _read_holdings(*, user_id: UUID, settings: Settings) -> HoldingsResult:
+    conn = user_connection(settings, user_id)
+    try:
+        return holdings_flows.list_holdings(conn, user_id=user_id)
+    finally:
+        conn.close()
+
+
 def get_holdings(*, user_id: UUID, settings: Settings | None = None) -> dict:
     """Everything this user holds, summed per ticker across all their accounts, plus the
     portfolio totals (see holdings/flows.list_holdings). Read-only: never triggers a rebuild."""
     configure_logging()
     settings = settings or load_settings()
-    conn = user_connection(settings, user_id)
-    try:
-        logger.info("get-holdings: listing holdings across accounts for user %s.", user_id)
-        result = holdings_flows.list_holdings(conn, user_id=user_id)
-    finally:
-        conn.close()
+    logger.info("get-holdings: listing holdings across accounts for user %s.", user_id)
+    result = _read_holdings(user_id=user_id, settings=settings)
 
     if result.holdings:
         accounts = {entry.account_label for h in result.holdings for entry in h.accounts}
@@ -1401,6 +1407,13 @@ def get_holdings(*, user_id: UUID, settings: Settings | None = None) -> dict:
     else:
         logger.info("get-holdings: done, no open holdings in any account.")
     return asdict(result)
+
+
+def get_holdings_mix(*, user_id: UUID, settings: Settings | None = None) -> dict:
+    """The user's current default mix, derived from one read of their holdings."""
+    configure_logging()
+    holdings = _read_holdings(user_id=user_id, settings=settings or load_settings())
+    return asdict(build_holdings_mix(holdings.holdings))
 
 
 def get_portfolio_returns(

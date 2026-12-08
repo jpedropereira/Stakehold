@@ -1,9 +1,9 @@
 """GET /labs (LB-6): the user's current holdings backtested over 1M to Max. And (LB-7) any mix
 the user edits from there, held in the query string (labs_mix.py has the contract).
 
-The default mix takes two calls, in order: GET /holdings (labs_view.build_default_mix), then
+The default mix takes two calls, in order: GET /holdings/mix, then
 portfolio's POST /labs/backtest for it. The second needs the first's answer, so they can't run
-concurrently. Each fails on its own: a failed holdings call shows its notice and runs no
+concurrently. Each fails on its own: a failed mix call shows its notice and runs no
 backtest, and a failed backtest still shows which holdings the mix left out. The ticker list for
 the form's suggestions is fetched alongside the holdings, and fails on its own too.
 
@@ -80,8 +80,6 @@ from web.labs_risk_view import (
 )
 from web.labs_view import (
     MAX_BACKTEST_ASSETS,
-    DefaultMix,
-    build_default_mix,
     build_growth_payload,
     mix_left_out_runs,
 )
@@ -93,6 +91,7 @@ from web.portfolio_client.base import (
     DEFAULT_REBALANCE,
     Backtest,
     BacktestRisk,
+    DefaultMix,
     PortfolioClient,
     SavedLab,
 )
@@ -124,16 +123,15 @@ _RETURNS = "labs-returns-title"
 
 
 async def _load_mix(portfolio_client: PortfolioClient, user_id: str) -> DefaultMix | None:
-    """The default mix, or None if the holdings couldn't be loaded."""
+    """The default mix, or None if the mix couldn't be loaded."""
     try:
-        holdings = await portfolio_client.list_holdings(user_id=user_id)
+        mix = await portfolio_client.get_holdings_mix(user_id=user_id)
     except PortfolioClientError:
-        logger.exception("labs: portfolio service unavailable listing holdings.")
+        logger.exception("labs: portfolio service unavailable loading the holdings mix.")
         return None
-    mix = build_default_mix(holdings.holdings)
     logger.info(
         "labs: %d holdings, %d in the mix, %d unpriced, %d worth nothing, %d over the %d cap.",
-        len(holdings.holdings),
+        len(mix.assets) + len(mix.unpriced) + len(mix.unweighted) + len(mix.dropped),
         len(mix.assets),
         len(mix.unpriced),
         len(mix.unweighted),

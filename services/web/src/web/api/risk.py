@@ -18,9 +18,8 @@ backtest do. A section that can't load shows its notice in its place; the page s
   ranking costs about two data-store calls per tracked ticker.
 - GET /risk/concentration (RK-23): portfolio's POST /risk/look-through on the same mix, always
   whole: `?exclude=` is ex-ante's, and concentration has no window.
-Every page but ex-post measures today's mix, so each starts with GET /holdings
-(labs_view.build_default_mix, `_load_mix`); a failed holdings call shows its notice in each
-section of that page.
+Every page but ex-post measures today's mix, so each starts with GET /holdings/mix
+(`_load_mix`). A failed mix call shows its notice in each section of that page.
 
 The sub-nav carries the whole query string, so every control's state survives a trip between
 sub-pages, as it did when they were one page. Each GET form re-sends the others' fields for the
@@ -59,8 +58,8 @@ from web.api.routes import _load_tickers, _render
 from web.auth_client.base import AuthUser
 from web.benchmark_param import chosen_benchmark
 from web.formatting import pct1
-from web.labs_view import MAX_BACKTEST_ASSETS, DefaultMix, build_default_mix
-from web.portfolio_client.base import Holding, LookThrough, PortfolioClient
+from web.labs_view import MAX_BACKTEST_ASSETS
+from web.portfolio_client.base import DefaultMix, LookThrough, PortfolioClient
 from web.portfolio_client.errors import PortfolioClientError
 from web.risk_concentration_view import (
     ConcentrationSection,
@@ -238,29 +237,26 @@ class _RankingAsk:
 
 @dataclass(frozen=True)
 class _Mix:
-    """Today's mix and its holdings, which every sub-page but ex-post measures. No mix: no
-    holding to measure yet, or, with `error`, the holdings couldn't load."""
+    """Today's measurable mix, or the notice to show if the mix could not load."""
 
     mix: DefaultMix | None = None
-    holdings: tuple[Holding, ...] = ()
     error: str | None = None
 
 
 async def _load_mix(portfolio_client: PortfolioClient, user_id: str, page: str) -> _Mix:
     try:
-        holdings = await portfolio_client.list_holdings(user_id=user_id)
+        mix = await portfolio_client.get_holdings_mix(user_id=user_id)
     except PortfolioClientError:
-        logger.exception("risk: portfolio service unavailable listing holdings.")
+        logger.exception("risk: portfolio service unavailable loading the holdings mix.")
         return _Mix(error=_UNAVAILABLE)
-    mix = build_default_mix(holdings.holdings)
     if not mix.assets:
         logger.info(
             "risk: %s has nothing to measure, %d holdings, none priced and worth something.",
             page,
-            len(holdings.holdings),
+            len(mix.unpriced) + len(mix.unweighted),
         )
         return _Mix()
-    return _Mix(mix, holdings.holdings)
+    return _Mix(mix)
 
 
 def _sent_exclusions(mix: DefaultMix, exclude: list[str]) -> list[str]:
@@ -280,7 +276,6 @@ def _sent_exclusions(mix: DefaultMix, exclude: list[str]) -> list[str]:
 async def _load_ex_ante(
     portfolio_client: PortfolioClient,
     mix: DefaultMix,
-    holdings: tuple[Holding, ...],
     benchmark: str,
     window: str,
     sent: list[str],
@@ -320,7 +315,7 @@ async def _load_ex_ante(
     except PortfolioClientError:
         logger.exception("risk: portfolio service unavailable loading the ex-ante figures.")
         return None, _UNAVAILABLE, _Extras()
-    section = build_ex_ante_section(risk, mix, holdings, params)
+    section = build_ex_ante_section(risk, mix, params)
     _log_ex_ante(risk, section)
     extras = _Extras(
         charts=build_rolling_charts(risk.rolling, "ex-ante"),
@@ -691,9 +686,7 @@ async def _ex_ante_with_mix(
     if loaded.mix is None:
         return None, loaded.error, _Extras()
     sent = _sent_exclusions(loaded.mix, exclude)
-    return await _load_ex_ante(
-        portfolio_client, loaded.mix, loaded.holdings, benchmark, window, sent, params
-    )
+    return await _load_ex_ante(portfolio_client, loaded.mix, benchmark, window, sent, params)
 
 
 @router.get("/risk/ex-ante")

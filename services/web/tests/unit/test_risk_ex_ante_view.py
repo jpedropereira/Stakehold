@@ -10,13 +10,13 @@ from decimal import Decimal
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
-from web.labs_view import DefaultMix
 from web.portfolio_client.base import (
     RISK_FIGURE_KEYS,
     BacktestAssetStatus,
     BenchmarkStatus,
     CorrelationCell,
     CorrelationMatrix,
+    DefaultMix,
     ExAnteHolding,
     ExAnteRisk,
     ExAnteWindow,
@@ -139,6 +139,7 @@ def _held(ticker, market_value):
 
 HOLDINGS = (_held("IWDA.AS", "6000"), _held("AAPL", "4000"), _held("7203.T", "1000"))
 MIX = DefaultMix(
+    market_values={},
     assets=(("IWDA.AS", Decimal("0.6")), ("AAPL", Decimal("0.4"))),
     unpriced=(),
     unweighted=(),
@@ -147,7 +148,10 @@ MIX = DefaultMix(
 
 
 def _section(risk=None, holdings=HOLDINGS, mix=MIX, params=()):
-    return build_ex_ante_section(risk or _risk(), mix, holdings, params)
+    values = {
+        h.canonical_ticker: h.market_value_eur for h in holdings if h.market_value_eur is not None
+    }
+    return build_ex_ante_section(risk or _risk(), replace(mix, market_values=values), params)
 
 
 # --- the summary ---
