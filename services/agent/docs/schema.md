@@ -3,7 +3,8 @@
 **Signed off 2026-11-29 (PD-6, #153), implemented in PD-21 (#168)** as
 [`src/agent/db/schema.sql`](../src/agent/db/schema.sql). PD-21 added the `reasoning` block and
 `conversations.history_cut_seq`, agreed with the owner on 2026-11-30. PD-35 (#239) added
-`conversations.history_reasoning_from_seq`, agreed with the owner on #168 on 2026-12-01. Per
+`conversations.history_reasoning_from_seq`, agreed with the owner on #168 on 2026-12-01. PD-33
+(#234) added `runs.preloaded`, agreed with the owner on 2026-12-08. Per
 [`../../../.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md), this document
 describes what exists and has to keep matching that file. For *why the service is laid out
 this way*, see [`architecture.md`](architecture.md) ("Persistence") and
@@ -110,9 +111,10 @@ message has one.
 
 **What isn't stored here:**
 
-- **Preloaded tool results** (v1: the holdings). They're fetched at the start of each turn and
-  aren't part of the history (`tools-and-loop.md`, "Holdings are preloaded, not chosen"), so a
-  turn's preloaded figures can't be reconstructed from `messages`. See open items.
+- **Preloaded tool results** (v1: the holdings), in `messages`. They're fetched at the start of
+  each turn (`tools-and-loop.md`, "Holdings are preloaded, not chosen"), and a turn that showed
+  them stores them on its run, `runs.preloaded`, not as a message. A turn that didn't show them
+  stores nothing, so the figures it used are the newest copy before it.
 - **The system prompt.** `runs.prompt_hash` names it, and the versioned prompt file holds the
   text.
 
@@ -182,6 +184,7 @@ One per user turn, written when the user's message is saved and updated when the
 | `outcome` | `VARCHAR(64)` | The `run_finished` outcome (`observability.md`, "Log lines"): `answered`, `budget_exceeded:<which>`, `consent_required`, `no_permitted_model`, `provider_unavailable`, `aborted`, `error:<type>`, and `interrupted` from the startup sweep. Validated in code, because `<which>` and `<type>` are open-ended. |
 | `started_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | |
 | `finished_at` | `TIMESTAMPTZ` | |
+| `preloaded` | `JSONB CHECK (jsonb_typeof(preloaded) = 'array')` | The preloaded tool results (v1: the holdings) the turn showed with its message, so later turns replay them in place (PD-33). `NULL` when the turn showed none, because they matched the newest copy the history replays, or when the run ended before the preload ran. Written when the run closes, in the transaction that stores its messages. See "The `preloaded` value" below. Added with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, so `agent db init` adds it to an existing database. |
 
 Constraints and indexes:
 
@@ -194,6 +197,22 @@ Constraints and indexes:
 - `(status, started_at) WHERE status = 'running'`, for the startup sweep.
 
 **No token or cost totals.** They're SUMs over `model_calls` (`.claude/rules/consumption.md`).
+
+### The `preloaded` value
+
+An array with one object per preloaded tool, in the order the persona preloads them:
+`{"tool": str, "content": str, "is_error": bool, "untrusted_paths": [str, ...], "truncated":
+bool}`. It's the `tool_result` block's shape with the tool's name in place of a call id, since a
+preloaded call has none. `content` is the tool's own content serialized as JSON, **as a string**,
+never the envelope the model was shown, for the reasons the `tool_result` block gives. Holding it
+as JSON inside jsonb would let jsonb reorder its keys and normalize its numbers, and the replay
+would no longer be the bytes the model saw before its signed reasoning (`architecture.md`, "A
+changed preload"). The codec (`conversations/codec.py`) validates the shape on write and on read,
+and refuses an empty array: a turn that showed nothing stores `NULL`.
+
+Rejected: *a hash of the previous preload on `conversations`*, the column the "treat a changed
+preload like a cut" design needed. It would say that the holdings changed, but not what the model
+was shown, so replay couldn't keep them in place.
 
 ## `model_calls`
 
@@ -342,7 +361,5 @@ an eval run.
   conversation, so spend stays countable, is part of that decision.
 - **Conversation titles.** Who sets them, and whether a generated title costs a model call (which
   would then need a run of its own, since no model call runs without a recorded run).
-- **Preloaded tool results.** Not stored, by design. If explaining an answer later needs the exact
-  holdings Pedro saw, they'd go on the run, not in the history.
 - **Validating `user_id` against `auth`.** It's not checked at write time, the same open item as
   `portfolio`'s.

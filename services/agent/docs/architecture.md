@@ -362,7 +362,9 @@ would be testing something other than what ships.
     driver keeps the text it streamed, marked incomplete. Steps stay off the event stream because
     events are the wire contract with `web`, and a step holds content `web` must never see
     (reasoning, tool arguments and results). Rejected: *an internal `step_recorded` event* the
-    driver filters out, which puts a type on the union that must never be serialized.
+    driver filters out, which puts a type on the union that must never be serialized. The
+    preloaded outcomes reach it the same way, through `on_preload`, once they've run and before
+    the first model call, so it can store what the turn showed (see "A changed preload").
   - **The spec is checked when the runner is built.** A spec that names an unregistered tool
     fails then, not mid-turn, and so does a model the spec's `ModelPolicy` doesn't list (unless
     it lists none), so a run's prompt hash is never recorded against a model its persona
@@ -674,7 +676,8 @@ maintainers. The hash still covers the whole file, as `runs.prompt_hash` is defi
 **Status:** built. The `ContextAssembler` port and the turn types it reads (`TurnInput`, `Step`,
 `ToolOutcome`) came with PD-11. `LabelledContextAssembler` (`context/labelled.py`), the envelopes
 (`context/blocks.py`) and `HistoryPolicy` (`context/history.py`) came with PD-12. Append-only
-replay, the stored cut and `history_cut` came with PD-32. The runner calls
+replay, the stored cut and `history_cut` came with PD-32, and sending the preload with the
+message it came with (`preload_to_show`) with PD-33. The runner calls
 `assemble` before every model call with the whole turn so far, so the assembler is the only code
 that turns content into prompt text. It is never given the `ToolContext`, so the token can't reach
 it.
@@ -684,13 +687,14 @@ it.
 1. The system: the persona's prompt (`AgentSpec.system_prompt`), then the app's `CONTENT_RULES`,
    which say what the envelopes below mean. It ends the first cache breakpoint. No outside content
    ever goes here.
-2. Preloaded tool results: in v1, the user's holdings, fetched by the runner at the start of the
+2. Conversation history, append-only: every message an earlier request sent, unchanged and in
+   place, the preloaded results and page context each user message carried included, until a
+   `HistoryPolicy` cuts it to fit a token budget (see "History replay"). Its last message ends the
+   second cache breakpoint.
+3. Preloaded tool results: in v1, the user's holdings, fetched by the runner at the start of the
    turn (see [`tools-and-loop.md`](tools-and-loop.md), "Holdings are preloaded, not chosen"). They
-   head the first user message, before the history, so the prompt cache can hold them across
-   turns, and they're never stored in the history.
-3. Conversation history, append-only: every message an earlier request sent, unchanged and in
-   place, until a `HistoryPolicy` cuts it to fit a token budget (see "History replay"). Its last
-   message ends the second cache breakpoint.
+   go with the current message, and only when they differ from the newest copy the history
+   replays (see "A changed preload").
 4. Page context (see below), then the user's message.
 5. This turn's steps: what the model said and called, and each call's result.
 6. *(Later)* retrieved context.
@@ -709,7 +713,7 @@ Every piece of content the app didn't write is one JSON object, whose `block` na
 | `block` | Holds | Labelled |
 |---|---|---|
 | `user_message` | the user's message, in `text` | whole |
-| `tool_result` | a tool's `content`, from this turn or replayed, with the tool, `ok` or `error`, `truncated` when it was, and `preloaded` when it was | whole, plus each untrusted field |
+| `tool_result` | a tool's `content`, from this turn or replayed, with the tool, `ok` or `error`, `truncated` when it was, and `preloaded` when the runner preloaded it, in this turn or the one it's replayed from | whole, plus each untrusted field |
 | `page_context` | the schema-validated page description, in `content` | whole |
 
 Inside a `tool_result`, each field the tool listed in `untrusted_paths` is replaced in place by
@@ -800,17 +804,19 @@ messages added at the end. That's what keeps Claude's reasoning valid. Its think
 signed, and editing, inserting, moving or dropping any message before one invalidates it: a 400,
 or a silent loss of the reasoning and of the prompt cache from that point (see
 [`providers.md`](providers.md), "Reasoning blocks", and Anthropic's preserved-thinking rules
-quoted on #159). The one exception is a cut (below). A unit test holds the property: turn N's
+quoted on #159). The one exception is a cut (below). Unit tests hold the property: turn N's
 request is an exact prefix of turn N+1's, preload, page context, tool results and reasoning
-included.
+included, also when the holdings change between turns.
 
 History holds what `messages` stores: the user's text, the assistant's message as the model
 produced it (reasoning, text and calls, in order), and each tool result as the tool's own content
 serialized as JSON, with the `untrusted_paths` its `ToolResult` listed (the `tool_result` block in
 [`schema.md`](schema.md)), and the `reasoning` block holding the provider's payload as received
 (`schema.md`, "The `reasoning` block"). On replay:
-- the user's text goes back in a `user_message` envelope, after the `page_context` envelope of
-  the page it was sent from when there was one, exactly as the turn that sent it placed them. The
+- the user's text goes back in a `user_message` envelope, after the preloaded results the turn
+  showed with it and the `page_context` envelope of the page it was sent from, when there were
+  any, exactly as the turn that sent it placed them. The driver reads the preloaded results from
+  `runs.preloaded` and passes them by message `seq` (`TurnInput.history_preloads`). The
   driver reads the page context from `runs.page_context` and passes it by message `seq`
   (`TurnInput.history_page_contexts`). When the stored message also holds tool results, the page
   context goes after them, just before the text: a provider rejects a user message whose tool
@@ -837,8 +843,9 @@ serialized as JSON, with the `untrusted_paths` its `ToolResult` listed (the `too
 next turn replays them in. Before PD-32 they didn't: the live turn said `tool_result`, with
 `refused` as a status and a `preloaded` flag, and replay said `history_tool_result`. Its page
 context was also sent live but dropped on replay. Either difference edits a message that sits
-before that turn's reasoning. So a refusal is `error` live too (its code is in the content), only
-a preloaded result, which is never replayed, carries `preloaded`, and page context is replayed.
+before that turn's reasoning. So a refusal is `error` live too (its code is in the content), and
+page context is replayed. Only a preloaded result carries `preloaded`, live and replayed: the turn
+that shows it renders it from the stored form (`preloaded_block`), so the two can't differ.
 
 A stored result that isn't a JSON object, or that lists a malformed path, is wrapped whole as one
 string. A row written wrongly then loses its per-field labels but still can't break out.
@@ -864,8 +871,9 @@ first user text starts at it, so a request never opens on an orphan tool result.
 orphan prefix isn't a cut: it's left out the same way on every turn, so nothing kept loses its
 reasoning and nothing is stored, and it isn't counted when checking for overflow. Only a start
 past the first turn is a cut. Size is the runner's own token estimate, taken on the messages as
-they're replayed less their labels: each user message carries the `page_context` envelope it goes
-back with, since on a page with a large context those add up over a long conversation. Without
+they're replayed less their labels: each user message carries the preloaded results and the
+`page_context` envelope it goes back with, since holdings copies and a large page context add up
+over a long conversation. Without
 the labels they're a little smaller than what's sent, and the budget leaves headroom for that. The budget is a constructor argument, which the driver derives from the model's context
 window. Summarizing what a cut drops is an open question. It's a Protocol, so swapping it touches
 nothing else.
@@ -894,13 +902,14 @@ Both are `NULL` until the first cut, only move forward, and are written together
 `HistoryCut(cut_seq, reasoning_from_seq)` when this turn's history overflows, else `None`.
 `assemble` computes the same window from the same `TurnInput` on every step, so the two can't
 disagree, and every step of the turn replays the same history. `TurnInput` carries the stored
-values: `history_first_seq` (the seq of `history[0]`, so of the stored cut), `reasoning_from_seq`
-and `history_page_contexts`.
+values: `history_first_seq` (the seq of `history[0]`, so of the stored cut), `reasoning_from_seq`,
+`history_page_contexts` and `history_preloads`.
 
 **Both drivers keep the conversation the same way.** The chat API's driver (`api/turns.py`)
 loads the history from the stored cut, with the reasoning boundary and each earlier user
-message's page context (`runs.page_context`, by its message's `seq`), and fills those three
-fields. Before the run starts, it calls `history_cut` once and stores any cut it returns. The
+message's page context and preloaded results (`runs.page_context` and `runs.preloaded`, by its
+message's `seq`), and fills those four fields. Before the run starts, it calls `history_cut` once
+and stores any cut it returns. When the run closes, it stores what `preload_to_show` returned. The
 eval harness (`agent_evals.environment.EvalConversation`) does the same in memory, so evals
 measure the replay the API sends.
 
@@ -930,11 +939,50 @@ Rejected:
 - *Anthropic's `drop_block` beta*, which drops invalidated thinking for us. It would turn a replay
   bug into silently lost reasoning and cache, where the prefix test makes it a failing test.
 
-**Known limitation: a changed preload.** The preloaded holdings head message 0 and are fetched
-on every turn. If they change between turns (the user records a transaction), message 0 changes.
-That invalidates every replayed reasoning block after it, a possible 400, and the whole cache.
-PD-33 (#234) fixes it, either by treating a changed preload like a cut or by moving the holdings
-next to the current message.
+### A changed preload
+
+**The holdings go with the message they were fetched for, and only when they changed** (PD-33).
+The runner fetches them at the start of every turn, and they change often: they carry market
+values and a price date, so they change every trading day once prices come in, as well as when
+the user records a transaction. Before PD-33 they headed message 0 and weren't stored, so a change
+edited the first message. That invalidated every replayed reasoning block (a 400, or a silent
+loss) and the whole cache after the system prompt, in any conversation resumed on a later trading
+day.
+
+Now the assembler's `preload_to_show(turn, preloaded)` compares the fetched results, in their
+stored form (`StoredPreload`), with the newest copy in the replayed window. When they differ, or
+the window holds no copy (the first turn, or a cut dropped it), the current message carries them,
+ahead of its page context and text. Otherwise it carries none, and the copy already in the history
+is the current one. The driver stores what it returns on the run (`runs.preloaded`, see
+[`schema.md`](schema.md)) when the run closes, in the same transaction as its messages, and later
+turns replay it in place like the page context. The runner hands the driver the outcomes through
+`on_preload`. `preload_to_show` depends only on the turn and the outcomes, so every step shows the
+same thing and the driver stores what was shown. Every request then extends the previous one,
+whatever the holdings did, so no reasoning is lost and the cache holds up to the new message.
+`CONTENT_RULES` tells the model that the last preloaded result of a tool is the current one.
+
+The cost is history: each change adds a copy, up to the 20 KB result cap (about 5k tokens; a
+typical portfolio's is far less), and copies count against the history budget, so a conversation
+whose holdings change often cuts sooner. The request as a whole is no larger: the history held
+one copy beside the budget before, and now holds it inside. A cut that drops the newest copy makes
+the next turn send it again.
+
+The holdings copy is replayed now, where before each turn had only the fresh one. Its untrusted
+fields keep their labels, since a copy is labelled again from its stored paths like any replayed
+result. So an injected account label can stay in the history after the user renames the account,
+until a cut drops it. That's the exposure a replayed tool result already had, and the structural
+limits in "Security review" hold either way.
+
+Rejected:
+- *Treat a changed preload like a cut*, leaving out all replayed reasoning. Telling that the
+  preload changed needs a hash of the previous turn's on `conversations`. Since the holdings change
+  every trading day, nearly every conversation resumed on a later day would lose all its reasoning
+  for good and re-bill the whole history uncached.
+- *Holdings with the current message on every turn, not stored.* On the next turn that message
+  would be replayed without them, which edits a message before that turn's reasoning: the bug
+  again, one turn later.
+- *A copy with every message, stored.* It's correct, but a copy per turn would fill the 20k-token
+  history budget within a few turns and force cuts, each dropping reasoning.
 
 **Page context** is how "Pedro sees what the user sees" goes beyond "reads the same API". With
 each message, `web` sends a small, schema-validated description of the page the user is on:

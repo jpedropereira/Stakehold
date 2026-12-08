@@ -5,12 +5,15 @@ checks that `content` is an array."""
 import json
 
 import pytest
+from agent.context.types import StoredPreload
 from agent.conversations.codec import (
     CONTENT_VERSION,
     ContentError,
     StoredRole,
     decode,
+    decode_preloaded,
     encode,
+    encode_preloaded,
 )
 from agent.models.types import (
     Message,
@@ -165,3 +168,50 @@ def test_the_error_never_carries_the_content():
         decode("assistant", [{"type": "text", "text": private, "extra": private}], CONTENT_VERSION)
 
     assert private not in str(raised.value)
+
+
+# runs.preloaded (PD-33): the preloaded results a turn showed with its message.
+
+PRELOAD = StoredPreload(
+    name="get_holdings",
+    content='{"holdings":[{"ticker":"AAA","value":"10.50"}],"price_date":"2026-12-08"}',
+    untrusted_paths=("holdings[].account_label",),
+    is_error=False,
+    truncated=True,
+)
+
+
+def test_preloaded_results_round_trip_through_jsonb():
+    stored = encode_preloaded((PRELOAD,))
+
+    assert stored == [
+        {
+            "tool": "get_holdings",
+            "content": PRELOAD.content,
+            "is_error": False,
+            "untrusted_paths": ["holdings[].account_label"],
+            "truncated": True,
+        }
+    ]
+    # The content stays a string, so jsonb can't reorder its keys or change its numbers.
+    assert decode_preloaded(json.loads(json.dumps(stored))) == (PRELOAD,)
+
+
+def test_nothing_shown_is_stored_as_null():
+    assert encode_preloaded(()) is None
+    assert decode_preloaded(None) == ()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"tool": "get_holdings"},
+        [{"tool": "get_holdings", "content": {"holdings": []}}],
+        [{**encode_preloaded((PRELOAD,))[0], "extra": 1}],
+        [{**encode_preloaded((PRELOAD,))[0], "is_error": "no"}],
+        [],
+    ],
+)
+def test_a_malformed_preloaded_value_fails_loudly(value):
+    with pytest.raises(ContentError):
+        decode_preloaded(value)

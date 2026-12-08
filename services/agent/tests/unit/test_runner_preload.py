@@ -117,3 +117,38 @@ async def test_a_preloaded_result_over_the_size_cap_is_replaced_too(harness, fak
     await h.run()
 
     assert h.assembler.calls[0]["preloaded"][0].result.error == "result_too_large"
+
+
+async def test_the_driver_is_handed_the_preloaded_outcomes_the_model_is_shown(harness, fake_tool):
+    holdings = fake_tool("get_holdings")
+    h = harness(
+        ScriptedChatModel([answer("ok")]), tools=[holdings, fake_tool("get_risk")], spec=pedro()
+    )
+    handed = []
+
+    [_ async for _ in h.runner.run(h.turn, h.ctx, on_preload=handed.append)]
+
+    assert handed == [h.assembler.calls[0]["preloaded"]]
+
+
+async def test_a_failed_preload_is_handed_over_too(harness, fake_tool):
+    holdings = fake_tool("get_holdings", raises=ConnectionError("portfolio down"))
+    h = harness(
+        ScriptedChatModel([answer("ok")]), tools=[holdings, fake_tool("get_risk")], spec=pedro()
+    )
+    handed = []
+
+    [_ async for _ in h.runner.run(h.turn, h.ctx, on_preload=handed.append)]
+
+    ((outcome,),) = handed
+    assert outcome.status is ToolStatus.ERROR
+
+
+async def test_a_persona_without_preloads_hands_over_nothing(harness, fake_tool):
+    spec = AgentSpec(name="bare", offered_tools=("get_risk",))
+    h = harness(ScriptedChatModel([answer("ok")]), tools=[fake_tool("get_risk")], spec=spec)
+    handed = []
+
+    [_ async for _ in h.runner.run(h.turn, h.ctx, on_preload=handed.append)]
+
+    assert handed == []

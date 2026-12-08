@@ -132,11 +132,16 @@ def make_task(
             produced: list[Message] = []
             pending: list[str] = []
 
+            preloaded: list[ToolOutcome] = []
+
             def on_step(step, produced=produced, pending=pending) -> None:
                 produced.extend(m for m in step_messages(step) if m.content)
                 pending.clear()
 
-            async for event in runner.run(turn, ctx, on_step=on_step):
+            def on_preload(outcomes, preloaded=preloaded) -> None:
+                preloaded[:] = outcomes
+
+            async for event in runner.run(turn, ctx, on_step=on_step, on_preload=on_preload):
                 events.append(event)
                 if isinstance(event, ev.TextDelta):
                     text.append(event.text)
@@ -146,7 +151,7 @@ def make_task(
             answers.append("".join(text))
             if pending:
                 produced.append(Message(Role.ASSISTANT, (TextBlock("".join(pending)),)))
-            conversation.end_turn(turn, produced)
+            conversation.end_turn(turn, produced, preloaded)
 
         records = recorder.records
         return RunResult(

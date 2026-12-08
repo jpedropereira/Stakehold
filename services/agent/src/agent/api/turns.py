@@ -33,7 +33,7 @@ from agent.consent.domain import Policy
 from agent.consent.service import ConsentService
 from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
-from agent.context.types import Step, TurnInput
+from agent.context.types import Step, StoredPreload, ToolOutcome, TurnInput
 from agent.conversations.domain import RunStart, RunStatus
 from agent.conversations.service import ConversationService
 from agent.conversations.transcript import step_messages
@@ -146,6 +146,9 @@ async def prepare(
         turn.history_page_contexts = {
             seq: page for seq, page in history.page_contexts.items() if seq < started.seq
         }
+        turn.history_preloads = {
+            seq: shown for seq, shown in history.preloads.items() if seq < started.seq
+        }
     return turn
 
 
@@ -164,6 +167,9 @@ class PreparedTurn:
     history_first_seq: int = 0
     reasoning_from_seq: int | None = None
     history_page_contexts: Mapping[int, Mapping[str, Any]] = field(default_factory=dict, repr=False)
+    history_preloads: Mapping[int, tuple[StoredPreload, ...]] = field(
+        default_factory=dict, repr=False
+    )
     closed: bool = False
     trace_id: bytes | None = None
 
@@ -181,6 +187,7 @@ class PreparedTurn:
 
         messages: list[Message] = []
         pending: list[str] = []  # text streamed since the last finished step
+        shown: list[StoredPreload] = []  # the preloaded results this turn showed with its message
 
         def on_step(step: Step) -> None:
             messages.extend(m for m in step_messages(step) if m.content)
@@ -198,8 +205,20 @@ class PreparedTurn:
             runner, assembler = self._runner()
             turn = self._turn()
             await self._store_cut(assembler, turn)
+
+            def on_preload(outcomes: tuple[ToolOutcome, ...]) -> None:
+                # What every step of the turn shows with the message, stored with the run so
+                # later turns replay it in place (docs/architecture.md, "A changed preload").
+                shown[:] = assembler.preload_to_show(turn, outcomes)
+
             async with aclosing(
-                runner.run(turn, self.ctx, on_step=on_step, on_trace=self._capture_trace)
+                runner.run(
+                    turn,
+                    self.ctx,
+                    on_step=on_step,
+                    on_preload=on_preload,
+                    on_trace=self._capture_trace,
+                )
             ) as run:
                 async for event in run:
                     if isinstance(event, ev.RunStarted):
@@ -235,7 +254,7 @@ class PreparedTurn:
                 yield encode(terminal)
         finally:
             with anyio.CancelScope(shield=True):
-                await self._finish(terminal, error, messages, "".join(pending))
+                await self._finish(terminal, error, messages, "".join(pending), tuple(shown))
 
     def _runner(self) -> tuple[AgentRunner, LabelledContextAssembler]:
         model = self.chat.model_factory(self.entry)
@@ -279,6 +298,7 @@ class PreparedTurn:
             history_first_seq=self.history_first_seq,
             reasoning_from_seq=self.reasoning_from_seq,
             history_page_contexts=self.history_page_contexts,
+            history_preloads=self.history_preloads,
         )
 
     async def _finish(
@@ -287,6 +307,7 @@ class PreparedTurn:
         error: str | None,
         messages: list[Message],
         partial: str,
+        preloaded: tuple[StoredPreload, ...] = (),
     ) -> None:
         incomplete = False
         if partial:
@@ -303,7 +324,9 @@ class PreparedTurn:
         else:
             status, outcome = RunStatus.FAILED, "aborted"
             incomplete = bool(partial)
-        await self.close(status, outcome, messages=messages, incomplete=incomplete)
+        await self.close(
+            status, outcome, messages=messages, incomplete=incomplete, preloaded=preloaded
+        )
 
     async def abandon(self) -> None:
         """Close the run as `aborted` unless the stream already closed it. The response calls this
@@ -318,11 +341,12 @@ class PreparedTurn:
         *,
         messages: list[Message] | None = None,
         incomplete: bool = False,
+        preloaded: tuple[StoredPreload, ...] = (),
     ) -> None:
-        """Save what the run produced and close it. A failure here is logged, never raised: the
-        response is already streaming. The run stays `running` and the turn stays open, so
-        `abandon` tries again, closing it as `aborted` with nothing to store; only if that fails
-        too is it left for the startup sweep."""
+        """Save what the run produced, and the preloaded results it showed, and close it. A
+        failure here is logged, never raised: the response is already streaming. The run stays
+        `running` and the turn stays open, so `abandon` tries again, closing it as `aborted` with
+        nothing to store; only if that fails too is it left for the startup sweep."""
         if self.closed:
             return
         try:
@@ -334,6 +358,7 @@ class PreparedTurn:
                 outcome=outcome,
                 incomplete=incomplete,
                 trace_id=self.trace_id,
+                preloaded=preloaded,
             )
         except Exception as exc:
             logger.error(

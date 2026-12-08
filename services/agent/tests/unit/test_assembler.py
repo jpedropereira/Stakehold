@@ -64,6 +64,7 @@ def turn(
     first_seq=0,
     reasoning_from_seq=None,
     page_contexts=None,
+    preloads=None,
 ):
     return TurnInput(
         run_id=1,
@@ -74,6 +75,7 @@ def turn(
         history_first_seq=first_seq,
         reasoning_from_seq=reasoning_from_seq,
         history_page_contexts=page_contexts or {},
+        history_preloads=preloads or {},
     )
 
 
@@ -142,14 +144,19 @@ def test_with_no_history_the_preload_page_context_and_message_share_one_user_mes
     assert message == {"block": "user_message", "source": "user", "text": "How risky is it?"}
 
 
-def test_the_preload_leads_the_history_and_page_context_sits_with_the_current_message():
+def test_a_preload_with_no_copy_in_the_history_goes_with_the_current_message():
     request = assemble(t=turn(history=HISTORY, page_context={"route": "/risk"}))
 
     first, *middle, current = request.messages
-    assert [envelope(b)["block"] for b in first.content] == ["tool_result", "user_message"]
-    assert envelope(first.content[1])["text"] == "What do I hold?"
+    assert [envelope(b)["block"] for b in first.content] == ["user_message"]
+    assert envelope(first.content[0])["text"] == "What do I hold?"
     assert len(middle) == len(HISTORY) - 1
-    assert [envelope(b)["block"] for b in current.content] == ["page_context", "user_message"]
+    assert [envelope(b)["block"] for b in current.content] == [
+        "tool_result",
+        "page_context",
+        "user_message",
+    ]
+    assert envelope(current.content[0])["preloaded"] is True
 
 
 def test_the_preload_appears_once_and_is_labelled_as_its_tools_result():
@@ -498,6 +505,17 @@ def after(t, steps):
     return history, contexts
 
 
+def preloads_after(t, preloaded, budget=100_000):
+    """The preload copies the next turn loads after turn `t`: the earlier ones, and what `t`
+    showed, stored by the seq of its user message, as the driver stores them."""
+    seq = t.history_first_seq + len(t.history)
+    copies = dict(t.history_preloads)
+    shown_now = assembler(budget).preload_to_show(t, preloaded)
+    if shown_now:
+        copies[seq] = shown_now
+    return copies
+
+
 def shown(request):
     """What the provider is sent, less the cache breakpoints: those are hints, and moving one
     doesn't change a message."""
@@ -563,10 +581,14 @@ def test_each_turns_request_is_a_prefix_of_the_next_ones():
     first = turn("What do I hold?", page_context={"route": "/risk"})
     first_steps = (tool_step("c1", RISKY), answer_step("One fund."))
     history, contexts = after(first, first_steps)
-    second = turn("And the refusal?", history, page_contexts=contexts)
+    copies = preloads_after(first, (HOLDINGS,))
+    second = turn("And the refusal?", history, page_contexts=contexts, preloads=copies)
     second_steps = (tool_step("c2", REFUSED, INVENTED), answer_step("It was refused."))
     history, contexts = after(second, second_steps)
-    third = turn("Thanks.", history, page_context={"route": "/labs"}, page_contexts=contexts)
+    copies = preloads_after(second, (HOLDINGS,))
+    third = turn(
+        "Thanks.", history, page_context={"route": "/labs"}, page_contexts=contexts, preloads=copies
+    )
 
     one = assemble(t=first, steps=first_steps)
     two = assemble(t=second, steps=second_steps)
@@ -574,6 +596,156 @@ def test_each_turns_request_is_a_prefix_of_the_next_ones():
 
     assert shown(two)[: len(one.messages)] == shown(one)
     assert shown(three)[: len(two.messages)] == shown(two)
+
+
+# A preload that changes between turns (PD-33). The holdings carry market values and a price
+# date, so they change every trading day. A copy goes with the current message only when it
+# differs from the newest copy the history replays, and it's stored and replayed where it was
+# sent, so no message before replayed reasoning ever changes.
+
+MOVED = replace(
+    HOLDINGS,
+    result=ToolResult(
+        content={
+            "holdings": [{"ticker": "AAA", "account_label": INJECTION, "value": Decimal("10.5")}],
+            "price_date": date(2026, 12, 8),
+        },
+        untrusted_paths=("holdings[].account_label",),
+        truncated=True,
+    ),
+)
+FAILED_PRELOAD = ToolOutcome(
+    "get_holdings",
+    None,
+    ToolStatus.ERROR,
+    ToolResult.failure("tool_error", "The tool failed."),
+    preloaded=True,
+)
+
+
+def preload_envelopes(message):
+    if message.role is not Role.USER:
+        return []
+    return [
+        e
+        for e in (envelope(b) for b in message.content if isinstance(b, TextBlock))
+        if e.get("preloaded") is True
+    ]
+
+
+def sent_with(request, text):
+    """The user message that carries the user's `text`."""
+    (message,) = (
+        m
+        for m in request.messages
+        if m.role is Role.USER
+        and isinstance(m.content[-1], TextBlock)
+        and envelope(m.content[-1]).get("text") == text
+    )
+    return message
+
+
+def conversation(*preloads, budget=100_000):
+    """Each turn's request, run one after another with the holdings each turn fetched, history,
+    page contexts and preload copies carried over as the driver carries them."""
+    requests, t = [], turn("q0")
+    for n, preloaded in enumerate(preloads):
+        steps = (tool_step(f"c{n}", replace(RISKY, call_id=f"c{n}")), answer_step(f"a{n}"))
+        requests.append(assemble(t=t, preloaded=preloaded, steps=steps, budget=budget))
+        history, contexts = after(t, steps)
+        copies = preloads_after(t, preloaded, budget)
+        t = turn(f"q{n + 1}", history, page_contexts=contexts, preloads=copies)
+    return requests, t
+
+
+def test_a_changed_preload_never_changes_a_message_before_replayed_reasoning():
+    requests, _ = conversation((HOLDINGS,), (MOVED,), (MOVED,), (FAILED_PRELOAD,), (HOLDINGS,))
+
+    for earlier, later in zip(requests, requests[1:]):
+        assert shown(later)[: len(earlier.messages)] == shown(earlier)
+    assert all(reasons(m) for m in requests[-1].messages if m.role is Role.ASSISTANT)
+
+
+def test_unchanged_holdings_are_not_sent_again():
+    requests, _ = conversation((HOLDINGS,), (HOLDINGS,))
+
+    second = requests[1]
+    assert preload_envelopes(sent_with(second, "q1")) == []
+    assert sum(len(preload_envelopes(m)) for m in second.messages) == 1
+    assert preload_envelopes(second.messages[0])
+
+
+def test_changed_holdings_go_with_the_current_message_and_the_old_copy_stays():
+    requests, _ = conversation((HOLDINGS,), (MOVED,))
+
+    second = requests[1]
+    (new,) = preload_envelopes(sent_with(second, "q1"))
+    assert new["content"]["price_date"] == "2026-12-08"
+    assert new["truncated"] is True
+    (old,) = preload_envelopes(second.messages[0])
+    assert "price_date" not in old["content"]
+
+
+def test_holdings_that_change_back_are_sent_again():
+    requests, _ = conversation((HOLDINGS,), (MOVED,), (HOLDINGS,))
+
+    assert preload_envelopes(sent_with(requests[2], "q2"))
+
+
+def test_a_failed_preload_after_a_good_copy_is_sent():
+    requests, _ = conversation((HOLDINGS,), (FAILED_PRELOAD,))
+
+    (failed,) = preload_envelopes(sent_with(requests[1], "q1"))
+    assert failed["status"] == "error"
+
+
+def test_no_preload_means_nothing_to_show_or_store():
+    _, t = conversation((HOLDINGS,))
+
+    assert assembler().preload_to_show(t, ()) == ()
+    assert assembler().preload_to_show(turn(), ()) == ()
+
+
+def test_what_is_stored_replays_as_the_bytes_the_model_was_shown():
+    first = turn("q0")
+    shown_live = assemble(t=first, preloaded=(MOVED,), steps=()).messages[0]
+    history, _ = after(first, ())
+    following = turn("q1", history, preloads=preloads_after(first, (MOVED,)))
+
+    replayed = assemble(t=following, preloaded=(MOVED,)).messages[0]
+
+    assert replayed.content == shown_live.content
+    (block,) = preload_envelopes(replayed)
+    assert block["content"]["holdings"][0]["account_label"] == {
+        "untrusted": "tool:get_holdings:holdings[].account_label",
+        "value": INJECTION,
+    }
+
+
+def test_a_cut_that_drops_the_newest_copy_sends_the_holdings_again():
+    history = reasoned_history(20)
+    # The holdings were shown with the first message, and are unchanged since.
+    copies = preloads_after(turn("q", ()), (HOLDINGS,))
+    budget = history_size(history) - 1
+    t = turn(history=history, preloads=copies)
+
+    assert assembler(budget).history_cut(t) is not None
+    assert assembler(budget).preload_to_show(t, (HOLDINGS,))
+    messages = assemble(t=t, preloaded=(HOLDINGS,), budget=budget).messages
+    assert sum(len(preload_envelopes(m)) for m in messages) == 1
+    assert preload_envelopes(messages[-1])
+
+
+def test_replayed_preload_copies_count_against_the_history_budget():
+    history = reasoned_history(10)
+    big = replace(HOLDINGS, result=ToolResult(content={"holdings": [{"ticker": "A" * 2_000}]}))
+    shown_copy = assembler().preload_to_show(turn(), (big,))
+    copies = {seq: shown_copy for seq in range(0, len(history), 2)}
+    # The raw messages fit, but not once each user message carries its preload copy.
+    budget = history_size(history) + 10
+    t = turn(history=history, preloads=copies)
+
+    assert assembler(budget).history_cut(t) is not None
 
 
 def test_a_live_tool_result_is_rendered_as_its_replay_will_be():

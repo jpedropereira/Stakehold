@@ -86,6 +86,14 @@ CREATE TABLE IF NOT EXISTS runs (
     CHECK ((status = 'running') = (finished_at IS NULL))
 );
 
+-- The preloaded results the turn showed with its message (PD-33): an array of
+-- {tool, content, is_error, untrusted_paths, truncated}, content being the tool's JSON as a
+-- string so jsonb can't change it. NULL when the turn showed none, because they matched the newest
+-- copy in the replayed history. Shapes are validated in code (conversations/codec.py). Added after
+-- the table, so a database created before it gains the column on the next `agent db init`.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS
+    preloaded  JSONB  CHECK (jsonb_typeof(preloaded) = 'array');
+
 -- One running run per conversation, enforced here so two racing requests can't both start one.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_one_running_per_conversation
     ON runs (conversation_id) WHERE status = 'running';

@@ -8,12 +8,14 @@ from typing import Any
 from agent.context.blocks import (
     CONTENT_RULES,
     page_context_block,
+    preloaded_block,
+    stored_preload,
     stored_tool_result_block,
     tool_result_block,
     user_message_block,
 )
 from agent.context.history import HistoryPolicy, first_turn
-from agent.context.types import HistoryCut, Step, ToolOutcome, TurnInput
+from agent.context.types import HistoryCut, Step, StoredPreload, ToolOutcome, TurnInput
 from agent.models.types import (
     ContentBlock,
     Message,
@@ -35,11 +37,11 @@ class LabelledContextAssembler:
 
     1. system: the persona's prompt, then `CONTENT_RULES`, which says what the envelopes mean. It
        ends the first cached prefix. No outside content is ever put here.
-    2. the preloaded results, at the head of the first user message;
-    3. the history from where the `HistoryPolicy` starts it, whose last message ends the second
+    2. the history from where the `HistoryPolicy` starts it, whose last message ends the second
        cached prefix;
-    4. the page context, then the user's message;
-    5. this turn's steps: what the model said and called, and the tools' results.
+    3. the preloaded results, when they differ from the newest copy the history replays, then the
+       page context, then the user's message;
+    4. this turn's steps: what the model said and called, and the tools' results.
 
     Page context sits with the current message, not before the history, because it changes as the
     user moves between pages, and anything before the history that changes stops the provider's
@@ -47,9 +49,12 @@ class LabelledContextAssembler:
 
     History is append-only: every message an earlier request sent is sent again unchanged, in place,
     so the model's signed reasoning stays valid and the cache holds. A user message is replayed with
-    the page context it was sent with, and a step's results are rendered exactly as their replay
-    will be. Only a cut changes earlier history: it drops the oldest turns and, from then on, the
-    reasoning of the turns it kept (docs/architecture.md, "History replay").
+    the preloaded results and the page context it was sent with, and a step's results are rendered
+    exactly as their replay will be. The preload goes with the current message for the same reason:
+    the holdings change every trading day, and a copy at the head of the conversation would change
+    a message before every replayed reasoning block (docs/architecture.md, "A changed preload").
+    Only a cut changes earlier history: it drops the oldest turns and, from then on, the reasoning
+    of the turns it kept (docs/architecture.md, "History replay").
 
     `history_budget_tokens` is what the history may take. The driver derives it from the model's
     context window (`ModelCapabilities.context_window`), less room for everything else.
@@ -61,6 +66,26 @@ class LabelledContextAssembler:
 
     def history_cut(self, turn: TurnInput) -> HistoryCut | None:
         return self._window(turn).cut
+
+    def preload_to_show(
+        self, turn: TurnInput, preloaded: Sequence[ToolOutcome]
+    ) -> tuple[StoredPreload, ...]:
+        """The preloaded results this turn shows with its message, in the form the driver stores
+        them (`runs.preloaded`), or `()` when they equal the newest copy the history replays.
+
+        It's a function of the turn and the results alone, so every step of the turn shows the
+        same thing and the driver stores what was shown. When a cut has dropped every copy, or the
+        holdings changed, the turn shows them again.
+        """
+        if not preloaded:
+            return ()
+        current = tuple(stored_preload(o) for o in preloaded)
+        copies = turn.history_preloads
+        newest = next(
+            (copies[seq] for seq, _ in reversed(self._window(turn).history) if seq in copies),
+            None,
+        )
+        return () if newest == current else current
 
     def assemble(
         self,
@@ -76,23 +101,16 @@ class LabelledContextAssembler:
         system = [SystemBlock(spec.system_prompt)] if spec.system_prompt else []
         system.append(SystemBlock(CONTENT_RULES, cache_breakpoint=True))
 
-        messages = _replay(self._window(turn).history, turn.history_page_contexts, known)
+        messages = _replay(
+            self._window(turn).history, turn.history_page_contexts, turn.history_preloads, known
+        )
         if messages:
             messages[-1] = replace(messages[-1], cache_breakpoint=True)
 
-        current: list[ContentBlock] = []
-        if turn.page_context is not None:
-            current.append(TextBlock(page_context_block(turn.page_context)))
-        current.append(TextBlock(user_message_block(turn.user_message)))
-        messages.append(Message(Role.USER, tuple(current)))
-
-        if preloaded:
-            blocks = tuple(TextBlock(tool_result_block(o, known)) for o in preloaded)
-            first = messages[0]
-            if first.role is Role.USER:
-                messages[0] = replace(first, content=(*blocks, *first.content))
-            else:
-                messages.insert(0, Message(Role.USER, blocks))
+        current = Message(Role.USER, (TextBlock(user_message_block(turn.user_message)),))
+        messages.append(
+            _as_sent(current, turn.page_context, self.preload_to_show(turn, preloaded), known)
+        )
 
         for step in steps:
             messages.extend(_step(step, known))
@@ -120,10 +138,17 @@ class LabelledContextAssembler:
             for seq, m in enumerate(turn.history, start=first)
         ]
         messages = [m for _, m in history]
-        # Measured as replayed: each user message with the page context it goes back with, so a
-        # long conversation on a page with a large context can't pass the budget N times over.
+        # Measured as replayed: each user message with the preload copy and the page context it goes
+        # back with, so a long conversation whose holdings changed often, or on a page with a large
+        # context, can't pass the budget N times over.
         measured = [
-            _with_page_context(m, turn.history_page_contexts.get(seq)) for seq, m in history
+            _as_sent(
+                m,
+                turn.history_page_contexts.get(seq),
+                turn.history_preloads.get(seq, ()),
+                known=None,
+            )
+            for seq, m in history
         ]
         start = self._history_policy.select(measured, self._history_budget_tokens)
         if start <= first_turn(messages):
@@ -168,6 +193,7 @@ NOT_RUN = '{"error":"not_run","message":"The turn ended before this tool returne
 def _replay(
     history: Sequence[tuple[int, Message]],
     page_contexts: Mapping[int, Mapping[str, Any]],
+    preloads: Mapping[int, tuple[StoredPreload, ...]],
     known: Sequence[str],
 ) -> list[Message]:
     closed = _close_unanswered_calls(history)
@@ -179,7 +205,8 @@ def _replay(
         if message.role is Role.USER:
             content = tuple(_replay_user_block(b, names, known) for b in message.content)
             page = page_contexts.get(seq) if seq is not None else None
-            message = _with_page_context(replace(message, content=content), page)
+            shown = preloads.get(seq, ()) if seq is not None else ()
+            message = _as_sent(replace(message, content=content), page, shown, known)
         else:
             names.update(
                 (block.id, block.name)
@@ -192,15 +219,31 @@ def _replay(
     return replayed
 
 
-def _with_page_context(message: Message, page: Mapping[str, Any] | None) -> Message:
-    """The user message with its page context where the turn that sent it put it: just before
-    the user's text. Any tool results stay ahead of both, since a provider wants them first."""
+def _as_sent(
+    message: Message,
+    page: Mapping[str, Any] | None,
+    preloads: Sequence[StoredPreload],
+    known: Sequence[str] | None,
+) -> Message:
+    """The user message with what the turn that sent it put just before the user's text: the
+    preloaded results it showed, then its page context. Any tool results stay ahead of all of
+    them, since a provider wants them first.
+
+    `known` is None when the message is only measured: each preload is then named as its own tool,
+    which is what the persona's preloads are.
+    """
     text_at = next((i for i, b in enumerate(message.content) if isinstance(b, TextBlock)), None)
-    if page is None or message.role is not Role.USER or text_at is None:
+    if message.role is not Role.USER or text_at is None:
+        return message
+    blocks = [
+        TextBlock(preloaded_block(p, (p.name,) if known is None else known)) for p in preloads
+    ]
+    if page is not None:
+        blocks.append(TextBlock(page_context_block(page)))
+    if not blocks:
         return message
     content = message.content
-    block = TextBlock(page_context_block(page))
-    return replace(message, content=(*content[:text_at], block, *content[text_at:]))
+    return replace(message, content=(*content[:text_at], *blocks, *content[text_at:]))
 
 
 def _close_unanswered_calls(

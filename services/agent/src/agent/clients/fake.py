@@ -44,6 +44,11 @@ class FakePortfolioClient:
         # (path, the token's value, the query params), in call order.
         self.calls: list[tuple[str, str, dict[str, str]]] = []
 
+    def set_holdings(self, holdings: Served) -> None:
+        """Serve other holdings from now on, as `portfolio` does once a transaction is recorded
+        or new prices come in, so a later turn sees them change."""
+        self._served["/holdings"] = holdings
+
     async def get_holdings(self, token: SecretStr) -> Holdings:
         return self._serve(Holdings, "/holdings", token)
 

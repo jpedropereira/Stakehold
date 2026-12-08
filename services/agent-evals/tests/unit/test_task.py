@@ -97,8 +97,10 @@ def test_each_turns_request_extends_the_last_one_except_where_history_is_cut(
 ):
     # As the API will: a cut is stored and later turns append to it, and each replayed message
     # keeps its page context. Re-cutting every turn, or dropping the page context on replay,
-    # would edit history on nearly every turn.
-    monkeypatch.setattr(environment, "HISTORY_BUDGET_TOKENS", 600)
+    # would edit history on nearly every turn. The budget leaves room for the holdings copy the
+    # history replays (about 250 tokens in this world), which counts against it (PD-33): at a
+    # budget near its size, each cut drops the copy and the next turn sends it again.
+    monkeypatch.setattr(environment, "HISTORY_BUDGET_TOKENS", 1200)
     turns = 12
     task, models, _ = build(spec, free_model_ref, [answer(f"a{n}") for n in range(turns)])
 

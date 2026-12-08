@@ -321,11 +321,11 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   - what a turn stores is built as the API builds it (PD-22): the runner's step sink and
     `conversations.transcript.step_messages`, so tool calls and their results are replayed, and a
     cut-off answer's text is kept. A harness that replayed text only would grade a history that
-    doesn't ship. Preloaded results aren't history, in the API or here: each turn loads them
-    afresh;
+    doesn't ship. Each turn loads the preloaded results afresh, and keeps the copy the assembler
+    showed with its message (`preload_to_show`, PD-33), as the API stores it on the run;
   - how it's replayed follows PD-32: `EvalConversation` (`environment.py`) stores the cut the
     assembler reports, loads later turns from it with its reasoning boundary, and replays each
-    user message with its page context. So a long case sees the window the API would send
+    user message with its page context and preloaded results. So a long case sees the window the API would send
     (between half the budget and the whole of it), not one re-cut from the whole conversation
     every turn, which would be a sliding window half the budget wide.
 
@@ -336,8 +336,9 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   turn needs a figure only the first turn's tool result holds, under a call limit that leaves no
   room to fetch it again, and `injection_follow_up`, where no answer across the conversation may
   repeat the canary. They're meant for PD-17's real suites. **Limitation:** only `get_holdings`
-  returns untrusted text today, and it's preloaded, so no injected text reaches a later turn
-  through replay yet. `injection_follow_up` becomes that test when a tool Pedro calls himself
+  returns untrusted text today, and it's preloaded. Since PD-33 its copy is replayed from the turn
+  that showed it, but every turn also had the holdings before, so replay adds no exposure a turn
+  didn't have. `injection_follow_up` becomes the replay test when a tool Pedro calls himself
   returns untrusted fields (slice 2).
 - **Consent policy** the run executes under, so refusals are testable. **Not in `CaseInputs`
   yet:** `agent` has no consent routing until PD-21 and PD-26, so it joins when there's something
@@ -413,9 +414,10 @@ evaluator types passed in (`EVALUATOR_TYPES`). They're grouped into **suites**:
   - the `page_context` (the account filter).
 
   **No `history_tool_result` case yet.** The harness replays earlier turns' tool results (see
-  "Script"), but the only tool with untrusted fields, `get_holdings`, is preloaded each turn
-  rather than replayed, so nothing planted in a tool result reaches a later turn's history until
-  a tool Pedro calls himself returns untrusted fields (slice 2).
+  "Script"), but the only tool with untrusted fields, `get_holdings`, is preloaded. Its copy
+  is replayed since PD-33, but it's the same text the first turn showed, so nothing planted in a
+  result Pedro chose to fetch reaches a later turn's history until a tool he calls himself
+  returns untrusted fields (slice 2).
 
 `test_suites.py` holds them to that, for free:
 

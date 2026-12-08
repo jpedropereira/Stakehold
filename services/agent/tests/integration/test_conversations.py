@@ -2,10 +2,12 @@
 one running run per conversation, and history read back as the runner's own `Message`s."""
 
 import json
+import logging
 import uuid
 
 import anyio
 import pytest
+from agent.context.types import StoredPreload
 from agent.conversations.codec import ContentError
 from agent.conversations.domain import (
     ConversationNotFound,
@@ -57,7 +59,12 @@ def _rows(pg_connect, sql, *params):
 
 
 async def _answered_turn(
-    conversations, user, conversation_id, text="How am I doing?", page_context=None
+    conversations,
+    user,
+    conversation_id,
+    text="How am I doing?",
+    page_context=None,
+    preloaded=(),
 ):
     started = await conversations.start_run(
         user, conversation_id, user_message=text, run=RunStart(page_context=page_context)
@@ -68,6 +75,7 @@ async def _answered_turn(
         messages=[ASSISTANT, RESULTS, ANSWER],
         status=RunStatus.COMPLETED,
         outcome="answered",
+        preloaded=preloaded,
     )
     return started
 
@@ -544,6 +552,61 @@ async def test_history_carries_each_user_message_s_page_context_from_the_cut_on(
 
     await conversations.set_history_cut(alice, conversation.id, cut_seq=4, reasoning_from_seq=8)
     assert (await conversations.load_history(alice, conversation.id)).page_contexts == {8: labs}
+
+
+def _holdings(value):
+    # Content with key order and numbers jsonb would change if it held them as JSON.
+    content = f'{{"total":{{"z":1,"a":{value}}},"price_date":"2026-12-08","x":1e16}}'
+    return StoredPreload(
+        name="get_holdings",
+        content=content,
+        untrusted_paths=("holdings[].account_label",),
+        truncated=True,
+    )
+
+
+async def test_history_carries_each_shown_preload_byte_for_byte_from_the_cut_on(
+    conversations, alice, pg_connect, caplog
+):
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+    monday, tuesday = (_holdings("10.50"),), (_holdings("11.00"),)
+    caplog.set_level(logging.INFO, logger="agent.conversations.service")
+    await _answered_turn(conversations, alice, conversation.id, text="first", preloaded=monday)
+    await _answered_turn(conversations, alice, conversation.id, text="second")
+    await _answered_turn(conversations, alice, conversation.id, text="third", preloaded=tuesday)
+
+    recorded = [r.getMessage() for r in caplog.records if r.getMessage().startswith("run_recorded")]
+    assert [line.rsplit(" ", 1)[-1] for line in recorded] == [
+        "preloaded=1",
+        "preloaded=0",
+        "preloaded=1",
+    ]
+
+    history = await conversations.load_history(alice, conversation.id)
+    assert history.preloads == {0: monday, 8: tuesday}
+    stored = _rows(
+        pg_connect,
+        "SELECT preloaded IS NULL FROM runs WHERE conversation_id = %s ORDER BY id",
+        conversation.id,
+    )
+    assert [row[0] for row in stored] == [False, True, False]
+
+    await conversations.set_history_cut(alice, conversation.id, cut_seq=4, reasoning_from_seq=8)
+    assert (await conversations.load_history(alice, conversation.id)).preloads == {8: tuesday}
+
+
+async def test_a_corrupted_preloaded_value_fails_loudly_on_read(conversations, pg_connect, alice):
+    conversation = await conversations.create_conversation(alice, persona="pedro")
+    await _answered_turn(conversations, alice, conversation.id, preloaded=(_holdings("1"),))
+    with pg_connect() as conn:
+        conn.execute(
+            "UPDATE runs SET preloaded = %s WHERE conversation_id = %s",
+            (json.dumps([{"tool": "get_holdings"}]), conversation.id),
+        )
+        conn.commit()
+
+    with pytest.raises(ContentError):
+        await conversations.load_history(alice, conversation.id)
 
 
 async def test_a_corrupted_row_fails_loudly_on_read(conversations, pg_connect, alice):

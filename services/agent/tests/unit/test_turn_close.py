@@ -28,7 +28,16 @@ class FakeConversations:
         self.calls: list[dict] = []
 
     async def finish_run(
-        self, user_id, run_id, *, messages, status, outcome, incomplete=False, trace_id=None
+        self,
+        user_id,
+        run_id,
+        *,
+        messages,
+        status,
+        outcome,
+        incomplete=False,
+        trace_id=None,
+        preloaded=(),
     ):
         self.calls.append(
             {
@@ -111,7 +120,7 @@ class _RunnerWhoseCloseFails:
     def __init__(self, **kwargs) -> None:
         pass
 
-    async def run(self, turn, ctx, *, on_step, on_trace):
+    async def run(self, turn, ctx, *, on_step, on_preload, on_trace):
         on_trace(bytes(range(16)))
         yield ev.RunStarted(
             run_id=turn.run_id, conversation_id=turn.conversation_id, persona="pedro", model="m"

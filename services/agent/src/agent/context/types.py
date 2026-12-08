@@ -20,7 +20,10 @@ class TurnInput:
     and the current message's is `history_first_seq + len(history)`. `reasoning_from_seq` is the
     stored `history_reasoning_from_seq`: replayed messages below it go without their reasoning.
     `history_page_contexts` holds the page context each earlier user message was sent with, by its
-    seq, so it's replayed where the model first saw it. docs/architecture.md, "History replay".
+    seq, so it's replayed where the model first saw it. `history_preloads` holds, by the same seq,
+    the preloaded results each earlier turn showed with its message. A turn shows them only when
+    they differ from the newest copy the history replays. docs/architecture.md, "History replay"
+    and "A changed preload".
     """
 
     run_id: int
@@ -31,6 +34,20 @@ class TurnInput:
     history_first_seq: int = 0
     reasoning_from_seq: int | None = None
     history_page_contexts: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
+    history_preloads: Mapping[int, tuple[StoredPreload, ...]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class StoredPreload:
+    """A preloaded tool result as a turn showed it and `runs.preloaded` stores it: the tool's own
+    content serialized as JSON, never the envelope, so replay labels its untrusted paths again
+    exactly as the turn that showed it did (docs/schema.md, "The `preloaded` value")."""
+
+    name: str
+    content: str
+    untrusted_paths: tuple[str, ...] = ()
+    is_error: bool = False
+    truncated: bool = False
 
 
 @dataclass(frozen=True)
