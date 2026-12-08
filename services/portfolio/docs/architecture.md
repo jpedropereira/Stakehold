@@ -630,6 +630,8 @@ Why these choices:
 
 ## Configuration
 
+Only `portfolio db init` requires `APP_POSTGRES_ADMIN_DATABASE_URL`. Linked worktrees inject it into the one-shot initializer and serve the API with scoped database credentials. See the [contributor harnesses](../../../docs/contributor-harnesses.md).
+
 Much smaller than data-store's, since portfolio has no scraping/exchange-resolution reference data
 of its own:
 

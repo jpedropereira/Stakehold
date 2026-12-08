@@ -39,12 +39,16 @@ def test_missing_database_url_raises(monkeypatch):
         load_settings()
 
 
-def test_missing_admin_database_url_raises(monkeypatch):
+def test_admin_database_url_is_only_required_for_db_init(monkeypatch):
     monkeypatch.setenv("PORTFOLIO_DATABASE_URL", "postgresql://user:pass@localhost/app")
     monkeypatch.delenv("APP_POSTGRES_ADMIN_DATABASE_URL", raising=False)
 
+    from portfolio.jobs import run_db_init
+
+    assert load_settings().admin_database_url is None
+
     with pytest.raises(SettingsError, match="APP_POSTGRES_ADMIN_DATABASE_URL"):
-        load_settings()
+        run_db_init()
 
 
 def test_data_stores_database_url_is_not_used(monkeypatch):

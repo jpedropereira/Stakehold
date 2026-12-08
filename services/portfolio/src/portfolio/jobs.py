@@ -80,6 +80,8 @@ def run_db_init() -> dict[str, int | str]:
         else None
     )
 
+    if not settings.admin_database_url:
+        raise SettingsError("APP_POSTGRES_ADMIN_DATABASE_URL is required for db init")
     admin_conn = get_connection(settings.admin_database_url)
     try:
         logger.info("db init: ensuring role and schema %r exist.", role)

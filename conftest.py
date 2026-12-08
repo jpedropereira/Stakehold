@@ -162,7 +162,18 @@ def _ephemeral_auth_signing_key() -> str:
 
 
 def prepare_integration_environment(environ) -> None:
+    worktree_base = environ.get("STAKEHOLD_TEST_PORT_BASE")
+    ports = {}
+    if worktree_base is not None:
+        if not worktree_base.isascii() or not worktree_base.isdecimal():
+            raise ValueError("Invalid worktree integration port block")
+        base = int(worktree_base)
+        if base not in range(24000, 28000, 4):
+            raise ValueError("Invalid worktree integration port block")
+        ports = {55432: base + 1, 55434: base + 2, 55435: base + 3}
     for name, value in TEST_DATABASE_ENV.items():
+        for default_port, port in ports.items():
+            value = value.replace(f"localhost:{default_port}/", f"127.0.0.1:{port}/")
         environ.setdefault(name, value)
     # Only when neither source is set: auth rejects both at once.
     if not environ.get("AUTH_SIGNING_KEY") and not environ.get("AUTH_SIGNING_KEY_FILE"):

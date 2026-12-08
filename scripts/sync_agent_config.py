@@ -53,12 +53,26 @@ def generated_files():
     yield ROOT / ".codex/hooks.json", json_text(
         {
             "hooks": {
+                "SessionStart": [
+                    {
+                        "matcher": "^(startup|resume)$",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": (
+                                    "root=$(git rev-parse --show-toplevel) && "
+                                    '"$root/scripts/worktree" session'
+                                ),
+                            }
+                        ],
+                    }
+                ],
                 "PreToolUse": [
                     {
                         "matcher": "^(Bash|apply_patch)$",
                         "hooks": [{"command": codex_command, "type": "command"}],
                     }
-                ]
+                ],
             }
         }
     )

@@ -61,6 +61,15 @@ uv sync --frozen --all-extras --dev
 uv run pre-commit install --hook-type pre-commit --hook-type pre-push
 ```
 
+### Linked worktrees
+
+Use `./scripts/worktree create <path> <branch>` or run `./scripts/worktree setup` from an
+existing linked checkout. Use `start`, `url`, `test unit`, and `test integration` within that
+checkout. For UI changes, run `screenshot`, open both images, and check its browser report.
+Use the worktree command for Compose operations and owner-checked cleanup. Real credential
+files and the main development databases stay outside this workflow.
+See [contributor harnesses](docs/contributor-harnesses.md) for client adapters and recovery.
+
 ### Tests
 
 Tests are split by marker. `pytest` defaults to unit tests only — the root `pyproject.toml` sets

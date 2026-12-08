@@ -158,3 +158,5 @@ through to `up`, e.g. `./scripts/stack.sh up --build` to rebuild images first.
 See [`docs/smoke-test.md`](docs/smoke-test.md) for what the script wraps, the one-time
 `docker network create` prerequisite, how to populate each service's `.env` with matching
 shared secrets, and the full register → login → add account → rebuild → view walk-through.
+
+For parallel local development, see [isolated worktrees](docs/contributor-harnesses.md#isolated-worktrees).

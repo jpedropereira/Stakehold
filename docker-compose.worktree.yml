@@ -1,0 +1,212 @@
+# Used by scripts/worktree with an explicit project and sanitized interpolation environment.
+x-labels: &labels {stakehold.worktree: "${WT_OWNER:?use scripts/worktree}"}
+x-service: &service
+  labels: *labels
+  environment: {PYTHON_DOTENV_DISABLED: "1"}
+x-health: &health
+  interval: 3s
+  timeout: 4s
+  retries: 40
+x-db: &db
+  labels: *labels
+  image: postgres:17
+  healthcheck:
+    <<: *health
+    test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+
+x-auth: &auth
+  <<: *service
+  build: {context: ., dockerfile: services/auth/Dockerfile, labels: *labels}
+  image: "${WT_PROJECT}-auth"
+  networks: [apis, auth-db]
+  environment:
+    PYTHON_DOTENV_DISABLED: "1"
+    AUTH_DATABASE_URL: "postgresql://auth:${AUTH_DB}@auth-db/auth"
+    AUTH_INTERNAL_SECRET: "${AUTH_EDGE}"
+    AUTH_SIGNING_KEY: "${AUTH_SIGNING_KEY}"
+    AUTH_COOKIE_SECURE: "false"
+x-market: &market
+  <<: *service
+  build: {context: ., dockerfile: services/data-store/Dockerfile.api, labels: *labels}
+  image: "${WT_PROJECT}-market"
+  networks: [apis, market-db]
+  environment: &market-env
+    PYTHON_DOTENV_DISABLED: "1"
+    DATABASE_URL: "postgresql://data_store:${MARKET_DB}@market-db/data_store"
+    INTERNAL_API_SECRET: "${MARKET_EDGE}"
+x-portfolio: &portfolio
+  <<: *service
+  build: {context: ., dockerfile: services/portfolio/Dockerfile, labels: *labels}
+  image: "${WT_PROJECT}-portfolio"
+  networks: [apis, app-db]
+  environment: &portfolio-env
+    PYTHON_DOTENV_DISABLED: "1"
+    PORTFOLIO_DATABASE_URL: "postgresql://portfolio:${PORTFOLIO_DB}@app-db/app"
+    PORTFOLIO_CROSS_USER_DATABASE_URL: "postgresql://portfolio_cross_user:${PORTFOLIO_WORKER}@app-db/app"
+    PORTFOLIO_INTERNAL_SECRET: "${PORTFOLIO_EDGE}"
+    PORTFOLIO_AUTH_JWKS_URL: http://auth-api:8001/.well-known/jwks.json
+    DATASTORE_API_URL: http://market-api:8000
+    INTERNAL_API_SECRET: "${MARKET_EDGE}"
+x-agent: &agent
+  <<: *service
+  build: {context: ., dockerfile: services/agent/Dockerfile, labels: *labels}
+  image: "${WT_PROJECT}-agent"
+  networks: [apis, app-db]
+  environment: &agent-env
+    PYTHON_DOTENV_DISABLED: "1"
+    AGENT_DATABASE_URL: "postgresql://agent:${AGENT_DB}@app-db/app"
+    AGENT_CROSS_USER_DATABASE_URL: "postgresql://agent_cross_user:${AGENT_WORKER}@app-db/app"
+    AGENT_INTERNAL_SECRET: "${AGENT_EDGE}"
+    AGENT_AUTH_JWKS_URL: http://auth-api:8001/.well-known/jwks.json
+    AGENT_PORTFOLIO_API_URL: http://portfolio-api:8002
+x-ingestion: &ingestion
+  <<: *service
+  profiles: [ingestion]
+  build: {context: ., dockerfile: services/data-store/Dockerfile.airflow, labels: *labels}
+  image: "${WT_PROJECT}-airflow"
+  networks: [apis, market-db, airflow-db]
+  environment:
+    <<: *market-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/stakehold/services/data-store/dags
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: "${AIRFLOW_JWT}"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "postgresql+psycopg2://airflow:${AIRFLOW_DB}@airflow-db/airflow"
+    DATA_STORE_PYTHON: /opt/stakehold/.venv/bin/python
+
+services:
+  auth-db:
+    <<: *db
+    networks: [auth-db]
+    environment: {POSTGRES_DB: auth, POSTGRES_USER: auth, POSTGRES_PASSWORD: "${AUTH_DB}"}
+    volumes: [auth:/var/lib/postgresql/data]
+  market-db:
+    <<: *db
+    networks: [market-db]
+    environment: {POSTGRES_DB: data_store, POSTGRES_USER: data_store, POSTGRES_PASSWORD: "${MARKET_DB}"}
+    volumes: [market:/var/lib/postgresql/data]
+  app-db:
+    <<: *db
+    networks: [app-db]
+    environment: {POSTGRES_DB: app, POSTGRES_USER: app_postgres_admin, POSTGRES_PASSWORD: "${APP_DB}"}
+    volumes: [app:/var/lib/postgresql/data]
+  auth-init:
+    <<: *auth
+    command: [uv, run, --frozen, auth, db, init]
+    depends_on: {auth-db: {condition: service_healthy}}
+  market-init:
+    <<: *market
+    command: [uv, run, --frozen, data-store, db, init]
+    depends_on: {market-db: {condition: service_healthy}}
+  market-seed:
+    <<: *market
+    command: [uv, run, --frozen, python, /worktree-seed.py]
+    volumes: [./scripts/worktree_support/seed.py:/worktree-seed.py:ro]
+    depends_on: {market-init: {condition: service_completed_successfully}}
+  portfolio-init:
+    <<: *portfolio
+    command: [uv, run, --frozen, portfolio, db, init]
+    environment:
+      <<: *portfolio-env
+      APP_POSTGRES_ADMIN_DATABASE_URL: &admin "postgresql://app_postgres_admin:${APP_DB}@app-db/app"
+    depends_on: {app-db: {condition: service_healthy}}
+  agent-init:
+    <<: *agent
+    command: [uv, run, --frozen, agent, db, init]
+    environment:
+      <<: *agent-env
+      APP_POSTGRES_ADMIN_DATABASE_URL: *admin
+    depends_on: {portfolio-init: {condition: service_completed_successfully}}
+  auth-api:
+    <<: *auth
+    depends_on: {auth-init: {condition: service_completed_successfully}}
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+  market-api:
+    <<: *market
+    depends_on: {market-seed: {condition: service_completed_successfully}}
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+  portfolio-api:
+    <<: *portfolio
+    depends_on:
+      portfolio-init: {condition: service_completed_successfully}
+      auth-api: {condition: service_healthy}
+      market-api: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+  agent-api:
+    <<: *agent
+    environment:
+      <<: *agent-env
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+    depends_on:
+      agent-init: {condition: service_completed_successfully}
+      portfolio-api: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
+  web:
+    <<: *service
+    build: {context: ., dockerfile: services/web/Dockerfile, labels: *labels}
+    image: "${WT_PROJECT}-web"
+    networks: [apis]
+    environment:
+      PYTHON_DOTENV_DISABLED: "1"
+      WEB_AUTH_API_URL: http://auth-api:8001
+      WEB_INTERNAL_SECRET: "${AUTH_EDGE}"
+      WEB_PORTFOLIO_API_URL: http://portfolio-api:8002
+      WEB_PORTFOLIO_INTERNAL_SECRET: "${PORTFOLIO_EDGE}"
+      WEB_AGENT_API_URL: http://agent-api:8003
+      WEB_AGENT_INTERNAL_SECRET: "${AGENT_EDGE}"
+      WEB_COOKIE_SECURE: "false"
+    ports: ["127.0.0.1:${WT_WEB_PORT}:8000"]
+    depends_on:
+      auth-api: {condition: service_healthy}
+      portfolio-api: {condition: service_healthy}
+      agent-api: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+  airflow-db:
+    <<: *db
+    profiles: [ingestion]
+    networks: [airflow-db]
+    environment: {POSTGRES_DB: airflow, POSTGRES_USER: airflow, POSTGRES_PASSWORD: "${AIRFLOW_DB}"}
+    volumes: [airflow:/var/lib/postgresql/data]
+  airflow-init:
+    <<: *ingestion
+    command: [db, migrate]
+    depends_on: {airflow-db: {condition: service_healthy}}
+  airflow-api:
+    <<: *ingestion
+    command: [api-server]
+    depends_on: {airflow-init: {condition: service_completed_successfully}}
+  airflow-scheduler:
+    <<: *ingestion
+    command: [scheduler]
+    depends_on:
+      airflow-api: {condition: service_started}
+      market-api: {condition: service_healthy}
+  airflow-dag-processor:
+    <<: *ingestion
+    command: [dag-processor]
+    depends_on: {airflow-init: {condition: service_completed_successfully}}
+
+networks:
+  apis: {labels: *labels}
+  auth-db: {internal: true, labels: *labels}
+  market-db: {internal: true, labels: *labels}
+  app-db: {internal: true, labels: *labels}
+  airflow-db: {internal: true, labels: *labels}
+volumes:
+  auth: {labels: *labels}
+  market: {labels: *labels}
+  app: {labels: *labels}
+  airflow: {labels: *labels}

@@ -1229,6 +1229,10 @@ are in `agent-evals`' suites (PD-17):
 
 ## Deployment
 
+The [linked worktree workflow](../../../docs/contributor-harnesses.md#isolated-worktrees)
+uses the existing service image in a worktree-owned Compose project. Pedro's API uses the worktree's application database with a scoped role and the local auth
+and portfolio endpoints. Provider credentials are injected only on explicit opt-in.
+
 **Built (PD-20):** `agent-db-init`, `agent-api`, the Dockerfile, `services/agent/docker-compose.yml`
 and its `docker-compose.stakehold-net.yml` overlay. PD-23 adds the optional Phoenix overlay.
 `agent`'s place in `scripts/stack.sh` and the smoke test are PD-27.

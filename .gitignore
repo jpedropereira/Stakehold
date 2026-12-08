@@ -67,6 +67,7 @@ services/data-store/config/macro_regions.yaml
 
 # Claude Code
 .claude/settings.local.json
+.claude/worktrees/
 
 # Broker-parser plugin wheels -- installed into the portfolio image, never committed (see
 # services/portfolio/plugins/README.md)
