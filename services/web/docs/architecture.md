@@ -454,7 +454,9 @@ opt-in overlay, `services/web/docker-compose.stakehold-net.yml`, passed alongsid
 with a second `-f`: it joins `web` onto `stakehold-net` (an externally-created Docker bridge
 network — `docker network create stakehold-net`, once per machine) and overrides
 `WEB_AUTH_API_URL`/`WEB_PORTFOLIO_API_URL` to `auth-api`'s/`portfolio-api`'s in-network addresses.
-`auth` and `portfolio` gained matching overlay files of their own, joining their own `api`
+PD-27 added `WEB_AGENT_API_URL=http://agent-api:8003` to the same overlay. `agent-api` is never
+published to the host, so the network is the only route to it, and in the stack only the shared
+secret is left to `.env`. `auth` and `portfolio` gained matching overlay files of their own, joining their own `api`
 containers (not `postgres`/`db-init`) to the same network. A single merged root compose file (via
 `include:`) was tried and rejected: `auth`, `portfolio` and `data-store`'s compose files all name
 their API service `api` — merging them into one project silently collapses three services into
