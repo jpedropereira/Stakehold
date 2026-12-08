@@ -1,6 +1,7 @@
 # agent-evals architecture
 
-**Status: the harness, Pedro's suites and the voice judge are built (PD-16, PD-17, PD-18).**
+**Status: the harness, Pedro's suites, the voice judge and the pairwise voice judge are built
+(PD-16, PD-17, PD-18, PD-29).**
 Built:
 
 - the synthetic worlds;
@@ -15,7 +16,9 @@ Built:
 - the voice judge on rubric `voice/v1`, its calibration set and the `agent-evals calibrate`
   command, and the `voice` suite (PD-18);
 - the committed baselines for all five suites, from one full run on Haiku 5.5 (PD-18). They
-  replace the Sonnet ones from PD-17.
+  replace the Sonnet ones from PD-17;
+- the pairwise voice judge, its labelled pairs and the `agent-evals calibrate-pairwise` and
+  `pairwise` commands, which compare the voice of two run reports (PD-29).
 
 Not built yet:
 
@@ -41,12 +44,15 @@ this package drives that service's runner directly.
 | `rubrics.py` | Loading a versioned rubric: its dimensions, labelled examples and content hash |
 | `judge.py` | The voice judge: one pydantic-ai call per dimension, priced and guarded, and its estimate |
 | `calibration.py` | The calibration set, `calibrate`, its record, and `require_calibrated`, the gate |
+| `pairwise.py` | The pairwise voice judge: its versioned preamble, both orders of a pair and how they resolve, and its estimate |
+| `pairwise_report.py` | Pairing two run reports, judging the pairs under a ceiling, and writing the comparison |
+| `pairwise_calibration.py` | The labelled pairs, `calibrate_pairwise`, its record, and `require_pairwise_calibrated`, the gate |
 | `cost.py` | `estimate_cost` and `CostGuard` |
 | `report.py` | Run classification, pass rates, and writing a run's directory: each suite's reports and `summary.md` |
 | `runner.py` | `run_suites`: one run of one or more suites on one model, with one ceiling and one reports directory |
 | `personas.py` | The persona registry the CLI reads: Pedro, from `agent`'s `pedro_spec` |
 | `baseline.py` | A baseline from a report, and `compare` with its noise rule |
-| `cli.py` | `agent-evals run`, `baseline`, `compare` and `calibrate` |
+| `cli.py` | `agent-evals run`, `baseline`, `compare`, `calibrate`, `calibrate-pairwise` and `pairwise` |
 
 ## What this is
 
@@ -659,6 +665,71 @@ Rules that make a judge trustworthy:
   the judge found nothing, not that the voice is right. The calibration set should grow from real
   answers like this one.
 
+### The pairwise judge (PD-29)
+
+A pass/fail judge can show a regression but not an improvement. Once Pedro passes nearly every
+case, a better prompt and a worse one both read 100%. The pairwise judge answers the question a
+prompt or model change actually asks: of two replies to the same message, which one follows the
+voice better?
+
+- **Its input is two run reports, not a new run.** `agent-evals pairwise <A> <B>` reads two reports
+  of the same suite and dataset (it refuses otherwise) and judges answers already paid for, so a
+  comparison costs judge calls only. Running the agent inside the comparison was rejected: it would
+  pay for the agent twice, once for the pass rates and once for the comparison, and the pairwise
+  verdicts would describe different answers from the ones the pass rates describe. That's why run
+  reports now keep each turn's messages: the judge needs the question beside the answers.
+- **Pairing.** Runs pair by case, in order: the i-th run of a case on side A with the i-th on side
+  B, cut to the side with fewer. Each turn both sides answered is one unit. A pair where either run
+  errored is skipped and counted. A case on one side only is listed, not judged.
+- **Holistic: one verdict over all five dimensions.** One call per order sees every dimension, so a
+  pair costs 2 calls. Judging per dimension would cost 10 calls per pair and say on which dimension
+  a reply was better. Being cheap won (`cost.md`): the per-dimension pass/fail judge already finds
+  the dimension once a reply fails one.
+- **Its instructions** are a versioned preamble, [`rubrics/pairwise/v1.md`](../rubrics/pairwise/v1.md),
+  followed by every dimension section of `voice/v1`, taken from the loaded rubric rather than
+  copied, so the two can't drift. `voice/v1`'s own preamble is left out: it tells the judge it
+  grades one reply. Both hashes are recorded wherever a verdict is. The preamble is edited in place
+  until a committed calibration record names its hash, and after that it gets a `v2`.
+- **Position bias is controlled, and measured.** LLM judges tend to favour the reply shown first
+  (or second). Each unit is judged with A shown first and with B shown first, and the second
+  verdict is mapped back to A and B. A reply wins only when both orders pick it. Any other result
+  is a tie, including a win in one order and a tie in the other, which is stricter than counting
+  it as half a win. A unit whose two verdicts differ is counted as **flipped**, the judge's
+  measured position bias on that comparison. Asking once and randomising the order was rejected:
+  it averages the bias out over many units but leaves each verdict exposed to it, and a comparison
+  has only a few dozen units.
+- **Blind.** The judge sees the user's message and two replies labelled `reply_1` and `reply_2`.
+  It never sees a model, prompt, report or side name.
+- **Reason before verdict,** as in the pass/fail judge: the structured output is `reason`, then
+  `verdict` (`reply_1`, `reply_2` or `tie`).
+- **Calibrated before it counts.** The set is
+  [`calibration/pairwise/voice-v1.yaml`](../calibration/pairwise/voice-v1.yaml): pairs the repo
+  owner labels `reply_1`, `reply_2` or `tie`, never Claude. It has hand-written pairs, each with
+  one clear voice difference or none, and pairs of two real Haiku answers to the same smoke
+  question, since the pass/fail judge was found lenient on real answers. It has no voice-suite
+  answers, because the Haiku-vs-Sonnet comparison judges those, and calibrating on them would
+  grade the judge on its own test. `calibrate_pairwise` judges each pair in both orders, as a
+  comparison does, and scores the resolved verdict against the label. **The threshold is 80%,**
+  lower than the pass/fail judge's 90% because three labels leave more room for borderline calls.
+  There's no per-dimension threshold, since there's no per-dimension verdict. Confidence: medium.
+  The record names the voice rubric's hash, the preamble's, the set's and the judge model.
+  `require_pairwise_calibrated` refuses a missing, stale or failing record, and `pairwise` won't
+  start without a passing one.
+- **The output** is a directory beside the run reports, `<time>-pairwise-<suite>/`, holding
+  `pairwise.md` and `pairwise.json`: A's wins, ties and B's wins, overall and per case, with flips
+  and skips, **beside both reports' suite and grader pass rates**, and every unit's two verdicts
+  with their reasons. It's a comparison, not a baseline: nothing is committed from it, and nothing
+  gates on it.
+- **Cost.** It's estimated from the real answers' lengths before any call, refused over the
+  ceiling ($1 by default), and charged to a `CostGuard` as it goes, like the pass/fail judge. On
+  Haiku a `voice` comparison at 3 repeats is estimated at about $0.02, and calibration at about
+  $0.02. It's never part of a suite or a default run.
+- **Known limits.** The set is small (16 pairs), so one disagreement moves agreement by about 6
+  points at one repeat. An A/A comparison (the same model and prompt on both sides) is allowed with
+  a warning: its wins and losses show the noise floor that a real comparison's margin has to
+  clear. No noise rule like `compare`'s is applied to win rates yet; one would come from the first
+  A/A comparisons.
+
 ## Runner
 
 - **The task function drives `agent`'s own `AgentRunner` in process**, with the fake
@@ -769,7 +840,9 @@ reports and the catalogue's pricing.
   - catalogue id, provider model and pricing version, repeats, concurrency;
   - ceiling, estimated and actual cost, and wall time;
   - the summary: per-suite, per-case and per-grader pass rates, with failed and errored counts;
-  - every run: its grades with reasons, error, answers, tools called, model calls and cost.
+  - every run: its grades with reasons, error, messages and answers, tools called, model calls
+    and cost. The messages are there for `pairwise`, which shows the judge each turn's question
+    beside the two answers.
 
   It's our own structure, not the serialized `EvaluationReport`, which would carry the raw
   event stream and Decimals that `asdict` doesn't encode. A judged suite's report also records
@@ -823,7 +896,9 @@ reports and the catalogue's pricing.
   [--max-cost USD]`. It prints the run's directory, its `summary.md`, and each suite's reports. It reads no `.env`: the provider key comes from the
   environment it runs in. `agent-evals baseline <report>` writes a suite's baseline, and
   `agent-evals compare <report> [--baseline <file>]` compares a run with it. Both read files
-  only, at no cost.
+  only, at no cost. `agent-evals pairwise <report A> <report B>` compares the voice of two runs,
+  and `agent-evals calibrate-pairwise` calibrates the judge it uses; both are paid and started by
+  hand (see "The pairwise judge").
 - **CI:** the `smoke` suite on **manual dispatch or a PR label**, never automatically on every
   push. It costs money, needs provider keys as CI secrets, and its non-determinism would make it
   a flaky gate. The full `core` suite is run by hand, never on a schedule (see "Cost: kept low
