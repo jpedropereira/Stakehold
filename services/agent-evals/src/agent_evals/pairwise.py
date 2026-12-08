@@ -27,12 +27,7 @@ from agent.models.binding import ModelRef
 from agent.models.pricing import CHARS_PER_TOKEN, cost_usd
 from agent.models.types import Usage
 from agent_evals.cost import CostGuard
-from agent_evals.judge import (
-    EXPECTED_OUTPUT_TOKENS,
-    MAX_OUTPUT_TOKENS,
-    JudgeConfig,
-    usage_of,
-)
+from agent_evals.judge import MAX_OUTPUT_TOKENS, JudgeConfig, usage_of
 from agent_evals.rubrics import RUBRICS_DIR, Rubric, RubricError, strip_leading_comment
 from pydantic import BaseModel
 from pydantic_ai import Agent
@@ -47,6 +42,12 @@ _TASK = (
 # What each order's verdict means for A and B.
 _A_FIRST: dict[str, Outcome] = {"reply_1": "a", "reply_2": "b", "tie": "tie"}
 _B_FIRST: dict[str, Outcome] = {"reply_1": "b", "reply_2": "a", "tie": "tie"}
+
+# Input each call carries that its characters don't count: the output tool's schema, the
+# provider's tool-use system prompt, and the undercount of CHARS_PER_TOKEN on text full of
+# figures. Set from the 2026-12-08 comparison, where every pair needed up to ~650 tokens more
+# than its characters per call, with a margin; raise it if a comparison's cost passes its estimate.
+EXTRA_INPUT_TOKENS_PER_CALL = 700
 
 
 class PairwiseVerdict(BaseModel):
@@ -164,10 +165,16 @@ def estimate_compare_cost(
     *,
     model_ref: ModelRef,
 ) -> Decimal:
-    """One pair's two calls, priced at their real instructions and input by length, and an
-    expected verdict's output. The replies already exist, so no placeholder is needed."""
+    """One pair's two calls, priced high on purpose: the real instructions and replies by length
+    plus `EXTRA_INPUT_TOKENS_PER_CALL`, and output at the `max_tokens` cap. A comparison's reasons
+    are longer than a per-dimension verdict's, and pricing the output at an expected length came
+    in at about two thirds of the real cost (2026-12-08 runs). The replies already exist, so no
+    placeholder is needed."""
     chars = len(instructions(rubric, preamble)) + len(_prompt(message, reply_a, reply_b))
-    usage = Usage(input_tokens=chars // CHARS_PER_TOKEN, output_tokens=EXPECTED_OUTPUT_TOKENS)
+    usage = Usage(
+        input_tokens=chars // CHARS_PER_TOKEN + EXTRA_INPUT_TOKENS_PER_CALL,
+        output_tokens=MAX_OUTPUT_TOKENS,
+    )
     return 2 * cost_usd(usage, model_ref.pricing)
 
 

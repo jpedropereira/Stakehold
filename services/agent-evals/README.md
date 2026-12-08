@@ -283,7 +283,7 @@ Like the voice judge, it counts only once it has been shown to agree with a pers
    dimensions together. Judge voice only, not the figures or how complete an answer is. Don't run
    the judge first. A one-sentence `rationale` is optional; the judge never sees it.
 
-2. **Calibrate** (paid, about $0.02):
+2. **Calibrate** (paid, about $0.04):
 
    ```bash
    uv run agent-evals calibrate-pairwise

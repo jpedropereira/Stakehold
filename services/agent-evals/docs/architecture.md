@@ -721,9 +721,13 @@ voice better?
   with their reasons. It's a comparison, not a baseline: nothing is committed from it, and nothing
   gates on it.
 - **Cost.** It's estimated from the real answers' lengths before any call, refused over the
-  ceiling ($1 by default), and charged to a `CostGuard` as it goes, like the pass/fail judge. On
-  Haiku a `voice` comparison at 3 repeats is estimated at about $0.02, and calibration at about
-  $0.02. It's never part of a suite or a default run.
+  ceiling ($1 by default), and charged to a `CostGuard` as it goes, like the pass/fail judge. The
+  estimate is priced high on purpose: each call's output at the 400-token cap, and 700 input tokens
+  per call that characters don't count (the output tool's schema, the tool-use system prompt, and
+  figure-heavy text). An expected-length output, as the pass/fail judge's estimate uses, came in
+  at about two thirds of the real cost on the first real runs, because a comparison's reason is
+  longer. On Haiku a `voice` comparison at 3 repeats is estimated at about $0.02 (actual $0.018),
+  and calibration at about $0.04 (actual $0.033). It's never part of a suite or a default run.
 - **Known limits.** The set is small (16 pairs), so one disagreement moves agreement by about 6
   points at one repeat. An A/A comparison (the same model and prompt on both sides) is allowed with
   a warning: its wins and losses show the noise floor that a real comparison's margin has to

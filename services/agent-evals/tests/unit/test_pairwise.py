@@ -9,11 +9,12 @@ from decimal import Decimal
 import anyio
 import pytest
 from agent.models.binding import ModelRef
-from agent.models.pricing import cost_usd
+from agent.models.pricing import CHARS_PER_TOKEN, cost_usd
 from agent.models.types import Usage
 from agent_evals.cost import CeilingReached, CostGuard
-from agent_evals.judge import JudgeConfig
+from agent_evals.judge import MAX_OUTPUT_TOKENS, JudgeConfig
 from agent_evals.pairwise import (
+    EXTRA_INPUT_TOKENS_PER_CALL,
     PairwiseJudge,
     PairwiseVerdict,
     estimate_compare_cost,
@@ -203,3 +204,31 @@ def test_the_estimate_prices_both_orders_at_the_real_lengths(priced_model_ref):
 
     assert short > 0
     assert long > short
+
+
+def test_the_estimate_prices_each_call_s_output_at_its_cap(priced_model_ref):
+    # A call can't write more than its max_tokens, so pricing output at the cap can't come in
+    # under. Pricing it at an expected length did: real comparisons cost about 1.5 times that.
+    estimate = estimate_compare_cost(RUBRIC, PREAMBLE, "Hi", "x", "y", model_ref=priced_model_ref)
+
+    output_cap = cost_usd(Usage(output_tokens=MAX_OUTPUT_TOKENS), priced_model_ref.pricing)
+    assert estimate >= 2 * output_cap
+
+
+def test_the_estimate_adds_the_uncounted_input_to_each_call(priced_model_ref):
+    reply = "x" * 4000
+    estimate = estimate_compare_cost(
+        RUBRIC, PREAMBLE, "Hi", reply, reply, model_ref=priced_model_ref
+    )
+    without_replies = estimate_compare_cost(
+        RUBRIC, PREAMBLE, "Hi", "", "", model_ref=priced_model_ref
+    )
+
+    replies_input = cost_usd(
+        Usage(input_tokens=2 * len(reply) // CHARS_PER_TOKEN), priced_model_ref.pricing
+    )
+    assert estimate - without_replies == 2 * replies_input
+    overhead = cost_usd(Usage(input_tokens=EXTRA_INPUT_TOKENS_PER_CALL), priced_model_ref.pricing)
+    assert without_replies >= 2 * (
+        overhead + cost_usd(Usage(output_tokens=MAX_OUTPUT_TOKENS), priced_model_ref.pricing)
+    )
