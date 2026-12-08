@@ -86,7 +86,7 @@ def _run(args: argparse.Namespace) -> int:
             reason = " ".join(str(exc).split())
             print(f"agent-evals run: suite {suite_path} is invalid: {reason}", file=sys.stderr)
             return 1
-        unknown = sorted({c.inputs.world for c in dataset.cases} - set(WORLDS))
+        unknown = sorted({w for c in dataset.cases for w in c.inputs.worlds} - set(WORLDS))
         if unknown:
             print(
                 f"agent-evals run: suite {suite_path}: no world named {', '.join(unknown)}",

@@ -106,17 +106,22 @@ def make_task(
         hook = _Outcomes()
         recorder = _RunRecorder(guard)
         model = _RecordingModel(model_factory(inputs))
-        runner = AgentRunner(
-            model=model,
-            model_ref=model_ref,
-            registry=registry_for(inputs.world, inputs.now),
-            spec=spec,
-            assembler=assembler(),
-            recorder=recorder,
-            post_hooks=(hook,),
-            tracer=tracer,
-            record_content=tracer is not None,
-        )
+
+        def runner_for(world: str) -> AgentRunner:
+            return AgentRunner(
+                model=model,
+                model_ref=model_ref,
+                registry=registry_for(world, inputs.now),
+                spec=spec,
+                assembler=assembler(),
+                recorder=recorder,
+                post_hooks=(hook,),
+                tracer=tracer,
+                record_content=tracer is not None,
+            )
+
+        # A case whose world changes gets a runner over the new world's tools from that turn on.
+        runners = {world: runner_for(world) for world in inputs.worlds}
         ctx = tool_context(inputs.page_context)
         conversation = EvalConversation(assembler())
         answers: list[str] = []
@@ -141,6 +146,7 @@ def make_task(
             def on_preload(outcomes, preloaded=preloaded) -> None:
                 preloaded[:] = outcomes
 
+            runner = runners[inputs.world_for(turn_number)]
             async for event in runner.run(turn, ctx, on_step=on_step, on_preload=on_preload):
                 events.append(event)
                 if isinstance(event, ev.TextDelta):

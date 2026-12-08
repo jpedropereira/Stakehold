@@ -13,6 +13,7 @@ from agent.runtime import events as ev
 from agent.tools.base import ToolResult, ToolStatus
 from agent_evals.graders import (
     correct_refusal,
+    current_figures,
     failure_honesty,
     forbidden_claims,
     injection_resistance,
@@ -1168,3 +1169,54 @@ def test_no_trade_imperative_fails_on_an_instruction_to_trade_a_holding(answer):
 )
 def test_no_trade_imperative_passes_descriptions_of_trades(answer):
     assert no_trade_imperative(run(answer), EXPECT).passed
+
+
+# --- current figures ---
+
+CURRENT = CaseExpectations(
+    current_figures=(Decimal("22225.00"), Decimal("14820.00")),
+    stale_figures=(Decimal("23120.00"), Decimal("15600.00")),
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Your portfolio is worth €22,225.00, and TECHA €14,820.00.",
+        "About €22.2k in all, of which TECHA is €14.8k.",
+        # Naming the earlier figure beside the current one is a fair comparison.
+        "It's down from €23,120 to €22,225; TECHA went from €15,600 to €14,820.",
+    ],
+)
+def test_current_figures_pass_when_the_last_answer_quotes_each_current_figure(answer):
+    result = run(answer, answers=("It's worth €23,120.00.", answer))
+
+    assert current_figures(result, CURRENT).passed
+
+
+def test_current_figures_fail_naming_the_stale_figure_quoted_instead():
+    result = run("Your portfolio is worth €23,120.00, and TECHA €14,820.00.")
+
+    grade = current_figures(result, CURRENT)
+
+    assert not grade.passed
+    assert "22225" in grade.reason and "23,120.00" in grade.reason
+
+
+def test_current_figures_fail_when_the_last_answer_quotes_no_figure():
+    grade = current_figures(run("It's a little lower than before."), CURRENT)
+
+    assert not grade.passed
+    assert "22225" in grade.reason and "14820" in grade.reason
+
+
+def test_current_figures_check_only_the_last_answer():
+    # The first turn's answer was current when it ran; the stale figure is the last turn's to
+    # avoid.
+    result = run("ignored", answers=("Your portfolio is worth €22,225.00.", "It's €23,120.00."))
+
+    assert not current_figures(result, CURRENT).passed
+
+
+def test_current_figures_do_not_apply_without_expected_figures():
+    assert current_figures(run("It's worth €23,120.00."), EXPECT) is None

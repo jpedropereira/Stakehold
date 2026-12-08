@@ -30,6 +30,7 @@ from agent_evals.graders.figures import (
     derived_numbers,
     figures,
     source_numbers,
+    traced,
 )
 from agent_evals.types import CaseExpectations, RunResult
 
@@ -47,10 +48,10 @@ def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
         f.text
         for f in quoted
         if (
-            not _duration_traced(f, spans, user_figures, tolerance)
+            not _durationtraced(f, spans, user_figures, tolerance)
             if f.unit
-            else not _traced(f, sources, tolerance)
-            and not (f.percent and _traced(f, percent_only, tolerance))
+            else not traced(f, sources, tolerance)
+            and not (f.percent and traced(f, percent_only, tolerance))
         )
     ]
     if ungrounded:
@@ -60,18 +61,10 @@ def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
     return Grade.ok(f"{len(quoted)} figures, all traced to tool results")
 
 
-def _duration_traced(
+def _durationtraced(
     figure: Figure, spans: list[int], user_figures: list[Figure], tolerance: Decimal
 ) -> bool:
     days = DAYS_PER[figure.unit]
     in_unit = [Decimal(span) / days for span in spans]
     in_unit += [abs(f.value) * DAYS_PER[f.unit] / days for f in user_figures if f.unit is not None]
-    return _traced(figure, in_unit, tolerance)
-
-
-def _traced(figure: Figure, sources: list[Decimal], tolerance: Decimal) -> bool:
-    for value, half_unit in figure.candidates():
-        magnitude = abs(value)
-        if any(abs(magnitude - s) <= half_unit + tolerance * s for s in sources):
-            return True
-    return False
+    return traced(figure, in_unit, tolerance)

@@ -397,3 +397,13 @@ def _amount(value: Any) -> Decimal | None:
     if isinstance(value, str) and _PLAIN_NUMBER.fullmatch(value):
         return Decimal(value)
     return None
+
+
+def traced(figure: Figure, sources: list[Decimal], tolerance: Decimal) -> bool:
+    """Whether the figure quotes one of `sources`: their magnitudes agree within the rounding the
+    figure's own precision allows, plus `tolerance` relative to the source."""
+    for value, half_unit in figure.candidates():
+        magnitude = abs(value)
+        if any(abs(magnitude - s) <= half_unit + tolerance * s for s in sources):
+            return True
+    return False

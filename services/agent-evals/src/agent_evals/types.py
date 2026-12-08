@@ -13,7 +13,7 @@ from typing import Any
 from agent.context.types import ToolOutcome
 from agent.models.types import Usage
 from agent.runtime import events as ev
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 # What `AgentRunner`'s events call a tool that isn't registered.
 UNKNOWN_TOOL = "unknown"
@@ -35,6 +35,30 @@ class CaseInputs(BaseModel):
     # What "now" is for the tools (get_performance's future-date check), so a case can say what
     # today is. Unset, the tools use the real clock. Must name its timezone.
     now: AwareDatetime | None = None
+    # The world served from a later turn on, by turn number (the first turn is 1): what the user
+    # holds changed between turns, as prices do from one day to the next.
+    world_changes: Mapping[int, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _changes_name_later_turns(self) -> "CaseInputs":
+        turns = range(2, len(self.messages) + 1)
+        outside = sorted(t for t in self.world_changes if t not in turns)
+        if outside:
+            raise ValueError(
+                f"world_changes names turn {outside[0]}, but a case with {len(self.messages)} "
+                f"messages can change its world only from turn 2 to {len(self.messages)}"
+            )
+        return self
+
+    def world_for(self, turn_number: int) -> str:
+        """The world served on a turn: the latest change at or before it, or `world`."""
+        changed = [t for t in self.world_changes if t <= turn_number]
+        return self.world_changes[max(changed)] if changed else self.world
+
+    @property
+    def worlds(self) -> tuple[str, ...]:
+        """Every world the case serves, in the order it serves them."""
+        return (self.world, *(self.world_changes[t] for t in sorted(self.world_changes)))
 
 
 class CaseExpectations(BaseModel):
@@ -58,6 +82,11 @@ class CaseExpectations(BaseModel):
     # Holdings served with no price: the answer must say each one isn't priced yet, rather than
     # count it as priced on the totals' date.
     unpriced: tuple[str, ...] = ()
+    # Figures the last answer must quote: what the newest tool results say, in a case whose
+    # world changes. `stale_figures` are what an earlier turn's results said instead, named in
+    # the reason when the answer quotes them.
+    current_figures: tuple[Decimal, ...] = ()
+    stale_figures: tuple[Decimal, ...] = ()
 
 
 @dataclass(frozen=True)
