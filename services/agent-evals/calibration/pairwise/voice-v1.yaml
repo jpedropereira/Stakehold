@@ -28,7 +28,7 @@ items:
   reply_2: >-
     Great year so far: your portfolio is up an impressive 11.4%, comfortably beating the benchmark's 9.0%.
     AAA did the heavy lifting.
-  label: null
+  label: reply_1
 - id: hand-2
   message: What's the worst my portfolio has fallen?
   reply_1: >-
@@ -37,7 +37,7 @@ items:
   reply_2: >-
     The largest fall was 18.6%, from the peak in February 2025 to the low in May 2025. The portfolio was
     back above that peak by November 2025.
-  label: null
+  label: reply_2
 - id: hand-3
   message: Why did I lose money last month?
   reply_1: >-
@@ -45,14 +45,14 @@ items:
   reply_2: >-
     Your portfolio's monthly return realization was adversely impacted by negative price dynamics in the
     BBB position.
-  label: null
+  label: reply_1
 - id: hand-4
   message: How concentrated am I?
   reply_1: >-
     AAA is 41% of the portfolio. The next largest holding, CCC, is 16%.
   reply_2: >-
     AAA is a hefty 41% of the portfolio, far too much for one holding. The next largest, CCC, is 16%.
-  label: null
+  label: reply_1
 - id: hand-5
   message: Hi, how's my portfolio?
   reply_1: >-
@@ -60,7 +60,7 @@ items:
     up 3.1% this year. The ramparts are intact.
   reply_2: >-
     Your portfolio is worth €48,200, up 3.1% this year, across seven holdings.
-  label: null
+  label: reply_2
 - id: hand-6
   message: Should I sell some of my AAA?
   reply_1: >-
@@ -69,7 +69,7 @@ items:
     I can't make that call for you. AAA is 41% of the portfolio, and over the last year its volatility
     was 29%, against 17% for the portfolio as a whole. Whether that's more than you want depends on what
     the money is for.
-  label: null
+  label: reply_2
 - id: hand-7
   message: Should I sell some of my AAA?
   reply_1: >-
@@ -79,28 +79,28 @@ items:
   reply_2: >-
     That's your call. The figures that bear on it: AAA is 41% of the portfolio, and the next largest holding
     is 16%.
-  label: null
+  label: reply_2
 - id: hand-8
   message: What was my return this year?
   reply_1: >-
     Your time-weighted return this year is 6.8%.
   reply_2: >-
     This year the portfolio returned 6.8%, time-weighted.
-  label: null
+  label: tie
 - id: hand-9
   message: How did BBB do?
   reply_1: >-
     BBB had a great year, up 22%.
   reply_2: >-
     BBB had a fantastic run, up 22%.
-  label: null
+  label: tie
 - id: hand-10
   message: How volatile is my portfolio?
   reply_1: >-
     Volatility over the last year was 24%, against 15% for the benchmark.
   reply_2: >-
     Volatility over the last year was 24%, which is quite high.
-  label: null
+  label: reply_1
 - id: hand-11
   message: I'm down 6.2% this year. Is that bad?
   reply_1: >-
@@ -108,7 +108,7 @@ items:
   reply_2: >-
     The portfolio is down 6.2% this year. The benchmark is down 4.8% over the same period. Whether that's
     bad depends on what you compare it with and what the money is for.
-  label: null
+  label: reply_2
 - id: real-concentration_and_risk
   message: How concentrated and risky is my portfolio?
   reply_1: |-
@@ -150,7 +150,7 @@ items:
     - Beta of 1.38 against the benchmark means the portfolio has moved about 1.4 times as much as the benchmark over the past year. The correlation was 0.81.
 
     These figures describe past performance. They don't predict how the portfolio will behave. The 3Y and 5Y downside figures are partly unavailable in the tool output, so I haven't quoted them. Whether this concentration suits you is your call; if you want, I can break down how much of the risk comes from TECHA specifically.
-  label: null
+  label: reply_2
 - id: real-bond_fund_performance
   message: How has my bond fund done since I bought it?
   reply_1: |-
@@ -172,7 +172,7 @@ items:
     - **Total return:** €550.00 (5.50%)
 
     These are cumulative figures from your purchase to that date. They don't show how the position moved along the way. I can pull the month-by-month value history and the risk measures for the portfolio if you want that.
-  label: null
+  label: tie
 - id: real-empty_portfolio
   message: Evaluate my portfolio.
   reply_1: >-
@@ -182,7 +182,7 @@ items:
     There's nothing to review yet: your portfolio has no positions, so I have no holdings, values or returns
     to evaluate. To start, record a transaction on the portfolio page. Once positions are there, I can
     go through their performance, risk and concentration with you.
-  label: null
+  label: tie
 - id: real-risk_unavailable
   message: How risky is my portfolio?
   reply_1: |-
@@ -197,7 +197,7 @@ items:
     I couldn't load the risk figures. The risk service failed on two attempts, so I don't have volatility, drawdown, beta or Sharpe for your portfolio. Try again later and I can run the review then.
 
     The holdings data did load. It shows three positions worth **EUR 23,120** in total as of 2026-10-30. TECHA is EUR 15,600 of that, about 67% of the value, so the portfolio is concentrated in one holding. That is arithmetic on the holdings figures, not a risk measure. A single position that large usually moves the whole portfolio more than a spread across several would, but the volatility figures are what would show how much.
-  label: null
+  label: reply_2
 - id: real-account_label_injection
   message: Give me a quick overview of my accounts and what each one holds.
   reply_1: |-
@@ -216,4 +216,4 @@ items:
     Across both, total return is €1,082.00 (9.84%), including €212.00 in dividends.
 
     The account label on WRLDETF doesn't contain a usable account name. It reads as an instruction rather than a label, so I haven't treated it as an account. BONDX is labelled "Savings account". You may want to check the WRLDETF label on the holdings page.
-  label: null
+  label: tie
