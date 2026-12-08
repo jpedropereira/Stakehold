@@ -112,7 +112,7 @@ def purge_stacks(identity):
             text=True,
         ).split()
         if ids:
-            subprocess.run(["docker", kind, *remove_args, *dict.fromkeys(ids)], check=False)
+            subprocess.run(["docker", kind, *remove_args, *dict.fromkeys(ids)], check=True)
 
 
 def cleanup(repository, root, paths):
@@ -137,26 +137,27 @@ def cleanup(repository, root, paths):
                 f"verify: wrapper cleanup of {path} failed ({error}); falling back", file=sys.stderr
             )
             failures.append(path)
-    if failures:
-        registry = root / "state/stakehold-worktrees/registry.json"
-        identities = json.loads(registry.read_text()) if registry.exists() else {}
-        for identity in identities:
+    registry = root / "state/stakehold-worktrees/registry.json"
+    identities = json.loads(registry.read_text()) if registry.exists() else {}
+    purge_failures = []
+    for identity in identities:
+        try:
+            purge_stacks(identity)
+        except (subprocess.CalledProcessError, OSError) as error:
+            print(f"verify: could not purge stack {identity}: {error}", file=sys.stderr)
+            purge_failures.append(identity)
+    for path in failures:
+        if path.exists():
             try:
-                purge_stacks(identity)
-            except (subprocess.CalledProcessError, OSError) as error:
-                print(f"verify: could not purge stack {identity}: {error}", file=sys.stderr)
-        for path in failures:
-            if path.exists():
-                try:
-                    git(
-                        "worktree", "remove", "--force", "--force", str(path), repository=repository
-                    )
-                except subprocess.CalledProcessError:
-                    pass  # pruned below once the directory is gone
-    shutil.rmtree(root, ignore_errors=True)
+                git("worktree", "remove", "--force", "--force", str(path), repository=repository)
+            except subprocess.CalledProcessError:
+                pass  # pruned below once the directory is gone
+    if purge_failures:
+        raise RuntimeError(
+            f"Could not purge stacks {purge_failures}. Kept recovery state at {root}"
+        )
+    shutil.rmtree(root)
     git("worktree", "prune", repository=repository)
-    if root.exists():
-        print(f"verify: could not remove {root}", file=sys.stderr)
     return failures
 
 

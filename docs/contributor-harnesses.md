@@ -132,7 +132,9 @@ fails after creating containers, rerun `start` after resolving the reported fail
 Use `stop` to release listeners while preserving the database volumes and allocation.
 `reset --confirm <id>` recreates worktree development volumes and fixtures. It, and the automatic
 start in `test-e2e` and `screenshot`, reuse the `--ingestion` and `--live-provider` choices of
-the last successful `start`, and print them.
+the last successful `start`, and print them. Reset validates the saved configuration before
+removing volumes. A plain `start` stops any running Airflow services and preserves their
+metadata volume.
 `cleanup --confirm <id>` removes the stack and releases the allocation. If Git has already
 removed a worktree, use `prune` to preview and `prune --apply` to remove its verified resources.
 Use `remove <path> --confirm <id>` from a user terminal for managed removal. It rejects dirty

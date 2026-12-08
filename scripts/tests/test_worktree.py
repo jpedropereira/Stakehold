@@ -219,6 +219,9 @@ class FakeRuntime:
     def start(self, *, ingestion=False, live=False):
         FakeRuntime.starts.append({"ingestion": ingestion, "live": live})
 
+    def run(self, *args, **kwargs):
+        pass
+
     def down(self, **_):
         pass
 
@@ -284,3 +287,68 @@ def test_acceptance_cleanup_falls_back_when_the_wrapper_fails(support, checkout,
     assert not any(str(path) in listed for path in paths)
     assert str(linked) in listed
     assert not run_root.exists()
+
+
+def test_reset_preflights_provider_before_purging(fake_cli, monkeypatch):
+    cli, invoke = fake_cli
+    invoke("start", "--live-provider")
+    identity = cli.Checkout().identity()
+
+    def invalid_provider(self, *args, **kwargs):
+        assert args == ("config", "--quiet")
+        assert kwargs["live"]
+        raise cli.WorktreeError("Provider file is missing")
+
+    monkeypatch.setattr(FakeRuntime, "run", invalid_provider, raising=False)
+    monkeypatch.setattr(FakeRuntime, "down", lambda *a, **k: pytest.fail("purged before preflight"))
+    with pytest.raises(cli.WorktreeError, match="Provider file is missing"):
+        invoke("reset", "--confirm", identity)
+
+
+@pytest.mark.parametrize("purge_fails", [False, True])
+def test_acceptance_reconciles_registered_stack_after_checkout_disappears(
+    support, tmp_path, monkeypatch, purge_fails
+):
+    verify = support["verify"]
+    root = tmp_path / "run"
+    missing = root / "alpha"
+    registry = root / "state/stakehold-worktrees/registry.json"
+    registry.parent.mkdir(parents=True)
+    identity = "a" * 32
+    registry.write_text(f'{{"{identity}": {{"root": "{missing}"}}}}')
+    purged = []
+
+    def purge(identity):
+        purged.append(identity)
+        if purge_fails:
+            raise OSError("daemon unreachable")
+
+    monkeypatch.setattr(verify, "purge_stacks", purge)
+    monkeypatch.setattr(verify, "git", lambda *args, **kwargs: None)
+    if purge_fails:
+        with pytest.raises(RuntimeError, match="recovery state"):
+            verify.cleanup(tmp_path, root, [missing])
+        assert registry.exists()
+    else:
+        assert verify.cleanup(tmp_path, root, [missing]) == []
+        assert not root.exists()
+    assert purged == [identity]
+
+
+def test_plain_start_stops_running_ingestion_services(support, monkeypatch):
+    runtime_type = support["runtime"].Runtime
+    runtime = object.__new__(runtime_type)
+    calls = []
+
+    def compose(*args, **kwargs):
+        calls.append(args)
+        if "ps" in args:
+            return "web" if args[-1] == "web" else "airflow-scheduler\nweb"
+
+    monkeypatch.setattr(runtime, "run", compose)
+    monkeypatch.setattr(runtime, "owned", lambda: None)
+    monkeypatch.setattr(runtime, "ready", lambda: None)
+    runtime.start()
+    stop = next(args for args in calls if "stop" in args)
+    assert stop == ("--profile", "ingestion", "stop", "airflow-scheduler")
+    assert calls.index(stop) < next(index for index, args in enumerate(calls) if "up" in args)

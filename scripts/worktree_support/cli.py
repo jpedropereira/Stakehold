@@ -259,6 +259,7 @@ def run(args):
             if args.command != "claude-remove" and args.confirm != identity:
                 raise WorktreeError("Confirmation must match this worktree identity")
             if command == "reset":
+                runtime.run("config", "--quiet", live=start_options(entry)["live"])
                 runtime.down(purge=True)
                 restart(runtime, entry)
             elif command == "remove":

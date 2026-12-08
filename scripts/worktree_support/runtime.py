@@ -285,6 +285,13 @@ class Runtime:
         except OSError as error:
             raise WorktreeError("Web health check failed") from error
 
+    def stop_ingestion(self):
+        profile = ("--profile", "ingestion")
+        running = self.run(*profile, "ps", "--status", "running", "--services", capture=True)
+        services = [service for service in running.splitlines() if service.startswith("airflow-")]
+        if services:
+            self.run(*profile, "stop", *services)
+
     def start(self, *, ingestion=False, live=False):
         self.owned()
         args = ["--profile", "ingestion"] if ingestion else []
@@ -293,6 +300,8 @@ class Runtime:
                 raise WorktreeError(
                     f"Web port {self.port} is occupied. Retry start --reallocate-ports"
                 )
+        if not ingestion:
+            self.stop_ingestion()
         try:
             self.run(*args, "up", "-d", "--build", "--wait", "--wait-timeout", "180", live=live)
             self.ready()
