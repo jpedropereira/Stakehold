@@ -479,6 +479,10 @@ one-time network creation. See `docs/smoke-test.md` for the full bring-up sequen
   backtests (LB-5): `POST /labs/backtest` reads price and FX history from `data-store` on
   `portfolio`'s side, so `web` still never calls `data-store`. The same holds for the risk page
   (RK-12): `GET /risk/ex-post` fetches prices, FX and the risk-free rate on `portfolio`'s side.
+- **Labs and the mix-based Risk pages read the default mix from `portfolio` (PD-30).**
+  `GET /holdings/mix` supplies the weights and exclusion reasons shared with Pedro's reads.
+  Ex-Ante Risk uses the EUR values from that same response for its monetary figures.
+  Edited and saved Labs use the weights supplied with the mix.
 - **`agent`** (PD-25) — Pedro's chat API: listing, reading and creating a user's conversations,
   and posting a message, whose answer streams back as SSE. Every call carries
   `WEB_AGENT_INTERNAL_SECRET` as `X-Internal-Secret` and a delegated token, asked of `auth`

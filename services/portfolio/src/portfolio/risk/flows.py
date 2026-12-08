@@ -28,8 +28,8 @@ them to risk/ex_post.py.
   warning, which reads differently from "none overlapping".
 
 Ex-ante risk (spec §6.2-6.3, §7.1) is measured on a mix the caller passes, as Labs' backtest
-is: web builds it from the holdings (`labs_view.build_default_mix`), so the weights are worked
-out in one place. No user data is read and nothing is stored.
+is. For the default mix, callers use GET /holdings/mix. The simulation reads market history
+for the supplied assets and stores nothing.
 
 - **Every requested asset gets a status**, in input order: included, excluded (by the request's
   `exclude`, before any fetch), or left out with eur_returns/eligibility.py's reason. The weights

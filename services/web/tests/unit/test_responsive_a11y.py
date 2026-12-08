@@ -40,6 +40,7 @@ from web.auth_client.errors import SessionInvalid
 from web.portfolio_client.base import (
     Account,
     BenchmarkStatus,
+    DefaultMix,
     ExPostRisk,
     Holding,
     HoldingAccount,
@@ -90,6 +91,9 @@ class FakePortfolioClient:
 
     async def list_holdings(self, *, user_id):
         return self.holdings
+
+    async def get_holdings_mix(self, *, user_id):
+        return DefaultMix(assets=(), market_values={}, unpriced=(), unweighted=(), dropped=())
 
     async def list_portfolio_returns(self, *, user_id):
         return PortfolioReturns(series=())

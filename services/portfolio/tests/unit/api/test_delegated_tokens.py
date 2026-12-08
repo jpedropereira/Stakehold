@@ -29,6 +29,7 @@ OTHER_USER = uuid.UUID("01900000-0000-7000-8000-000000000002")
 # (path, job name) for the routes that act for one user.
 USER_ROUTES = [
     ("/holdings", "get_holdings"),
+    ("/holdings/mix", "get_holdings_mix"),
     ("/returns/portfolio", "get_portfolio_returns"),
     ("/returns/portfolio/twr", "get_portfolio_twr"),
     ("/risk/ex-post", "get_ex_post_risk"),
@@ -266,6 +267,7 @@ def test_the_routes_that_accept_a_token_are_exactly_pedros_reads():
 
     assert accepted == {
         ("GET", "/holdings"),
+        ("GET", "/holdings/mix"),
         ("GET", "/returns/portfolio"),
         ("GET", "/returns/portfolio/twr"),
         ("GET", "/risk/ex-post"),

@@ -13,7 +13,7 @@ from web.labs_mix import (
     default_rows,
     parse_mix,
 )
-from web.labs_view import DefaultMix
+from web.portfolio_client.base import DefaultMix
 
 TICKERS = ["VWCE.DE", "AAPL", "IWDA.AS"]
 
@@ -123,6 +123,7 @@ def test_canonical_query_escapes_what_a_ticker_can_contain():
 
 def test_default_rows_are_the_mix_weights_as_percentages():
     mix = DefaultMix(
+        market_values={},
         assets=(("IWDA.AS", Decimal("0.75")), ("AAPL", Decimal("0.33333"))),
         unpriced=(),
         unweighted=(),

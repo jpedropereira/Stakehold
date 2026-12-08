@@ -261,7 +261,8 @@ class FakeAuthClient:
 
 
 class FakePortfolioClient:
-    def __init__(self):
+    def __init__(self, holdings_mix_from):
+        self.holdings_mix_from = holdings_mix_from
         self.ex_post: ExPostRisk = _ex_post()
         self.ex_post_error: Exception | None = None
         # 70/30 by market value: IWDA.AS is the heaviest.
@@ -293,8 +294,8 @@ class FakePortfolioClient:
             raise self.ex_post_error
         return self.ex_post
 
-    async def list_holdings(self, *, user_id):
-        return self.holdings
+    async def get_holdings_mix(self, *, user_id):
+        return self.holdings_mix_from(self.holdings.holdings)
 
     async def ex_ante_risk(self, *, assets, window, benchmark, exclude, rolling_pair=None):
         self.pairs.append(rolling_pair)
@@ -322,8 +323,8 @@ def _settings() -> Settings:
 
 
 @pytest.fixture
-def client():
-    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient()
+def client(holdings_mix_from):
+    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient(holdings_mix_from)
     app = create_app(_settings())
     app.dependency_overrides[get_auth_client] = lambda: fake_auth
     app.dependency_overrides[get_portfolio_client] = lambda: fake_portfolio

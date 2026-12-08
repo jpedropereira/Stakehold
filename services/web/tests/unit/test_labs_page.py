@@ -53,9 +53,10 @@ class FakeAuthClient:
 
 
 class FakePortfolioClient:
-    def __init__(self):
+    def __init__(self, holdings_mix_from):
+        self.holdings_mix_from = holdings_mix_from
         self.holdings = Holdings(holdings=(), totals=None)
-        self.list_holdings_error: Exception | None = None
+        self.get_holdings_mix_error: Exception | None = None
         self.backtest_result: Backtest | None = None
         self.backtest_error: Exception | None = None
         self.tickers = ["IWDA.AS", "VWRL.AS", "AAPL"]
@@ -84,11 +85,11 @@ class FakePortfolioClient:
             for ticker, name in self.tracked_names.items()
         ]
 
-    async def list_holdings(self, *, user_id):
-        self.calls.append(("list_holdings", user_id))
-        if self.list_holdings_error:
-            raise self.list_holdings_error
-        return self.holdings
+    async def get_holdings_mix(self, *, user_id):
+        self.calls.append(("get_holdings_mix", user_id))
+        if self.get_holdings_mix_error:
+            raise self.get_holdings_mix_error
+        return self.holdings_mix_from(self.holdings.holdings)
 
     async def list_saved_labs(self, *, user_id):
         # Saved labs (LF-1) are test_saved_labs_pages.py's; none here.
@@ -117,8 +118,8 @@ def _settings() -> Settings:
 
 
 @pytest.fixture
-def client():
-    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient()
+def client(holdings_mix_from):
+    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient(holdings_mix_from)
     app = create_app(_settings())
     app.dependency_overrides[get_auth_client] = lambda: fake_auth
     app.dependency_overrides[get_portfolio_client] = lambda: fake_portfolio
@@ -302,7 +303,7 @@ def test_backtests_the_priced_holdings_weighted_by_market_value(client):
     _page(test_client)
 
     assert fake_portfolio.calls == [
-        ("list_holdings", "u1"),
+        ("get_holdings_mix", "u1"),
         ("backtest", (("IWDA.AS", Decimal("0.75")), ("VWRL.AS", Decimal("0.25"))), "1Y"),
     ]
 
@@ -565,7 +566,7 @@ def test_no_holdings_explains_there_is_nothing_to_backtest(client):
     assert "Nothing to backtest yet" in html
     assert '<a href="/accounts">' in html
     assert "<table" not in html
-    assert [c[0] for c in fake_portfolio.calls] == ["list_holdings"]
+    assert [c[0] for c in fake_portfolio.calls] == ["get_holdings_mix"]
 
 
 def test_only_unpriced_holdings_explains_and_names_them(client):
@@ -577,19 +578,19 @@ def test_only_unpriced_holdings_explains_and_names_them(client):
 
     assert "Nothing to backtest yet" in html
     assert "NEW.L" in re.search(r'<p class="labs-note"[^>]*>(.*?)</p>', html, re.S).group(1)
-    assert [c[0] for c in fake_portfolio.calls] == ["list_holdings"]
+    assert [c[0] for c in fake_portfolio.calls] == ["get_holdings_mix"]
 
 
 def test_a_holdings_failure_shows_a_notice_and_runs_no_backtest(client):
     test_client, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
-    fake_portfolio.list_holdings_error = PortfolioUnavailable("down")
+    fake_portfolio.get_holdings_mix_error = PortfolioUnavailable("down")
 
     html = _page(test_client)
 
     assert "Couldn't load your holdings." in html
     assert "Nothing to backtest yet" not in html
-    assert [c[0] for c in fake_portfolio.calls] == ["list_holdings"]
+    assert [c[0] for c in fake_portfolio.calls] == ["get_holdings_mix"]
 
 
 def test_a_backtest_failure_shows_a_notice_and_keeps_the_notes(client):
@@ -1359,7 +1360,7 @@ def test_a_ticker_list_failure_shows_a_notice_and_still_runs_the_mix(client):
 def test_a_holdings_failure_still_offers_an_empty_form(client):
     test_client, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
-    fake_portfolio.list_holdings_error = PortfolioUnavailable("down")
+    fake_portfolio.get_holdings_mix_error = PortfolioUnavailable("down")
 
     html = _page(test_client)
 

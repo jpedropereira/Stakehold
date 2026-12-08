@@ -8,7 +8,7 @@
 {% from "partials/_fold.html" import fold %}
 {% from "partials/_delete_dialog.html" import delete_dialog %}
 {% block title %}Labs — Stakehold{% endblock %}
-{# The holdings the default mix left out, one line per reason (labs_view.DefaultMix). Shown
+{# The holdings the default mix left out, one line per reason (portfolio's holdings mix). Shown
    whatever the backtest did, since it says what the figures don't cover. #}
 {% macro left_out_notes(mix) -%}
 {% if mix.unpriced %}

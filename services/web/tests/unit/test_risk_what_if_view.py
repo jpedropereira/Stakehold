@@ -6,9 +6,9 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from web.labs_view import DefaultMix
 from web.portfolio_client.base import (
     BacktestAssetStatus,
+    DefaultMix,
     RiskFigure,
     WhatIf,
     WhatIfCandidate,
@@ -25,6 +25,7 @@ from web.risk_what_if_view import (
 )
 
 MIX = DefaultMix(
+    market_values={},
     assets=(("IWDA.AS", Decimal("0.6")), ("AAPL", Decimal("0.3")), ("NVCR", Decimal("0.1"))),
     unpriced=("XYZ",),
     unweighted=(),
