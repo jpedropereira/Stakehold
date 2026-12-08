@@ -1235,7 +1235,8 @@ and portfolio endpoints. Provider credentials are injected only on explicit opt-
 
 **Built (PD-20):** `agent-db-init`, `agent-api`, the Dockerfile, `services/agent/docker-compose.yml`
 and its `docker-compose.stakehold-net.yml` overlay. PD-23 adds the optional Phoenix overlay.
-`agent`'s place in `scripts/stack.sh` and the smoke test are PD-27.
+PD-27 adds `agent` to `scripts/stack.sh` and to the [smoke test](../../../docs/smoke-test.md).
+`web`'s stakehold-net overlay points `WEB_AGENT_API_URL` at `agent-api`.
 
 - **`agent-api`** runs `agent serve` on port 8003 (web is 8000, auth 8001, portfolio 8002).
   **It's never published to the host, in either compose file.** `web` is its only caller, over
@@ -1270,8 +1271,10 @@ and its `docker-compose.stakehold-net.yml` overlay. PD-23 adds the optional Phoe
 
   **Known limitation:** Compose can't declare a dependency across projects, so `portfolio`'s stack,
   with its overlay, must be up before `agent`'s. A `db-init` run before `app-postgres` is up fails
-  with a connection error, and `api` then doesn't start. `agent`'s compose file says so. PD-27
-  puts the order in `scripts/stack.sh`, which already creates the network.
+  with a connection error, and `api` then doesn't start. `agent`'s compose file says so.
+  `scripts/stack.sh` starts `agent` after `portfolio` and before `web`, stops it in reverse, and,
+  since `agent-api` isn't published, reads its health from the container healthcheck
+  (`docker inspect`) rather than a host port. Started by hand, the order is the operator's.
 - **`phoenix`**, the trace store and UI, runs the pinned image via the optional
   `docker-compose.phoenix.yml` overlay. It shares the private Compose network with `api` and
   stores spans in `app-postgres` under the dedicated `phoenix` role and schema. Its UI port is

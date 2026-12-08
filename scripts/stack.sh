@@ -6,7 +6,10 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-SERVICES=(auth data-store portfolio web)
+# agent comes after portfolio: its containers reach app-postgres over stakehold-app-db, which
+# portfolio's overlay attaches app-postgres to, and Compose can't declare that dependency across
+# projects. web comes last, as the only caller of the others.
+SERVICES=(auth data-store portfolio agent web)
 HEALTH_NAMES=(auth portfolio data-store web)
 HEALTH_URLS=(
   http://localhost:8001/health
@@ -26,7 +29,7 @@ compose() {
 
 cmd_up() {
   # stakehold-net joins the services' APIs. stakehold-app-db joins app-postgres to its tenants
-  # only (portfolio, and agent once PD-27 adds it here), so the other APIs can't reach it.
+  # only (portfolio and agent), so the other APIs can't reach it.
   local network
   for network in stakehold-net stakehold-app-db; do
     if ! docker network inspect "$network" >/dev/null 2>&1; then
@@ -96,6 +99,16 @@ cmd_health() {
       failed=1
     fi
   done
+  # agent-api isn't published to the host (web is its only caller), so read its container
+  # healthcheck, which probes /health from inside the container.
+  local agent_health
+  agent_health="$(docker inspect -f '{{.State.Health.Status}}' agent-api 2>/dev/null || true)"
+  if [[ "$agent_health" == "healthy" ]]; then
+    echo "  agent: OK (agent-api container healthcheck)"
+  else
+    echo "  agent: FAILED (agent-api container healthcheck: ${agent_health:-not running})"
+    failed=1
+  fi
   return "$failed"
 }
 
