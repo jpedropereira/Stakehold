@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -151,3 +152,135 @@ def test_setup_refuses_a_venv_shared_with_the_main_checkout(checkout, state):
     result = subprocess.run([WORKTREE, "setup"], cwd=linked, capture_output=True)
     assert result.returncode == 1
     assert b"symlinked worktree .venv" in result.stderr
+
+
+def test_the_wrapper_does_not_run_on_the_hosts_python3(checkout, tmp_path, monkeypatch):
+    """The support scripts are 3.14 code (black, targeting requires-python, strips the
+    parentheses from `except A, B:`). Hosts such as Ubuntu 24.04 ship an older python3, so the
+    wrapper must get its interpreter from uv rather than from PATH."""
+    _, linked = checkout
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    for name in ("python3", "python"):
+        shim = shims / name
+        shim.write_text("#!/bin/sh\necho 'host python used' >&2\nexit 3\n")
+        shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shims}:{os.environ['PATH']}")
+
+    result = subprocess.run(
+        [WORKTREE, "status", "--json"], cwd=linked, capture_output=True, text=True
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert '"state": "unregistered"' in result.stdout
+
+
+@pytest.fixture
+def support(monkeypatch):
+    """The support modules imported as the wrapper imports them: top-level `state`, `runtime`
+    and `cli` beside each other. Removed from sys.modules again afterwards."""
+    import importlib
+
+    monkeypatch.syspath_prepend(str(WORKTREE.parent / "worktree_support"))
+    names = ("state", "runtime", "cli", "verify")
+    for name in names:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    modules = {name: importlib.import_module(name) for name in names}
+    yield modules
+    for name in names:
+        sys.modules.pop(name, None)
+
+
+def test_a_failed_quiet_command_reports_its_stderr(support):
+    runtime = support["runtime"]
+    failing = "import sys; sys.stderr.write('Bind for 127.0.0.1:24000 failed\\n'); sys.exit(1)"
+    for options in ({"quiet": True}, {"capture": True}):
+        with pytest.raises(runtime.WorktreeError) as raised:
+            runtime.execute([sys.executable, "-c", failing], **options)
+        assert "Bind for 127.0.0.1:24000 failed" in str(raised.value)
+
+
+class FakeRuntime:
+    """Records start() calls; ready() fails so test-e2e and screenshot start the stack."""
+
+    starts = []
+
+    def __init__(self, registry, identity, entry):
+        self.web_url = "http://127.0.0.1:1"
+        self.root = Path(entry["root"])
+        self.artifacts = self.root
+
+    def setup(self, **_):
+        pass
+
+    def ready(self):
+        raise FakeRuntime.error("not running")
+
+    def start(self, *, ingestion=False, live=False):
+        FakeRuntime.starts.append({"ingestion": ingestion, "live": live})
+
+    def down(self, **_):
+        pass
+
+    def venv(self):
+        return self.root / ".venv"
+
+
+@pytest.fixture
+def fake_cli(support, checkout, monkeypatch):
+    _, linked = checkout
+    cli = support["cli"]
+    FakeRuntime.starts = []
+    FakeRuntime.error = cli.WorktreeError
+    monkeypatch.setattr(cli, "Runtime", FakeRuntime)
+    monkeypatch.setattr(cli, "execute", lambda *args, **kwargs: None)
+    monkeypatch.chdir(linked)
+
+    def invoke(*argv):
+        cli.run(cli.parser().parse_args(argv))
+
+    return cli, invoke
+
+
+@pytest.mark.parametrize(
+    "flags", [[], ["--ingestion"], ["--live-provider"], ["--ingestion", "--live-provider"]]
+)
+def test_reset_and_auto_start_keep_the_last_start_options(fake_cli, flags, capsys):
+    cli, invoke = fake_cli
+    invoke("start", *flags)
+    expected = {"ingestion": "--ingestion" in flags, "live": "--live-provider" in flags}
+    identity = cli.Checkout().identity()
+
+    invoke("reset", "--confirm", identity)
+    invoke("test-e2e")
+    invoke("screenshot")
+
+    assert FakeRuntime.starts == [expected] * 4
+    assert f"ingestion={'on' if expected['ingestion'] else 'off'}" in capsys.readouterr().out
+
+
+def test_a_plain_start_replaces_the_recorded_options(fake_cli):
+    cli, invoke = fake_cli
+    invoke("start", "--ingestion", "--live-provider")
+    invoke("start")
+    invoke("reset", "--confirm", cli.Checkout().identity())
+
+    assert FakeRuntime.starts[-1] == {"ingestion": False, "live": False}
+
+
+def test_acceptance_cleanup_falls_back_when_the_wrapper_fails(support, checkout, tmp_path):
+    verify = support["verify"]
+    main, linked = checkout
+    run_root = tmp_path / "run"
+    paths = [run_root / name for name in ("alpha", "beta")]
+    for path in paths:
+        git(main, "worktree", "add", "--detach", str(path))
+    # These checkouts have no scripts/worktree, so every wrapper call fails.
+
+    failures = verify.cleanup(main, run_root, paths)
+
+    assert failures == paths
+    listed = git(main, "worktree", "list", "--porcelain")
+    assert not any(str(path) in listed for path in paths)
+    assert str(linked) in listed
+    assert not run_root.exists()

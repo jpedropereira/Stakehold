@@ -5,6 +5,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,8 +13,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def git(*args):
-    subprocess.run(["git", "-C", str(ROOT), *args], check=True)
+def git(*args, repository=ROOT):
+    # A pre-commit hook's GIT_* variables describe the parent checkout, not these worktrees.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    subprocess.run(["git", "-C", str(repository), *args], check=True, env=env)
 
 
 def worktree(path, *args, read=False):
@@ -96,6 +99,67 @@ def verify(path):
     return after
 
 
+def purge_stacks(identity):
+    """Remove every Docker resource labelled with this run's worktree identity."""
+    for kind, list_args, remove_args in (
+        ("container", ["ls", "-aq"], ["rm", "--force"]),
+        ("network", ["ls", "-q"], ["rm"]),
+        ("volume", ["ls", "-q"], ["rm", "--force"]),
+        ("image", ["ls", "-q"], ["rm", "--force"]),
+    ):
+        ids = subprocess.check_output(
+            ["docker", kind, *list_args, "--filter", f"label=stakehold.worktree={identity}"],
+            text=True,
+        ).split()
+        if ids:
+            subprocess.run(["docker", kind, *remove_args, *dict.fromkeys(ids)], check=False)
+
+
+def cleanup(repository, root, paths):
+    """Remove this run's worktrees, stacks and temporary directory, whatever state they're in.
+
+    Each worktree goes through the wrapper first, since that is part of what's under test. Where
+    the wrapper fails, its stacks are removed by ownership label and the checkout by plain Git,
+    so a failed run leaves nothing registered or running. Returns the paths the wrapper failed.
+    """
+    failures = []
+    for path in paths:
+        if not path.exists():
+            continue
+        try:
+            live = worktree(path, "status", "--json", read=True)
+            if "id" in live:
+                worktree(path, "remove", str(path), "--confirm", live["id"])
+            else:
+                git("worktree", "remove", str(path), repository=repository)
+        except (subprocess.CalledProcessError, OSError, ValueError) as error:
+            print(
+                f"verify: wrapper cleanup of {path} failed ({error}); falling back", file=sys.stderr
+            )
+            failures.append(path)
+    if failures:
+        registry = root / "state/stakehold-worktrees/registry.json"
+        identities = json.loads(registry.read_text()) if registry.exists() else {}
+        for identity in identities:
+            try:
+                purge_stacks(identity)
+            except (subprocess.CalledProcessError, OSError) as error:
+                print(f"verify: could not purge stack {identity}: {error}", file=sys.stderr)
+        for path in failures:
+            if path.exists():
+                try:
+                    git(
+                        "worktree", "remove", "--force", "--force", str(path), repository=repository
+                    )
+                except subprocess.CalledProcessError:
+                    pass  # pruned below once the directory is gone
+    shutil.rmtree(root, ignore_errors=True)
+    git("worktree", "prune", repository=repository)
+    if root.exists():
+        print(f"verify: could not remove {root}", file=sys.stderr)
+    return failures
+
+
 def main():
     root = Path(tempfile.mkdtemp(prefix="stakehold-worktree-ci-"))
     os.environ["XDG_STATE_HOME"] = str(root / "state")
@@ -120,21 +184,11 @@ def main():
             assert demo_users(status["id"]) == expected_users
         assert subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT) == main_status
     finally:
-        failures = []
-        for path in paths:
-            if not path.exists():
-                continue
-            try:
-                live = worktree(path, "status", "--json", read=True)
-                if "id" in live:
-                    worktree(path, "remove", str(path), "--confirm", live["id"])
-                else:
-                    git("worktree", "remove", str(path))
-            except subprocess.CalledProcessError:
-                failures.append(path)
-        if failures:
-            raise RuntimeError(f"Worktree cleanup failed in {failures}")
-        shutil.rmtree(root)
+        failures = cleanup(ROOT, root, paths)
+    if failures:
+        raise RuntimeError(
+            f"The wrapper could not clean up {failures}; removed them by force instead"
+        )
 
 
 if __name__ == "__main__":

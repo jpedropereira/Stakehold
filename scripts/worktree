@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
-exec python3 "$(dirname "${BASH_SOURCE[0]}")/worktree_support/cli.py" "$@"
+# The support scripts are 3.14 code, like the rest of the workspace. Take the interpreter from
+# uv, never from PATH: older hosts' python3 cannot even parse them. --no-project keeps uv from
+# syncing or reading the checkout's environment, so this works before setup has run.
+exec uv run --quiet --no-project --python 3.14 \
+    "$(dirname "${BASH_SOURCE[0]}")/worktree_support/cli.py" "$@"

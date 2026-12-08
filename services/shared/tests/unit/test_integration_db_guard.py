@@ -240,6 +240,60 @@ def test_preparing_disables_dotenv_loading(existing):
     assert env["PYTHON_DOTENV_DISABLED"] == "1"
 
 
+def test_a_worktree_port_base_moves_each_test_server_to_its_own_port():
+    """scripts/worktree publishes data-store's, auth's and app's test servers at base+1, +2 and
+    +3. Swapping two would point a suite at the wrong server, so each is pinned here."""
+    guard = _load_guard()
+    env = {"STAKEHOLD_TEST_PORT_BASE": "24008"}
+
+    guard.prepare_integration_environment(env)
+
+    port_by_server = {55432: 24009, 55434: 24010, 55435: 24011}
+    for name, default in guard.TEST_DATABASE_ENV.items():
+        if not name.endswith("DATABASE_URL"):
+            assert env[name] == default
+            continue
+        (old_port,) = [port for port in port_by_server if f"localhost:{port}/" in default]
+        expected = default.replace(
+            f"localhost:{old_port}/", f"127.0.0.1:{port_by_server[old_port]}/"
+        )
+        assert env[name] == expected
+
+
+def test_a_worktree_port_base_keeps_an_explicit_setting_for_the_guard_to_vet():
+    guard = _load_guard()
+    env = {"STAKEHOLD_TEST_PORT_BASE": "24008", "AUTH_DATABASE_URL": _DEV_LIKE}
+
+    guard.prepare_integration_environment(env)
+
+    assert env["AUTH_DATABASE_URL"] == _DEV_LIKE
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "",
+        "abc",
+        "24008 ",
+        "-24008",
+        "+24008",
+        "24008.0",
+        "\u0662\u0664\u0660\u0660\u0668",  # Arabic-Indic digits: isdecimal() but not ASCII
+        "23996",  # below the block range
+        "28000",  # above it
+        "24010",  # not the start of a block
+    ],
+)
+def test_an_invalid_worktree_port_base_is_refused_before_anything_is_set(base):
+    guard = _load_guard()
+    env = {"STAKEHOLD_TEST_PORT_BASE": base}
+
+    with pytest.raises(ValueError, match="port block"):
+        guard.prepare_integration_environment(env)
+
+    assert env == {"STAKEHOLD_TEST_PORT_BASE": base}
+
+
 # --- wired into pytest --------------------------------------------------------
 
 

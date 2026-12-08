@@ -90,4 +90,4 @@ jobs:
       - name: Install Chromium system dependencies
         run: uv run --frozen --all-extras playwright install --with-deps chromium
       - name: Verify parallel linked worktrees
-        run: python3 scripts/worktree_support/verify.py
+        run: uv run --no-project --python 3.14 scripts/worktree_support/verify.py

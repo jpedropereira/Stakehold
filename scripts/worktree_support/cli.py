@@ -88,6 +88,20 @@ def remove_checkout(checkout):
     git("worktree", "remove", "--", str(checkout.root), cwd=checkout.common)
 
 
+def start_options(entry):
+    """The options of the last successful start, so a restart doesn't silently drop them."""
+    return {"ingestion": entry.get("ingestion", False), "live": entry.get("live_provider", False)}
+
+
+def restart(runtime, entry):
+    options = start_options(entry)
+    print(
+        f"Starting with ingestion={'on' if options['ingestion'] else 'off'}, "
+        f"live provider={'on' if options['live'] else 'off'} (as last started)"
+    )
+    runtime.start(**options)
+
+
 def cleanup(runtime, registry, release=True):
     runtime.down(test=True, purge=True)
     runtime.down(purge=True)
@@ -214,6 +228,11 @@ def run(args):
                     )
             runtime.setup()
             runtime.start(ingestion=args.ingestion, live=args.live_provider)
+            with registry.transaction(write=True) as entries:
+                entries[identity] |= {
+                    "ingestion": args.ingestion,
+                    "live_provider": args.live_provider,
+                }
             print(runtime.web_url)
         elif command == "stop":
             runtime.down()
@@ -224,7 +243,7 @@ def run(args):
                 runtime.ready()
             except WorktreeError:
                 runtime.setup()
-                runtime.start()
+                restart(runtime, entry)
             execute(
                 [
                     str(runtime.venv() / "bin/python"),
@@ -241,7 +260,7 @@ def run(args):
                 raise WorktreeError("Confirmation must match this worktree identity")
             if command == "reset":
                 runtime.down(purge=True)
-                runtime.start()
+                restart(runtime, entry)
             elif command == "remove":
                 remove_checkout(checkout)
                 runtime.purge_orphan()

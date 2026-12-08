@@ -52,20 +52,36 @@ def host_environment():
     return {key: os.environ[key] for key in HOST_KEYS if key in os.environ}
 
 
+STDERR_TAIL_LINES = 30
+
+
+def stderr_tail(error):
+    output = error.stderr or ""
+    if isinstance(output, bytes):  # TimeoutExpired keeps bytes even with text=True
+        output = output.decode(errors="replace")
+    return "\n".join(output.strip().splitlines()[-STDERR_TAIL_LINES:])
+
+
 def execute(args, *, cwd=None, env=None, capture=False, quiet=False, timeout=900):
+    # quiet and capture keep stdout clean (a hook's stdout is its answer) and silence a
+    # command that succeeds. Its stderr is still collected, so a failure says why.
     try:
         result = subprocess.run(
             args,
             cwd=cwd,
             env=env if env is not None else host_environment(),
             stdout=subprocess.PIPE if capture else subprocess.DEVNULL if quiet else None,
-            stderr=subprocess.DEVNULL if quiet or capture else None,
+            stderr=subprocess.PIPE if quiet or capture else None,
             text=True,
             timeout=timeout,
             check=True,
         )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        raise WorktreeError(f"{Path(args[0]).name} failed during {args[1]}") from error
+        message = f"{Path(args[0]).name} failed during {args[1]}"
+        if isinstance(error, subprocess.TimeoutExpired):
+            message += f" (timed out after {timeout}s)"
+        details = stderr_tail(error)
+        raise WorktreeError(message + (":\n" + details if details else "")) from error
     return result.stdout.strip() if capture else None
 
 
@@ -296,7 +312,8 @@ class Runtime:
                     continue
             summary = ", ".join(details) or "no containers created"
             raise WorktreeError(
-                f"Startup failed ({summary}). Check occupancy with doctor and retry start"
+                f"Startup failed ({summary}). Check occupancy with doctor and retry start.\n"
+                f"{error}"
             ) from error
 
     def down(self, *, purge=False, test=False):

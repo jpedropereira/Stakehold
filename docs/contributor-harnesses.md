@@ -71,8 +71,9 @@ command. Keep real credentials, databases, and remotes out of the smoke test.
 
 ## Isolated worktrees
 
-The workflow supports trusted linked checkouts with Bash, Python 3, Git, uv, OpenSSL, and a
-local Docker daemon with Compose v2 or later. Playwright also needs Chromium's Linux host
+The workflow supports trusted linked checkouts with Bash, Git, uv, OpenSSL, and a local Docker
+daemon with Compose v2 or later. The wrapper runs on uv's Python 3.14, which uv downloads if
+needed, not on the host's `python3`. Playwright also needs Chromium's Linux host
 libraries. Install them once from your terminal with the locked Playwright CLI
 (`uv run --frozen --all-extras playwright install --with-deps chromium`). The stack runs auth,
 data-store, portfolio, web, and Pedro's API with synthetic market history for `WTDEMO`.
@@ -129,7 +130,9 @@ Use `doctor --json` to check tooling, the local Docker context, and port availab
 If a port is taken, use `start --reallocate-ports` to register a different block. If startup
 fails after creating containers, rerun `start` after resolving the reported failure.
 Use `stop` to release listeners while preserving the database volumes and allocation.
-`reset --confirm <id>` recreates worktree development volumes and fixtures.
+`reset --confirm <id>` recreates worktree development volumes and fixtures. It, and the automatic
+start in `test-e2e` and `screenshot`, reuse the `--ingestion` and `--live-provider` choices of
+the last successful `start`, and print them.
 `cleanup --confirm <id>` removes the stack and releases the allocation. If Git has already
 removed a worktree, use `prune` to preview and `prune --apply` to remove its verified resources.
 Use `remove <path> --confirm <id>` from a user terminal for managed removal. It rejects dirty
