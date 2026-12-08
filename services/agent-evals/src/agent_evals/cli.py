@@ -1,5 +1,6 @@
-"""The `agent-evals` command: `run` a suite, write its `baseline`, `compare` a run with it, and
-`calibrate` the voice judge against its human labels.
+"""The `agent-evals` command: `run` a suite, write its `baseline`, `compare` a run with it,
+`calibrate` the voice judge against its human labels, `calibrate-pairwise` the pairwise voice
+judge against its labelled pairs, and compare the voice of two run reports with `pairwise`.
 
 A real-model run costs money (.claude/rules/cost.md): it's started by hand, refused when its
 estimate is over the ceiling, and stops starting cases once actual spend reaches it. The report
@@ -10,7 +11,8 @@ No `.env` is read. The provider key, and the OTLP endpoint and headers for traci
 the environment the user runs this in; `run` says at start where its spans go.
 
 `baseline` and `compare` read reports only: they're free and call no model. `calibrate` calls the
-judge model, so it's paid like `run`, under the same kind of ceiling.
+judge model, so it's paid like `run`, under the same kind of ceiling, and so are
+`calibrate-pairwise` and `pairwise`.
 """
 
 import argparse
@@ -305,6 +307,147 @@ def _calibrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _pairwise_setup(args: argparse.Namespace, command: str):
+    """The voice rubric, the pairwise preamble and the judge's catalogue entry, or None after
+    saying why on stderr."""
+    from agent.models import catalogue
+    from agent_evals.pairwise import load_preamble
+    from agent_evals.rubrics import RubricError, load_rubric
+
+    try:
+        rubric, preamble = load_rubric("voice", 1), load_preamble(1)
+    except RubricError as exc:
+        print(f"agent-evals {command}: {exc}", file=sys.stderr)
+        return None
+    try:
+        entry = catalogue.load_catalogue(catalogue.DEFAULT_CATALOGUE_PATH).get(args.judge)
+    except catalogue.UnknownModel:
+        print(f"agent-evals {command}: no model {args.judge!r} in the catalogue", file=sys.stderr)
+        return None
+    return rubric, preamble, entry
+
+
+def _calibrate_pairwise(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from agent_evals import calibration, pairwise_calibration
+    from agent_evals.cost import CostGuard
+    from agent_evals.judge import JudgeConfig
+    from agent_evals.pairwise import PairwiseJudge
+    from shared.logging_config import configure_logging
+
+    configure_logging()
+    setup = _pairwise_setup(args, "calibrate-pairwise")
+    if setup is None:
+        return 1
+    rubric, preamble, entry = setup
+    root = calibration.CALIBRATION_DIR
+    try:
+        pair_set = pairwise_calibration.load_pair_set(rubric, preamble, root=root)
+    except pairwise_calibration.PairCalibrationError as exc:
+        print(f"agent-evals calibrate-pairwise: {exc}", file=sys.stderr)
+        return 1
+    estimate = pairwise_calibration.estimate_pair_set_cost(
+        pair_set, rubric, preamble, entry.model_ref, repeats=args.repeats
+    )
+    if estimate > args.max_cost:
+        print(
+            f"agent-evals calibrate-pairwise: estimated cost ${estimate:.4f} is over the "
+            f"${args.max_cost} ceiling; raise it for this run with --max-cost",
+            file=sys.stderr,
+        )
+        return 1
+
+    judge = PairwiseJudge(
+        rubric, preamble, JudgeConfig.for_ref(entry.model_ref), guard=CostGuard(args.max_cost)
+    )
+    started_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    record = anyio.run(
+        lambda: pairwise_calibration.calibrate_pairwise(
+            judge, pair_set, repeats=args.repeats, started_at=started_at, estimate_usd=estimate
+        )
+    )
+    path = pairwise_calibration.write_pair_record(record, root=root)
+    agreement = record.agreement
+    rate = "n/a" if agreement.rate is None else f"{agreement.rate:.0%}"
+    print(path)
+    print(f"agreement: {rate} ({agreement.agreed}/{agreement.total})")
+    print(f"flipped with the order: {record.flipped} of {agreement.total}")
+    print(f"cost: ${record.cost_usd:.4f}")
+    if not record.passed:
+        print(
+            f"agent-evals calibrate-pairwise: {args.judge} agreed below the threshold "
+            f"({pairwise_calibration.THRESHOLD:.0%}); its comparisons count for nothing. "
+            f"The disagreements are in {path}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"passed: {args.judge} may compare replies on {rubric.ref}")
+    return 0
+
+
+def _pairwise(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from agent_evals import calibration, pairwise_calibration
+    from agent_evals.judge import JudgeConfig
+    from agent_evals.pairwise_report import ReportMismatch, compare_reports
+    from agent_evals.runner import OverCeiling
+    from shared.logging_config import configure_logging
+
+    configure_logging()
+    reports = [_read_report(path, "report") for path in (args.report_a, args.report_b)]
+    if any(r is None for r in reports):
+        return 1
+    for path, document in zip((args.report_a, args.report_b), reports):
+        if not isinstance(document.get("runs"), list):
+            print(f"agent-evals pairwise: {path} has no runs to compare", file=sys.stderr)
+            return 1
+    setup = _pairwise_setup(args, "pairwise")
+    if setup is None:
+        return 1
+    rubric, preamble, entry = setup
+    try:
+        record = pairwise_calibration.require_pairwise_calibrated(
+            rubric, preamble, args.judge, root=calibration.CALIBRATION_DIR
+        )
+    except (calibration.Uncalibrated, pairwise_calibration.PairCalibrationError) as exc:
+        print(f"agent-evals pairwise: {exc}", file=sys.stderr)
+        return 1
+
+    started_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        result = anyio.run(
+            lambda: compare_reports(
+                reports[0],
+                reports[1],
+                labels=(str(args.report_a), str(args.report_b)),
+                rubric=rubric,
+                preamble=preamble,
+                judge_config=JudgeConfig.for_ref(entry.model_ref),
+                calibration_agreement=record.agreement.rate,
+                max_cost_usd=args.max_cost,
+                out_dir=args.out,
+                started_at=started_at,
+            )
+        )
+    except (ReportMismatch, OverCeiling) as exc:
+        print(f"agent-evals pairwise: {exc}", file=sys.stderr)
+        return 1
+    overall = result.overall
+    for warning in result.warnings:
+        print(f"agent-evals pairwise: warning: {warning}", file=sys.stderr)
+    print(result.run_dir)
+    print(result.markdown_path)
+    print(result.json_path)
+    print(
+        f"A wins {overall.a}, tie {overall.tie}, B wins {overall.b} of {overall.units} units "
+        f"({overall.flipped} flipped with the order, {overall.skipped} skipped)"
+    )
+    print(f"cost: ${result.cost_usd:.4f} (estimated ${result.estimated_cost_usd:.4f})")
+    return 0
+
+
 def _read_json(path: Path, what: str) -> dict | None:
     try:
         return json.loads(path.read_text())
@@ -499,6 +642,49 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"the cost ceiling in USD (default: {DEFAULT_MAX_COST_USD})",
     )
     calibrate.set_defaults(handler=_calibrate)
+
+    calibrate_pairwise = subparsers.add_parser(
+        "calibrate-pairwise",
+        help="Run the pairwise voice judge over its human-labelled pairs, in both orders, and "
+        "record how often it agrees. Paid: calls the judge model.",
+    )
+    calibrate_pairwise.add_argument(
+        "--judge", default=JUDGE_MODEL, help=f"the judge's catalogue id (default: {JUDGE_MODEL})"
+    )
+    calibrate_pairwise.add_argument(
+        "--repeats",
+        type=_positive_int,
+        default=3,
+        help="times each pair is judged; the judge isn't deterministic (default: 3)",
+    )
+    calibrate_pairwise.add_argument(
+        "--max-cost",
+        type=_usd,
+        default=DEFAULT_MAX_COST_USD,
+        help=f"the cost ceiling in USD (default: {DEFAULT_MAX_COST_USD})",
+    )
+    calibrate_pairwise.set_defaults(handler=_calibrate_pairwise)
+
+    pairwise = subparsers.add_parser(
+        "pairwise",
+        help="Compare the voice of two run reports of one suite, pair by pair, with the "
+        "calibrated pairwise judge. Paid: calls the judge model; start it by hand only.",
+    )
+    pairwise.add_argument("report_a", type=Path, help="side A's JSON report, e.g. voice.json")
+    pairwise.add_argument("report_b", type=Path, help="side B's JSON report, of the same suite")
+    pairwise.add_argument(
+        "--judge", default=JUDGE_MODEL, help=f"the judge's catalogue id (default: {JUDGE_MODEL})"
+    )
+    pairwise.add_argument(
+        "--max-cost",
+        type=_usd,
+        default=DEFAULT_MAX_COST_USD,
+        help=f"the cost ceiling in USD (default: {DEFAULT_MAX_COST_USD})",
+    )
+    pairwise.add_argument(
+        "--out", type=Path, default=REPORTS_DIR, help=f"reports directory (default: {REPORTS_DIR})"
+    )
+    pairwise.set_defaults(handler=_pairwise)
     return parser
 
 

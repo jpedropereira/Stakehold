@@ -560,3 +560,240 @@ def test_run_with_endpoint_and_key_names_the_endpoint_and_never_the_key(
     assert "tracing to http://127.0.0.1:6006" in err
     assert "SENTINEL-KEY" not in err
     assert "no OTEL_EXPORTER_OTLP_HEADERS" not in err
+
+
+# --- the pairwise judge: calibrate-pairwise and pairwise ---
+
+
+def _fake_pairwise_judge(monkeypatch, decide):
+    """Pairwise judge calls answered by `decide(reply_1, reply_2)`, through FunctionModel."""
+    import re
+
+    from agent_evals import judge
+    from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
+    from pydantic_ai.models.function import FunctionModel
+
+    calls = []
+
+    def respond(messages, info):
+        prompt = "".join(
+            p.content
+            for m in messages
+            for p in getattr(m, "parts", ())
+            if isinstance(p, UserPromptPart)
+        )
+        r1 = re.search(r"<reply_1>\n(.*?)\n</reply_1>", prompt, re.DOTALL).group(1)
+        r2 = re.search(r"<reply_2>\n(.*?)\n</reply_2>", prompt, re.DOTALL).group(1)
+        calls.append((r1, r2))
+        args = {"reason": "r", "verdict": decide(r1, r2)}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
+
+    monkeypatch.setattr(
+        judge.JudgeConfig, "for_ref", classmethod(lambda cls, ref: cls(ref, FunctionModel(respond)))
+    )
+    return calls
+
+
+def _prefers_plain(r1, r2):
+    return "reply_1" if "plain" in r1 else "reply_2" if "plain" in r2 else "tie"
+
+
+def _pair_set(root, labels=("reply_1", "reply_2", "tie")):
+    import yaml
+
+    shapes = {
+        "reply_1": ("plain", "hyped"),
+        "reply_2": ("hyped", "plain"),
+        "tie": ("flat", "flat"),
+        None: ("flat", "flat"),
+    }
+    items = [
+        {
+            "id": f"p{n}",
+            "message": "How am I doing?",
+            "reply_1": f"{shapes[label][0]} {n}a",
+            "reply_2": f"{shapes[label][1]} {n}b",
+            "label": label,
+        }
+        for n, label in enumerate(labels, 1)
+    ]
+    path = root / "pairwise" / "voice-v1.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {"rubric": "voice/v1", "preamble": "pairwise/v1", "items": items}
+    path.write_text(yaml.safe_dump(body, sort_keys=False))
+
+
+def _voice_report(path, model, answers, dataset="d" * 64):
+    runs = [
+        {
+            "case": case,
+            "run": case,
+            "status": "passed",
+            "grades": {},
+            "error": None,
+            "messages": [f"About {case}?"],
+            "answers": [answer],
+            "tools_called": [],
+            "model_calls": 1,
+            "cost_usd": "0.001",
+            "trace_id": None,
+        }
+        for case, answer in answers.items()
+    ]
+    body = {
+        "metadata": {
+            "suite": "voice",
+            "dataset_hash": dataset,
+            "prompt_hash": "p" * 64,
+            "catalogue_id": model,
+            "git_sha": "abc",
+            "repeats": 1,
+        },
+        "summary": {
+            "runs": 1,
+            "passed": 1,
+            "failed": 0,
+            "errored": 0,
+            "pass_rate": 1.0,
+            "graders": {},
+            "cases": [],
+        },
+        "runs": runs,
+    }
+    path.write_text(json.dumps(body))
+    return path
+
+
+def test_pairwise_help_lists_the_options(capsys):
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["pairwise", "--help"])
+
+    assert exited.value.code == 0
+    out = capsys.readouterr().out
+    for option in ("report_a", "report_b", "--judge", "--max-cost", "--out"):
+        assert option in out
+
+
+def test_calibrate_pairwise_writes_the_record_and_reports_the_agreement(
+    capsys, monkeypatch, tmp_path
+):
+    from agent_evals import calibration
+
+    calls = _fake_pairwise_judge(monkeypatch, _prefers_plain)
+    _pair_set(tmp_path)
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+
+    code = cli.main(["calibrate-pairwise", "--repeats", "2"])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    record = tmp_path / "pairwise" / "voice-v1-anthropic-claude-haiku-5-5.json"
+    assert str(record) in out and "100% (6/6)" in out
+    assert json.loads(record.read_text())["passed"] is True
+    assert len(calls) == 2 * 3 * 2  # repeats x pairs x orders
+
+
+def test_calibrate_pairwise_exits_1_below_the_threshold_and_keeps_the_record(
+    capsys, monkeypatch, tmp_path
+):
+    from agent_evals import calibration
+
+    _fake_pairwise_judge(monkeypatch, lambda r1, r2: "reply_1")
+    _pair_set(tmp_path)
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+
+    code = cli.main(["calibrate-pairwise"])
+
+    assert code == 1
+    assert "below" in capsys.readouterr().err
+    assert (tmp_path / "pairwise" / "voice-v1-anthropic-claude-haiku-5-5.json").is_file()
+
+
+def test_calibrate_pairwise_refuses_unlabelled_pairs_and_over_the_ceiling(
+    capsys, monkeypatch, tmp_path
+):
+    from agent_evals import calibration
+
+    calls = _fake_pairwise_judge(monkeypatch, _prefers_plain)
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+
+    _pair_set(tmp_path, labels=("reply_1", None))
+    assert cli.main(["calibrate-pairwise"]) == 1
+    assert "1 pairs have no label" in capsys.readouterr().err
+
+    _pair_set(tmp_path)
+    assert cli.main(["calibrate-pairwise", "--max-cost", "0.000001"]) == 1
+    assert "ceiling" in capsys.readouterr().err
+    assert calls == []
+
+
+def _calibrated_pairwise(monkeypatch, tmp_path):
+    from agent_evals import calibration
+
+    _pair_set(tmp_path)
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+    assert cli.main(["calibrate-pairwise"]) == 0
+
+
+def test_pairwise_refuses_an_uncalibrated_judge_before_any_call(capsys, monkeypatch, tmp_path):
+    from agent_evals import calibration
+
+    calls = _fake_pairwise_judge(monkeypatch, _prefers_plain)
+    monkeypatch.setattr(calibration, "CALIBRATION_DIR", tmp_path)
+    _pair_set(tmp_path)
+    a = _voice_report(tmp_path / "a.json", "anthropic:claude-haiku-5-5", {"x": "plain"})
+    b = _voice_report(tmp_path / "b.json", "anthropic:claude-sonnet-5-5", {"x": "hyped"})
+
+    code = cli.main(["pairwise", str(a), str(b), "--out", str(tmp_path / "out")])
+
+    assert code == 1
+    assert "calibrate-pairwise" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_pairwise_compares_two_reports_and_prints_win_tie_loss(capsys, monkeypatch, tmp_path):
+    calls = _fake_pairwise_judge(monkeypatch, _prefers_plain)
+    _calibrated_pairwise(monkeypatch, tmp_path)
+    capsys.readouterr()
+    calls.clear()
+    a = _voice_report(tmp_path / "a.json", "anthropic:claude-haiku-5-5", {"x": "plain", "y": "f"})
+    b = _voice_report(tmp_path / "b.json", "anthropic:claude-sonnet-5-5", {"x": "hyped", "y": "g"})
+
+    code = cli.main(["pairwise", str(a), str(b), "--out", str(tmp_path / "out")])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    (run_dir,) = (tmp_path / "out").iterdir()
+    assert str(run_dir / "pairwise.md") in out
+    assert "A wins 1, tie 1, B wins 0" in out
+    assert len(calls) == 4
+
+
+def test_pairwise_refuses_reports_that_cannot_be_compared(capsys, monkeypatch, tmp_path):
+    _fake_pairwise_judge(monkeypatch, _prefers_plain)
+    _calibrated_pairwise(monkeypatch, tmp_path)
+    capsys.readouterr()
+    a = _voice_report(tmp_path / "a.json", "anthropic:claude-haiku-5-5", {"x": "plain"})
+    b = _voice_report(tmp_path / "b.json", "m", {"x": "hyped"}, dataset="e" * 64)
+
+    assert cli.main(["pairwise", str(a), str(b), "--out", str(tmp_path / "out")]) == 1
+    assert "dataset_hash" in capsys.readouterr().err
+    assert cli.main(["pairwise", str(a), str(tmp_path / "missing.json")]) == 1
+    assert "missing.json" in capsys.readouterr().err
+
+
+def test_pairwise_refuses_a_comparison_over_the_ceiling(capsys, monkeypatch, tmp_path):
+    calls = _fake_pairwise_judge(monkeypatch, _prefers_plain)
+    _calibrated_pairwise(monkeypatch, tmp_path)
+    calls.clear()
+    a = _voice_report(tmp_path / "a.json", "anthropic:claude-haiku-5-5", {"x": "plain"})
+    b = _voice_report(tmp_path / "b.json", "anthropic:claude-sonnet-5-5", {"x": "hyped"})
+
+    code = cli.main(
+        ["pairwise", str(a), str(b), "--max-cost", "0.000001", "--out", str(tmp_path / "out")]
+    )
+
+    assert code == 1
+    assert "ceiling" in capsys.readouterr().err
+    assert calls == []
+    assert not (tmp_path / "out").exists()
