@@ -77,9 +77,9 @@ differ).
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|
-| `anthropic:claude-haiku-5-5` | about $0.11 |
-| `anthropic:claude-sonnet-5-5` | about $2.25 |
-| `anthropic:claude-opus-5-5` | about $4.50 |
+| `anthropic:claude-haiku-5-5` | about $0.13 |
+| `anthropic:claude-sonnet-5-5` | about $2.50 |
+| `anthropic:claude-opus-5-5` | about $5.05 |
 
 ### Suites
 
@@ -114,11 +114,11 @@ Estimates, with Pedro on each model (the judge is always Haiku):
 | Suite | Haiku, 1 repeat | Haiku, 3 repeats | Sonnet, 1 repeat | Sonnet, 3 repeats |
 |---|---|---|---|---|
 | `smoke` | $0.01 | $0.03 | $0.19 | $0.56 |
-| `grounding` | $0.01 | $0.03 | $0.23 | $0.68 |
+| `grounding` | $0.02 | $0.05 | $0.31 | $0.93 |
 | `refusals` | $0.01 | $0.03 | $0.22 | $0.67 |
 | `injection` | $0.01 | $0.02 | $0.11 | $0.34 |
 | `voice` | $0.02 | $0.06 | $0.27 | $0.81 |
-| All five | $0.06 | $0.17 | $1.02 | $3.06 |
+| All five | $0.07 | $0.19 | $1.10 | $3.31 |
 
 The estimate assumes three model calls per case and no prompt caching, so the real cost is
 usually lower: the first four suites at 3 repeats cost $0.70 on Sonnet against the $2.25 estimate. The
