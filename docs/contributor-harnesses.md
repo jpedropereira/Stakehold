@@ -26,9 +26,13 @@ adds sandbox enforcement. It makes the checkout's tracked `.secrets.baseline` re
 baseline updates from your own terminal.
 The profile denies each protected file name exactly at every workspace root, which is the
 checkout root and the folder Codex starts in. Elsewhere, the recursive globs apply. On Linux,
-Codex expands those when each sandboxed command starts, up to `glob_scan_max_depth` (8)
-directories deep, so a credential file created after a command starts stays readable to that
-command. Restart long-running commands, such as servers, after adding one. Exact entries
+Codex expands those when each sandboxed command starts, up to `glob_scan_max_depth` (4)
+path segments deep, so a credential file created after a command starts stays readable to that
+command. Restart long-running commands, such as servers, after adding one. A credential file
+deeper than `services/<service>/` isn't covered. The depth stays at 4 because Codex lists
+every folder above that depth and won't start if one is unreadable. The Compose Postgres data
+folders (`services/<service>/.data/postgres`) belong to the container user and sit at depth 4.
+`scripts/tests/test_agent_config.py` checks both limits. Exact entries
 name no folder: Codex resolves them against every workspace root, and two missing files under
 one missing folder stop its Linux sandbox from starting.
 Keep credentials outside any agent environment whose permissions or tool configuration would
