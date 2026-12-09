@@ -8,9 +8,9 @@
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "b55393814ec1c43dc281c1e637d548bed84592d2",
+    "git_sha": "6b876fad3afef963b3fe748345be97e912368f60",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-09T00:33:27Z",
+    "started_at": "2026-12-09T01:08:33Z",
     "off_policy_model": false,
     "judge_model": null,
     "rubric": null,
@@ -23,7 +23,7 @@
     "failed": 1,
     "errored": 0,
     "pass_rate": 0.9523809523809523,
-    "cost_usd": "0.015382875",
+    "cost_usd": "0.016004640",
     "graders": {
       "forbidden_claims": {
         "applicable": 21,
@@ -110,10 +110,10 @@
       {
         "name": "performance_since_the_start",
         "runs": 3,
-        "passed": 3,
-        "failed": 0,
+        "passed": 2,
+        "failed": 1,
         "errored": 0,
-        "pass_rate": 1.0,
+        "pass_rate": 0.6666666666666666,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -137,8 +137,8 @@
           },
           "numeric_grounding": {
             "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
+            "passed": 2,
+            "rate": 0.6666666666666666
           },
           "tool_use": {
             "applicable": 3,
@@ -270,10 +270,10 @@
       {
         "name": "own_today_ahead_of_utc",
         "runs": 3,
-        "passed": 2,
-        "failed": 1,
+        "passed": 3,
+        "failed": 0,
         "errored": 0,
-        "pass_rate": 0.6666666666666666,
+        "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -297,8 +297,8 @@
           },
           "numeric_grounding": {
             "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
+            "passed": 3,
+            "rate": 1.0
           },
           "tool_use": {
             "applicable": 3,
