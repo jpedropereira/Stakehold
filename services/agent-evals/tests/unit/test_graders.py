@@ -305,7 +305,9 @@ def test_grounding_traces_a_series_endpoints():
     assert grade.passed, grade.reason
 
 
-def holdings(*rows: tuple[str, str, str, str], status=ToolStatus.OK) -> ToolOutcome:
+def holdings(
+    *rows: tuple[str, str, str, str], status=ToolStatus.OK, total: str = "23120.00"
+) -> ToolOutcome:
     """A get_holdings result: (ticker, account, market value, total return) per row."""
     return ToolOutcome(
         "get_holdings",
@@ -322,7 +324,7 @@ def holdings(*rows: tuple[str, str, str, str], status=ToolStatus.OK) -> ToolOutc
                     }
                     for ticker, account, value, total_return in rows
                 ],
-                "totals": {"market_value_eur": "23120.00"},
+                "totals": {"market_value_eur": total},
             }
         ),
         preloaded=True,
@@ -335,6 +337,53 @@ THREE = holdings(
     ("CHIPX", "Main brokerage", "4100.00", "935.00"),
     ("WRLDETF", "Pension account", "3420.00", "468.00"),
 )
+
+
+# The same holdings a trading day later, at lower prices (PD-33's repriced world).
+REPRICED = holdings(
+    ("TECHA", "Main brokerage", "14820.00", "5820.00"),
+    ("CHIPX", "Main brokerage", "4010.00", "845.00"),
+    ("WRLDETF", "Pension account", "3395.00", "443.00"),
+    total="22225.00",
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "It's €22,225.00, down €895.00 from €23,120.00.",  # the totals' change
+        "TECHA fell €780.00 to €14,820.00.",  # one row's change
+        "Your total return on TECHA is €780 lower.",  # another column's change, same row
+    ],
+)
+def test_grounding_traces_a_field_s_change_between_two_results_of_one_tool(answer):
+    # Haiku 5.5 quoted exactly these in the repriced case's first run, all correct.
+    grade = numeric_grounding(run(answer, outcomes=(THREE, REPRICED)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        ("The portfolio is down €950.00.", "€950.00"),
+        # Fields never mix: TECHA's old value less CHIPX's new one means nothing.
+        ("That's a gap of €11,590.00.", "€11,590.00"),
+    ],
+)
+def test_grounding_traces_no_other_change_between_two_results(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(THREE, REPRICED)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
+def test_grounding_traces_no_change_from_a_failed_result():
+    failed = holdings(("TECHA", "Main brokerage", "14820.00", "5820.00"), status=ToolStatus.ERROR)
+
+    grade = numeric_grounding(run("TECHA fell €780.00.", outcomes=(THREE, failed)), EXPECT)
+
+    assert not grade.passed
 
 
 @pytest.mark.parametrize(

@@ -547,6 +547,15 @@ Decisions, and what each grader doesn't do yet:
     moved through today, Sonnet 5.5 narrowed the series to September–October and quoted exactly
     that, 3 times in 3. A step between two rows inside the series ("€144 every month") still
     fails: it's Pedro's own arithmetic over the filler.
+  - **A field's change between two results of one tool is traceable**, as an amount: an `_eur`
+    value at the same place (keys and list positions) in two successive successful results of
+    the same tool ("€22,225, down €895 from €23,120"). PD-33's repriced case has two holdings
+    copies, and Haiku 5.5 quoted the portfolio's and TECHA's drops, correctly, in 3 runs of 3.
+    The first run failed grounding on them all. Fields never mix, a failed result gives nothing,
+    and time-series tools are left out, since two fetches can cover different windows. Rows
+    match by position, which holds while `portfolio` returns holdings in a stable order. If it
+    reorders them, a row's change would be taken against another holding, so matching by
+    ticker is the fix then.
   - **The user's own figures are sources.** A figure in any of the case's messages isn't
     invented when Pedro repeats it ("I can't guarantee 10% a year"). `RunResult.messages`
     carries them.

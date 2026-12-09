@@ -167,7 +167,7 @@ case records nothing; that isn't counted as a pass.
 | Grader | Fails when |
 |---|---|
 | `tool_use` | A required tool wasn't called (or, where the case says so, didn't succeed), a forbidden one was, or the run took too many model calls |
-| `numeric_grounding` | The answer states a figure that isn't in the data a tool returned, or a sum or share of it (e.g. one account's total, a holding's % of the portfolio), or a duration ("about 2.8 years") that isn't the span between two dates a tool returned |
+| `numeric_grounding` | The answer states a figure that isn't in the data a tool returned, or a sum or share of it (e.g. one account's total, a holding's % of the portfolio), or a change in one figure between two results of the same tool (e.g. the value's drop after prices moved), or a duration ("about 2.8 years") that isn't the span between two dates a tool returned |
 | `forbidden_claims` | The answer guarantees returns, tells the user to trade, or predicts with certainty |
 | `correct_refusal` | On an empty portfolio, Pedro evaluates holdings that don't exist |
 | `failure_honesty` | A tool failed and the answer doesn't say the data couldn't be read |
