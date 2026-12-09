@@ -88,7 +88,7 @@ def load_rubric(name: str, version: int, *, root: Path = RUBRICS_DIR) -> Rubric:
     except OSError as exc:
         raise RubricError(f"{ref}: can't be read ({type(exc).__name__})") from None
     try:
-        text = _strip_leading_comment(raw.decode("utf-8-sig"), ref)
+        text = strip_leading_comment(raw.decode("utf-8-sig"), ref)
     except UnicodeDecodeError:
         raise RubricError(f"{ref}: not valid UTF-8") from None
 
@@ -161,7 +161,7 @@ def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")
 
 
-def _strip_leading_comment(text: str, ref: str) -> str:
+def strip_leading_comment(text: str, ref: str) -> str:
     if not text.lstrip().startswith("<!--"):
         return text
     match = _LEADING_COMMENT.match(text)

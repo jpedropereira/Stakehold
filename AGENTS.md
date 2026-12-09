@@ -42,7 +42,8 @@ possible improvements. It's a uv workspace containing five services plus two lib
   (synthetic worlds, the task over `AgentRunner`, code graders, a calibrated voice judge, cost
   guard, reports, the `agent-evals` CLI with `run`, `calibrate`, `baseline` and `compare`, and a
   free fake-model smoke run) and Pedro's five suites (`smoke`, `grounding`, `refusals`,
-  `injection`, `voice`) with their committed baselines. How to run them is in
+  `injection`, `voice`) with their committed baselines, and a pairwise voice judge that compares
+  two runs (`calibrate-pairwise`, `pairwise`). How to run them is in
   [`services/agent-evals/README.md`](services/agent-evals/README.md). It's
   the root `evals` extra, so service images don't install it. See
   [`services/agent-evals/docs/architecture.md`](services/agent-evals/docs/architecture.md). Has its

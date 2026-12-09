@@ -105,7 +105,7 @@ def set_path(rubric: Rubric, *, root: Path = CALIBRATION_DIR) -> Path:
 
 
 def record_path(rubric: Rubric, judge_model: str, *, root: Path = CALIBRATION_DIR) -> Path:
-    return root / rubric.name / f"v{rubric.version}-{_judge_slug(judge_model)}.json"
+    return root / rubric.name / f"v{rubric.version}-{judge_slug(judge_model)}.json"
 
 
 def load_set(
@@ -246,8 +246,8 @@ async def calibrate(
                 }
             )
 
-    held_out = _agreement(held)
-    per_dimension = {slug: _agreement(by_dimension[slug]) for slug in dimensions}
+    held_out = agreement_of(held)
+    per_dimension = {slug: agreement_of(by_dimension[slug]) for slug in dimensions}
     passed = (held_out.rate or 0) >= THRESHOLD_OVERALL and all(
         (a.rate or 0) >= THRESHOLD_DIMENSION for a in per_dimension.values()
     )
@@ -276,7 +276,7 @@ async def calibrate(
         threshold_dimension=THRESHOLD_DIMENSION,
         held_out=held_out,
         held_out_by_dimension=per_dimension,
-        rubric_examples=_agreement(rubric_examples),
+        rubric_examples=agreement_of(rubric_examples),
         passed=passed,
         cost_usd=cost,
         disagreements=disagreements,
@@ -285,7 +285,7 @@ async def calibrate(
 
 def write_record(record: CalibrationRecord, *, root: Path = CALIBRATION_DIR) -> Path:
     name, version = record.rubric.split("/v")
-    path = root / name / f"v{version}-{_judge_slug(record.judge_model)}.json"
+    path = root / name / f"v{version}-{judge_slug(record.judge_model)}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(_jsonable(record), indent=2, ensure_ascii=False) + "\n")
     return path
@@ -314,11 +314,11 @@ def require_calibrated(
     return record
 
 
-def _agreement(agreed: list[bool]) -> Agreement:
+def agreement_of(agreed: list[bool]) -> Agreement:
     return Agreement(sum(agreed), len(agreed))
 
 
-def _judge_slug(judge_model: str) -> str:
+def judge_slug(judge_model: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", judge_model.lower()).strip("-")
 
 

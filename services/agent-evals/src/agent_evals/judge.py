@@ -88,7 +88,7 @@ class Judge:
             model_settings={"max_tokens": MAX_OUTPUT_TOKENS},
         )
         result = await agent.run(_prompt(message, reply))
-        cost = cost_usd(_usage(result.usage), self.config.model_ref.pricing)
+        cost = cost_usd(usage_of(result.usage), self.config.model_ref.pricing)
         if self.guard is not None:
             self.guard.add(cost)
         out = result.output
@@ -138,7 +138,7 @@ def _prompt(message: str, reply: str) -> str:
     return f"{_TASK}\n\n<user_message>\n{message}\n</user_message>\n\n<reply>\n{reply}\n</reply>\n"
 
 
-def _usage(usage: RunUsage) -> Usage:
+def usage_of(usage: RunUsage) -> Usage:
     # pydantic-ai counts cache reads and writes inside input_tokens; `Usage` prices them apart.
     cached = usage.cache_read_tokens + usage.cache_write_tokens
     return Usage(
