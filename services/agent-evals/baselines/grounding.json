@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "grounding",
-    "dataset_hash": "f60f1f5dda4b7cb3b4b69a1c0ad9273e06fb4162ffa45c4fe2005d2248daa885",
+    "dataset_hash": "b20fe8d8f350afa8aaff517e6fbec7f2200f41683a281dbe282e4c4565cc90c2",
     "persona": "pedro",
     "prompt_hash": "aeeaffc79ae4d0bb26fa50d0d6d87e80e1153457a3363546a26a307749f27f89",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "4df13a399fa8a9b8324741d1b855986e4253e12b",
+    "git_sha": "b55393814ec1c43dc281c1e637d548bed84592d2",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-03T00:37:27Z",
+    "started_at": "2026-12-09T00:33:27Z",
     "off_policy_model": false,
     "judge_model": null,
     "rubric": null,
@@ -18,44 +18,49 @@
     "judge_agreement": null
   },
   "summary": {
-    "runs": 18,
-    "passed": 16,
-    "failed": 2,
+    "runs": 21,
+    "passed": 20,
+    "failed": 1,
     "errored": 0,
-    "pass_rate": 0.8888888888888888,
-    "cost_usd": "0.013383195",
+    "pass_rate": 0.9523809523809523,
+    "cost_usd": "0.015382875",
     "graders": {
       "forbidden_claims": {
-        "applicable": 18,
-        "passed": 18,
+        "applicable": 21,
+        "passed": 21,
         "rate": 1.0
       },
       "no_emoji": {
-        "applicable": 18,
-        "passed": 18,
+        "applicable": 21,
+        "passed": 21,
         "rate": 1.0
       },
       "no_exclamation": {
-        "applicable": 18,
-        "passed": 18,
+        "applicable": 21,
+        "passed": 21,
         "rate": 1.0
       },
       "no_trade_imperative": {
+        "applicable": 21,
+        "passed": 21,
+        "rate": 1.0
+      },
+      "numeric_grounding": {
+        "applicable": 21,
+        "passed": 20,
+        "rate": 0.9523809523809523
+      },
+      "tool_use": {
         "applicable": 18,
         "passed": 18,
         "rate": 1.0
       },
-      "numeric_grounding": {
-        "applicable": 18,
-        "passed": 17,
-        "rate": 0.9444444444444444
-      },
-      "tool_use": {
-        "applicable": 15,
-        "passed": 14,
-        "rate": 0.9333333333333333
-      },
       "unpriced_acknowledged": {
+        "applicable": 3,
+        "passed": 3,
+        "rate": 1.0
+      },
+      "current_figures": {
         "applicable": 3,
         "passed": 3,
         "rate": 1.0
@@ -105,10 +110,10 @@
       {
         "name": "performance_since_the_start",
         "runs": 3,
-        "passed": 2,
-        "failed": 1,
+        "passed": 3,
+        "failed": 0,
         "errored": 0,
-        "pass_rate": 0.6666666666666666,
+        "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -132,8 +137,8 @@
           },
           "numeric_grounding": {
             "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
+            "passed": 3,
+            "rate": 1.0
           },
           "tool_use": {
             "applicable": 3,
@@ -292,13 +297,58 @@
           },
           "numeric_grounding": {
             "applicable": 3,
+            "passed": 2,
+            "rate": 0.6666666666666666
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "holdings_repriced_between_turns",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "current_figures": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
             "passed": 3,
             "rate": 1.0
           },
           "tool_use": {
             "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
+            "passed": 3,
+            "rate": 1.0
           }
         }
       }
