@@ -9,7 +9,7 @@ network_proxy = false
 extends = ":workspace"
 
 [permissions.stakehold.filesystem]
-glob_scan_max_depth = 8
+glob_scan_max_depth = 4
 
 [permissions.stakehold.filesystem.":workspace_roots"]
 "**/.env" = "deny"
