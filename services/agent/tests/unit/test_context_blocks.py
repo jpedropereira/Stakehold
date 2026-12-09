@@ -14,6 +14,8 @@ from agent.context.blocks import (
     Source,
     encode,
     page_context_block,
+    preloaded_block,
+    stored_preload,
     stored_tool_result_block,
     tool_result_block,
     user_message_block,
@@ -286,6 +288,37 @@ def test_a_tool_result_says_its_status_and_whether_it_was_preloaded():
     assert failed["status"] == "error"
     assert "preloaded" not in failed
     assert failed["content"] == {"error": "timeout", "message": "The tool timed out."}
+
+
+def test_a_stored_preload_renders_as_the_live_result_did():
+    # The current turn and every replay render a preload from its stored form, so they agree by
+    # construction. This holds the stored form to what the live outcome would have rendered.
+    live = ToolOutcome(
+        "get_holdings",
+        None,
+        ToolStatus.OK,
+        ToolResult(
+            content={
+                "holdings": [{"ticker": "ACME", "label": BREAKOUTS[1], "value": Decimal("1.50")}],
+                "price_date": date(2026, 12, 8),
+            },
+            untrusted_paths=("holdings[].label",),
+            truncated=True,
+        ),
+        preloaded=True,
+    )
+    failed = ToolOutcome(
+        "get_holdings",
+        None,
+        ToolStatus.ERROR,
+        ToolResult.failure("tool_error", "The tool failed."),
+        preloaded=True,
+    )
+
+    for outcome in (live, failed):
+        stored = stored_preload(outcome)
+        assert stored.content == serialized(outcome.result.content)
+        assert preloaded_block(stored, KNOWN) == tool_result_block(outcome, KNOWN)
 
 
 def test_a_truncated_result_says_so():

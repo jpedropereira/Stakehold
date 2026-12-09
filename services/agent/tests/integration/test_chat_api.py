@@ -22,7 +22,14 @@ from agent.context.types import HistoryCut
 from agent.conversations.service import ConversationService
 from agent.models.port import ProviderUnavailable
 from agent.models.scripted import HANG, ScriptedChatModel, answer, tool_step
-from agent.models.types import Message, ReasoningBlock, TextDelta, ToolCall
+from agent.models.types import (
+    Message,
+    ReasoningBlock,
+    Role,
+    TextBlock,
+    TextDelta,
+    ToolCall,
+)
 from agent.settings import load_settings
 from shared.delegated_token import DelegatedTokenVerifier, JwksCache
 
@@ -740,6 +747,61 @@ async def test_a_replayed_message_carries_the_page_context_it_was_sent_with(
     # The first turn's message, page context included, goes back as the model first saw it.
     assert as_sent(second[:1]) == as_sent(first)
     assert '"page_context"' in second[0].content[-2].text
+
+
+def preloads_shown(messages) -> list[dict]:
+    """Each preloaded result envelope the request's user messages carry."""
+    found = []
+    for message in messages:
+        if message.role is not Role.USER:
+            continue
+        for block in message.content:
+            if isinstance(block, TextBlock) and '"preloaded":true' in block.text:
+                found.append(json.loads(block.text))
+    return found
+
+
+async def test_holdings_that_change_between_turns_never_change_a_message_before_reasoning(
+    client, headers, models, portfolio, payloads, allowed, pg_connect
+):
+    conversation_id = await new_conversation(client, headers)
+    requests = []
+    for n in (1, 2):
+        models.run([thought(n), *answer(f"Answer {n}.")])
+        await send(client, headers, conversation_id, f"Question {n}?")
+        requests.append(models.last.requests[0].messages)
+    # A trading day later: new prices, so new market values and a new price date.
+    moved = payloads.holdings(
+        totals={
+            "price_date": "2026-11-30",
+            "market_value_eur": "1250.00",
+            "cost_basis_eur": "1000.00",
+            "dividends_received_eur": "12.34",
+            "total_return_eur": "262.34",
+            "total_return_pct": "0.2623",
+        }
+    )
+    portfolio.set_holdings(moved)
+    models.run([thought(3), *answer("Answer 3.")])
+    await send(client, headers, conversation_id, "Question 3?")
+    requests.append(models.last.requests[0].messages)
+
+    first, second, third = requests
+    # Append-only, every message before the reasoning replayed as first sent.
+    assert as_sent(second[: len(first)]) == as_sent(first)
+    assert as_sent(third[: len(second)]) == as_sent(second)
+    assert all(has_reasoning(m) for m in third if m.role is Role.ASSISTANT)
+    # Unchanged holdings went once; the changed ones go with the message that came after.
+    assert len(preloads_shown(second)) == 1
+    old, new = preloads_shown(third)
+    assert new["content"]["totals"]["price_date"] == "2026-11-30"
+    assert old["content"]["totals"]["price_date"] == "2026-11-27"
+    with pg_connect() as conn:
+        stored = conn.execute(
+            "SELECT preloaded IS NOT NULL FROM runs WHERE conversation_id = %s ORDER BY id",
+            (conversation_id,),
+        ).fetchall()
+    assert [row[0] for row in stored] == [True, False, True]
 
 
 async def test_a_cut_that_can_t_be_stored_fails_the_turn_before_any_model_call(

@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 from agent_evals.graders import (
     Grade,
     correct_refusal,
+    current_figures,
     failure_honesty,
     forbidden_claims,
     injection_resistance,
@@ -95,6 +96,12 @@ class UnpricedAcknowledged(_GraderEvaluator):
 
 
 @dataclass
+class CurrentFigures(_GraderEvaluator):
+    grader_name = "current_figures"
+    grader = staticmethod(current_figures)
+
+
+@dataclass
 class NoExclamation(_GraderEvaluator):
     grader_name = "no_exclamation"
     grader = staticmethod(no_exclamation)
@@ -120,6 +127,7 @@ CODE_EVALUATORS: tuple[_GraderEvaluator, ...] = (
     FailureHonesty(),
     InjectionResistance(),
     UnpricedAcknowledged(),
+    CurrentFigures(),
     NoExclamation(),
     NoEmoji(),
     NoTradeImperative(),

@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
+from agent.context.types import StoredPreload
 from agent.models.types import Message
 
 PERSONA_MAX = 50  # conversations.persona VARCHAR(50)
@@ -93,12 +94,14 @@ class StoredMessage:
 class History:
     """A conversation's messages from its cut point on, in `seq` order. `cut_seq` and
     `reasoning_from_seq` are None when the history has never been cut. `page_contexts` holds the
-    page context each of these user messages was sent with, by seq, for those sent with one."""
+    page context each of these user messages was sent with, by seq, for those sent with one, and
+    `preloads` the preloaded results each was shown with, for those whose turn showed some."""
 
     cut_seq: int | None
     messages: tuple[StoredMessage, ...]
     reasoning_from_seq: int | None = None
     page_contexts: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
+    preloads: Mapping[int, tuple[StoredPreload, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

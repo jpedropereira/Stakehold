@@ -83,11 +83,16 @@ async def estimate_cost(
     )
     total = Decimal(0)
     for case in cases:
-        registry = registry_for(case.world, case.now)
-        preloaded = await _preload(registry, spec, case)
-        tools = registry.specs_for(spec.offered_tools)
+        # Each world the case serves, with its preloaded results: a world change sends the new
+        # holdings with its turn, and that copy is history from then on.
+        served = {}
+        for world in case.worlds:
+            registry = registry_for(world, case.now)
+            served[world] = (registry, await _preload(registry, spec, case))
         conversation = EvalConversation(assembler())
-        for message in case.messages:
+        for turn_number, message in enumerate(case.messages, start=1):
+            registry, preloaded = served[case.world_for(turn_number)]
+            tools = registry.specs_for(spec.offered_tools)
             turn = conversation.turn(run_id=0, message=message, page_context=case.page_context)
             request = assembler().assemble(
                 spec=spec,
@@ -99,7 +104,7 @@ async def estimate_cost(
             per_call = estimate_request_cost(request, model_ref.pricing) + output_per_call
             total += per_call * EXPECTED_MODEL_CALLS
             conversation.end_turn(
-                turn, (Message(Role.ASSISTANT, (TextBlock(PLACEHOLDER_ANSWER),)),)
+                turn, (Message(Role.ASSISTANT, (TextBlock(PLACEHOLDER_ANSWER),)),), preloaded
             )
     return total * repeats
 

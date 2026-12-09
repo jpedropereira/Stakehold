@@ -11,11 +11,16 @@ words. A `user` message holding only tool results is stored as `tool`.
 
 `action_proposal` is reserved in docs/schema.md, but there's no type for it until proposal tools
 exist, so it's refused like any unknown block.
+
+It also maps a run's `preloaded` value, the preloaded results the turn showed with its message
+(docs/schema.md, "The `preloaded` value"), to `StoredPreload`s and back.
 """
 
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
+from agent.context.types import StoredPreload
 from agent.models.types import (
     ContentBlock,
     Message,
@@ -118,6 +123,60 @@ def decode(role: str, content: Any, content_version: int) -> Message:
     _check_blocks(stored_role, [type(m) for m in models])
     normalized_role = Role.ASSISTANT if stored_role is StoredRole.ASSISTANT else Role.USER
     return Message(normalized_role, tuple(_decode_block(m) for m in models))
+
+
+class _Preloaded(_Block):
+    tool: str
+    content: str
+    is_error: bool
+    untrusted_paths: list[str]
+    truncated: bool
+
+
+_PRELOADED = TypeAdapter(list[_Preloaded])
+
+
+def encode_preloaded(preloads: Sequence[StoredPreload]) -> list[dict[str, Any]] | None:
+    """A run's `preloaded` value: None when the turn showed none, since it matched the newest copy.
+    The content stays a JSON string, so jsonb can't reorder its keys or change its numbers."""
+    if not preloads:
+        return None
+    return [
+        _Preloaded(
+            tool=p.name,
+            content=p.content,
+            is_error=p.is_error,
+            untrusted_paths=list(p.untrusted_paths),
+            truncated=p.truncated,
+        ).model_dump()
+        for p in preloads
+    ]
+
+
+def decode_preloaded(value: Any) -> tuple[StoredPreload, ...]:
+    """The preloaded results a stored `preloaded` value holds. An empty array is refused: a turn
+    that showed none stores NULL."""
+    if value is None:
+        return ()
+    try:
+        models = _PRELOADED.validate_python(value)
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(map(str, e['loc']))}: {e['type']}" for e in exc.errors(include_input=False)
+        )
+        raise ContentError(f"malformed preloaded value ({problems})") from None
+    if not models:
+        raise ContentError("malformed preloaded value (empty)")
+    return tuple(
+        StoredPreload(
+            name=m.tool,
+            content=m.content,
+            untrusted_paths=tuple(m.untrusted_paths),
+            is_error=m.is_error,
+            truncated=m.truncated,
+        )
+        for m in models
+    )
 
 
 def _stored_role(message: Message) -> StoredRole:

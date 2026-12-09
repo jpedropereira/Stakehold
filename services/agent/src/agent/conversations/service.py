@@ -15,13 +15,16 @@ from collections.abc import Sequence
 from dataclasses import replace
 from uuid import UUID
 
+from agent.context.types import StoredPreload
 from agent.conversations import repository
 from agent.conversations.codec import (
     CONTENT_VERSION,
     ContentError,
     StoredRole,
     decode,
+    decode_preloaded,
     encode,
+    encode_preloaded,
 )
 from agent.conversations.domain import (
     PERSONA_MAX,
@@ -125,9 +128,14 @@ class ConversationService:
         outcome: str,
         incomplete: bool = False,
         trace_id: bytes | None = None,
+        preloaded: Sequence[StoredPreload] = (),
     ) -> None:
         """Append what the run produced (assistant messages and tool results, in order) and close
         the run with its status and outcome.
+
+        `preloaded` is what the turn showed with its message (`ContextAssembler.preload_to_show`),
+        stored on the run in the same transaction, so a later turn replays it in place. Empty
+        when the turn showed none.
 
         `incomplete` marks the last assistant message as cut off. Raises `RunNotRunning` when the
         run isn't this user's or has already finished, `ValueError` for an undocumented outcome
@@ -137,6 +145,7 @@ class ConversationService:
         status = RunStatus(status)
         validate_finish(status, outcome)
         encoded = [encode(message) for message in messages]
+        preloaded_value = encode_preloaded(preloaded)
         if any(role is StoredRole.USER for role, _ in encoded):
             raise ContentError("a run stores assistant and tool messages only")
         last_assistant = max(
@@ -150,7 +159,12 @@ class ConversationService:
                 raise RunNotRunning(str(run_id))
             await _conversation(conn, conversation_id, for_update=True)
             if not await repository.close_run(
-                conn, run_id=run_id, status=status.value, outcome=outcome, trace_id=trace_id
+                conn,
+                run_id=run_id,
+                status=status.value,
+                outcome=outcome,
+                trace_id=trace_id,
+                preloaded=preloaded_value,
             ):
                 raise RunNotRunning(str(run_id))
             seq = await repository.next_seq(conn, conversation_id=conversation_id)
@@ -167,18 +181,21 @@ class ConversationService:
                 )
             await repository.touch_conversation(conn, conversation_id=conversation_id)
         logger.info(
-            "run_recorded run=%s conversation=%s status=%s outcome=%s messages=%d incomplete=%s",
+            "run_recorded run=%s conversation=%s status=%s outcome=%s messages=%d incomplete=%s "
+            "preloaded=%d",
             run_id,
             conversation_id,
             status.value,
             outcome,
             len(encoded),
             incomplete,
+            len(preloaded),
         )
 
     async def load_history(self, user_id: UUID, conversation_id: UUID) -> History:
         """The conversation's messages from its cut point on, as the runner's own `Message`s, with
-        the reasoning boundary and the page context each user message was sent with."""
+        the reasoning boundary, and the page context and preloaded results each user message was
+        sent with."""
         async with user_transaction(self._pool, user_id) as conn:
             conversation = await _conversation(conn, conversation_id)
             cut = conversation.history_cut_seq
@@ -186,6 +203,9 @@ class ConversationService:
                 conn, conversation_id=conversation_id, from_seq=cut or 0
             )
             page_contexts = await repository.list_page_contexts(
+                conn, conversation_id=conversation_id, from_seq=cut or 0
+            )
+            preloads = await repository.list_preloads(
                 conn, conversation_id=conversation_id, from_seq=cut or 0
             )
         messages = tuple(
@@ -203,6 +223,7 @@ class ConversationService:
             messages=messages,
             reasoning_from_seq=conversation.history_reasoning_from_seq,
             page_contexts=page_contexts,
+            preloads={seq: decode_preloaded(value) for seq, value in preloads.items()},
         )
 
     async def load_turns(self, user_id: UUID, conversation_id: UUID) -> list[Turn]:

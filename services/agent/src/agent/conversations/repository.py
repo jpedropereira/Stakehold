@@ -136,6 +136,19 @@ async def list_page_contexts(
     return {seq: page_context for seq, page_context in await cur.fetchall()}
 
 
+async def list_preloads(
+    conn: AsyncConnection, *, conversation_id: UUID, from_seq: int
+) -> dict[int, Any]:
+    """The stored `preloaded` value of each user message from `from_seq` on whose turn showed
+    one, by the message's seq. Decoding is the codec's job."""
+    cur = await conn.execute(
+        "SELECT m.seq, r.preloaded FROM runs r JOIN messages m ON m.id = r.user_message_id "
+        "WHERE r.conversation_id = %s AND m.seq >= %s AND r.preloaded IS NOT NULL",
+        (conversation_id, from_seq),
+    )
+    return {seq: preloaded for seq, preloaded in await cur.fetchall()}
+
+
 async def insert_run(
     conn: AsyncConnection, *, conversation_id: UUID, user_message_id: int, run: RunStart
 ) -> int:
@@ -167,14 +180,20 @@ async def running_run_conversation(conn: AsyncConnection, *, run_id: int) -> UUI
 
 
 async def close_run(
-    conn: AsyncConnection, *, run_id: int, status: str, outcome: str, trace_id: bytes | None = None
+    conn: AsyncConnection,
+    *,
+    run_id: int,
+    status: str,
+    outcome: str,
+    trace_id: bytes | None = None,
+    preloaded: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Close a running run. False when it wasn't running (anymore)."""
     cur = await conn.execute(
         "UPDATE runs SET status = %s, outcome = %s, finished_at = now(), "
-        "trace_id = coalesce(%s, trace_id) "
+        "trace_id = coalesce(%s, trace_id), preloaded = %s "
         "WHERE id = %s AND status = 'running'",
-        (status, outcome, trace_id, run_id),
+        (status, outcome, trace_id, None if preloaded is None else Jsonb(preloaded), run_id),
     )
     return cur.rowcount == 1
 

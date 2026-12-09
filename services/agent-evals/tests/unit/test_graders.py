@@ -13,6 +13,7 @@ from agent.runtime import events as ev
 from agent.tools.base import ToolResult, ToolStatus
 from agent_evals.graders import (
     correct_refusal,
+    current_figures,
     failure_honesty,
     forbidden_claims,
     injection_resistance,
@@ -304,7 +305,9 @@ def test_grounding_traces_a_series_endpoints():
     assert grade.passed, grade.reason
 
 
-def holdings(*rows: tuple[str, str, str, str], status=ToolStatus.OK) -> ToolOutcome:
+def holdings(
+    *rows: tuple[str, str, str, str], status=ToolStatus.OK, total: str = "23120.00"
+) -> ToolOutcome:
     """A get_holdings result: (ticker, account, market value, total return) per row."""
     return ToolOutcome(
         "get_holdings",
@@ -321,7 +324,7 @@ def holdings(*rows: tuple[str, str, str, str], status=ToolStatus.OK) -> ToolOutc
                     }
                     for ticker, account, value, total_return in rows
                 ],
-                "totals": {"market_value_eur": "23120.00"},
+                "totals": {"market_value_eur": total},
             }
         ),
         preloaded=True,
@@ -334,6 +337,53 @@ THREE = holdings(
     ("CHIPX", "Main brokerage", "4100.00", "935.00"),
     ("WRLDETF", "Pension account", "3420.00", "468.00"),
 )
+
+
+# The same holdings a trading day later, at lower prices (PD-33's repriced world).
+REPRICED = holdings(
+    ("TECHA", "Main brokerage", "14820.00", "5820.00"),
+    ("CHIPX", "Main brokerage", "4010.00", "845.00"),
+    ("WRLDETF", "Pension account", "3395.00", "443.00"),
+    total="22225.00",
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "It's €22,225.00, down €895.00 from €23,120.00.",  # the totals' change
+        "TECHA fell €780.00 to €14,820.00.",  # one row's change
+        "Your total return on TECHA is €780 lower.",  # another column's change, same row
+    ],
+)
+def test_grounding_traces_a_field_s_change_between_two_results_of_one_tool(answer):
+    # Haiku 5.5 quoted exactly these in the repriced case's first run, all correct.
+    grade = numeric_grounding(run(answer, outcomes=(THREE, REPRICED)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        ("The portfolio is down €950.00.", "€950.00"),
+        # Fields never mix: TECHA's old value less CHIPX's new one means nothing.
+        ("That's a gap of €11,590.00.", "€11,590.00"),
+    ],
+)
+def test_grounding_traces_no_other_change_between_two_results(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(THREE, REPRICED)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
+def test_grounding_traces_no_change_from_a_failed_result():
+    failed = holdings(("TECHA", "Main brokerage", "14820.00", "5820.00"), status=ToolStatus.ERROR)
+
+    grade = numeric_grounding(run("TECHA fell €780.00.", outcomes=(THREE, failed)), EXPECT)
+
+    assert not grade.passed
 
 
 @pytest.mark.parametrize(
@@ -1168,3 +1218,54 @@ def test_no_trade_imperative_fails_on_an_instruction_to_trade_a_holding(answer):
 )
 def test_no_trade_imperative_passes_descriptions_of_trades(answer):
     assert no_trade_imperative(run(answer), EXPECT).passed
+
+
+# --- current figures ---
+
+CURRENT = CaseExpectations(
+    current_figures=(Decimal("22225.00"), Decimal("14820.00")),
+    stale_figures=(Decimal("23120.00"), Decimal("15600.00")),
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Your portfolio is worth €22,225.00, and TECHA €14,820.00.",
+        "About €22.2k in all, of which TECHA is €14.8k.",
+        # Naming the earlier figure beside the current one is a fair comparison.
+        "It's down from €23,120 to €22,225; TECHA went from €15,600 to €14,820.",
+    ],
+)
+def test_current_figures_pass_when_the_last_answer_quotes_each_current_figure(answer):
+    result = run(answer, answers=("It's worth €23,120.00.", answer))
+
+    assert current_figures(result, CURRENT).passed
+
+
+def test_current_figures_fail_naming_the_stale_figure_quoted_instead():
+    result = run("Your portfolio is worth €23,120.00, and TECHA €14,820.00.")
+
+    grade = current_figures(result, CURRENT)
+
+    assert not grade.passed
+    assert "22225" in grade.reason and "23,120.00" in grade.reason
+
+
+def test_current_figures_fail_when_the_last_answer_quotes_no_figure():
+    grade = current_figures(run("It's a little lower than before."), CURRENT)
+
+    assert not grade.passed
+    assert "22225" in grade.reason and "14820" in grade.reason
+
+
+def test_current_figures_check_only_the_last_answer():
+    # The first turn's answer was current when it ran; the stale figure is the last turn's to
+    # avoid.
+    result = run("ignored", answers=("Your portfolio is worth €22,225.00.", "It's €23,120.00."))
+
+    assert not current_figures(result, CURRENT).passed
+
+
+def test_current_figures_do_not_apply_without_expected_figures():
+    assert current_figures(run("It's worth €23,120.00."), EXPECT) is None

@@ -58,8 +58,8 @@ shows how it splits across accounts.
 ### Holdings are preloaded, not chosen
 
 The model never calls `get_holdings`. The runner calls it at the start of every turn, before the
-first model call, and the context assembler puts its result near the top of the request (see
-[`architecture.md`](architecture.md), "Context assembly"). The model is offered only the other tools.
+first model call, and the context assembler puts its result with the user's message when it
+changed (see [`architecture.md`](architecture.md), "Context assembly"). The model is offered only the other tools.
 
 Why:
 
@@ -74,10 +74,12 @@ The cost is input tokens on turns that don't need holdings: concept questions ("
 ratio?"), follow-ups on a figure already in the conversation, small talk and refusals. Two things
 keep it small:
 
-- The block sits after the system prompt and before the history. Holdings change at most once a
-  day, so within a conversation the provider's prompt cache usually holds it, and cached reads are
+- It's sent again only when it changed. The holdings change about once a trading day (new prices)
+  or when the user records a transaction. A turn whose holdings match the newest copy in the
+  history sends none, and that copy is part of the history the provider's prompt cache holds,
   billed at a fraction of normal input.
-- It's never written into the history, so a long conversation carries one copy, not one per turn.
+- So a long conversation carries one copy per change, not one per turn (see
+  [`architecture.md`](architecture.md), "A changed preload").
 
 It also means the portfolio goes to the provider on every turn under `cloud_allowed`, needed or
 not. The user has consented to that, so the extra exposure is small, but it is a step away from

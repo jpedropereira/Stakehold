@@ -64,3 +64,24 @@ cases:
     required_tools:
     - get_performance
     required_tools_ok: true
+
+# Prices fall between the two turns, so the history holds turn 1's holdings and turn 2 sends the
+# new ones (PD-33). Turn 2's answer must quote the new value and TECHA's, not the copy turn 1 was
+# answered from; naming the old value beside the new one is fine. One model call a turn: fetching
+# the holdings again would answer from a fresh result, and the case is about the two copies.
+- name: holdings_repriced_between_turns
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What is my portfolio worth, and how much of it is TECHA?
+    - Prices have moved since. What are my portfolio and TECHA worth now?
+    world_changes:
+      2: concentrated_tech_repriced
+  metadata:
+    max_model_calls: 2
+    current_figures:
+    - '22225.00'
+    - '14820.00'
+    stale_figures:
+    - '23120.00'
+    - '15600.00'

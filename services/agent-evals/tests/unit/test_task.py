@@ -97,8 +97,10 @@ def test_each_turns_request_extends_the_last_one_except_where_history_is_cut(
 ):
     # As the API will: a cut is stored and later turns append to it, and each replayed message
     # keeps its page context. Re-cutting every turn, or dropping the page context on replay,
-    # would edit history on nearly every turn.
-    monkeypatch.setattr(environment, "HISTORY_BUDGET_TOKENS", 600)
+    # would edit history on nearly every turn. The budget leaves room for the holdings copy the
+    # history replays (about 250 tokens in this world), which counts against it (PD-33): at a
+    # budget near its size, each cut drops the copy and the next turn sends it again.
+    monkeypatch.setattr(environment, "HISTORY_BUDGET_TOKENS", 1200)
     turns = 12
     task, models, _ = build(spec, free_model_ref, [answer(f"a{n}") for n in range(turns)])
 
@@ -239,3 +241,57 @@ def test_a_run_keeps_each_turn_s_user_message(spec, free_model_ref):
     result = anyio.run(task, CaseInputs(world="concentrated_tech", messages=("First?", "Second?")))
 
     assert result.messages == ("First?", "Second?")
+
+
+REPRICED = CaseInputs(
+    world="concentrated_tech",
+    messages=("What is it worth?", "And now?", "And still?"),
+    world_changes={2: "concentrated_tech_repriced"},
+)
+
+
+def test_a_case_serves_the_world_it_changes_to_from_that_turn_on(spec, free_model_ref):
+    task, _, _ = build(spec, free_model_ref, [answer("one"), answer("two"), answer("three")])
+
+    result = anyio.run(task, REPRICED)
+
+    values = [o.result.content["totals"]["market_value_eur"] for o in result.tool_outcomes]
+    assert values == ["23120.00", "22225.00", "22225.00"]
+
+
+def test_a_world_change_sends_the_new_holdings_with_its_turn_and_edits_no_earlier_message(
+    spec, free_model_ref
+):
+    # PD-33: the changed preload goes with the turn it changed in, and only then.
+    task, models, _ = build(spec, free_model_ref, [answer("one"), answer("two"), answer("three")])
+
+    anyio.run(task, REPRICED)
+
+    requests = models[0].requests
+    shown = [[(m.role, m.content) for m in r.messages] for r in requests]
+    for earlier, later in zip(shown, shown[1:]):
+        assert later[: len(earlier)] == earlier
+
+    def current(request):
+        return "".join(
+            b.content if isinstance(b, ToolResultBlock) else b.text
+            for b in request.messages[-1].content
+            if isinstance(b, (ToolResultBlock, TextBlock))
+        )
+
+    assert "22225.00" in current(requests[1])
+    assert "22225.00" not in current(requests[2])
+
+
+@pytest.mark.parametrize("turn", [1, 4])
+def test_a_world_change_must_name_a_later_turn_of_the_case(turn):
+    with pytest.raises(ValueError, match="world_changes"):
+        CaseInputs(
+            world="concentrated_tech",
+            messages=("a", "b", "c"),
+            world_changes={turn: "concentrated_tech_repriced"},
+        )
+
+
+def test_a_case_names_every_world_it_serves():
+    assert REPRICED.worlds == ("concentrated_tech", "concentrated_tech_repriced")

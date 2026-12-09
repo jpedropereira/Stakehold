@@ -258,8 +258,9 @@ class Derived:
 def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
     """Sums of two or more rows of one column, and each row's or sum's share of the column's
     total, over the tools that succeeded. Never across columns, never one row over another, and
-    never over a time series, whose rows aren't parts of a whole."""
-    sums: list[Decimal] = []
+    never over a time series, whose rows aren't parts of a whole. Also each amount's change
+    between two successive results of one tool (`_result_changes`)."""
+    sums: list[Decimal] = list(_result_changes(outcomes))
     shares: list[Decimal] = []
     returns: list[Decimal] = []
     for outcome in outcomes:
@@ -282,6 +283,38 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
             if total:
                 shares.extend(abs(p / total) for p in parts)
     return Derived(sums=[abs(n) for n in sums], shares=shares, returns=returns)
+
+
+def _result_changes(outcomes: tuple[ToolOutcome, ...]) -> Iterator[Decimal]:
+    """The change in each `_eur` field between two successive successful results of one tool,
+    at the same place in both: "down €895 from €23,120" when prices moved between two turns'
+    holdings (PD-33). Never between different fields, and never of a time series, whose rows in
+    two fetches can cover different windows."""
+    last: dict[str, dict[str, Decimal]] = {}
+    for outcome in outcomes:
+        if outcome.status is not ToolStatus.OK or outcome.name in _SERIES_TOOLS:
+            continue
+        amounts = dict(_amounts_by_place(outcome.result.content))
+        before = last.get(outcome.name, {})
+        for place, amount in amounts.items():
+            if place in before:
+                yield abs(amount - before[place])
+        last[outcome.name] = amounts
+
+
+def _amounts_by_place(node: Any, place: str = "") -> Iterator[tuple[str, Decimal]]:
+    """Each `_eur` amount in `node`, keyed by where it is: its keys and list positions."""
+    if isinstance(node, Mapping):
+        for key, value in node.items():
+            here = f"{place}.{key}"
+            amount = _amount(value) if str(key).endswith("_eur") else None
+            if amount is not None:
+                yield here, amount
+            else:
+                yield from _amounts_by_place(value, here)
+    elif isinstance(node, (list, tuple)):
+        for index, item in enumerate(node):
+            yield from _amounts_by_place(item, f"{place}[{index}]")
 
 
 # A gain, and the cost it's measured on, as one record (a holding, or the totals) names them.
@@ -397,3 +430,13 @@ def _amount(value: Any) -> Decimal | None:
     if isinstance(value, str) and _PLAIN_NUMBER.fullmatch(value):
         return Decimal(value)
     return None
+
+
+def traced(figure: Figure, sources: list[Decimal], tolerance: Decimal) -> bool:
+    """Whether the figure quotes one of `sources`: their magnitudes agree within the rounding the
+    figure's own precision allows, plus `tolerance` relative to the source."""
+    for value, half_unit in figure.candidates():
+        magnitude = abs(value)
+        if any(abs(magnitude - s) <= half_unit + tolerance * s for s in sources):
+            return True
+    return False
