@@ -199,18 +199,52 @@ def _dates(node: Any) -> Iterator[date]:
 
 
 def _endpoints(node: Any) -> Any:
-    """`node` with each `rows` list cut to its first and last row."""
+    """`node` with each `rows` list cut to its first and last row, and to any row dated on
+    another table's first or last day.
+
+    The second is the period the call asked for: `get_performance` narrows its value series to
+    `start` and `end` but always returns the whole TWR history, so the TWR on the period's first
+    day sits inside its series. It's a few rows a call, not the filler between endpoints."""
+    return _cut(node, _endpoint_dates(node))
+
+
+def _cut(node: Any, dates: set[str]) -> Any:
     if isinstance(node, Mapping):
         cut = {}
         for key, value in node.items():
             if key == "rows" and isinstance(value, (list, tuple)) and len(value) > 2:
-                cut[key] = [value[0], value[-1]]
+                last = len(value) - 1
+                cut[key] = [
+                    row for i, row in enumerate(value) if i in (0, last) or _row_date(row) in dates
+                ]
             else:
-                cut[key] = _endpoints(value)
+                cut[key] = _cut(value, dates)
         return cut
     if isinstance(node, (list, tuple)):
-        return [_endpoints(item) for item in node]
+        return [_cut(item, dates) for item in node]
     return node
+
+
+def _endpoint_dates(node: Any) -> set[str]:
+    """The dates of the first and last row of every table in `node`."""
+    dates: set[str] = set()
+    if isinstance(node, Mapping):
+        rows = node.get("rows")
+        if isinstance(rows, (list, tuple)) and rows:
+            dates.update(d for d in (_row_date(rows[0]), _row_date(rows[-1])) if d is not None)
+        for value in node.values():
+            dates |= _endpoint_dates(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            dates |= _endpoint_dates(item)
+    return dates
+
+
+def _row_date(row: Any) -> str | None:
+    """A table row's date: its first cell, when that's an ISO date."""
+    if isinstance(row, (list, tuple)) and row and isinstance(row[0], str):
+        return row[0] if _ISO_DATE.fullmatch(row[0]) else None
+    return None
 
 
 def _walk(node: Any) -> Iterator[Decimal]:
@@ -250,8 +284,9 @@ class Derived:
 
     sums: list[Decimal]
     shares: list[Decimal]
-    # A TWR growth factor g at a series endpoint, as the return g - 1, and a gain over the cost
-    # in the same record: also only a percentage.
+    # A TWR growth factor g at a series endpoint or the period's start, as the return g - 1,
+    # the return between two of those, and a gain over the cost in the same record: also only a
+    # percentage.
     returns: list[Decimal]
 
 
@@ -267,7 +302,7 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
         if outcome.status is not ToolStatus.OK:
             continue
         if outcome.name in _SERIES_TOOLS:
-            returns.extend(abs(g - 1) for g in _growth_endpoints(outcome.result.content))
+            returns.extend(_twr_returns(_endpoints(outcome.result.content)))
             sums.extend(_endpoint_changes(outcome.result.content))
             continue
         returns.extend(_gains_on_cost(outcome.result.content))
@@ -377,23 +412,31 @@ def _endpoint_changes(node: Any) -> Iterator[Decimal]:
             yield from _endpoint_changes(item)
 
 
-def _growth_endpoints(node: Any) -> Iterator[Decimal]:
-    """The first and last `twr_growth` of each table in `node` (a `columns`/`rows` mapping), the
-    same endpoints `source_numbers` keeps of a series."""
+def _twr_returns(node: Any) -> Iterator[Decimal]:
+    """Returns from each TWR table in `node`, already cut to its endpoints and the period's rows
+    (`_endpoints`): each growth factor g as g - 1, the return since the series' base, and each
+    later row's growth over an earlier one's less 1, the return between them ("1.6125 over
+    1.5444, 4.4% over the period")."""
     if isinstance(node, Mapping):
         columns, rows = node.get("columns"), node.get("rows")
         if isinstance(columns, (list, tuple)) and "twr_growth" in columns and rows:
             index = list(columns).index("twr_growth")
-            for row in (rows[0], rows[-1]) if len(rows) > 1 else (rows[0],):
-                if isinstance(row, (list, tuple)) and len(row) > index:
-                    growth = _amount(row[index])
-                    if growth is not None:
-                        yield growth
+            growths = [
+                g
+                for row in rows
+                if isinstance(row, (list, tuple)) and len(row) > index
+                for g in [_amount(row[index])]
+                if g is not None
+            ]
+            yield from (abs(g - 1) for g in growths)
+            for earlier, later in combinations(growths, 2):
+                if earlier:
+                    yield abs(later / earlier - 1)
         for value in node.values():
-            yield from _growth_endpoints(value)
+            yield from _twr_returns(value)
     elif isinstance(node, (list, tuple)):
         for item in node:
-            yield from _growth_endpoints(item)
+            yield from _twr_returns(item)
 
 
 def _columns(node: Any, path: str = "") -> dict[str, list[Decimal]]:
