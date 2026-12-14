@@ -136,7 +136,7 @@ and `service.issue_delegated_token`.
   next to the verifier ([shared doc](../../shared/docs/architecture.md)), and `delegation.py` and
   `signing.py` import them. A unit test mints a token here and runs it through that verifier.
 - **One scope per token.** `POST /tokens/delegate` takes an optional `{"scope": ...}`. The
-  default is `portfolio:read`. `consent:write` (PD-26) and `model_preference:write` (PD-34) each
+  default is `portfolio:read`. `consent:write` (PD-26) and `model_preference:write` (PD-34) and `preferences:write` (PD-28) each
   have only `agent` as their audience. An unsupported scope is a 422. The scope-to-audience
   mapping lives in `shared` as `AUDIENCE_BY_SCOPE`.
 - **EdDSA (Ed25519), not HMAC.** With a shared HMAC key every verifier could mint tokens too, so

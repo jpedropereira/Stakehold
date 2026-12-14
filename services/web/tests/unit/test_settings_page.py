@@ -72,6 +72,16 @@ class FakeAgentClient:
         self.model_saved: list[tuple] = []
         self.model_read_error = None
         self.model_write_error = None
+        self.language = "en"
+        self.lose_language_response = False
+
+    async def get_reply_language(self, *, token):
+        return self.language
+
+    async def set_reply_language(self, *, token, language):
+        self.language = language
+        if self.lose_language_response:
+            raise AgentUnavailable("lost response")
 
     async def get_consent(self, *, token):
         if self.get_error:
@@ -535,3 +545,38 @@ def test_model_state_can_be_unavailable_while_consent_is_available(client, fake_
     assert _checked(html) == ["off"]
     assert 'value="default"' not in html
     assert "Saved." not in html
+
+
+def test_reply_language_saves_independently_of_consent(client, fake_auth, fake_agent):
+    assert "Português" in client.get("/settings/pedro").text
+    response = client.post(
+        "/settings/pedro/reply-language",
+        data={"reply_language": "pt", "csrf_token": CSRF_TOKEN},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings/pedro?language_saved=1"
+    assert fake_agent.language == "pt"
+    assert fake_agent.state.policy == "off"
+    assert fake_auth.scopes[-1] == "preferences:write"
+
+
+@pytest.mark.parametrize(("language", "csrf"), [("fr", CSRF_TOKEN), ("pt", "invalid")])
+def test_bad_language_submission_does_not_save(client, fake_agent, language, csrf):
+    response = client.post(
+        "/settings/pedro/reply-language",
+        data={"reply_language": language, "csrf_token": csrf},
+    )
+    assert response.status_code == 400
+    assert fake_agent.language == "en"
+
+
+def test_language_save_recovers_a_lost_response(client, fake_agent):
+    fake_agent.lose_language_response = True
+    response = client.post(
+        "/settings/pedro/reply-language",
+        data={"reply_language": "pt", "csrf_token": CSRF_TOKEN},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert fake_agent.language == "pt"

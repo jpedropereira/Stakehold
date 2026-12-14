@@ -78,6 +78,7 @@ class AgentSpec:
     # SHA-256 hex of the prompt file the text came from. Every run records it (on its root span
     # and its start log line now, in `runs.prompt_hash` once runs are persisted).
     prompt_hash: str | None = None
+    uses_reply_language: bool = False
 
     def __post_init__(self) -> None:
         both = sorted(set(self.offered_tools) & set(self.preloaded_tools))

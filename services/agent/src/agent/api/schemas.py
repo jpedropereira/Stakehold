@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from agent.consent.domain import TEXT_VERSION_MAX, Policy
+from agent.preferences.language import ReplyLanguage
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 # The composer's maxlength in web matches this (services/web/docs/chat-ui.md).
@@ -148,3 +149,7 @@ class ModelPreferenceOut(BaseModel):
     preferred_model_id: str | None
     default_model_id: str
     options: list[ModelOptionOut]
+
+
+class ReplyLanguageSetting(_Strict):
+    reply_language: ReplyLanguage

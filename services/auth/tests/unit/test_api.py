@@ -564,10 +564,10 @@ def test_a_delegated_token_verifies_against_the_published_jwks(client, audience)
     assert _verify(token, jwks, audience=audience)["sub"] == user_id
 
 
-# --- consent:write tokens (PD-26) ---------------------------------------------
+# --- settings write tokens ---------------------------------------------
 
 
-@pytest.mark.parametrize("scope", ["consent:write", "model_preference:write"])
+@pytest.mark.parametrize("scope", ["consent:write", "model_preference:write", "preferences:write"])
 def test_delegate_mints_an_agent_write_token_only_when_asked(client, scope):
     test_client, settings = client
     _signup(test_client, settings)

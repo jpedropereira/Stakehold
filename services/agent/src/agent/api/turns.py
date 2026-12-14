@@ -43,6 +43,8 @@ from agent.models.port import ChatModel
 from agent.models.types import Message, Role, TextBlock
 from agent.observability.usage import UsageRecorder
 from agent.personas.spec import AgentSpec
+from agent.preferences.language import ReplyLanguage
+from agent.preferences.service import PreferenceService
 from agent.runtime import events as ev
 from agent.runtime.runner import AgentRunner, raised_at
 from agent.tools.base import ToolContext
@@ -69,6 +71,7 @@ class Chat:
     conversations: ConversationService
     consent: ConsentService
     model_preferences: ModelPreferenceService
+    preferences: PreferenceService
     catalogue: Catalogue
     personas: Mapping[str, AgentSpec]
     registry: ToolRegistry
@@ -112,6 +115,10 @@ async def prepare(
             else ev.NoPermittedModel(policy=policy.value)
         )
 
+    language = None
+    if entry is not None and spec.uses_reply_language:
+        language = await chat.preferences.get(user_id)
+
     started = await chat.conversations.start_run(
         user_id,
         conversation_id,
@@ -122,6 +129,7 @@ async def prepare(
             adapter=None if entry is None else entry.adapter,
             # NULL when the run ends before a prompt is assembled (docs/schema.md).
             prompt_hash=None if entry is None else spec.prompt_hash,
+            reply_language=None if language is None else language.value,
             page_context=page_context,
         ),
     )
@@ -135,6 +143,7 @@ async def prepare(
         refusal=refusal,
         ctx=ToolContext(user_id=user_id, token=SecretStr(caller.token), page_context=page_context),
         text=text,
+        reply_language=language or ReplyLanguage.ENGLISH,
     )
     if refusal is None:
         try:
@@ -170,6 +179,7 @@ class PreparedTurn:
     refusal: ev.AgentEvent | None
     ctx: ToolContext = field(repr=False)
     text: str = field(repr=False)
+    reply_language: ReplyLanguage = ReplyLanguage.ENGLISH
     history: tuple[Message, ...] = field(default=(), repr=False)
     history_first_seq: int = 0
     reasoning_from_seq: int | None = None
@@ -300,6 +310,7 @@ class PreparedTurn:
             run_id=self.run_id,
             conversation_id=self.conversation_id,
             user_message=self.text,
+            reply_language=self.reply_language,
             history=self.history,
             page_context=self.ctx.page_context,
             history_first_seq=self.history_first_seq,

@@ -1,7 +1,8 @@
 """agent's routes.
 
 `health_router` is open, for the container healthcheck. `consent_write_router` saves consent, under
-a scope of its own. `router` carries `authenticate` on every
+a scope of its own. `preferences_write_router` saves settings under a separate scope.
+`router` carries `authenticate` on every
 route, so a route added to it can't forget the check. Its routes are the chat API web calls
 (docs/architecture.md, "The HTTP API"), and the user's AI-processing consent, which web's
 settings screen reads and sets. Each user sees only their own conversations: the user is
@@ -13,13 +14,19 @@ import logging
 from uuid import UUID
 
 from agent.api import turns
-from agent.api.deps import Caller, authenticate, authenticate_consent_write
+from agent.api.deps import (
+    Caller,
+    authenticate,
+    authenticate_consent_write,
+    authenticate_preferences_write,
+)
 from agent.api.schemas import (
     ConsentOut,
     ConversationDetail,
     ConversationOut,
     CreateConversation,
     PostMessage,
+    ReplyLanguageSetting,
     SetConsent,
     TurnOut,
 )
@@ -39,6 +46,7 @@ health_router = APIRouter()
 router = APIRouter(dependencies=[Depends(authenticate)])
 # Its own router: `router`'s check wants the read scope, which the consent token doesn't carry.
 consent_write_router = APIRouter(dependencies=[Depends(authenticate_consent_write)])
+preferences_write_router = APIRouter(dependencies=[Depends(authenticate_preferences_write)])
 
 # The schema the connecting role resolves first, then each table, as portfolio's /health does.
 # `agent db init` names the schema after the role in AGENT_DATABASE_URL (`agent` in every
@@ -190,3 +198,22 @@ async def set_consent(
         caller.user_id, body.policy, text_version=body.text_version
     )
     return _consent_out(change)
+
+
+@router.get("/settings/reply-language")
+async def get_reply_language(
+    request: Request, caller: Caller = Depends(authenticate)
+) -> ReplyLanguageSetting:
+    chat: turns.Chat = request.app.state.chat
+    return ReplyLanguageSetting(reply_language=await chat.preferences.get(caller.user_id))
+
+
+@preferences_write_router.put("/settings/reply-language")
+async def set_reply_language(
+    body: ReplyLanguageSetting,
+    request: Request,
+    caller: Caller = Depends(authenticate_preferences_write),
+) -> ReplyLanguageSetting:
+    chat: turns.Chat = request.app.state.chat
+    await chat.preferences.save(caller.user_id, body.reply_language)
+    return body

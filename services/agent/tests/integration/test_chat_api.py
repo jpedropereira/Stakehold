@@ -954,3 +954,46 @@ async def test_preference_has_its_own_scope_and_is_per_user(
     assert (await client.get(_PREFERENCE_PATH, headers=headers)).json()[
         "preferred_model_id"
     ] == _OPUS
+
+
+async def test_reply_language_is_scoped_and_changes_the_next_run(
+    client, headers, write_headers, signer, models, allowed, pg_connect
+):
+    path = "/settings/reply-language"
+    portuguese = {"reply_language": "pt"}
+    english = {"reply_language": "en"}
+    token = signer.mint(scope="preferences:write", aud=["agent"])
+    preferences_headers = {**headers, "Authorization": f"Bearer {token}"}
+    assert (await client.get(path, headers=headers)).json() == english
+    assert (await client.put(path, headers=headers, json=portuguese)).status_code == 401
+    assert (await client.put(path, headers=write_headers, json=portuguese)).status_code == 401
+    assert (await client.get("/consent", headers=preferences_headers)).status_code == 401
+    assert (
+        await client.put(path, headers=preferences_headers, json={"reply_language": "fr"})
+    ).status_code == 422
+
+    conversation_id = await new_conversation(client, headers)
+    models.run(answer("English answer."))
+    assert (await send(client, headers, conversation_id)).status_code == 200
+    assert models.last.requests[0].system[1].text == "Reply language: English."
+
+    assert (
+        await client.put(path, headers=preferences_headers, json=portuguese)
+    ).json() == portuguese
+    assert (await client.get(path, headers=headers)).json() == portuguese
+    other_token = signer.mint(sub=str(uuid.uuid4()))
+    other_headers = {**headers, "Authorization": f"Bearer {other_token}"}
+    assert (await client.get(path, headers=other_headers)).json() == english
+
+    models.run(tool_step(ToolCall("risk", "get_risk", {})), answer("Resposta em português."))
+    assert (
+        await send(client, headers, conversation_id, text="What is my risk?")
+    ).status_code == 200
+    assert len(models.last.requests) == 2
+    for request in models.last.requests:
+        assert request.system[1].text.startswith("Reply language: Portuguese")
+    with pg_connect() as conn:
+        assert conn.execute(
+            "SELECT reply_language FROM runs WHERE conversation_id = %s ORDER BY id",
+            (conversation_id,),
+        ).fetchall() == [("en",), ("pt",)]

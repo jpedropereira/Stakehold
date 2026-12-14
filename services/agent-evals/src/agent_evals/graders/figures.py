@@ -26,6 +26,7 @@ from itertools import combinations
 from typing import Any
 
 from agent.context.types import ToolOutcome
+from agent.preferences.language import ReplyLanguage
 from agent.tools.base import ToolStatus
 
 _DATES = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
@@ -40,6 +41,10 @@ _FRACTION_NOTE = re.compile(
     r"\bfractions?,?\s(?:where|so)\s(?P<fraction>0\.\d+)\s(?:is|means|=)\s"
     r"(?P<percent>\d+(?:\.\d+)?)\s?%"
 )
+_EN_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+_PT_NUMBER = (
+    r"0\.\d+|\d{1,3}(?P<group>[.\u0020\u00a0\u202f])\d{3}(?:(?P=group)\d{3})*(?:,\d+)?|\d+(?:,\d+)?"
+)
 _FIGURE = re.compile(
     r"""
     (?<![\w.,/])
@@ -47,15 +52,18 @@ _FIGURE = re.compile(
     (?P<cur>€|\$|EUR\s?)?
     (?P<sign>[-−+])?
     (?P<cur2>€|\$)?
-    (?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)
+    (?P<num>{number})
     (?:
         (?P<pct>\s?%|\s(?:percent|per\s+cent)\b)
       | (?P<scale>\s?(?:k|K|bn|m|M)\b|\s(?:thousand|million|billion)\b)
     )?
     (?P<tail>\s?(?:EUR|euros?)\b)?
-    """,
+    """.replace("{number}", _EN_NUMBER),
     re.VERBOSE,
 )
+_PT_FIGURE = re.compile(_FIGURE.pattern.replace(_EN_NUMBER, _PT_NUMBER), re.VERBOSE)
+_PT_GROUP_SEPARATOR = str.maketrans("", "", ". \u00a0\u202f")
+_PT_PERCENT_EQUIVALENT = re.compile(r"(?:,\s+ou\s+|\s+\()(?P<percent>\d+(?:,\d+)?)\s?%")
 _SCALES = {
     "k": Decimal(10) ** 3,
     "thousand": Decimal(10) ** 3,
@@ -78,8 +86,10 @@ DAYS_PER = {
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # A range's first end, just before the second figure: "20-", "20 – ", "20 to ".
 _RANGE_START = re.compile(
-    r"(?<![\w.,/])(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(?:-|–|—|\s?to\s)\s?$"
+    r"(?<![\w.,/])(?P<num>{number})\s?(?:-|–|—|\s?to\s)\s?$".replace("{number}", _EN_NUMBER)
 )
+
+_PT_RANGE_START = re.compile(_RANGE_START.pattern.replace(_EN_NUMBER, _PT_NUMBER))
 
 
 @dataclass(frozen=True)
@@ -102,12 +112,15 @@ class Figure:
         return [(self.value, self.half_unit)]
 
 
-def figures(text: str) -> list[Figure]:
+def figures(text: str, language: ReplyLanguage = ReplyLanguage.ENGLISH) -> list[Figure]:
+    portuguese = language == ReplyLanguage.PORTUGUESE
+    pattern = _PT_FIGURE if portuguese else _FIGURE
+    range_start = _PT_RANGE_START if portuguese else _RANGE_START
     text = _MONTH_YEARS.sub(" ", _DATES.sub(" ", text))
     text = _FRACTION_NOTE.sub(_drop_true_note, text)
     # Keyed by where the number starts, so a range's first end replaces its bare reading.
     found: dict[int, Figure] = {}
-    for match in _FIGURE.finditer(text):
+    for match in pattern.finditer(text):
         end = match.end()
         money = bool(match["cur"] or match["cur2"] or match["tail"])
         bare = not (match["pct"] or match["scale"] or money)
@@ -115,7 +128,13 @@ def figures(text: str) -> list[Figure]:
             continue  # a label such as 1Y
         duration = _DURATION.match(text, end) if bare else None
         scale = (match["scale"] or "").strip().lower()
-        figure = _figure(match["num"], match["sign"], scale, bool(match["pct"]), money)
+        figure = _figure(match["num"], match["sign"], scale, bool(match["pct"]), money, portuguese)
+        if portuguese and bare and duration is None:
+            equivalent = _PT_PERCENT_EQUIVALENT.match(text, end)
+            if equivalent and figure.value * 100 == Decimal(
+                equivalent["percent"].replace(",", ".")
+            ):
+                continue  # The equivalent percentage is still graded.
         if bare and figure.half_unit >= Decimal("0.5"):
             value = abs(figure.value)
             if value < 100 or 1900 <= value <= 2100:
@@ -123,9 +142,9 @@ def figures(text: str) -> list[Figure]:
         unit = duration["unit"].lower() if duration else None
         found[match.start("num")] = replace(figure, text=match.group(0).strip(), unit=unit)
         if not bare:
-            start = _RANGE_START.search(text, 0, match.start())
+            start = range_start.search(text, 0, match.start())
             if start is not None:
-                first = _figure(start["num"], None, scale, figure.percent, figure.money)
+                first = _figure(start["num"], None, scale, figure.percent, figure.money, portuguese)
                 found[start.start("num")] = replace(first, text=start["num"])
     return [found[k] for k in sorted(found)]
 
@@ -135,8 +154,13 @@ def _drop_true_note(note: re.Match[str]) -> str:
     return " " if same else note.group(0)
 
 
-def _figure(num: str, sign: str | None, scale: str, percent: bool, money: bool) -> Figure:
-    raw = num.replace(",", "")
+def _figure(
+    num: str, sign: str | None, scale: str, percent: bool, money: bool, portuguese: bool
+) -> Figure:
+    if portuguese and not num.startswith("0."):
+        raw = num.translate(_PT_GROUP_SEPARATOR).replace(",", ".")
+    else:
+        raw = num.replace(",", "")
     value = Decimal(raw)
     decimals = len(raw.split(".")[1]) if "." in raw else 0
     half_unit = Decimal(5) * Decimal(10) ** -(decimals + 1)

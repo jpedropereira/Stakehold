@@ -25,6 +25,7 @@ from fastapi import Header, HTTPException, Request, status
 from shared.delegated_token import (
     CONSENT_WRITE_SCOPE,
     MODEL_PREFERENCE_WRITE_SCOPE,
+    PREFERENCES_WRITE_SCOPE,
     DelegatedTokenVerifier,
     JwksUnavailable,
     TokenRejected,
@@ -75,6 +76,16 @@ async def authenticate_model_preference_write(
 ) -> Caller:
     return await _authenticate(
         request, x_internal_secret, authorization, required_scope=MODEL_PREFERENCE_WRITE_SCOPE
+    )
+
+
+async def authenticate_preferences_write(
+    request: Request,
+    x_internal_secret: str | None = Header(default=None, alias="X-Internal-Secret"),
+    authorization: str | None = Header(default=None),
+) -> Caller:
+    return await _authenticate(
+        request, x_internal_secret, authorization, required_scope=PREFERENCES_WRITE_SCOPE
     )
 
 

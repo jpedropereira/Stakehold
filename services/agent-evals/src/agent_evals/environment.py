@@ -13,6 +13,7 @@ from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
 from agent.context.types import StoredPreload, ToolOutcome, TurnInput
 from agent.models.types import Message, Role, TextBlock
+from agent.preferences.language import ReplyLanguage
 from agent.tools.base import ToolContext
 from agent.tools.portfolio_read import portfolio_read_tools
 from agent.tools.registry import ToolRegistry
@@ -59,7 +60,12 @@ class EvalConversation:
         self._reasoning_from_seq: int | None = None
 
     def turn(
-        self, *, run_id: int, message: str, page_context: Mapping[str, Any] | None
+        self,
+        *,
+        run_id: int,
+        message: str,
+        page_context: Mapping[str, Any] | None,
+        reply_language: ReplyLanguage = ReplyLanguage.ENGLISH,
     ) -> TurnInput:
         """The next turn's input, from the stored cut on. A cut it makes is stored for the turns
         after it, as the driver does; this turn is run on the history it was given."""
@@ -67,6 +73,7 @@ class EvalConversation:
             run_id=run_id,
             conversation_id=self.conversation_id,
             user_message=message,
+            reply_language=reply_language,
             history=tuple(self._messages[self._cut_seq :]),
             page_context=page_context,
             history_first_seq=self._cut_seq,

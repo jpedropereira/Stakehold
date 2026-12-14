@@ -32,6 +32,8 @@ from pydantic_ai.usage import RunUsage
 JUDGE_MODEL = "anthropic:claude-haiku-5-5"
 # The verdict is a quote, a sentence and a word; this only stops a runaway reply.
 MAX_OUTPUT_TOKENS = 400
+# Haiku has exhausted the English budget while writing Portuguese verdicts.
+PORTUGUESE_OUTPUT_TOKENS = 800
 # What the estimate expects a verdict to cost in output: the structured-output call and its
 # arguments, with room for a long quote.
 EXPECTED_OUTPUT_TOKENS = 150
@@ -85,7 +87,11 @@ class Judge:
             self.config.model,
             output_type=VoiceVerdict,
             instructions=self.rubric.instructions(dimension),
-            model_settings={"max_tokens": MAX_OUTPUT_TOKENS},
+            model_settings={
+                "max_tokens": (
+                    PORTUGUESE_OUTPUT_TOKENS if self.rubric.ref == "voice/v2" else MAX_OUTPUT_TOKENS
+                )
+            },
         )
         result = await agent.run(_prompt(message, reply))
         cost = cost_usd(usage_of(result.usage), self.config.model_ref.pricing)
@@ -130,7 +136,9 @@ def estimate_call_cost(
 ) -> Decimal:
     """One judge call: its instructions and input by length, and an expected verdict's output."""
     chars = len(rubric.instructions(dimension)) + len(_prompt(message, reply))
-    usage = Usage(input_tokens=chars // CHARS_PER_TOKEN, output_tokens=EXPECTED_OUTPUT_TOKENS)
+    # Budget up to the cap for Portuguese, where verdicts have reached the previous limit.
+    output_tokens = PORTUGUESE_OUTPUT_TOKENS if rubric.ref == "voice/v2" else EXPECTED_OUTPUT_TOKENS
+    usage = Usage(input_tokens=chars // CHARS_PER_TOKEN, output_tokens=output_tokens)
     return cost_usd(usage, model_ref.pricing)
 
 

@@ -46,6 +46,12 @@ class UnconfiguredAgentClient:
         raise AgentNotConfigured(_REASON)
         yield  # pragma: no cover -- makes this a generator, as asynccontextmanager needs
 
+    async def get_reply_language(self, *, token: str) -> str:
+        raise AgentNotConfigured(_REASON)
+
+    async def set_reply_language(self, *, token: str, language: str) -> None:
+        raise AgentNotConfigured(_REASON)
+
     async def get_consent(self, *, token: str) -> ConsentState:
         raise AgentNotConfigured(_REASON)
 
