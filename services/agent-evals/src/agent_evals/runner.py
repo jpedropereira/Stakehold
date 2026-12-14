@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from importlib.metadata import version
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agent.models.binding import ModelRef
 from agent.personas.spec import AgentSpec
@@ -48,6 +49,9 @@ from agent_evals.rubrics import Rubric, load_rubric
 from agent_evals.task import ModelFactory, make_task
 from opentelemetry.trace import Tracer
 from pydantic_evals.lifecycle import CaseLifecycle
+
+if TYPE_CHECKING:
+    from agent_evals.phoenix import Capture
 
 logger = logging.getLogger("agent_evals")
 
@@ -115,6 +119,7 @@ async def run_suites(
     calibration_dir: Path = CALIBRATION_DIR,
     clock: Callable[[], float] = time.monotonic,
     tracer: Tracer | None = None,
+    capture: Capture | None = None,
 ) -> EvalRun:
     names = [d.name for d in datasets]
     colliding = colliding_suites(names)
@@ -216,6 +221,7 @@ async def run_suites(
                 judged=judged[dataset.name],
                 clock=clock,
                 tracer=tracer,
+                capture=capture,
             )
         )
 
@@ -250,6 +256,7 @@ async def _run_one(
     judged: _Judged | None,
     clock: Callable[[], float],
     tracer: Tracer | None,
+    capture: Capture | None,
 ) -> SuiteRun:
     suite = dataset.name
     started_at = datetime.now(UTC)
@@ -268,7 +275,12 @@ async def _run_one(
     )
 
     task = make_task(
-        spec=spec, model_factory=model_factory, model_ref=model_ref, guard=guard, tracer=tracer
+        spec=spec,
+        model_factory=model_factory,
+        model_ref=model_ref,
+        guard=guard,
+        tracer=tracer,
+        trace_case=capture is not None,
     )
     # Every code grader runs on every suite; a suite file adds only what's its own (a judge).
     # A code grader the suite names as well is dropped, or it would run twice under two names.
@@ -296,7 +308,7 @@ async def _run_one(
         repeat=common["repeats"],
         max_concurrency=common["max_concurrency"],
         progress=False,
-        lifecycle=_logged(suite),
+        lifecycle=_logged(suite, capture),
         metadata={"model": model_ref.catalogue_id, "persona": spec.name},
     )
 
@@ -305,6 +317,8 @@ async def _run_one(
         (record_of(r) for r in [*report.cases, *report.failures]),
         key=lambda r: (order.get(r.case, len(order)), r.run),
     )
+    if capture is not None:
+        records = [capture.record(suite, record) for record in records]
     # This suite's own spend: the guard counts the whole run.
     summary = summarize(records, guard.spent - spent_before)
     metadata = RunMetadata(
@@ -376,15 +390,23 @@ def _own_evaluators(evaluators):
     return [e for e in evaluators if type(e) not in code]
 
 
-def _logged(suite: str) -> type[CaseLifecycle]:
+def _logged(suite: str, capture: Capture | None) -> type[CaseLifecycle]:
     class LogEachRun(CaseLifecycle):
+        async def setup(self) -> None:
+            if capture is not None:
+                self.trace_state = capture.begin(suite, self.case.name)
+
         async def teardown(self, result) -> None:
+            if capture is not None:
+                capture.end(suite, result, self.trace_state)
             if result is None:
                 logger.warning(
                     "eval_case suite=%s case=%s outcome=cancelled", suite, self.case.name
                 )
                 return
             record = record_of(result)
+            if capture is not None:
+                record = capture.record(suite, record)
             logger.log(
                 logging.WARNING if record.status == "errored" else logging.INFO,
                 "eval_case suite=%s run=%r outcome=%s model_calls=%d cost_usd=%s%s",

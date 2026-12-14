@@ -230,6 +230,7 @@ class AgentRunner:
         on_step: Callable[[Step], None] | None = None,
         on_preload: Callable[[tuple[ToolOutcome, ...]], None] | None = None,
         on_trace: Callable[[bytes | None], None] | None = None,
+        trace_parent: Context | None = None,
     ) -> AsyncIterator[ev.AgentEvent]:
         """Run one turn. Closing the iterator early (the client went away) aborts the run: the
         attempt in progress is recorded as `aborted` and no terminal event is sent.
@@ -244,14 +245,14 @@ class AgentRunner:
         (`ContextAssembler.preload_to_show`). A persona without preloads hands over nothing.
 
         `on_trace` receives the root span's trace ID before the first event, or None when no trace
-        was created.
+        was created. A driver may group turns by supplying a parent trace context.
         """
         sink = on_step or (lambda _step: None)
         preload_sink = on_preload or (lambda _outcomes: None)
         state = _Turn(run_id=turn.run_id, user_id=ctx.user_id, started=self._clock())
         root = self._tracer.start_span(
             f"{sc.OPERATION_INVOKE_AGENT} {self._spec.name}",
-            context=Context(),
+            context=trace_parent if trace_parent is not None else Context(),
             kind=SpanKind.INTERNAL,
             attributes={
                 sc.GEN_AI_OPERATION_NAME: sc.OPERATION_INVOKE_AGENT,

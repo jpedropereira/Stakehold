@@ -54,6 +54,22 @@ this package drives that service's runner directly.
 | `baseline.py` | A baseline from a report, and `compare` with its noise rule |
 | `cli.py` | `agent-evals run`, `baseline`, `compare`, `calibrate`, `calibrate-pairwise` and `pairwise` |
 
+## Local Phoenix experiments
+
+`run --phoenix` preflights the authenticated REST API, then uses the existing local runner,
+suite validation, graders, and cost guard. The case lifecycle starts a dedicated trace for
+each repeat. The eval driver supplies its parent context to each Pedro turn and associates it
+with the finished Pydantic Evals result, including case failures. The same run produces the
+ordinary reports and a private, versioned upload bundle with credential-redacted synthetic
+spans. The free offline workflow has no Phoenix dependency.
+
+The publisher groups comparisons by suite and dataset hash. It creates a Phoenix experiment
+with the model and prompt hash, imports the captured OTLP spans into the experiment's trace
+project, and uses the REST API to record repeat outputs, errors, and grade annotations.
+`publish <run-dir>` locks that directory, looks up the persisted publication ID, and resumes
+the upload using the same trace and span IDs. It never constructs a provider client. Phoenix
+owns its datasets, experiments, and spans. The local reports still drive the committed baselines.
+
 ## What this is
 
 The **offline evals** for the agents in `agent`, Pedro first. They're built on an existing
