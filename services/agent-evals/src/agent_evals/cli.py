@@ -7,8 +7,8 @@ estimate is over the ceiling, and stops starting cases once actual spend reaches
 paths go to stdout; progress and errors go to stderr (`shared.logging_config`). A setup error is
 one line on stderr and exit code 1, not a traceback.
 
-No `.env` is read. The provider key, and the OTLP endpoint and headers for tracing, come from
-the environment the user runs this in; `run` says at start where its spans go.
+No `.env` is read. Ordinary runs use provider and OTLP settings from the environment.
+Phoenix mode uses a dedicated local settings file and saves a bundle for `publish`.
 
 `baseline` and `compare` read reports only: they're free and call no model. `calibrate` calls the
 judge model, so it's paid like `run`, under the same kind of ceiling, and so are
@@ -18,7 +18,10 @@ judge model, so it's paid like `run`, under the same kind of ceiling, and so are
 import argparse
 import json
 import os
+import shlex
 import sys
+from contextlib import nullcontext
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -106,6 +109,9 @@ def _run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    spec = build_spec()
+    if args.model is None:
+        args.model = spec.model_policy.models[0]
     try:
         entry = catalogue.load_catalogue(catalogue.DEFAULT_CATALOGUE_PATH).get(args.model)
     except catalogue.UnknownModel:
@@ -115,7 +121,6 @@ def _run(args: argparse.Namespace) -> int:
         print(f"agent-evals run: the model catalogue is invalid: {exc}", file=sys.stderr)
         return 1
 
-    spec = build_spec()
     listed = spec.model_policy.models
     if listed and entry.id not in listed and not args.off_policy_model:
         # Refused here, before any model is built: the runner would refuse every case anyway.
@@ -167,12 +172,59 @@ def _run(args: argparse.Namespace) -> int:
         print(f"agent-evals run: {exc}", file=sys.stderr)
         return 1
 
-    # One client for the whole run: the adapter holds no per-conversation state.
-    model = build_chat_model(entry)
-    traces = otlp_provider("agent-evals")
-    print(_tracing_line(traces is not None), file=sys.stderr)
+    from agent_evals.phoenix import (
+        Capture,
+        PhoenixError,
+        Publisher,
+        Settings,
+        phoenix_client,
+    )
 
-    async def run():
+    settings = None
+    capture = None
+    if args.phoenix:
+        try:
+            settings = Settings.load(running=True)
+            with phoenix_client(settings) as client:
+                Publisher(settings, client).check()
+        except PhoenixError as exc:
+            print(f"agent-evals run: {exc}", file=sys.stderr)
+            return 1
+        capture = Capture(settings)
+
+    async def evaluate():
+        if settings is None:
+            return await run(build_chat_model(entry), judge)
+
+        from anthropic import AsyncAnthropic
+        from pydantic_ai.models.anthropic import AnthropicModel
+        from pydantic_ai.providers.anthropic import AnthropicProvider
+
+        async with AsyncAnthropic(
+            api_key=settings.anthropic_key, base_url="https://api.anthropic.com", max_retries=0
+        ) as client:
+            configured_judge = judge
+            if judge is not None:
+                configured_judge = replace(
+                    judge,
+                    model=AnthropicModel(
+                        judge.model_ref.model_name,
+                        provider=AnthropicProvider(anthropic_client=client),
+                    ),
+                )
+            return await run(build_chat_model(entry, client=client), configured_judge)
+
+    traces = capture.provider if capture is not None else otlp_provider("agent-evals")
+    print(
+        (
+            "agent-evals run: saving synthetic traces for Phoenix"
+            if capture is not None
+            else _tracing_line(traces is not None)
+        ),
+        file=sys.stderr,
+    )
+
+    async def run(model, configured_judge):
         return await run_suites(
             datasets,
             spec=spec,
@@ -183,13 +235,24 @@ def _run(args: argparse.Namespace) -> int:
             repeats=args.repeats,
             max_cost_usd=args.max_cost,
             max_concurrency=args.max_concurrency,
-            judge=judge,
+            judge=configured_judge,
             calibration_dir=calibration_dir,
             tracer=None if traces is None else traces.get_tracer("agent.runtime"),
+            capture=capture,
         )
 
     try:
-        result = anyio.run(run)
+        with capture.redacted_logs() if capture is not None else nullcontext():
+            result = anyio.run(evaluate)
+        if capture is not None and result.run_dir is not None:
+            try:
+                capture.save(result)
+            except OSError:
+                print(
+                    f"agent-evals run: could not save traces. Reports: {result.run_dir}",
+                    file=sys.stderr,
+                )
+                return 1
     except OverCeiling as exc:
         print(f"agent-evals run: {exc}", file=sys.stderr)
         return 1
@@ -209,7 +272,35 @@ def _run(args: argparse.Namespace) -> int:
         if suite.json_path is not None:
             print(suite.json_path)
             print(suite.markdown_path)
+    if settings is not None:
+        return _publish_run(result.run_dir, settings)
     return 0
+
+
+def _publish_run(directory, settings=None) -> int:
+    import httpx
+    from agent_evals.phoenix import PhoenixError, Settings, publish_saved
+    from google.protobuf.message import DecodeError
+
+    try:
+        publish_saved(directory, settings or Settings.load(running=False))
+    except (PhoenixError, ValueError, KeyError, TypeError, DecodeError, httpx.InvalidURL) as exc:
+        reason = str(exc) if isinstance(exc, PhoenixError) else "Invalid bundle or Phoenix response"
+        retry = shlex.quote(str(directory))
+        print(
+            f"agent-evals publish: {reason}. Reports: {directory}\n"
+            f"Retry: uv run --extra evals agent-evals publish {retry}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def _publish(args: argparse.Namespace) -> int:
+    from shared.logging_config import configure_logging
+
+    configure_logging()
+    return _publish_run(args.run_dir)
 
 
 def _tracing_line(exporting: bool) -> str:
@@ -559,12 +650,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--suite",
-        required=True,
         action="append",
         help="a suite name in suites/, a suite file, or `all`; repeat it to run several suites "
         "as one run, sharing one cost ceiling and one reports directory",
     )
-    run.add_argument("--model", required=True, help="a catalogue id, e.g. anthropic:<model>")
+    run.add_argument("--phoenix", action="store_true", help="save and publish a Phoenix experiment")
+    run.add_argument("--model", help="a catalogue id, e.g. anthropic:<model>")
     run.add_argument("--persona", default="pedro", help="the persona to evaluate (default: pedro)")
     run.add_argument(
         "--off-policy-model",
@@ -588,6 +679,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=REPORTS_DIR, help=f"reports directory (default: {REPORTS_DIR})"
     )
     run.set_defaults(handler=_run)
+
+    publish = subparsers.add_parser("publish", help="Upload or resume a saved Phoenix run")
+    publish.add_argument("run_dir", type=Path)
+    publish.set_defaults(handler=_publish)
 
     baseline = subparsers.add_parser(
         "baseline", help="Write a run's report as its suite's baseline. Free: reads files only."
@@ -689,7 +784,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        if args.phoenix:
+            if args.persona != "pedro":
+                parser.error("run --phoenix supports the pedro persona")
+            args.suite = args.suite or ["smoke"]
+        elif args.suite is None or args.model is None:
+            parser.error("run requires --suite and --model unless --phoenix is given")
     return args.handler(args)
 
 

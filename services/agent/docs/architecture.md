@@ -1208,8 +1208,9 @@ records with different jobs:
   UI to read them. Eval runs send their spans to the same Phoenix under a separate project, which
   gives the eval harness the transcript viewer it otherwise lacks. We send `gen_ai.*` attributes
   only. A spike showed Phoenix reads them fully, so `agent` doesn't depend on any Phoenix package
-  and can point the exporter at another OTLP backend. Traces are also raw material for future
-  eval cases (see the eval doc's tier 3).
+  and can point the exporter at another OTLP backend. The eval harness can pass a parent trace
+  context to the runtime to group all turns of one case under the same Phoenix experiment trace. Traces are also raw material
+  for future eval cases (see the eval doc's tier 3).
 - **Consumption**, `model_calls`: one row per model call attempt, written by `observability/`'s
   service as the attempt finishes. Never from spans or Phoenix, because the batch processor drops
   spans when its queue is full or Phoenix is down, and spend must not be lossy.

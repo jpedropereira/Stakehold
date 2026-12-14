@@ -247,6 +247,41 @@ Any change to the rubric, the calibration set or the judge model makes the recor
 
 The committed `voice` baseline froze `rubrics/voice/v1.md`. A rubric change is now a new file, `v2.md`, with its own calibration.
 
+## Run and compare suites in Phoenix
+
+Start the local Phoenix overlay using the [agent observability runbook](../agent/docs/observability.md).
+Create `~/.config/stakehold/evals.json` once with permissions `0600`. Set `anthropic_api_key`
+to your provider key and `phoenix_api_key` to a Phoenix system API key. Set the optional
+`phoenix_url` if Phoenix uses a different address from `http://127.0.0.1:6006`.
+The launcher reads only this configuration and uses each key with its own client.
+
+```bash
+# Paid when you start it. Runs smoke once on Pedro's primary model.
+uv run --extra evals agent-evals run --phoenix
+
+# Select a suite and a catalogue model.
+uv run --extra evals agent-evals run --phoenix --suite grounding --model anthropic:claude-sonnet-5-5
+```
+
+Open the experiment URL printed after the report paths. In Phoenix, add another experiment
+from the same dataset to compare matching cases. Each case repeat shows its grades or execution
+error and links to its synthetic trace. Editing the suite cases creates a new dataset revision
+for subsequent runs. The local reports and committed baselines remain the record of results.
+
+If Phoenix is unavailable or rejects the key during preflight, the launcher exits before making
+a model call. If publication fails after the run, fix the Phoenix configuration or restart
+Phoenix, then reuse the report directory printed by the launcher.
+
+```bash
+uv run --extra evals agent-evals publish <run-dir>
+```
+
+`publish` uses the saved `phoenix-v1.json` bundle and requires only the Phoenix key. Keep the
+bundle beside the original reports for retries. It contains synthetic trace content and no
+provider credentials. Publishing again resumes the same experiment without any model calls.
+
+### Optional trace-only export
+
 With `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` exported in your shell,
 `agent-evals run` exports synthetic transcripts and tools to the `agent-evals` project.
 `agent-evals` reads no dotenv file, so a key set only in `services/agent/.env` doesn't reach it:
