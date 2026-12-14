@@ -1,6 +1,37 @@
 {% extends "base.html" %}
 {% from "partials/_banner.html" import banner %}
-{% block title %}Settings — Stakehold{% endblock %}
+{% block title %}Settings — Stakehold<section class="card" id="answer-language" aria-labelledby="answer-language-heading">
+  <h2 id="answer-language-heading">Answer language</h2>
+  {% if language_configured %}
+    <form class="settings-form" hx-post="/settings/pedro/reply-language" hx-target="#language-errors" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" method="post" action="/settings/pedro/reply-language">
+      <div id="language-errors" aria-live="polite">
+        {% if language_saved %}{% call banner("success") %}<strong>Saved.</strong> Pedro uses this from your next question.{% endcall %}{% endif %}
+        {% if language_error %}{% include "partials/_form_errors.html" %}{% endif %}
+      </div>
+      {% if reply_language is none %}
+        {% call banner("warning") %}<strong>Couldn't load your answer language.</strong> Try again in a moment.{% endcall %}
+      {% endif %}
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <fieldset{% if reply_language is none %} disabled{% endif %}>
+        <legend>Choose the language Pedro replies in</legend>
+        {% for code, label in language_options.items() %}
+          <label class="choice">
+            <input type="radio" name="reply_language" value="{{ code }}" {% if reply_language == code %}checked{% endif %}>
+            <span lang="{{ code }}">{{ label }}</span>
+          </label>
+        {% endfor %}
+        <div class="confirm-actions">
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </fieldset>
+      <span class="htmx-indicator busy" role="status">Saving…</span>
+    </form>
+  {% else %}
+    {% if language_error %}{% include "partials/_form_errors.html" %}{% endif %}
+    <p>Answer language is available when Pedro is set up.</p>
+  {% endif %}
+</section>
+{% endblock %}
 {% block content %}
 <h1>Settings</h1>
 {# AI processing (PD-26): the user's consent, kept by agent (api/settings_page.py). Without JS
@@ -10,7 +41,7 @@
   {% include "partials/_consent_text.html" %}
   {% if consent_problem == "not_configured" %}
     {% call banner("warning") %}<strong>Pedro isn't set up on this deployment.</strong> There's nothing to choose yet.{% endcall %}
-    <div id="form-errors" aria-live="polite">{% include "partials/_form_errors.html" %}</div>
+    <div id="form-errors" aria-live="polite">{% if not language_error %}{% include "partials/_form_errors.html" %}{% endif %}</div>
   {% else %}
     {% if consent_problem == "unavailable" %}
       {% call banner("warning") %}<strong>Couldn't load your choice.</strong> Try again in a moment.{% endcall %}
@@ -19,7 +50,7 @@
       <div id="form-errors" aria-live="polite">
         {# In this slot so that a later save's error replaces it. #}
         {% if saved %}{% call banner("success") %}<strong>Saved.</strong> Pedro uses this from your next question.{% endcall %}{% endif %}
-        {% include "partials/_form_errors.html" %}
+        {% if not language_error %}{% include "partials/_form_errors.html" %}{% endif %}
       </div>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="text_version" value="{{ text_version }}">
@@ -47,6 +78,37 @@
       </fieldset>
       <span class="htmx-indicator busy" role="status">Saving…</span>
     </form>
+  {% endif %}
+</section>
+<section class="card" id="answer-language" aria-labelledby="answer-language-heading">
+  <h2 id="answer-language-heading">Answer language</h2>
+  {% if language_configured %}
+    <form class="settings-form" hx-post="/settings/pedro/reply-language" hx-target="#language-errors" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" method="post" action="/settings/pedro/reply-language">
+      <div id="language-errors" aria-live="polite">
+        {% if language_saved %}{% call banner("success") %}<strong>Saved.</strong> Pedro uses this from your next question.{% endcall %}{% endif %}
+        {% if language_error %}{% include "partials/_form_errors.html" %}{% endif %}
+      </div>
+      {% if reply_language is none %}
+        {% call banner("warning") %}<strong>Couldn't load your answer language.</strong> Try again in a moment.{% endcall %}
+      {% endif %}
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <fieldset{% if reply_language is none %} disabled{% endif %}>
+        <legend>Choose the language Pedro replies in</legend>
+        {% for code, label in language_options.items() %}
+          <label class="choice">
+            <input type="radio" name="reply_language" value="{{ code }}" {% if reply_language == code %}checked{% endif %}>
+            <span lang="{{ code }}">{{ label }}</span>
+          </label>
+        {% endfor %}
+        <div class="confirm-actions">
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </fieldset>
+      <span class="htmx-indicator busy" role="status">Saving…</span>
+    </form>
+  {% else %}
+    {% if language_error %}{% include "partials/_form_errors.html" %}{% endif %}
+    <p>Answer language is available when Pedro is set up.</p>
   {% endif %}
 </section>
 {% endblock %}

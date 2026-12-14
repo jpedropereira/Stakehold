@@ -85,7 +85,7 @@ def test_a_rerun_creates_nothing_and_says_so(capsys):
     assert cli.main(["db", "init"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "role and schema 'agent' already present",
-        "all 5 tables already present",
+        "all 6 tables already present",
         "cross-user role 'agent_cross_user' already present",
     ]
     assert db_init.run_db_init()["status"] == "nothing_to_do"
@@ -102,7 +102,16 @@ def test_the_tables_belong_to_agent_with_row_level_security_forced(pg_connect):
 
     assert rows == [
         (table, "agent", True, True)
-        for table in sorted(["conversations", "messages", "runs", "model_calls", "consent_changes"])
+        for table in sorted(
+            [
+                "conversations",
+                "messages",
+                "runs",
+                "model_calls",
+                "consent_changes",
+                "pedro_preferences",
+            ]
+        )
     ]
 
 
@@ -153,7 +162,7 @@ def test_a_rerun_adds_the_reasoning_boundary_to_a_database_from_before_it(pg_con
 
     assert capsys.readouterr().out.splitlines() == [
         "role and schema 'agent' already present",
-        "all 5 tables already present",
+        "all 6 tables already present",
         "1 column(s) added: conversations.history_reasoning_from_seq",
         "cross-user role 'agent_cross_user' already present",
     ]
@@ -376,4 +385,5 @@ async def test_the_health_probe_finds_the_schema_and_every_table(pool):
         "runs",
         "model_calls",
         "consent_changes",
+        "pedro_preferences",
     )

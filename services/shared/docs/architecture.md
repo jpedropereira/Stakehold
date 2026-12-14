@@ -150,3 +150,6 @@ each consuming service's own `pyproject.toml`). Any service whose image bakes it
 build time — currently only `data-store`'s `Dockerfile.airflow` — must also `COPY` this package
 into the build context, since `uv sync` inside the image needs it present to resolve the workspace
 lock.
+
+The delegated-token scope map includes `preferences:write` with agent as its sole audience.
+This scope authorizes saving Pedro's personal settings independently of consent writes.

@@ -14,4 +14,9 @@ SCOPE = "portfolio:read"
 # audience, and no token carries both scopes.
 CONSENT_WRITE_SCOPE = "consent:write"
 # Every scope auth mints, with the services that accept a token carrying it.
-AUDIENCE_BY_SCOPE = {SCOPE: AUDIENCE, CONSENT_WRITE_SCOPE: ("agent",)}
+PREFERENCES_WRITE_SCOPE = "preferences:write"
+AUDIENCE_BY_SCOPE = {
+    SCOPE: AUDIENCE,
+    CONSENT_WRITE_SCOPE: ("agent",),
+    PREFERENCES_WRITE_SCOPE: ("agent",),
+}

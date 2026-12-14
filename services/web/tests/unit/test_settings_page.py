@@ -59,6 +59,16 @@ class FakeAgentClient:
         # agent stored the choice, then its answer was lost.
         self.stores_before_error = False
         self.saved: list[tuple] = []
+        self.language = "en"
+        self.lose_language_response = False
+
+    async def get_reply_language(self, *, token):
+        return self.language
+
+    async def set_reply_language(self, *, token, language):
+        self.language = language
+        if self.lose_language_response:
+            raise AgentUnavailable("lost response")
 
     async def get_consent(self, *, token):
         if self.get_error:
@@ -450,3 +460,38 @@ def test_the_consent_text_is_pinned_to_its_version():
         # pragma: allowlist nextline secret
         "57eef10e3705a32010e08e3f738f894ed167eb661b10095bbce47828e6867a8c",
     )
+
+
+def test_reply_language_saves_independently_of_consent(client, fake_auth, fake_agent):
+    assert "Português" in client.get("/settings/pedro").text
+    response = client.post(
+        "/settings/pedro/reply-language",
+        data={"reply_language": "pt", "csrf_token": CSRF_TOKEN},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings/pedro?language_saved=1"
+    assert fake_agent.language == "pt"
+    assert fake_agent.state.policy == "off"
+    assert fake_auth.scopes[-1] == "preferences:write"
+
+
+@pytest.mark.parametrize(("language", "csrf"), [("fr", CSRF_TOKEN), ("pt", "invalid")])
+def test_bad_language_submission_does_not_save(client, fake_agent, language, csrf):
+    response = client.post(
+        "/settings/pedro/reply-language",
+        data={"reply_language": language, "csrf_token": csrf},
+    )
+    assert response.status_code == 400
+    assert fake_agent.language == "en"
+
+
+def test_language_save_recovers_a_lost_response(client, fake_agent):
+    fake_agent.lose_language_response = True
+    response = client.post(
+        "/settings/pedro/reply-language",
+        data={"reply_language": "pt", "csrf_token": CSRF_TOKEN},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert fake_agent.language == "pt"

@@ -1,5 +1,4 @@
-"""The settings page (PD-26). Its one section so far is AI processing: whether Pedro may send the
-user's portfolio to a cloud model. PD-28 (answer language) and PD-34 (model choice) add theirs.
+"""Pedro settings for AI-processing consent and answer language.
 
 agent owns the choice (agent/docs/architecture.md, "Consent and model routing"). This page reads
 and saves it through agent, as the user, with a delegated token minted from their session for
@@ -17,7 +16,7 @@ guessed.
 import logging
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, status
-from shared.delegated_token import CONSENT_WRITE_SCOPE
+from shared.delegated_token import CONSENT_WRITE_SCOPE, PREFERENCES_WRITE_SCOPE
 from web.agent_client.base import AgentClient, ConsentState
 from web.agent_client.errors import AgentClientError
 from web.api.csrf import ensure_csrf_cookie
@@ -47,6 +46,7 @@ CONSENT_TEXT_VERSION = "consent-v1"
 
 # What this page offers. agent also accepts `local_only`, which waits for a local model.
 OFFERED = ("off", "cloud_allowed")
+LANGUAGES = {"en": "English", "pt": "Português"}
 
 _NOT_CONFIGURED = "not_configured"
 _UNAVAILABLE = "unavailable"
@@ -77,10 +77,36 @@ async def _read_consent(
 async def _page_context(
     request: Request, auth_client: AuthClient, agent_client: AgentClient
 ) -> dict:
-    consent, problem = await _read_consent(request, auth_client, agent_client)
+    consent = language = None
+    problem = None
+    if not agent_client.configured:
+        problem = _NOT_CONFIGURED
+    else:
+        try:
+            token = await auth_client.delegate_token(
+                cookie_header=request.headers.get("cookie", "")
+            )
+        except AuthClientError as exc:
+            logger.warning("settings: couldn't delegate read: %s", type(exc).__name__)
+            problem = _UNAVAILABLE
+        else:
+            try:
+                consent = await agent_client.get_consent(token=token)
+            except AgentClientError as exc:
+                logger.warning(
+                    "settings: couldn't read AI-processing consent: %s", type(exc).__name__
+                )
+                problem = _UNAVAILABLE
+            try:
+                language = await agent_client.get_reply_language(token=token)
+            except AgentClientError as exc:
+                logger.warning("settings: couldn't read answer language: %s", type(exc).__name__)
     return {
         "consent": consent,
         "consent_problem": problem,
+        "reply_language": language,
+        "language_options": LANGUAGES,
+        "language_configured": agent_client.configured,
         "nav_active": "settings",
         "text_version": CONSENT_TEXT_VERSION,
     }
@@ -91,6 +117,7 @@ async def settings_page(
     request: Request,
     response: Response,
     saved: str | None = Query(default=None),
+    language_saved: str | None = Query(default=None),
     settings: Settings = Depends(get_settings),
     templates=Depends(get_templates),
     user: AuthUser = Depends(require_user),
@@ -109,6 +136,7 @@ async def settings_page(
             "csrf_token": csrf_token,
             "error": None,
             "saved": saved == "1" and context["consent"] is not None,
+            "language_saved": language_saved == "1" and context["reply_language"] is not None,
             **context,
         },
     )
@@ -197,3 +225,77 @@ async def ai_processing_submit(
 
     logger.info("ai_processing: saved policy=%s text_version=%s.", policy, CONSENT_TEXT_VERSION)
     return _redirect(request, response, "/settings/pedro?saved=1")
+
+
+@router.post("/settings/pedro/reply-language")
+async def reply_language_submit(
+    request: Request,
+    response: Response,
+    reply_language: str = Form(default=""),
+    csrf_token: str = Form(default=""),
+    settings: Settings = Depends(get_settings),
+    templates=Depends(get_templates),
+    user: AuthUser = Depends(require_user),
+    auth_client: AuthClient = Depends(get_auth_client),
+    agent_client: AgentClient = Depends(get_agent_client),
+):
+    page_context = {"user": user, "language_error": True}
+
+    async def load_page_context() -> dict:
+        return await _page_context(request, auth_client, agent_client)
+
+    async def refuse(message: str, status_code: int) -> Response:
+        return await _render_form_error(
+            request,
+            response,
+            settings,
+            templates,
+            _TEMPLATE,
+            message,
+            status_code,
+            extra_context_loader=load_page_context,
+            **page_context,
+        )
+
+    csrf_error = await _check_csrf(
+        request,
+        response,
+        settings,
+        templates,
+        _TEMPLATE,
+        "reply_language",
+        csrf_token,
+        extra_context_loader=load_page_context,
+        **page_context,
+    )
+    if csrf_error is not None:
+        return csrf_error
+    if reply_language not in LANGUAGES:
+        return await refuse("Choose English or Português.", status.HTTP_400_BAD_REQUEST)
+    if not agent_client.configured:
+        return await refuse(_NOT_SET_UP, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    cookie_header = request.headers.get("cookie", "")
+    try:
+        token = await auth_client.delegate_token(
+            cookie_header=cookie_header, scope=PREFERENCES_WRITE_SCOPE
+        )
+    except AuthClientError as exc:
+        logger.warning("reply_language: couldn't delegate write: %s", type(exc).__name__)
+        return await refuse(_NOT_SAVED, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    try:
+        await agent_client.set_reply_language(token=token, language=reply_language)
+    except AgentClientError as exc:
+        logger.warning("reply_language: save response lost: %s", type(exc).__name__)
+        try:
+            token = await auth_client.delegate_token(cookie_header=cookie_header)
+            stored = await agent_client.get_reply_language(token=token)
+        except AuthClientError, AgentClientError:
+            stored = None
+        if stored != reply_language:
+            return await refuse(
+                "Couldn't confirm your answer language was saved. Open Settings again to check.",
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+    return _redirect(request, response, "/settings/pedro?language_saved=1")

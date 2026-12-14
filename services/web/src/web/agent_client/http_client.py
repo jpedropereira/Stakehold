@@ -159,6 +159,24 @@ class HttpAgentClient:
             raise AgentUnavailable("malformed agent response: turns is not a list")
         return ConversationDetail(id=conversation.id, turns=tuple(_turn(t) for t in turns))
 
+    async def get_reply_language(self, *, token: str) -> str:
+        return await self._reply_language("GET", token)
+
+    async def set_reply_language(self, *, token: str, language: str) -> None:
+        stored = await self._reply_language("PUT", token, json={"reply_language": language})
+        if stored != language:
+            raise AgentUnavailable("agent returned a different reply language")
+
+    async def _reply_language(self, method: str, token: str, **kwargs) -> str:
+        response = await self._request(method, "/settings/reply-language", token, **kwargs)
+        if response.status_code != 200:
+            _raise_for_status(response)
+        body = _json(response)
+        language = body.get("reply_language") if isinstance(body, dict) else None
+        if language not in ("en", "pt"):
+            raise AgentUnavailable("malformed agent reply language")
+        return language
+
     async def get_consent(self, *, token: str) -> ConsentState:
         response = await self._request("GET", "/consent", token)
         if response.status_code != 200:

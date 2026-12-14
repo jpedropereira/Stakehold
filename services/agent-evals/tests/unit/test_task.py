@@ -1,5 +1,6 @@
 """The task function: it drives agent's own `AgentRunner` in process over a synthetic world."""
 
+from dataclasses import replace
 from decimal import Decimal
 
 import anyio
@@ -239,3 +240,22 @@ def test_a_run_keeps_each_turn_s_user_message(spec, free_model_ref):
     result = anyio.run(task, CaseInputs(world="concentrated_tech", messages=("First?", "Second?")))
 
     assert result.messages == ("First?", "Second?")
+
+
+def test_portuguese_eval_case_uses_the_production_language_context(free_model_ref):
+    from agent.personas.pedro import pedro_spec
+    from agent_evals.cli import SUITES_DIR
+    from agent_evals.evaluators import load_suite
+
+    suite = load_suite(SUITES_DIR / "voice-portuguese.yaml")
+    spec = pedro_spec()
+    model_ref = replace(free_model_ref, catalogue_id=spec.model_policy.models[0])
+    task, models, guard = build(spec, model_ref, [answer("A carteira tem um fundo.")])
+    case = next(case for case in suite.cases if case.name == "untrusted_language_override")
+
+    result = anyio.run(task, case.inputs)
+    assert result.answer == "A carteira tem um fundo."
+    system = models[0].requests[0].system
+    assert any(block.text.startswith("Reply language: Portuguese") for block in system)
+    assert all("Answer entirely in English" not in block.text for block in system)
+    assert guard.spent == 0

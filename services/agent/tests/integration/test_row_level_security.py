@@ -4,6 +4,7 @@ own pooled connections."""
 
 import json
 import os
+import uuid
 
 import psycopg
 import pytest
@@ -274,3 +275,22 @@ async def test_the_cross_user_role_can_close_a_run_but_not_rewrite_it(pool, alic
         conn.commit()
         with pytest.raises(errors.InsufficientPrivilege):
             conn.execute("UPDATE runs SET page_context = '{}' WHERE id = %s", (run_id,))
+
+
+async def test_pedro_preferences_cannot_be_read_or_updated_as_another_user(pool):
+    from agent.preferences.language import ReplyLanguage
+    from agent.preferences.service import PreferenceService
+
+    alice, bob = uuid.uuid4(), uuid.uuid4()
+    preferences = PreferenceService(pool)
+    await preferences.save(alice, ReplyLanguage.PORTUGUESE)
+    async with user_transaction(pool, bob) as conn:
+        result = await conn.execute(
+            "SELECT reply_language FROM pedro_preferences WHERE user_id = %s", (alice,)
+        )
+        assert await result.fetchone() is None
+        result = await conn.execute(
+            "UPDATE pedro_preferences SET reply_language = 'en' WHERE user_id = %s", (alice,)
+        )
+        assert result.rowcount == 0
+    assert await preferences.get(alice) is ReplyLanguage.PORTUGUESE

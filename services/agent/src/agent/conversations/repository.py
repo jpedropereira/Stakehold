@@ -141,8 +141,8 @@ async def insert_run(
 ) -> int:
     cur = await conn.execute(
         "INSERT INTO runs (conversation_id, user_message_id, consent_change_id, "
-        "catalogue_model_id, adapter, prompt_hash, page_context, trace_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "catalogue_model_id, adapter, prompt_hash, page_context, trace_id, reply_language) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             conversation_id,
             user_message_id,
@@ -152,6 +152,7 @@ async def insert_run(
             run.prompt_hash,
             None if run.page_context is None else Jsonb(dict(run.page_context)),
             run.trace_id,
+            run.reply_language,
         ),
     )
     return (await cur.fetchone())[0]

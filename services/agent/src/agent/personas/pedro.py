@@ -8,7 +8,7 @@ from agent.models.types import Sampling
 from agent.personas.prompt import load_prompt
 from agent.personas.spec import AgentSpec, LoopPolicy, ModelPolicy
 
-PEDRO_PROMPT_VERSION = 1
+PEDRO_PROMPT_VERSION = 2
 
 # Sampling stays at its defaults. The Anthropic adapter never sends `temperature`: these models
 # refuse non-default values (docs/providers.md). An unset output limit falls back to the catalogue
@@ -35,4 +35,5 @@ def pedro_spec() -> AgentSpec:
         ),
         system_prompt=prompt.text,
         prompt_hash=prompt.sha256,
+        uses_reply_language=True,
     )

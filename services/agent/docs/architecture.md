@@ -19,7 +19,7 @@
   the `PortfolioClient` port, its HTTP client and an in-package fake (`clients/`);
 - Pedro's `AgentSpec` (PD-15): the prompt loader and its content hash (`personas/prompt.py`), the
   `ModelPolicy` type, and Pedro's spec (`personas/pedro.py`);
-- persistence (PD-21): the five tables of [`schema.md`](schema.md) applied by `agent db init`,
+- persistence (PD-21): the tables in [`schema.md`](schema.md) applied by `agent db init`,
   with `agent_cross_user`; per-user transactions (`db/session.py`); the conversation and consent
   services (`conversations/`, `consent/`); and the Postgres `UsageRecorder`
   (`observability/postgres_usage.py`). See "Persistence";
@@ -182,7 +182,7 @@ Token shape, as `auth` builds it (PD-7; header `alg=EdDSA`, `kid`, `typ=JWT`, an
 | `sub` | the user's UUID | the **only** source of `user_id` in `agent` and on this path into `portfolio` |
 | `aud` | `["agent", "portfolio"]` | a token minted for this path is useless anywhere else |
 | `azp` | `agent` | names the party acting for the user, for logs and future policy |
-| `scope` | `portfolio:read`, or `consent:write` with `aud=["agent"]` | one scope per token. `consent:write` saves consent and nothing else (PD-26); stage 2 adds no portfolio write scope (see "Action proposals") |
+| `scope` | `portfolio:read`, `consent:write`, or `preferences:write`; write scopes use `aud=["agent"]` | one scope per token. `consent:write` saves consent and nothing else (PD-26); stage 2 adds no portfolio write scope (see "Action proposals") |
 | `iat` | mint time | lets a verifier reject a token from the future |
 | `exp` | `iat` + 300 s (`AUTH_DELEGATED_TOKEN_TTL_SECONDS`) | bounds a leaked token; longer than a turn's wall-clock budget |
 | `jti` | random | traceability; no deny-list is needed at this TTL |
@@ -664,10 +664,26 @@ maintainers. The hash still covers the whole file, as `runs.prompt_hash` is defi
   hype on gains, no panic on losses, numbers doing the talking. The evals' rubric grader checks
   this rather than trusting the prompt to have achieved it. The rubric lives in `agent-evals`
   (`rubrics/voice/v<N>.md`), since the harness owns its graders.
-- **v1 answers in English only.** A per-user reply-language setting is planned (PD-28). It will
-  add a prompt version rather than branching inside one.
+- **Prompt v2 uses the saved reply language.** English remains the default. See
+  [Pedro’s answer language](#pedros-answer-language-pd-28).
 - A conversation is pinned to its persona at creation. History written under one persona's tools
   isn't replayed under another's.
+
+### Pedro's answer language (PD-28)
+
+Agent owns the per-user language preference independently of AI-processing consent. Web reads it
+through `GET /settings/reply-language` using the usual delegated read token and saves it through
+`PUT /settings/reply-language` with an agent-only `preferences:write` token. Both exchange an
+object with `reply_language` (`en` or `pt`). The caller's verified subject identifies the row.
+
+After choosing a permitted model, the turn driver reads the preference once before starting a
+run. The run stores the language and versioned prompt hash, and the assembler adds the same
+allowlisted language instruction to every model request. The setting affects the next turn in
+existing conversations and defaults to English. This keeps changing preferences out of replayed
+messages and outside content out of the system prompt. Changing language may invalidate the
+provider's cached system prefix. A failed preference read surfaces as a service failure before
+a run starts.
+
 
 ## Context assembly and the RAG extension point
 
@@ -1007,7 +1023,7 @@ fourth Postgres instance. Conversation content is sensitive, but it isn't creden
 fences `agent`'s tables from `portfolio`'s and vice versa.
 
 **Conceptual entities only.** The tables are in [`schema.md`](schema.md), signed off in PD-6 per
-[`.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md). All five tables are
+[`.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md). All agent tables are
 under row-level security, as in `portfolio`.
 
 - **Conversation:** owner `user_id` (a trusted plain UUID, no cross-database FK, as in

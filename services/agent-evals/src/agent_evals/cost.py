@@ -88,7 +88,12 @@ async def estimate_cost(
         tools = registry.specs_for(spec.offered_tools)
         conversation = EvalConversation(assembler())
         for message in case.messages:
-            turn = conversation.turn(run_id=0, message=message, page_context=case.page_context)
+            turn = conversation.turn(
+                run_id=0,
+                message=message,
+                page_context=case.page_context,
+                reply_language=case.reply_language,
+            )
             request = assembler().assemble(
                 spec=spec,
                 turn=turn,

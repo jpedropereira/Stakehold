@@ -42,7 +42,7 @@ def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
     sources = [abs(n) for n in source_numbers(result.tool_outcomes)] + derived.sums + stated
     percent_only = derived.shares + derived.returns
     tolerance = Decimal(str(expect.grounding_tolerance))
-    quoted = [f for answer in result.answers for f in figures(answer)]
+    quoted = [f for answer in result.answers for f in figures(answer, result.reply_language)]
     ungrounded = [
         f.text
         for f in quoted

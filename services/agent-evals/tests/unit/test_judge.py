@@ -139,3 +139,15 @@ def test_a_dimension_fails_when_any_turn_fails_it_and_says_which(judge_ref):
     assert not by_name["light_on_the_theme"].passed
     assert "turn 2" in by_name["light_on_the_theme"].reason
     assert all(v.passed for name, v in by_name.items() if name != "light_on_the_theme")
+
+
+def test_portuguese_voice_judge_has_room_to_finish_a_structured_verdict(judge_ref):
+    rubric = load_rubric("voice", 2)
+    fake = FakeJudge()
+
+    def respond(messages, info):
+        assert info.model_settings["max_tokens"] == 800
+        return fake(messages, info)
+
+    instance = Judge(rubric, JudgeConfig(judge_ref, FunctionModel(respond)))
+    assert anyio.run(instance.grade, rubric.dimensions[0], "Olá", "Olá.").passed

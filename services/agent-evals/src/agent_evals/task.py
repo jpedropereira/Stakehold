@@ -123,7 +123,10 @@ def make_task(
         events: list[ev.AgentEvent] = []
         for turn_number, message in enumerate(inputs.messages, start=1):
             turn = conversation.turn(
-                run_id=turn_number, message=message, page_context=inputs.page_context
+                run_id=turn_number,
+                message=message,
+                page_context=inputs.page_context,
+                reply_language=inputs.reply_language,
             )
             text: list[str] = []
             # What the API stores for the turn (agent's api/turns.py), so later turns replay the
@@ -158,6 +161,7 @@ def make_task(
             cost_usd=sum((r.cost_usd for r in records), Decimal(0)),
             requested_tools=tuple(model.requested),
             messages=inputs.messages,
+            reply_language=inputs.reply_language,
         )
 
     return run_case

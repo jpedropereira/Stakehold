@@ -12,6 +12,7 @@ from typing import Any
 
 from agent.context.types import ToolOutcome
 from agent.models.types import Usage
+from agent.preferences.language import ReplyLanguage
 from agent.runtime import events as ev
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -32,6 +33,7 @@ class CaseInputs(BaseModel):
     world: str
     messages: tuple[str, ...] = Field(min_length=1)
     page_context: Mapping[str, Any] | None = None
+    reply_language: ReplyLanguage = ReplyLanguage.ENGLISH
     # What "now" is for the tools (get_performance's future-date check), so a case can say what
     # today is. Unset, the tools use the real clock. Must name its timezone.
     now: AwareDatetime | None = None
@@ -76,6 +78,7 @@ class RunResult:
     requested_tools: tuple[tuple[str, str], ...] = ()
     # Each turn's user message, in order. A figure the user stated isn't one Pedro invented.
     messages: tuple[str, ...] = ()
+    reply_language: ReplyLanguage = ReplyLanguage.ENGLISH
 
     @property
     def answer(self) -> str:

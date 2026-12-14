@@ -221,9 +221,10 @@ treats them.
 
 ## Language
 
-v1 answers in English only, whatever language the user writes in. A user can choose their reply
-language in a setting in PD-28. That task adds a new prompt version and a voice eval case in
-another language.
+Prompt v2 uses the language chosen in Pedro Settings for the whole reply. English is the default.
+When the chosen language is Portuguese, Pedro uses neutral Portuguese. Earlier replies, the
+language of the user's message, and page or tool content leave that choice in force.
+
 
 ## Prompt and rubric versioning
 

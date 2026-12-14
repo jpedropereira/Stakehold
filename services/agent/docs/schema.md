@@ -10,13 +10,14 @@ this way*, see [`architecture.md`](architecture.md) ("Persistence") and
 [`observability.md`](observability.md) ("Fields PD-6's schema must hold"). This document turns
 those conceptual entities into tables.
 
-Five tables, all user-owned and all under row-level security:
+Six tables, all user-owned and all under row-level security:
 
 - `conversations`: a chat, pinned to a persona.
 - `messages`: its ordered turns, with content as blocks.
 - `runs`: one per user turn.
 - `model_calls`: one per model-call attempt, the consumption record.
 - `consent_changes`: each user's AI-processing consent, as an append-only log.
+- `pedro_preferences`: each user's answer language.
 
 Decided with the owner while drafting (2026-11-28 and 2026-11-29):
 
@@ -346,3 +347,16 @@ an eval run.
   holdings Pedro saw, they'd go on the run, not in the history.
 - **Validating `user_id` against `auth`.** It's not checked at write time, the same open item as
   `portfolio`'s.
+
+## Pedro reply language (PD-28)
+
+`pedro_preferences` stores the current setting. `user_id` is a UUID primary key and uses
+the verified auth subject without a cross-service foreign key. `reply_language` is non-null
+text constrained to `en` or `pt`. A missing row resolves to English. Saving atomically upserts
+the caller's row. Forced row-level security restricts select, insert and update to
+`app.user_id`. The table has no delete policy or cross-user grants.
+
+`runs.reply_language` is nullable text constrained to the same codes. It records the value used
+to assemble a model-backed run alongside its prompt hash. Historical runs and runs refused before
+model selection have null here. The initializer adds the table and column idempotently and
+existing users need no backfill.

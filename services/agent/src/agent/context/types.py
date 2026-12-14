@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from agent.models.types import ContentBlock, Message, ToolCall
+from agent.preferences.language import ReplyLanguage
 from agent.tools.base import ToolResult, ToolStatus
 
 
@@ -31,6 +32,7 @@ class TurnInput:
     history_first_seq: int = 0
     reasoning_from_seq: int | None = None
     history_page_contexts: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
+    reply_language: ReplyLanguage = ReplyLanguage.ENGLISH
 
 
 @dataclass(frozen=True)

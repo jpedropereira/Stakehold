@@ -38,7 +38,15 @@ class _FakeConnection:
 
 
 # current_schema(), then to_regclass() for each table, as the probe selects them.
-HEALTHY = ("agent", "conversations", "messages", "runs", "model_calls", "consent_changes")
+HEALTHY = (
+    "agent",
+    "conversations",
+    "messages",
+    "runs",
+    "model_calls",
+    "consent_changes",
+    "pedro_preferences",
+)
 
 
 class FakePool:
@@ -279,7 +287,15 @@ def test_health_needs_no_credential(env):
         ("public", None, None, None, None, None),
         None,
         # The schema exists but a table doesn't: db init ran before PD-21, or failed partway.
-        ("agent", "conversations", "messages", None, "model_calls", "consent_changes"),
+        (
+            "agent",
+            "conversations",
+            "messages",
+            None,
+            "model_calls",
+            "consent_changes",
+            "pedro_preferences",
+        ),
     ],
 )
 def test_health_is_503_when_the_schema_is_missing(env, row, caplog):

@@ -27,7 +27,13 @@ from agent.models.types import (
     ToolSpec,
 )
 from agent.personas.spec import AgentSpec
+from agent.preferences.language import ReplyLanguage
 from agent.tools.base import ToolStatus
+
+_REPLY_LANGUAGE_INSTRUCTIONS = {
+    ReplyLanguage.ENGLISH: "Reply language: English.",
+    ReplyLanguage.PORTUGUESE: "Reply language: Portuguese. Use neutral Portuguese.",
+}
 
 
 class LabelledContextAssembler:
@@ -74,6 +80,8 @@ class LabelledContextAssembler:
         known = (*spec.offered_tools, *spec.preloaded_tools)
 
         system = [SystemBlock(spec.system_prompt)] if spec.system_prompt else []
+        if spec.uses_reply_language:
+            system.append(SystemBlock(_REPLY_LANGUAGE_INSTRUCTIONS[turn.reply_language]))
         system.append(SystemBlock(CONTENT_RULES, cache_breakpoint=True))
 
         messages = _replay(self._window(turn).history, turn.history_page_contexts, known)

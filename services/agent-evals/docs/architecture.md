@@ -865,3 +865,15 @@ wasn't tested. This tier is also what would justify a dedicated eval service.
   starts at about five held-out items per dimension (see "The voice judge as built"). Phoenix's
   annotation UI, on the `agent-evals` transcripts, is a candidate place to label once real
   answers are added to it.
+
+### Portuguese voice evaluation
+
+A case may supply `reply_language` (defaults to English), which the eval conversation forwards
+through the same turn input as production. The `voice-portuguese` suite uses `voice/v2` to check
+the existing voice dimensions and the reply language. Its calibration gates on Portuguese
+examples independently of the English suite's calibration and baseline.
+
+The grounding grader uses the case's reply language to read numbers in the answer. For Portuguese,
+commas mark decimals and dots or spaces group thousands. A subunit decimal may use a dot, as in
+the tool's canonical data. When an answer gives the same return as a fraction and a percentage,
+the percentage still has to trace to tool data.

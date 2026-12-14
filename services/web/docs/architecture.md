@@ -523,3 +523,11 @@ Closed by task 11: the exact `portfolio` API contract (see [`endpoints.md`](endp
 Closed by task 12: the charting library choice (Chart.js, vendored); the portfolio-level return
 aggregation design (`portfolio_view.aggregate_portfolio_returns`); confirmed no direct `data-store`
 call is needed for this view.
+
+### Pedro answer language
+
+Pedro Settings reads the language preference from agent alongside AI-processing consent. Each
+section has its own form and remains usable if the other section fails to load. Saving the
+language requires the signed-in session, CSRF verification and a delegated `preferences:write`
+token. A failed write response triggers a read-back before the page confirms the choice. Agent
+applies a saved choice to Pedro's next answer in any conversation.
