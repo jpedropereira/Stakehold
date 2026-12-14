@@ -24,10 +24,10 @@ from web.api.routes import (
     _FIELD_REQUIRED_FOR,
     _FIELD_TYPES,
     _MANUAL_IDENTIFIER_KIND,
-    _SUGGESTED_CURRENCIES,
     _TRANSACTION_ERRORS,
     _TRANSACTION_TYPES,
     _check_csrf,
+    _load_currencies,
     _load_tickers,
     _parse_transaction_form,
     _redirect,
@@ -82,10 +82,12 @@ def _values_from(txn: Transaction) -> dict:
 
 
 async def _form_context(portfolio_client: PortfolioClient) -> dict:
-    tickers, tickers_notice = await _load_tickers(portfolio_client)
+    (tickers, tickers_notice), currencies = await asyncio.gather(
+        _load_tickers(portfolio_client), _load_currencies(portfolio_client)
+    )
     return {
         "transaction_types": _TRANSACTION_TYPES,
-        "currencies": _SUGGESTED_CURRENCIES,
+        "currencies": currencies,
         "field_types": _FIELD_TYPES,
         "field_required_for": _FIELD_REQUIRED_FOR,
         "tickers": tickers,

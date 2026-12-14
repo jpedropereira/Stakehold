@@ -202,3 +202,21 @@ async def test_update_errors(status_code, error):
 
     with pytest.raises(error):
         await _client(handler).update_tracked_ticker(ticker="X", enabled=False)
+
+
+@pytest.mark.parametrize(
+    ("status_code", "body", "expected"),
+    [(200, ["JPY", "CAD"], ["JPY", "CAD"]), (200, {"currencies": ["JPY"]}, None), (502, {}, None)],
+)
+async def test_list_currencies(status_code, body, expected):
+    handler, captured = _recording(status_code, body)
+    client = _client(handler)
+
+    if expected is None:
+        with pytest.raises(PortfolioUnavailable):
+            await client.list_currencies()
+    else:
+        assert await client.list_currencies() == expected
+
+    assert captured[0].method == "GET"
+    assert captured[0].url.path == "/instruments/currencies"

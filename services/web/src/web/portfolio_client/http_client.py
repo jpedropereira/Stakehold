@@ -1,3 +1,4 @@
+import re
 from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -483,6 +484,17 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         return [_broker(item) for item in _json_body(response)]
+
+    async def list_currencies(self) -> list[str]:
+        response = await self._request("GET", "/instruments/currencies")
+        if response.status_code != 200:
+            _raise_for_status(response)
+        currencies = _json_body(response)
+        if not isinstance(currencies, list) or not all(
+            isinstance(code, str) and re.fullmatch(r"[A-Z]{3}", code) for code in currencies
+        ):
+            raise PortfolioUnavailable("malformed portfolio currency list")
+        return currencies
 
     async def list_tickers(self) -> list[str]:
         response = await self._request("GET", "/instruments/tickers")

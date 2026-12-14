@@ -138,6 +138,9 @@ class FakePortfolioClient:
             excluded=(),
         )
 
+    async def list_currencies(self):
+        return ["JPY", "CAD"]
+
     async def list_tickers(self):
         return ["VWCE.DE"]
 

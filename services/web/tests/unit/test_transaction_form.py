@@ -23,6 +23,7 @@ from web.api.deps import get_auth_client, get_portfolio_client
 from web.auth_client.base import AuthResult, AuthUser
 from web.auth_client.errors import SessionInvalid
 from web.portfolio_client.base import Account
+from web.portfolio_client.errors import PortfolioUnavailable
 from web.settings import Settings
 
 SESSION_COOKIE = "stakehold_session=tok; Path=/; HttpOnly; SameSite=lax"
@@ -63,6 +64,9 @@ class FakePortfolioClient:
         return [
             Account(id=1, account_label="main", broker="acme", created_at="2026-01-01T00:00:00Z")
         ]
+
+    async def list_currencies(self):
+        return ["JPY", "CAD"]
 
     async def list_tickers(self):
         return ["IWDA.AS"]
@@ -209,11 +213,8 @@ def test_currency_defaults_to_eur_and_suggests_the_supported_currencies(client):
     assert currency["attrs"]["list"] == "currency-options"
     options = response.text.split('<datalist id="currency-options">', 1)[1].split("</datalist>")[0]
     assert re.findall(r'<option value="([A-Z]{3})">', options) == [
-        "EUR",
-        "USD",
-        "GBP",
-        "CHF",
-        "PLN",
+        "JPY",
+        "CAD",
     ]
 
 
@@ -323,3 +324,17 @@ def test_the_ticker_field_links_to_adding_a_ticker(client):
 
     assert 'href="/tickers/new"' in response.text
     assert "Not in the list?" in response.text
+
+
+def test_add_form_stays_usable_when_currency_suggestions_are_unavailable(client, monkeypatch):
+    async def unavailable(self):
+        raise PortfolioUnavailable("currency service unavailable")
+
+    monkeypatch.setattr(FakePortfolioClient, "list_currencies", unavailable)
+
+    response = client.get("/transactions/new", params={"account": "main"})
+
+    assert response.status_code == 200
+    assert 'name="native_currency" value="EUR"' in response.text
+    options = response.text.split('<datalist id="currency-options">', 1)[1].split("</datalist>")[0]
+    assert "<option" not in options

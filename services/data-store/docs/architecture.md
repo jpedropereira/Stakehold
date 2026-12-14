@@ -685,6 +685,12 @@ list an FX ingest needs to run at all. It names one `base_currency` and every ot
 currency is tracked as a rate against it; see [`schema.md`](schema.md)'s `fx_rates` section for
 the exact convention.
 
+The internal `GET /currencies` endpoint reads the enabled codes in YAML order for manual
+transaction entry via portfolio. The list includes the configured base currency and comes
+directly from the file, so a change takes effect on the next read without querying Postgres
+or incorporating currencies inferred from tracked tickers. The isolated worktree market API
+reads the checked-in example so the demo forms have suggestions.
+
 `config_loader.py` validates on load and raises `ConfigError` with the specific problem. Two
 loaders read the same file: `load_exchange_suffixes` and `load_ticker_overrides` take different
 top-level keys from `yfinance_exchange_suffixes.yaml`, since a one-off ticker rewrite and an

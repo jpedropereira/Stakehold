@@ -213,6 +213,8 @@ class DataStoreClient(Protocol):
         it (or doesn't know the fund) -- a caller reports that fund as not looked through."""
         ...
 
+    def list_currencies(self) -> list[str]: ...
+
     def list_tickers(self) -> list[str]:
         """Every ticker data-store has ingested, sorted -- the set manual entry offers to pick
         from."""
