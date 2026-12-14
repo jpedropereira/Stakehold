@@ -128,10 +128,13 @@ async def web_client():
 
 class _FakeDataStoreClient:
     """Stands in for data-store inside the real portfolio app -- data-store isn't part of this
-    suite. Knows exactly one ticker."""
+    suite. Supplies one ticker and the configured currency suggestions."""
 
     def __init__(self, base_url, internal_api_secret):
         pass
+
+    def list_currencies(self):
+        return ["EUR", "CAD"]
 
     def list_tickers(self):
         return ["IWDA.AS"]
@@ -331,6 +334,7 @@ async def test_a_ticker_picked_in_the_form_shows_up_as_a_position(web_client_wit
     response = web_client.get("/accounts/holdings", params={"account": "main"})
 
     assert '<option value="IWDA.AS">' in form.text
+    assert '<option value="CAD">' in form.text
     assert buy_response.status_code == 303
     assert response.status_code == 200
     assert "IWDA.AS" in response.text
