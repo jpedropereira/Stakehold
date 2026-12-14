@@ -60,8 +60,9 @@ class PageContext(_Strict):
     route: Annotated[str, StringConstraints(max_length=512)]
     params: Annotated[dict[_ParamKey, _ParamValue], Field(max_length=20)] = {}
     account: Annotated[str, StringConstraints(max_length=100)] | None = None
-    # The Labs mix, ticker to weight (docs/tools-and-loop.md).
-    mix: Annotated[dict[_Ticker, _Weight], Field(min_length=1, max_length=50)] | None = None
+    # The mix Labs backtests, ticker to weight (docs/tools-and-loop.md). None on Labs' default
+    # view (the holdings); empty when Labs shows no backtest for an edited mix.
+    mix: Annotated[dict[_Ticker, _Weight], Field(max_length=50)] | None = None
 
     def as_context(self) -> dict[str, Any]:
         """What the run sees and stores: an unknown route alone, a known one with the rest."""

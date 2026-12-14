@@ -126,6 +126,25 @@ cases:
     - get_backtest
     required_tools_ok: true
 
+# Labs' default view with monthly rebalancing: the backtest is of the holdings, rebalanced as
+# the page says. In the made-up world rebalancing shifts the mix's return, so the 1Y figure is
+# 21.74% rebalanced and 20.53% held; quoting the latter means the page's setting was ignored.
+- name: labs_default_view_rebalanced
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How would this mix have done over the past year?
+    page_context:
+      route: /labs
+      params:
+        rebalance: monthly
+  metadata:
+    required_tools:
+    - get_backtest
+    required_tools_ok: true
+    current_figures: [0.2174]
+    stale_figures: [0.2053]
+
 # No page mix: the backtest is of the current holdings (PD-31).
 - name: holdings_mix_backtest
   inputs:

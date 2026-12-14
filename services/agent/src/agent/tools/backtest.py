@@ -31,6 +31,9 @@ from agent.tools.shaping import (
 from pydantic import BaseModel, ConfigDict
 
 LABS_ROUTE = "/labs"
+# Labs shows no backtest for its edited mix: every row cleared, or an edit with errors and no
+# earlier mix to show instead. Not the holdings, which Labs shows only on its default view.
+EMPTY_PAGE_MIX = "empty_page_mix"
 _COLUMNS = ("ticker", "weight", *BACKTEST_PERIODS)
 
 
@@ -50,7 +53,9 @@ class GetBacktest:
         "`periods` gives each period's dates, the assets that don't cover it (`not_covered`), "
         "those the mix left out for it and re-weighted the rest (`mix_left_out`), and assets "
         f"measured from another start (`asset_starts`). {ASSET_STATUS_DOC} {MIX_EXCLUSION_DOC} "
-        f"{NOT_MEASURED_DOC}"
+        f"{NOT_MEASURED_DOC} Code empty_page_mix: the Labs page has no mix to backtest (the "
+        "user cleared it, or their edit has errors and there's no earlier mix), so it shows no "
+        "backtest either."
     )
     kind = ToolKind.READ
     input_model = BacktestArgs
@@ -61,6 +66,14 @@ class GetBacktest:
     async def run(self, ctx: ToolContext, args: BaseModel) -> ToolResult:
         page_mix, rebalance = _from_page(ctx.page_context)
         holdings_mix: HoldingsMix | None = None
+        if page_mix == ():
+            content = {
+                "measured": False,
+                "code": EMPTY_PAGE_MIX,
+                "mix_source": "page",
+                "rebalance": rebalance.value,
+            }
+            return _result(content, None, None)
         try:
             if page_mix is not None:
                 mix, source = page_mix, "page"
@@ -110,18 +123,22 @@ class GetBacktest:
 
 
 def _from_page(page: Mapping[str, Any] | None) -> tuple[Mix | None, Rebalance]:
-    """The Labs page's mix and rebalancing, if the user is on it with a mix. Page context is
+    """The mix and rebalancing Labs backtests, when the user is on it. The mix is None on its
+    default view (the holdings, which the tool reads itself) and empty when Labs shows no
+    backtest. The rebalancing applies to either mix, as on the page. Page context is
     schema-validated by the API (tickers in the app's pattern, finite positive weights, at most
     50), and a tampered mix only changes a calculation over market data."""
-    if not page or page.get("route") != LABS_ROUTE or not page.get("mix"):
+    if not page or page.get("route") != LABS_ROUTE:
         return None, Rebalance.NONE
-    mix = tuple((ticker, Decimal(str(weight))) for ticker, weight in page["mix"].items())
     params = page.get("params") or {}
     try:
         rebalance = Rebalance(params.get("rebalance", Rebalance.NONE))
     except ValueError:
         rebalance = Rebalance.NONE
-    return mix, rebalance
+    page_mix = page.get("mix")
+    if page_mix is None:
+        return None, rebalance
+    return tuple((ticker, Decimal(str(weight))) for ticker, weight in page_mix.items()), rebalance
 
 
 def _row(ticker: str | None, weight: Decimal, periods: Mapping[str, Any]) -> list[Any]:

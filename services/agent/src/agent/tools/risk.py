@@ -51,6 +51,12 @@ _FIGURES = (
 )
 _RELATIVE = ("beta", "correlation", "tracking_error", "information_ratio")
 _HOLDING_COLUMNS = ("ticker", "weight", "volatility", "mcr", "pcr", "corr_with_portfolio")
+# Each section's own deadline. The runner cancels a tool past LoopPolicy.tool_timeout_seconds
+# (20 s) and the tool then returns nothing, while a request to portfolio may take up to 25 s
+# (settings.http_timeout_seconds). So a stalled section gives up first, with 5 s left to return
+# the other one's figures. Fixed rather than read from the run, which keeps the tool protocol as
+# it is; a turn already short of its wall-clock budget can still cancel the whole tool.
+SECTION_TIMEOUT_SECONDS = 15.0
 
 
 class RiskArgs(BaseModel):
@@ -92,13 +98,14 @@ class GetRisk:
     async def run(self, ctx: ToolContext, args: BaseModel) -> ToolResult:
         assert isinstance(args, RiskArgs)
         got: dict[str, Any] = {}
-        errors: dict[str, PortfolioError] = {}
+        errors: dict[str, PortfolioError | TimeoutError] = {}
         unexpected: list[Exception] = []
 
         async def ex_post() -> None:
             try:
-                got["ex_post"] = await self._client.get_ex_post_risk(ctx.token)
-            except PortfolioError as error:
+                with anyio.fail_after(SECTION_TIMEOUT_SECONDS):
+                    got["ex_post"] = await self._client.get_ex_post_risk(ctx.token)
+            except (PortfolioError, TimeoutError) as error:
                 errors["ex_post"] = error
             except Exception as exc:  # re-raised below as itself, not as a task group's group
                 unexpected.append(exc)
@@ -107,12 +114,13 @@ class GetRisk:
             # The mix is portfolio's, never the model's (docs/tools-and-loop.md, "Where a mix
             # comes from"). An empty one isn't sent: the route refuses it.
             try:
-                mix = got["holdings_mix"] = await self._client.get_holdings_mix(ctx.token)
-                if mix.assets:
-                    got["ex_ante"] = await self._client.get_ex_ante_risk(
-                        ctx.token, mix=mix.mix(), window=args.window
-                    )
-            except PortfolioError as error:
+                with anyio.fail_after(SECTION_TIMEOUT_SECONDS):
+                    mix = got["holdings_mix"] = await self._client.get_holdings_mix(ctx.token)
+                    if mix.assets:
+                        got["ex_ante"] = await self._client.get_ex_ante_risk(
+                            ctx.token, mix=mix.mix(), window=args.window
+                        )
+            except (PortfolioError, TimeoutError) as error:
                 errors["ex_ante"] = error
             except Exception as exc:
                 unexpected.append(exc)

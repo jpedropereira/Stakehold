@@ -12,11 +12,12 @@ and turns a route it doesn't know into "unknown page".
 
 import math
 import re
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from web.api.theme import safe_next
-from web.labs_mix import parse_mix, parse_weight
+from web.labs_mix import MixRow, check_mix, parse_mix
 from web.risk_rolling_view import PAIR_PARAMS
 from web.saved_labs_view import VIEW_KEYS
 
@@ -54,27 +55,39 @@ _PARAMS: dict[str, tuple[str, ...]] = {
 _ACCOUNT_ROUTES = frozenset({"/portfolio", "/accounts/holdings", "/transactions"})
 
 
-def _mix(pairs: list[tuple[str, str]]) -> dict[str, float]:
-    """The Labs mix as typed, keeping only rows agent accepts: a ticker in its pattern and a
-    positive weight. Tickers are uppercased, as Labs matches them in any case, so the first row
-    for a ticker in any case wins, as Labs' own checks flag a repeat.
+def _mix(pairs: list[tuple[str, str]]) -> dict[str, float] | None:
+    """The mix Labs backtests (api/labs.py), so Pedro answers about what the page shows: None
+    on the default view, which is the holdings; the edit when it passes Labs' checks; otherwise
+    the mix the table kept showing (`last_*`); and an empty mix when Labs shows no backtest.
 
-    parse_weight accepts any finite positive Decimal, but agent takes a float: a weight such as
-    1e400 becomes inf and 1e-400 becomes 0, either of which agent refuses with the whole
-    message, so those rows are dropped too."""
+    Labs also checks tickers against the tracked list, which needs a call this function
+    doesn't make: an untracked ticker passes here, and portfolio reports it in the backtest.
+    agent's own limits count as errors too, so a valid mix is never one agent would refuse
+    with the whole message: a ticker outside its pattern, a ticker repeated in another case
+    (Labs matches any case), and a weight that isn't a finite positive float (1e400 is inf
+    and 1e-400 is 0 as a float, though parse_weight takes both)."""
     form = parse_mix(pairs)
+    if form is None:
+        return None
+    mix = _sendable(form.rows)
+    if mix is None:
+        mix = _sendable(form.last) or {}
+    return mix
+
+
+def _sendable(rows: Sequence[MixRow]) -> dict[str, float] | None:
+    """`rows` as agent takes them, ticker to weight as typed (a percentage), if they're a mix
+    Labs would send. None if any row has an error."""
+    checked = check_mix(rows, None)
+    # Labs' limit is agent's today (MAX_BACKTEST_ASSETS); checked again so they can't drift.
+    if not checked.valid or len(checked.assets) > _MIX_MAX:
+        return None
     mix: dict[str, float] = {}
-    for row in form.rows if form else ():
-        ticker = row.ticker.upper()
-        weight = parse_weight(row.weight)
-        if weight is None or not _TICKER.match(ticker) or ticker in mix:
-            continue
-        value = float(weight)
-        if not math.isfinite(value) or value <= 0:
-            continue
+    for ticker, fraction in checked.assets:
+        ticker, value = ticker.upper(), float(fraction * 100)
+        if not _TICKER.match(ticker) or ticker in mix or not math.isfinite(value) or value <= 0:
+            return None
         mix[ticker] = value
-        if len(mix) == _MIX_MAX:
-            break
     return mix
 
 
@@ -109,6 +122,6 @@ def page_context(page: str) -> dict[str, Any] | None:
 
     if route == "/labs":
         mix = _mix(pairs)
-        if mix:
+        if mix is not None:
             context["mix"] = mix
     return context

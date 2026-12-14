@@ -69,29 +69,65 @@ async def test_on_labs_the_pages_mix_and_rebalance_are_backtested(payloads, tool
     "page",
     [
         {"route": "/labs"},
-        {"route": "/labs", "params": {"rebalance": "quarterly"}},
         {"route": "/portfolio", "mix": {"AAA": 1.0}},
+        {"route": "/portfolio", "params": {"rebalance": "monthly"}},
         None,
     ],
 )
-async def test_without_a_labs_mix_the_holdings_mix_is_used_with_no_rebalance(
-    page, payloads, tool_ctx
-):
+async def test_without_a_labs_mix_the_holdings_mix_is_used(page, payloads, tool_ctx):
     result, client = await run(payloads, on_page(tool_ctx, page))
 
     assert result.content["mix_source"] == "holdings"
     assert client.calls[-1][3]["rebalance"] == "none"
 
 
-async def test_an_unknown_rebalance_on_the_page_falls_back_to_none(payloads, tool_ctx):
-    ctx = on_page(
-        tool_ctx, {"route": "/labs", "params": {"rebalance": "daily"}, "mix": {"AAA": 1.0}}
-    )
+async def test_labs_default_view_backtests_the_holdings_with_the_pages_rebalance(
+    payloads, tool_ctx
+):
+    """Labs with no edited mix backtests the holdings, rebalanced as `?rebalance=` says."""
+    ctx = on_page(tool_ctx, {"route": "/labs", "params": {"rebalance": "monthly"}})
 
     result, client = await run(payloads, ctx)
 
-    assert client.calls[0][3]["rebalance"] == "none"
+    assert [c[0] for c in client.calls] == ["/holdings/mix", "/labs/backtest"]
+    assert client.calls[1][3]["rebalance"] == "monthly"
+    assert result.content["mix_source"] == "holdings"
+    assert result.content["rebalance"] == "monthly"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"route": "/labs", "params": {"rebalance": "daily"}, "mix": {"AAA": 1.0}},
+        {"route": "/labs", "params": {"rebalance": "daily"}},
+    ],
+)
+async def test_an_unknown_rebalance_on_the_page_falls_back_to_none(page, payloads, tool_ctx):
+    result, client = await run(payloads, on_page(tool_ctx, page))
+
+    assert client.calls[-1][3]["rebalance"] == "none"
     assert result.content["rebalance"] == "none"
+
+
+async def test_an_empty_labs_mix_is_not_backtested_and_holdings_are_not_used(payloads, tool_ctx):
+    """An empty page mix is Labs showing no backtest: every row cleared, or an edit with errors
+    and no earlier mix. Pedro says so rather than answering about the holdings."""
+    ctx = on_page(tool_ctx, {"route": "/labs", "params": {"rebalance": "monthly"}, "mix": {}})
+
+    result, client = await run(payloads, ctx)
+
+    assert result.ok
+    assert client.calls == []
+    assert result.content == {
+        "measured": False,
+        "code": "empty_page_mix",
+        "mix_source": "page",
+        "rebalance": "monthly",
+    }
+
+
+def test_the_description_explains_the_empty_page_mix_code():
+    assert "empty_page_mix" in GetBacktest.description
 
 
 async def test_the_return_table_is_columns_and_rows_mix_first(payloads, tool_ctx):

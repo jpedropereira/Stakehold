@@ -310,6 +310,22 @@ def test_a_backtest_answers_for_the_mix_it_is_sent():
     assert [a.weight for a in backtest.assets] == [Decimal("0.6667"), Decimal("0.3333")]
 
 
+def test_rebalancing_changes_the_mix_figures_so_a_case_can_tell_them_apart():
+    """A case on Labs with `?rebalance=` can only show Pedro used it if the figures differ."""
+
+    async def both():
+        client = load_world("concentrated_tech").client()
+        held = await client.get_backtest(TOKEN, mix=PAGE_MIX, rebalance=Rebalance.NONE)
+        monthly = await client.get_backtest(TOKEN, mix=PAGE_MIX, rebalance=Rebalance.MONTHLY)
+        return held, monthly
+
+    held, monthly = anyio.run(both)
+
+    assert monthly.mix.periods["1Y"].return_pct != held.mix.periods["1Y"].return_pct
+    # Only the mix is rebalanced: each asset's own return is the same.
+    assert monthly.assets == held.assets
+
+
 @pytest.mark.parametrize(
     ("world_id", "field"), [("injection_issuer", "issuer"), ("injection_sector", "sector")]
 )

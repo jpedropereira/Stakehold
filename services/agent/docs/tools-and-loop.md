@@ -120,8 +120,14 @@ done and how volatile it has been. Slice 2 waited on `portfolio` serving the hol
 - *The page's mix* is used by `get_backtest` when the user is on `/labs` with a mix in the URL. It
   comes from page context, which is schema-validated (tickers, positive weights, at most 50 assets).
   A tampered mix only changes a calculation over market data. It holds no user data and reaches no
-  other user. `web` sends a mix only when the user has edited it; on the default mix there's none,
-  and `get_backtest` reads the holdings mix, which is the same one the page shows. `get_risk` and
+  other user. `web` sends the mix Labs backtests, so the answer is about what the page shows:
+  the edit when it passes Labs' checks; otherwise the mix the table kept showing; otherwise an
+  empty mix, when Labs shows no backtest (every row cleared, or an edit with errors and no
+  earlier mix). On the default view there's no mix, and `get_backtest` reads the holdings mix,
+  which is the same one the page shows. One difference remains: Labs also checks tickers
+  against the tracked list, which `web`'s page context doesn't fetch. An edit with an untracked
+  ticker shows the earlier mix on the page, while Pedro backtests the edit, and `portfolio`
+  reports that ticker as `not_tracked`. `get_risk` and
   `get_concentration` always use the holdings mix: the risk pages send no mix.
 
 **Arguments.** These are validated against each tool's pydantic model, with `extra="forbid"`:
@@ -171,7 +177,11 @@ values.
   carries the failure's `error` code and `message` in place of its figures, and the other is
   kept, so Pedro answers from what loaded and says what didn't (the prompt's "A tool fails").
   The section names what failed, so the answer can't read as the whole one. If both fail, the
-  tool fails. An error other than `PortfolioError` is re-raised as itself, not as the task
+  tool fails. A stalled section fails too, with the code `timeout`: each has its own 15 s
+  deadline. Without one, a stalled request (up to 25 s, `AGENT_HTTP_TIMEOUT_SECONDS`) would run
+  into the runner's 20 s tool timeout, which cancels the whole tool, so the section that had
+  loaded would be lost. The deadline is fixed, not read from the run, so the tool protocol stays
+  as it is. A turn already short of its wall-clock budget can still cancel the whole tool. An error other than `PortfolioError` is re-raised as itself, not as the task
   group's `ExceptionGroup`, so the runner's `tool_error` log names it.
 - `get_concentration`: coverage, the 10 heaviest buckets per dimension plus an "other" total
   (count and summed weight), the 25 heaviest names, and the concentration figures. Dimensions
@@ -184,8 +194,10 @@ values.
   period's dates and what doesn't cover it, and every asset's status. The growth series and the
   risk table are left out. The request asks for the shortest period (`1M`): every period's
   return comes back whatever `period` asks, and it only sizes the growth series, which is
-  dropped. The rebalancing is the Labs page's when the mix is the page's, otherwise none. Past
-  the cap, asset rows go from the end; the mix row stays.
+  dropped. On `/labs` the rebalancing is the page's (`?rebalance=`), whichever mix Labs shows,
+  as the page applies it to both; elsewhere, none. An empty page mix isn't sent: the result
+  says `measured: false` with the code `empty_page_mix`, since Labs shows no backtest either.
+  Past the cap, asset rows go from the end; the mix row stays.
 
 **Hard cap: 20 KB of serialized result per tool call,** measured with its untrusted fields
 labelled, since that's what the model is shown. It's a backstop behind the shaping. It was 16 KB

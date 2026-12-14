@@ -1,3 +1,4 @@
+import anyio
 import pytest
 from agent.clients.fake import FakePortfolioClient
 from agent.clients.portfolio import (
@@ -5,8 +6,10 @@ from agent.clients.portfolio import (
     PortfolioRejected,
     PortfolioUnavailable,
 )
+from agent.personas.spec import LoopPolicy
+from agent.tools import risk as risk_module
 from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
-from agent.tools.risk import GetRisk
+from agent.tools.risk import SECTION_TIMEOUT_SECONDS, GetRisk
 from pydantic import ValidationError
 
 pytestmark = pytest.mark.anyio
@@ -310,6 +313,85 @@ async def test_a_bad_ex_ante_response_is_that_sections_bad_response(payloads, to
 
     assert result.ok
     assert result.content["ex_ante"]["error"] == "bad_response"
+
+
+TIMED_OUT = {
+    "error": "timeout",
+    "message": (
+        "The portfolio service didn't answer in time, so this data isn't available right now."
+    ),
+}
+
+
+def stalling(client, *methods):
+    """`client` with `methods` that never answer, as a stalled request to portfolio."""
+
+    async def never(*args, **kwargs):
+        await anyio.sleep_forever()
+
+    for method in methods:
+        setattr(client, method, never)
+    return client
+
+
+@pytest.fixture
+def short_sections(monkeypatch):
+    monkeypatch.setattr(risk_module, "SECTION_TIMEOUT_SECONDS", 0.05)
+
+
+def test_a_section_runs_out_of_time_before_the_runner_cancels_the_tool():
+    """The runner cancels a tool past its timeout and the tool returns nothing, so a section
+    must give up first, leaving time to return the other section's figures."""
+    assert SECTION_TIMEOUT_SECONDS <= LoopPolicy().tool_timeout_seconds - 5
+
+
+@pytest.mark.parametrize("method", ["get_holdings_mix", "get_ex_ante_risk"])
+async def test_a_stalled_ex_ante_keeps_ex_post(method, payloads, tool_ctx, short_sections):
+    client = stalling(client_for(payloads), method)
+
+    with anyio.fail_after(5):
+        result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
+
+    assert result.ok
+    assert result.content["ex_ante"] == TIMED_OUT
+    assert len(result.content["ex_post"]["windows"]) == 5
+    assert result.data["ex_ante"] is None
+
+
+async def test_a_stalled_ex_post_keeps_ex_ante(payloads, tool_ctx, short_sections):
+    client = stalling(client_for(payloads), "get_ex_post_risk")
+
+    with anyio.fail_after(5):
+        result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
+
+    assert result.ok
+    assert result.content["ex_post"] == TIMED_OUT
+    assert result.content["ex_ante"]["measured"] is True
+
+
+async def test_both_sections_stalled_fails_the_tool_as_a_timeout(
+    payloads, tool_ctx, short_sections
+):
+    client = stalling(client_for(payloads), "get_ex_post_risk", "get_ex_ante_risk")
+
+    with anyio.fail_after(5):
+        result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
+
+    assert result.error == "timeout"
+
+
+async def test_one_stalled_and_one_failed_fails_the_tool_with_ex_posts_error(
+    payloads, tool_ctx, short_sections
+):
+    client = stalling(
+        client_for(payloads, ex_ante=PortfolioUnavailable("/risk/ex-ante: down")),
+        "get_ex_post_risk",
+    )
+
+    with anyio.fail_after(5):
+        result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
+
+    assert result.error == "timeout"
 
 
 async def test_an_unexpected_error_is_raised_as_itself_not_as_a_group(payloads, tool_ctx):

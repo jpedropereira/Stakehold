@@ -76,6 +76,14 @@ def test_the_labs_mix_is_kept():
     assert page.as_context()["mix"] == {"VWCE.DE": 0.6, "AGGH": 0.4}
 
 
+def test_an_empty_labs_mix_is_kept_as_empty():
+    """Labs edited to no mix, or to one with errors and no earlier mix, shows no backtest: that
+    isn't the default view, which sends no mix at all."""
+    page = PageContext(route="/labs", mix={})
+
+    assert page.as_context()["mix"] == {}
+
+
 @pytest.mark.parametrize(
     "mix",
     [

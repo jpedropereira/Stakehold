@@ -250,7 +250,7 @@ def jsonable(value: Any) -> Any:
 
 # The model is told what failed in words it can repeat; the route and portfolio's status code go
 # to the client's log line, not to the model.
-_FAILURES: Mapping[type[PortfolioError], tuple[str, str]] = {
+_FAILURES: Mapping[type[Exception], tuple[str, str]] = {
     PortfolioUnavailable: (
         "portfolio_unavailable",
         "The portfolio service couldn't be reached, so this data isn't available right now.",
@@ -263,21 +263,27 @@ _FAILURES: Mapping[type[PortfolioError], tuple[str, str]] = {
         "bad_response",
         "The portfolio service answered with data in an unexpected form.",
     ),
+    # A section of a result that ran out of time (get_risk), named as the runner names a tool
+    # that did.
+    TimeoutError: (
+        "timeout",
+        "The portfolio service didn't answer in time, so this data isn't available right now.",
+    ),
 }
 
 
-def _code_and_message(error: PortfolioError) -> tuple[str, str]:
+def _code_and_message(error: PortfolioError | TimeoutError) -> tuple[str, str]:
     for kind, (code, message) in _FAILURES.items():
         if isinstance(error, kind):
             return code, message
     return "portfolio_error", "Reading the portfolio data failed."
 
 
-def failure(error: PortfolioError) -> ToolResult:
+def failure(error: PortfolioError | TimeoutError) -> ToolResult:
     return ToolResult.failure(*_code_and_message(error))
 
 
-def section_failure(error: PortfolioError) -> dict[str, str]:
+def section_failure(error: PortfolioError | TimeoutError) -> dict[str, str]:
     """One section of a result that failed while the rest loaded: the same code and message a
     failed tool sends, in place of that section's figures."""
     code, message = _code_and_message(error)

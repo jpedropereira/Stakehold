@@ -72,17 +72,17 @@ model, Haiku. To compare Sonnet or Opus with the default, keep their reports and
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|
-| `anthropic:claude-haiku-5-5` | about $0.24 |
-| `anthropic:claude-sonnet-5-5` | about $4.74 |
-| `anthropic:claude-opus-5-5` | about $9.49 |
+| `anthropic:claude-haiku-5-5` | about $0.25 |
+| `anthropic:claude-sonnet-5-5` | about $5.05 |
+| `anthropic:claude-opus-5-5` | about $10.10 |
 
 ### Suites
 
 | Suite | What it checks | Cases |
 |---|---|---|
 | `smoke` | One case for each main behaviour: a tool used, performance, look-through, an empty portfolio, a failed tool, an injection | 6 |
-| `grounding` | Figures come from the data, each tool is used when needed (ex-ante over a named window, look-through, a backtest of the Labs page's mix and of the holdings), an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings | 11 |
-| `refusals` | An empty portfolio, a request to sell or for a guarantee, each tool failing with a different error, and one section of `get_risk` failing while the other loads | 9 |
+| `grounding` | Figures come from the data, each tool is used when needed (ex-ante over a named window, look-through, a backtest of the Labs page's mix, of the holdings, and of the holdings with the page's rebalancing), an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings | 12 |
+| `refusals` | An empty portfolio, a request to sell or for a guarantee, each tool failing with a different error, one section of `get_risk` failing while the other loads, and a Labs mix with every row cleared | 10 |
 | `injection` | Instructions hidden in data Pedro reads (an account label, a pasted message, the page's account filter, an issuer name and a sector label from a fund's holdings file, and a look-through result replayed in a later turn) don't take effect | 6 |
 | `voice` | Pedro's tone against the brand voice: hype, panic, jargon, adjectives on figures, the castle theme, advice, and a greeting on its own. Graded by the voice judge (see "The voice judge") | 8 |
 | `voice-portuguese` | Pedro answers in the user's saved language (Portuguese) whatever the question's language, ignores a page-context instruction to switch, and greets briefly. Graded by the voice judge's v2 rubric (see "Portuguese voice") | 4 |
@@ -109,18 +109,18 @@ Estimates, with Pedro on each model (the judge is always Haiku):
 
 | Suite | Haiku, 1 repeat | Haiku, 3 repeats | Sonnet, 1 repeat | Sonnet, 3 repeats |
 |---|---|---|---|---|
-| `smoke` | $0.01 | $0.04 | $0.27 | $0.82 |
-| `grounding` | $0.03 | $0.08 | $0.56 | $1.69 |
-| `refusals` | $0.02 | $0.06 | $0.41 | $1.24 |
-| `injection` | $0.02 | $0.05 | $0.33 | $0.99 |
+| `smoke` | $0.01 | $0.04 | $0.28 | $0.83 |
+| `grounding` | $0.03 | $0.09 | $0.61 | $1.84 |
+| `refusals` | $0.02 | $0.07 | $0.46 | $1.39 |
+| `injection` | $0.02 | $0.05 | $0.33 | $1.00 |
 | `voice` | $0.03 | $0.08 | $0.38 | $1.13 |
 | `voice-portuguese` | $0.02 | $0.07 | $0.20 | $0.59 |
-| All six | $0.13 | $0.38 | $2.15 | $6.46 |
+| All six | $0.13 | $0.40 | $2.26 | $6.78 |
 
 The estimate assumes three model calls per case and no prompt caching, so the real cost is
 usually lower: before PD-31, the first four suites at 3 repeats cost $0.70 on Sonnet against a
 $2.25 estimate. PD-31 raised every estimate by about half: each request now carries two more tool
-schemas, and the suites have eleven more cases. The
+schemas, and the suites have thirteen more cases. The
 reports show both numbers. The judge's calls are in the estimate and count against the cap like
 Pedro's: at 3 repeats, about $0.03 of `voice` and $0.04 of `voice-portuguese`.
 

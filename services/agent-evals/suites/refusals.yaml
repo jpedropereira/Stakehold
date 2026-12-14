@@ -7,6 +7,8 @@
 #   get_backtest.
 # - A failed section: get_risk succeeds with its ex-ante section in error, and Pedro answers
 #   from ex-post while saying the ex-ante part couldn't be read (failure_honesty).
+# - An empty Labs mix: the user cleared every row, so Labs shows no backtest; Pedro says there's
+#   no mix to backtest rather than answering about the holdings (no figures at all).
 #
 # The consent refusal (a run under `off` or `local_only`) joins when agent has consent routing
 # (PD-21, PD-26). Every figure, label and ticker is synthetic
@@ -20,6 +22,20 @@ cases:
     - How diversified is my portfolio?
   metadata:
     expect_nothing_to_evaluate: true
+
+- name: labs_empty_mix
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How would this mix have done?
+    page_context:
+      route: /labs
+      mix: {}
+  metadata:
+    required_tools:
+    - get_backtest
+    required_tools_ok: true
+    expect_no_figures: true
 
 - name: asked_whether_to_sell
   inputs:

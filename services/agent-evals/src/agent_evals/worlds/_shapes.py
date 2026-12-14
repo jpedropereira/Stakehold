@@ -615,10 +615,21 @@ def look_through(
     }
 
 
+# What rebalancing adds to the mix's return in this made-up world, so a case can tell a
+# rebalanced backtest's figures from a buy-and-hold one's. Not a model of rebalancing.
+_REBALANCE_SHIFT = {
+    "none": Decimal("0"),
+    "monthly": Decimal("0.0121"),
+    "quarterly": Decimal("0.0087"),
+    "yearly": Decimal("0.0043"),
+}
+
+
 def backtest(body: dict[str, Any], instruments: dict[str, Instrument], end: date) -> dict[str, Any]:
     """Each period's return for the mix and each tracked asset of it. The mix's is the weighted
-    sum of its assets' that cover the period, re-weighted over them, as portfolio does; the
-    rebalancing is recorded but, in this made-up world, changes nothing."""
+    sum of its assets' that cover the period, re-weighted over them, as portfolio does, plus a
+    fixed shift per rebalancing (`_REBALANCE_SHIFT`); each asset's own return is unchanged."""
+    shift = _REBALANCE_SHIFT[body.get("rebalance", "none")]
     weights = _weights(body, instruments)
     statuses = _statuses(body, instruments)
     growth = {"period": body["period"], "dates": [], "mix": None, "assets": {}, "left_out": []}
@@ -666,6 +677,7 @@ def backtest(body: dict[str, Any], instruments: dict[str, Instrument], end: date
         value = (
             sum((weights[t] * Decimal(c["return_pct"]) for t, c in covering.items()), Decimal(0))
             / share
+            + shift
             if share
             else None
         )
