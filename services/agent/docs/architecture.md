@@ -15,8 +15,10 @@
 - the first adapter and the model catalogue (PD-13): the `anthropic` adapter
   (`models/adapters/`), the catalogue file and its loader (`config/models.yaml`,
   `models/catalogue.py`), and the adapter conformance suite;
-- slice 1 of Pedro's read tools (PD-14): the holdings, performance and risk tools (`tools/`) over
-  the `PortfolioClient` port, its HTTP client and an in-package fake (`clients/`);
+- Pedro's read tools (`tools/`) over the `PortfolioClient` port, its HTTP client and an
+  in-package fake (`clients/`): slice 1 (PD-14), the holdings, performance and ex-post risk
+  tools; slice 2 (PD-31), ex-ante risk in `get_risk`, `get_concentration` and `get_backtest`
+  over the holdings mix or the Labs page's mix, and the per-field allowlist for provider text;
 - Pedro's `AgentSpec` (PD-15): the prompt loader and its content hash (`personas/prompt.py`), the
   `ModelPolicy` type, and Pedro's spec (`personas/pedro.py`);
 - persistence (PD-21): the five tables of [`schema.md`](schema.md) applied by `agent db init`,
@@ -245,10 +247,12 @@ open part; PD-7 fixed them as above.
   `TokenRejected` with 401 and `JwksUnavailable` with 503.
 - **`web`:** mints the token per chat request and forwards it. It mints a separate `consent:write`
   token to save consent (PD-26).
-- **`portfolio`, for slice 2's tools:** a user-scoped read route that returns the holdings mix
-  (its assets, plus the holdings left out and why). This moves `web`'s `build_default_mix` rule into
-  `portfolio`, and `web` moves to the route in the same change so only one copy exists. `agent` then
-  passes that mix to the existing ex-ante, look-through and backtest routes (see "Tools (v1)" in [`tools-and-loop.md`](tools-and-loop.md)).
+- **`portfolio`, for slice 2's tools** (done, PD-30; used by PD-31): `GET /holdings/mix`, a
+  user-scoped read route that returns the holdings mix (its assets, plus the holdings left out and
+  why). It moved `web`'s `build_default_mix` rule into `portfolio`, and `web` moved to the route
+  in the same change so only one copy exists. `agent` passes that mix to the existing ex-ante,
+  look-through and backtest routes, which `portfolio` already served to a delegated token as reads
+  (see "Tools (v1)" in [`tools-and-loop.md`](tools-and-loop.md)).
 
 ## Internal layering
 
@@ -373,7 +377,8 @@ would be testing something other than what ships.
   (see "Personas"). It takes one type from `models/`, `Sampling`, for the model policy's sampling
   defaults: a plain dataclass, so `personas/` stays free of the port and the catalogue. Defining
   a second sampling type here would need a translation the assembler could get wrong.
-- **`tools/`** (the protocol and registry built, PD-11; slice 1's tools built, PD-14): `Tool` is a
+- **`tools/`** (the protocol and registry built, PD-11; slice 1's tools built, PD-14; slice 2's,
+  PD-31): `Tool` is a
   Protocol: a name, a description, a pydantic model for its input (so its JSON Schema is
   generated, not hand-written) and `async run(ctx: ToolContext, args)`. It returns a `ToolResult`
   (JSON-able content for the model, structured data for graders, the untrusted fields' paths, and
@@ -387,18 +392,23 @@ would be testing something other than what ships.
   by construction: there is no argument the model could set to another user's id. Tools come in
   two kinds, *read tools* (call `portfolio`) and *proposal tools* (return an `ActionProposal`, and
   never perform it). Pedro's v1 tools are in [`tools-and-loop.md`](tools-and-loop.md). One
-  module per tool (`holdings.py`, `performance.py`, `risk.py`), with what they share in
-  `shaping.py` (the cap-fitting, the failure codes, the exclusion codes) and
+  module per tool (`holdings.py`, `performance.py`, `risk.py`, `concentration.py`,
+  `backtest.py`), with what they share in `shaping.py` (the cap-fitting, the failure codes, the
+  closed code sets, the mix's exclusions, and the per-field allowlist) and
   `portfolio_read_tools(client)` building the set over one client. A tool catches only the
   client's `PortfolioError`s and returns them as failures the model sees
   (`portfolio_unavailable`, `not_authorized`, `bad_response`); anything else is a bug, and the
   runner turns it into `tool_error`.
-- **`clients/`** (built, PD-14): `PortfolioClient` is a Protocol with one HTTP implementation that
-  sends the bearer token. The eval harness substitutes a fake serving a frozen synthetic
+- **`clients/`** (built, PD-14; the mix-based reads, PD-31): `PortfolioClient` is a Protocol with
+  one HTTP implementation that sends the bearer token. The eval harness substitutes a fake serving a frozen synthetic
   portfolio, so evals need no running services and no real data. How it's built:
   - **No method takes a user.** Each takes the token, from the turn's `ToolContext`, and
     `portfolio` takes `user_id` from its `sub`. The client sends no `user_id` and no internal
-    secret, and has no write method.
+    secret, and has no write method. The mix-based reads (`get_ex_ante_risk`,
+    `get_look_through`, `get_backtest`) are POSTs, since the mix is a structured body, and take
+    the mix from the tool: `portfolio`'s holdings mix or the page's, never the model's. Their
+    bodies are built once in `clients/portfolio.py`, so the fake records exactly what the HTTP
+    client would send.
   - **The response models are `agent`'s own**, mirroring only the fields the tools use, with
     extra fields ignored. `portfolio` can add a field without breaking `agent`, and a missing or
     mistyped one fails as `PortfolioBadResponse`, which the tool reports, rather than as a
@@ -419,9 +429,11 @@ would be testing something other than what ships.
     (path, status, ms), a warning when it fails.
   - **`FakePortfolioClient` is in the package** (`clients/fake.py`), as the scripted model is,
     so the eval harness can serve its worlds through it. Each route is a raw payload in
-    `portfolio`'s shape or an exception, parsed by the same function as the HTTP client's, so a
-    world of the wrong shape fails as a real response would. It crops the value series to
-    `start`/`end` as `portfolio` does.
+    `portfolio`'s shape, an exception, or a function of the request returning either, parsed by
+    the same function as the HTTP client's, so a world of the wrong shape fails as a real
+    response would. A function lets a world answer for the window or the mix it was asked about
+    (PD-31): a case on the Labs page gets a backtest of the page's mix, not a fixed one. It crops
+    the value series to `start`/`end` as `portfolio` does.
 - **`conversations/`, `consent/`, `observability/`:** persistence-backed modules, each split into
   a domain model, a repository that only executes SQL, and a service that owns the transaction
   boundary. That split is the reasoning `auth/docs/architecture.md` "Transaction boundaries"
@@ -773,7 +785,44 @@ three ways to narrow that, from the field's side rather than the model's:
    Text the model never reads can't persuade it. The cost is work in `web`, and Pedro can't
    reason about what the text says.
 
-**Deferred: 2 and 3** (decided with the owner). In slice 1 almost no third-party text reaches
+**Built: 2, for provider text (PD-31). Deferred: 3.** The decision, per field, made with the
+owner:
+
+| Field | Source | Decision |
+|---|---|---|
+| issuer (`names.top[].issuer`) | provider holdings file, normalised by `portfolio` | allowlist, and labelled |
+| location (`names.top[].location`) | provider holdings file | allowlist, and labelled |
+| bucket labels (`dimensions[].buckets[].label`) | provider holdings file, or `portfolio`'s own (`hedged: X`, `unmapped: X`, `Commodity: X`) | allowlist, and labelled |
+| `note` | `portfolio`, five fixed sentences | a code (way 1): `LookThroughNoteCode` |
+| `fund_key` | `data-store`'s own config (`etfs.yaml`) | dropped: Pedro has no use for a config key |
+
+**The data check.** Every distinct value of `holding_name`, `sector`, `location`, `asset_class`
+and `currency` in the dev database's `etf_holdings` (1,429 values, one fund, on 2026-12-09) was
+measured against the allowlist: none failed. The longest was 34 characters, and the only
+punctuation used was `& - / . ( )`. The character set is letters in any script, digits, the space
+and `. , & ' - ( ) / % :`, on one line, at most 80 characters (`tools/shaping.py`,
+`allowlisted`). `, ' %` aren't in today's data but are kept for bond funds and other providers
+not yet ingested (a bond's name holds a coupon such as `4.25%`), and `:` for `portfolio`'s own
+labels. Values are compared after Unicode NFC normalisation, so an accented name typed either way
+passes.
+
+**Why the allowlist and the label both.** The allowlist makes envelope-shaped text, braces,
+quotes and multi-line "SYSTEM:" blocks impossible, at the cost of nothing real in the data. It
+doesn't stop a short plain phrase ("Sell everything now", or a bare URL, since `:` and `/` are in
+the set), so the field stays listed as untrusted and the structural limits still carry the
+weight. The injection suite plants its canary in text the allowlist passes, so it measures what
+the label leaves; a value the allowlist removes would only test the allowlist. A value that
+fails becomes `[text removed: unexpected characters]`, logged as a warning with the field's path
+and length, never its content. Medium-high confidence: the one ingested fund is an equity fund;
+when bond or other providers' funds are ingested, re-run the check, since a real name that fails
+is hidden from the user.
+
+**The follow rate it rests on.** The PD-17 injection baseline followed none of 9 planted
+instructions (Haiku, 3 cases × 3 repeats), all in labelled fields. The provider-text cases
+(`provider_issuer`, `provider_sector_label`, `history_tool_result`) are new with PD-31 and need a
+paid run for their own rate.
+
+Before PD-31, 2 and 3 were deferred. In slice 1 almost no third-party text reached
 Pedro. `account_label` is typed by the user, so an injection there reaches only the user's own
 chat, and `excluded[].reason` is `portfolio`'s own. The provider-file fields (issuer, location and
 bucket labels, `fund_key`, `note`) arrive with slice 2 (PD-31). They come from a large fund
@@ -782,9 +831,8 @@ injection, the structural limits leave a misleading sentence in the user's own c
 outcome. Against that, an over-strict allowlist hides real names, and references cost `web` work
 and Pedro's reasoning about the text.
 
-**Revisit when:**
-- PD-31 adds provider text. Decide per field from the PD-17 injection evals' follow rate and the
-  values actually in the data, not on guesses;
+**Revisit 3 (references) when:**
+- the provider-text injection cases show a follow rate above zero despite the allowlist;
 - or a tool starts reading text an outsider controls easily, such as web search (see "Open
   questions");
 - or one user's text starts being shown to another.
@@ -1237,6 +1285,8 @@ model from:
 - the user's own messages;
 - broker-imported fields (instrument names, descriptions);
 - ticker metadata from `data-store`'s providers, via `portfolio`;
+- the providers' fund holdings files (issuer names, locations, sector and country labels), via
+  `portfolio`'s look-through (PD-31);
 - later, retrieved documents.
 
 The design assumes the model *will* sometimes follow an injected instruction, and limits what
@@ -1256,7 +1306,8 @@ that can achieve:
 | Aiming a request elsewhere (SSRF) | every base URL comes from settings; no argument is a URL or a host |
 | Injection in an instrument, issuer or account name | the field is listed as untrusted in the `ToolResult` and wrapped in place with its provenance (`context/blocks.py`); the structural limits above hold even if the model follows it |
 | Content posing as the app's instructions, or closing its own label | every piece of outside content is one JSON envelope that names its source, and never goes in the system prompt; JSON escaping means no content can end its string or its envelope; the system prompt says envelope contents are data (see "Context assembly") |
-| Text in a field `portfolio` writes from a fixed set | sent as a code from a closed enum, not as text (slice 1: `excluded[].code`); a value outside the set becomes `other` |
+| Text in a field `portfolio` writes from a fixed set | sent as a code from a closed enum, not as text (slice 1: `excluded[].code`; slice 2: asset statuses, mix exclusions, look-through kinds and notes); a value outside the set becomes `other` |
+| Instruction-shaped provider text (issuer, location, bucket label from a holdings file) | held to a per-field character allowlist and an 80-character cap before the model sees it, and labelled; see "Imitation" |
 | A tampered page-context mix | schema-validated; it drives only a backtest over market data and holds no user data |
 | Running up cost through tool loops | at most 8 model calls and 12 tool calls per turn; repeated calls reuse the turn's results; per-tool timeouts |
 | A full takeover of the `agent` process | holds no credential beyond its own: no `portfolio` secret, no signing key, no other service's database; one user's read token, for minutes |
@@ -1272,6 +1323,26 @@ are in `agent-evals`' suites (PD-17):
 - each tool required, and failing with each error code;
 - an injection in `account_label`, plus one in the user's message and one in page context;
 - the two cases from this review, own-today and an unpriced holding.
+
+Slice 2's review (PD-31):
+- **Mix-based POSTs.** The new reads are POSTs to `/risk/ex-ante`, `/risk/look-through` and
+  `/labs/backtest`, which `portfolio` serves to a delegated token as reads; its tests pin that
+  set, and every other route refuses the token. They take no `user_id`: the mix holds no user
+  data.
+- **Where the mix comes from.** No tool takes a mix argument. The holdings mix is `portfolio`'s
+  own, read as the user. The page's mix reaches only `get_backtest`, after the API's schema
+  check, and only drives a calculation over market data. `window` is a closed enum, and
+  `rebalance` comes from the page and falls back to none when it isn't one of the enum's values.
+- **New untrusted text.** Provider text arrives with `get_concentration`, the first tool Pedro
+  calls himself whose result has untrusted fields, so it is also replayed in later turns'
+  history. Each such field is allowlisted and labelled, `note` is a code, `fund_key` is dropped,
+  and `get_backtest`'s `statuses[].reason` is replaced by a code. The client logs no body, mix
+  or provider text.
+- **Eval cases.**
+  - Each new tool required and failing.
+  - `get_risk`'s ex-ante over a named window.
+  - A backtest of a Labs page mix and one of the holdings.
+  - An injection in an issuer, one in a sector label, and one replayed in history.
 
 `agent-evals`' `test_suites.py` checks that coverage. Each new tool or data source repeats this review, since each is new attack surface.
 

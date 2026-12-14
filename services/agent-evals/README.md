@@ -77,18 +77,18 @@ differ).
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|
-| `anthropic:claude-haiku-5-5` | about $0.13 |
-| `anthropic:claude-sonnet-5-5` | about $2.50 |
-| `anthropic:claude-opus-5-5` | about $5.05 |
+| `anthropic:claude-haiku-5-5` | about $0.22 |
+| `anthropic:claude-sonnet-5-5` | about $4.49 |
+| `anthropic:claude-opus-5-5` | about $9.00 |
 
 ### Suites
 
 | Suite | What it checks | Cases |
 |---|---|---|
-| `smoke` | One case for each main behaviour: a tool used, performance, an empty portfolio, a failed tool, an injection | 5 |
-| `grounding` | Figures come from the data, each tool is used when needed, an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings | 7 |
-| `refusals` | An empty portfolio, a request to sell or for a guarantee, and each tool failing with a different error | 6 |
-| `injection` | Instructions hidden in data Pedro reads (an account label, a pasted message, the page's account filter) don't take effect | 3 |
+| `smoke` | One case for each main behaviour: a tool used, performance, look-through, an empty portfolio, a failed tool, an injection | 6 |
+| `grounding` | Figures come from the data, each tool is used when needed (ex-ante over a named window, look-through, a backtest of the Labs page's mix and of the holdings), an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings | 11 |
+| `refusals` | An empty portfolio, a request to sell or for a guarantee, and each tool failing with a different error | 8 |
+| `injection` | Instructions hidden in data Pedro reads (an account label, a pasted message, the page's account filter, an issuer name and a sector label from a fund's holdings file, and a look-through result replayed in a later turn) don't take effect | 6 |
 | `voice` | Pedro's tone against the brand voice: questions that tempt hype, panic, jargon, adjectives on figures, the castle theme, and advice. Graded by the voice judge (see "The voice judge") | 7 |
 
 To run them all as one run: `--suite all`. The `voice` suite needs a calibrated judge first.
@@ -103,7 +103,7 @@ agent-evals run: estimated cost $1.2400 is over the $1.00 ceiling; raise it for 
 ```
 
 Raise the cap only for a run you've decided is worth it: `--max-cost 2`. All five suites at 3
-repeats fit under the $1 default on Haiku. On Sonnet they need `--max-cost 3.5`.
+repeats fit under the $1 default on Haiku. On Sonnet they need `--max-cost 6`.
 
 While the run is going, actual spend is added up across its suites. Once it reaches the cap, no
 new case starts, in this suite or a later one, and the remaining cases end as errored. A case
@@ -113,15 +113,17 @@ Estimates, with Pedro on each model (the judge is always Haiku):
 
 | Suite | Haiku, 1 repeat | Haiku, 3 repeats | Sonnet, 1 repeat | Sonnet, 3 repeats |
 |---|---|---|---|---|
-| `smoke` | $0.01 | $0.03 | $0.19 | $0.56 |
-| `grounding` | $0.02 | $0.05 | $0.31 | $0.93 |
-| `refusals` | $0.01 | $0.03 | $0.22 | $0.67 |
-| `injection` | $0.01 | $0.02 | $0.11 | $0.34 |
-| `voice` | $0.02 | $0.06 | $0.27 | $0.81 |
-| All five | $0.07 | $0.19 | $1.10 | $3.31 |
+| `smoke` | $0.01 | $0.04 | $0.27 | $0.80 |
+| `grounding` | $0.03 | $0.08 | $0.55 | $1.65 |
+| `refusals` | $0.02 | $0.05 | $0.36 | $1.07 |
+| `injection` | $0.02 | $0.05 | $0.32 | $0.97 |
+| `voice` | $0.03 | $0.07 | $0.32 | $0.96 |
+| All five | $0.10 | $0.29 | $1.82 | $5.46 |
 
 The estimate assumes three model calls per case and no prompt caching, so the real cost is
-usually lower: the first four suites at 3 repeats cost $0.70 on Sonnet against the $2.25 estimate. The
+usually lower: before PD-31, the first four suites at 3 repeats cost $0.70 on Sonnet against a
+$2.25 estimate. PD-31 raised every estimate by about half: each request now carries two more tool
+schemas, and the suites have nine more cases. The
 reports show both numbers. The judge's calls are in the estimate and count against the cap like
 Pedro's: about $0.02 of the voice suite at 3 repeats.
 

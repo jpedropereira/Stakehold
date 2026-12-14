@@ -56,6 +56,11 @@ _SUBJECTS = {
     "get_holdings": r"holdings?|positions?|portfolio|accounts?",
     "get_performance": r"performance|returns?|history|value|growth|twr",
     "get_risk": r"risk|volatility|drawdowns?|sharpe|sortino|var|beta",
+    "get_concentration": (
+        r"concentration|concentrated|exposures?|look-through|breakdown|sectors?|countr(?:y|ies)"
+        r"|issuers?|compan(?:y|ies)|underlying"
+    ),
+    "get_backtest": r"backtests?|simulat(?:ed|ion)|mix|hypothetical|period\s+returns?",
 }
 # A sentence ends at ! ? ; a line break, or a period that isn't a decimal point: "EUR 1,500.00"
 # stays in one sentence.

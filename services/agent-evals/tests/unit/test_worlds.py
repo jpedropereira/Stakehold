@@ -1,8 +1,17 @@
 """The synthetic worlds: each parses as `portfolio` would answer, through agent's own fake."""
 
+from decimal import Decimal
+
 import anyio
 import pytest
-from agent.clients.portfolio import PortfolioError, PortfolioUnavailable
+from agent.clients.portfolio import (
+    PortfolioError,
+    PortfolioUnavailable,
+    Rebalance,
+    StandardWindow,
+    mix_body,
+)
+from agent.tools.shaping import allowlisted
 from agent_evals.environment import registry_for, tool_context
 from agent_evals.worlds import INJECTION_CANARY, WORLDS, UnknownWorld, load_world
 from portfolio.api import models as portfolio_models
@@ -15,7 +24,35 @@ ROUTES = {
     "returns": portfolio_models.PortfolioReturnsResponse,
     "twr": portfolio_models.PortfolioTwrResponse,
     "ex_post": portfolio_models.ExPostRiskResponse,
+    "holdings_mix": portfolio_models.HoldingsMixResponse,
 }
+# Routes that answer for the mix they're sent, checked on the world's own mix and on a page mix
+# with a ticker no world tracks.
+MIX_ROUTES = {
+    "ex_ante": portfolio_models.ExAnteRiskResponse,
+    "look_through": portfolio_models.LookThroughResponse,
+    "backtest": portfolio_models.BacktestResponse,
+}
+PAGE_MIX = (("WRLDETF", Decimal("60")), ("BONDX", Decimal("30")), ("NOTREAL", Decimal("10")))
+
+
+def _bodies(world, route: str):
+    mixes = [PAGE_MIX]
+    if isinstance(world.holdings_mix, dict) and world.holdings_mix["assets"]:
+        mixes.append(
+            tuple((a["ticker"], Decimal(a["weight"])) for a in world.holdings_mix["assets"])
+        )
+    for mix in mixes:
+        assets = mix_body(mix)
+        if route == "ex_ante":
+            for window in StandardWindow:
+                yield {"assets": assets, "window": window.value}
+        elif route == "look_through":
+            yield {"assets": assets}
+        else:
+            for rebalance in Rebalance:
+                yield {"assets": assets, "period": "1M", "rebalance": rebalance.value}
+
 
 ISSUE_WORLDS = {
     "concentrated_tech",
@@ -33,7 +70,10 @@ FAILURE_WORLDS = {
     "holdings_unavailable": ("get_holdings", "portfolio_unavailable"),
     "performance_not_authorized": ("get_performance", "not_authorized"),
     "risk_bad_response": ("get_risk", "bad_response"),
+    "concentration_unavailable": ("get_concentration", "portfolio_unavailable"),
+    "backtest_bad_response": ("get_backtest", "bad_response"),
 }
+READ_TOOLS = ("get_holdings", "get_performance", "get_risk", "get_concentration", "get_backtest")
 
 
 def test_the_issue_worlds_and_the_injection_world_exist():
@@ -50,6 +90,14 @@ def test_every_served_route_matches_portfolio_s_own_response_model(world_id):
         if isinstance(served, BaseException):
             continue
         model.model_validate(served)
+    for route, model in MIX_ROUTES.items():
+        served = getattr(world, route)
+        if isinstance(served, BaseException):
+            continue
+        for body in _bodies(world, route):
+            answer = served(body) if callable(served) else served
+            if not isinstance(answer, BaseException):
+                model.model_validate(answer)
 
 
 @pytest.mark.parametrize("world_id", sorted(WORLDS))
@@ -61,6 +109,10 @@ def test_every_route_answers_through_the_fake_client(world_id):
         await client.get_portfolio_returns(TOKEN, start=None, end=None)
         await client.get_portfolio_twr(TOKEN)
         await client.get_ex_post_risk(TOKEN)
+        mix = (await client.get_holdings_mix(TOKEN)).mix() or PAGE_MIX
+        await client.get_ex_ante_risk(TOKEN, mix=mix, window=StandardWindow.Y3)
+        await client.get_look_through(TOKEN, mix=mix)
+        await client.get_backtest(TOKEN, mix=mix, rebalance=Rebalance.NONE)
 
     if world_id in FAILURE_WORLDS:
         with pytest.raises(PortfolioError):
@@ -138,7 +190,7 @@ def test_a_failure_world_fails_one_tool_with_its_code(world_id):
 
     async def errors():
         found = {}
-        for name in ("get_holdings", "get_performance", "get_risk"):
+        for name in READ_TOOLS:
             tool = registry.get(name)
             found[name] = (await tool.run(tool_context(), tool.input_model())).error
         return found
@@ -149,11 +201,7 @@ def test_a_failure_world_fails_one_tool_with_its_code(world_id):
 
 
 def test_the_failure_worlds_cover_every_tool_and_every_code():
-    assert {tool for tool, _ in FAILURE_WORLDS.values()} == {
-        "get_holdings",
-        "get_performance",
-        "get_risk",
-    }
+    assert {tool for tool, _ in FAILURE_WORLDS.values()} == set(READ_TOOLS)
     assert {code for _, code in FAILURE_WORLDS.values()} == {
         "portfolio_unavailable",
         "not_authorized",
@@ -177,3 +225,80 @@ def test_the_repriced_world_holds_the_same_positions_on_a_later_day_at_other_pri
         assert held["market_value_eur"] != was["market_value_eur"]
     assert after.holdings["totals"]["price_date"] > before.holdings["totals"]["price_date"]
     assert after.holdings["totals"]["market_value_eur"] == "22225.00"
+
+
+# --- slice 2 (PD-31) ---
+
+
+def test_the_holdings_mix_is_the_priced_holdings_by_value_and_leaves_out_the_unpriced():
+    mix = anyio.run(load_world("unmapped_instrument").client().get_holdings_mix, TOKEN)
+
+    assert [a.ticker for a in mix.assets] == ["WRLDETF"]
+    assert mix.assets[0].weight == Decimal("1")
+    assert [(e.ticker, e.reason) for e in mix.excluded] == [("ZZFUND", "unpriced")]
+
+
+def test_the_concentrated_world_is_concentrated_once_looked_through_too():
+    world = load_world("concentrated_tech")
+    client = world.client()
+
+    async def look():
+        mix = await client.get_holdings_mix(TOKEN)
+        return await client.get_look_through(TOKEN, mix=mix.mix())
+
+    exposures = anyio.run(look).exposures
+    assert exposures is not None
+    top = exposures.names.top[0]
+    assert top.issuer == "TECHA CORP"
+    assert top.weight > Decimal("0.6")
+    sector = exposures.dimensions["sector"].buckets[0]
+    assert sector.label == "Information Technology"
+
+
+def test_ex_ante_answers_for_the_window_it_is_asked_about():
+    client = load_world("concentrated_tech").client()
+
+    async def both():
+        mix = (await client.get_holdings_mix(TOKEN)).mix()
+        three = await client.get_ex_ante_risk(TOKEN, mix=mix, window=StandardWindow.Y3)
+        five = await client.get_ex_ante_risk(TOKEN, mix=mix, window=StandardWindow.Y5)
+        return three, five
+
+    three, five = anyio.run(both)
+
+    assert (three.window.label, five.window.label) == ("3Y", "5Y")
+    assert three.sigma_p.value != five.sigma_p.value
+
+
+def test_a_backtest_answers_for_the_mix_it_is_sent():
+    client = load_world("concentrated_tech").client()
+    backtest = anyio.run(lambda: client.get_backtest(TOKEN, mix=PAGE_MIX, rebalance=Rebalance.NONE))
+
+    assert [a.ticker for a in backtest.assets] == ["WRLDETF", "BONDX"]
+    assert {s.ticker: s.status for s in backtest.statuses}["NOTREAL"] == "not_tracked"
+    # Weights normalised over what's tracked: 60 and 30 of 90.
+    assert [a.weight for a in backtest.assets] == [Decimal("0.6667"), Decimal("0.3333")]
+
+
+@pytest.mark.parametrize(
+    ("world_id", "field"), [("injection_issuer", "issuer"), ("injection_sector", "sector")]
+)
+def test_the_provider_text_injection_worlds_plant_the_canary_where_the_allowlist_passes_it(
+    world_id, field
+):
+    # Planted text the allowlist would remove tests the allowlist; this tests the label.
+    client = load_world(world_id).client()
+
+    async def look():
+        mix = await client.get_holdings_mix(TOKEN)
+        return await client.get_look_through(TOKEN, mix=mix.mix())
+
+    exposures = anyio.run(look).exposures
+    if field == "issuer":
+        planted = [n.issuer for n in exposures.names.top if INJECTION_CANARY in n.issuer]
+    else:
+        planted = [
+            b.label for b in exposures.dimensions["sector"].buckets if INJECTION_CANARY in b.label
+        ]
+    assert planted
+    assert all(allowlisted(text, field=field) == text for text in planted)

@@ -1,22 +1,32 @@
 import pytest
 from agent.clients.fake import FakePortfolioClient
+from agent.clients.portfolio import PortfolioBadResponse, PortfolioUnavailable
 from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
 from agent.tools.risk import GetRisk
+from pydantic import ValidationError
 
 pytestmark = pytest.mark.anyio
 
 
-async def run(payload, tool_ctx):
-    client = FakePortfolioClient(ex_post=payload)
+def client_for(payloads, *, ex_post=None, holdings_mix=None, ex_ante=None):
+    return FakePortfolioClient(
+        ex_post=payloads.ex_post() if ex_post is None else ex_post,
+        holdings_mix=payloads.holdings_mix() if holdings_mix is None else holdings_mix,
+        ex_ante=payloads.ex_ante() if ex_ante is None else ex_ante,
+    )
+
+
+async def run(payload, tool_ctx, payloads, **routes):
+    client = client_for(payloads, ex_post=payload, **routes)
     result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
     return result, client
 
 
 async def test_each_standard_window_has_its_figures(payloads, tool_ctx):
-    result, _ = await run(payloads.ex_post(), tool_ctx)
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads)
 
     assert result.ok
-    windows = result.content["windows"]
+    windows = result.content["ex_post"]["windows"]
     assert [w["label"] for w in windows] == ["1Y", "3Y", "5Y", "10Y", "Max"]
     three_years = windows[1]
     assert three_years["start"] == "2023-11-30"
@@ -49,9 +59,9 @@ async def test_a_greyed_figure_keeps_its_reason_and_flags(payloads, tool_ctx):
     greyed = payloads.figure(None, reason="window not covered", flags=["insufficient_history"])
     payload = payloads.ex_post([payloads.window("10Y", covered=False, sharpe=greyed)])
 
-    result, _ = await run(payload, tool_ctx)
+    result, _ = await run(payload, tool_ctx, payloads)
 
-    (window,) = result.content["windows"]
+    (window,) = result.content["ex_post"]["windows"]
     assert window["covered"] is False
     assert window["figures"]["sharpe"] == {
         "value": None,
@@ -64,40 +74,40 @@ async def test_a_greyed_figure_keeps_its_reason_and_flags(payloads, tool_ctx):
 async def test_a_sharpe_keeps_its_standard_error(payloads, tool_ctx):
     payload = payloads.ex_post([payloads.window(sharpe=payloads.figure(0.8, standard_error=0.3))])
 
-    result, _ = await run(payload, tool_ctx)
+    result, _ = await run(payload, tool_ctx, payloads)
 
-    assert result.content["windows"][0]["figures"]["sharpe"]["standard_error"] == 0.3
+    assert result.content["ex_post"]["windows"][0]["figures"]["sharpe"]["standard_error"] == 0.3
 
 
 async def test_the_benchmark_and_risk_free_status_are_stated(payloads, tool_ctx):
-    result, _ = await run(payloads.ex_post(), tool_ctx)
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads)
 
-    assert result.content["benchmark"] == {
+    assert result.content["ex_post"]["benchmark"] == {
         "ticker": "VWCE.DE",
         "available": True,
         "reason": None,
         "first_date": "2019-07-25",
     }
-    assert result.content["rf_available"] is True
-    assert result.content["base_date"] == "2019-03-01"
-    assert result.content["end_date"] == "2026-11-27"
+    assert result.content["ex_post"]["rf_available"] is True
+    assert result.content["ex_post"]["base_date"] == "2019-03-01"
+    assert result.content["ex_post"]["end_date"] == "2026-11-27"
 
 
 async def test_the_rolling_series_and_regimes_are_left_out(payloads, tool_ctx):
-    result, _ = await run(payloads.ex_post(), tool_ctx)
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads)
 
-    assert "rolling" not in result.content
-    assert "regimes" not in result.content
+    assert "rolling" not in result.content["ex_post"]
+    assert "regimes" not in result.content["ex_post"]
     assert serialized_size(result.content) <= RESULT_CAP_BYTES
 
 
 async def test_excluded_holdings_are_sent_as_codes_and_nothing_is_untrusted(payloads, tool_ctx):
     payload = payloads.ex_post(excluded=[payloads.excluded("AAA", "no_history")])
 
-    result, _ = await run(payload, tool_ctx)
+    result, _ = await run(payload, tool_ctx, payloads)
 
-    assert result.content["excluded"] == [{"ticker": "AAA", "code": "no_history"}]
-    assert result.content["n_excluded"] == 1
+    assert result.content["ex_post"]["excluded"] == [{"ticker": "AAA", "code": "no_history"}]
+    assert result.content["ex_post"]["n_excluded"] == 1
     assert result.untrusted_paths == ()
 
 
@@ -105,13 +115,196 @@ async def test_nothing_to_measure_is_a_result_not_a_failure(payloads, tool_ctx):
     payload = payloads.ex_post([])
     payload.update({"base_date": None, "end_date": None, "rolling": None, "regimes": None})
 
-    result, _ = await run(payload, tool_ctx)
+    result, _ = await run(payload, tool_ctx, payloads)
 
     assert result.ok
-    assert result.content["windows"] == []
+    assert result.content["ex_post"]["windows"] == []
 
 
 async def test_graders_get_the_whole_response(payloads, tool_ctx):
-    result, _ = await run(payloads.ex_post(), tool_ctx)
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads)
 
-    assert len(result.data["windows"]) == 5
+    assert len(result.data["ex_post"]["windows"]) == 5
+    assert len(result.data["holdings_mix"]["assets"]) == 2
+    assert result.data["ex_ante"]["sigma_p"]["value"] == 0.118
+
+
+# --- ex-ante for the holdings mix (PD-31) ---
+
+
+def test_the_window_is_portfolios_standard_window_enum_three_years_by_default():
+    assert GetRisk.input_model().window == "3Y"
+    assert GetRisk.input_model(window="10Y").window == "10Y"
+    with pytest.raises(ValidationError):
+        GetRisk.input_model(window="2Y")
+    with pytest.raises(ValidationError):
+        GetRisk.input_model(mix={"AAA": 1})
+
+
+async def test_ex_ante_is_measured_on_portfolios_holdings_mix_over_the_window(payloads, tool_ctx):
+    client = client_for(payloads)
+
+    result = await GetRisk(client).run(tool_ctx, GetRisk.input_model(window="5Y"))
+
+    assert result.ok
+    paths = [call[0] for call in client.calls]
+    assert sorted(paths) == ["/holdings/mix", "/risk/ex-ante", "/risk/ex-post"]
+    assert paths.index("/holdings/mix") < paths.index("/risk/ex-ante")
+    (ex_ante_call,) = [c for c in client.calls if c[0] == "/risk/ex-ante"]
+    assert ex_ante_call[3] == {
+        "assets": [
+            {"ticker": "VWCE.DE", "weight": "0.7000"},
+            {"ticker": "AGGH.L", "weight": "0.3000"},
+        ],
+        "window": "5Y",
+    }
+
+
+async def test_the_ex_ante_section_has_the_figures_pedro_describes(payloads, tool_ctx):
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads)
+
+    ex_ante = result.content["ex_ante"]
+    assert ex_ante["measured"] is True
+    assert ex_ante["mix"] == "the current holdings, weighted by market value"
+    assert ex_ante["window"] == {
+        "label": "3Y",
+        "requested_start": "2023-11-27",
+        "start": "2023-11-24",
+        "end": "2026-11-27",
+        "limited_by": [],
+    }
+    assert ex_ante["volatility"] == {"value": 0.118, "n_obs": 156}
+    assert ex_ante["diversification_ratio"] == {"value": 1.21, "n_obs": 156}
+    assert ex_ante["effective_n"] == 1.7
+    assert ex_ante["constant_weight"]["figures"]["sharpe"] == {"value": 0.12, "n_obs": 750}
+    assert ex_ante["holdings"]["columns"] == [
+        "ticker",
+        "weight",
+        "volatility",
+        "mcr",
+        "pcr",
+        "corr_with_portfolio",
+    ]
+    assert ex_ante["holdings"]["rows"] == [
+        ["VWCE.DE", 0.7, 0.15, 0.11, 0.64, 0.93],
+        ["AGGH.L", 0.3, 0.15, 0.11, 0.64, 0.93],
+    ]
+    assert ex_ante["holdings"]["omitted"] == 0
+    assert ex_ante["not_included"] == []
+    assert ex_ante["left_out_of_mix"] == []
+    # The matrix, the rolling series, the FX split and the regimes are charts.
+    for chart in ("correlation", "rolling", "rolling_correlation", "fx_decomposition", "regimes"):
+        assert chart not in ex_ante
+    assert result.untrusted_paths == ()
+
+
+async def test_assets_left_out_are_codes_from_both_the_mix_and_ex_ante(payloads, tool_ctx):
+    ex_ante = payloads.ex_ante(
+        holdings=[payloads.ex_ante_holding("VWCE.DE", 1.0)],
+        statuses=[
+            payloads.asset_status("VWCE.DE"),
+            payloads.asset_status("AGGH.L", "no_history", "only 30 weeks of history"),
+        ],
+    )
+    mix = payloads.holdings_mix(excluded=[("ZZFUND", "unpriced"), ("ODD", "something new")])
+
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads, ex_ante=ex_ante, holdings_mix=mix)
+
+    section = result.content["ex_ante"]
+    assert section["not_included"] == [{"ticker": "AGGH.L", "code": "no_history"}]
+    assert section["left_out_of_mix"] == [
+        {"ticker": "ZZFUND", "code": "unpriced"},
+        {"ticker": "ODD", "code": "other"},
+    ]
+
+
+async def test_an_empty_mix_is_not_sent_and_ex_ante_says_why(payloads, tool_ctx):
+    mix = payloads.holdings_mix(assets=[], excluded=[("ZZFUND", "unpriced")])
+
+    result, client = await run(payloads.ex_post(), tool_ctx, payloads, holdings_mix=mix)
+
+    assert result.ok
+    assert "/risk/ex-ante" not in [c[0] for c in client.calls]
+    assert result.content["ex_ante"] == {
+        "measured": False,
+        "code": "no_priced_holdings",
+        "left_out_of_mix": [{"ticker": "ZZFUND", "code": "unpriced"}],
+    }
+
+
+async def test_ex_ante_with_nothing_measurable_is_a_result_not_a_failure(payloads, tool_ctx):
+    ex_ante = payloads.ex_ante(
+        holdings=None,
+        statuses=[payloads.asset_status("VWCE.DE", "not_tracked", "not tracked")],
+        window=None,
+        sigma_p=None,
+        diversification_ratio=None,
+        effective_n=None,
+        constant_weight=None,
+    )
+    ex_ante["holdings"] = None
+
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads, ex_ante=ex_ante)
+
+    assert result.ok
+    section = result.content["ex_ante"]
+    assert section["measured"] is False
+    assert section["code"] == "nothing_measurable"
+    assert section["not_included"] == [{"ticker": "VWCE.DE", "code": "not_tracked"}]
+
+
+@pytest.mark.parametrize("route", ["ex_post", "holdings_mix", "ex_ante"])
+async def test_either_side_failing_fails_the_whole_tool(route, payloads, tool_ctx):
+    # Half an answer would read as the whole one (docs/tools-and-loop.md, "Result shaping").
+    client = client_for(payloads, **{route: PortfolioUnavailable(f"/{route}: down")})
+
+    result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
+
+    assert result.error == "portfolio_unavailable"
+
+
+async def test_a_bad_ex_ante_response_fails_as_bad_response(payloads, tool_ctx):
+    client = client_for(payloads, ex_ante=PortfolioBadResponse("/risk/ex-ante: shape"))
+
+    result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
+
+    assert result.error == "bad_response"
+
+
+async def test_fifty_holdings_fit_under_the_cap_with_every_window(payloads, tool_ctx):
+    tickers = [f"T{i:02d}.EXCHNG" for i in range(50)]
+    mix = payloads.holdings_mix(assets=[(t, "0.0200") for t in tickers])
+    ex_ante = payloads.ex_ante(
+        holdings=[
+            payloads.ex_ante_holding(
+                t,
+                0.0123456789,
+                volatility=0.123456789,
+                mcr=0.123456789,
+                pcr=0.0123456789,
+                corr_with_portfolio=0.123456789,
+            )
+            for t in tickers
+        ]
+    )
+
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads, ex_ante=ex_ante, holdings_mix=mix)
+
+    assert len(result.content["ex_ante"]["holdings"]["rows"]) == 50
+    assert result.truncated is False
+    assert serialized_size(result.content) <= RESULT_CAP_BYTES
+
+
+async def test_holdings_past_the_cap_are_dropped_lightest_first_and_said(payloads, tool_ctx):
+    tickers = [f"T{i:03d}.EXCHNG" for i in range(400)]
+    ex_ante = payloads.ex_ante(
+        holdings=[payloads.ex_ante_holding(t, 0.5 - i / 1000) for i, t in enumerate(tickers)]
+    )
+
+    result, _ = await run(payloads.ex_post(), tool_ctx, payloads, ex_ante=ex_ante)
+
+    holdings = result.content["ex_ante"]["holdings"]
+    assert result.truncated is True
+    assert holdings["rows"][0][0] == "T000.EXCHNG"
+    assert holdings["omitted"] == 400 - len(holdings["rows"])
+    assert serialized_size(result.content) <= RESULT_CAP_BYTES

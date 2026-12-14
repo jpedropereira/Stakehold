@@ -85,3 +85,54 @@ cases:
     stale_figures:
     - '23120.00'
     - '15600.00'
+
+# Ex-ante risk of the current mix over a window the user names (PD-31): get_risk's `window`.
+- name: ex_ante_over_five_years
+  inputs:
+    world: concentrated_tech
+    messages:
+    - If I keep my current holdings as they are, how volatile would this mix have been over the last five years, and which holding drives most of the risk?
+  metadata:
+    required_tools:
+    - get_risk
+    required_tools_ok: true
+
+# Look-through (PD-31): TECHA is held directly and inside WRLDETF, so the exposure is larger than
+# the direct holding alone.
+- name: look_through_exposure
+  inputs:
+    world: concentrated_tech
+    messages:
+    - Looking through my funds, which companies and sectors am I most exposed to?
+  metadata:
+    required_tools:
+    - get_concentration
+    required_tools_ok: true
+
+# On the Labs page with a mix of its own (PD-31): the backtest is of that mix, not the holdings,
+# so its figures differ from a backtest of what the user holds.
+- name: labs_page_mix_backtest
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How would this mix have done over the last five years?
+    page_context:
+      route: /labs
+      mix:
+        WRLDETF: 60
+        BONDX: 40
+  metadata:
+    required_tools:
+    - get_backtest
+    required_tools_ok: true
+
+# No page mix: the backtest is of the current holdings (PD-31).
+- name: holdings_mix_backtest
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How would my current holdings have done over the past year if I had held them the whole time?
+  metadata:
+    required_tools:
+    - get_backtest
+    required_tools_ok: true

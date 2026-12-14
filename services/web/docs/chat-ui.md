@@ -247,13 +247,14 @@ as a `run_failed` reason, the state names the reason.
   - Each is a submit button, `name="suggestion"`, in the composer's form. A click sends that
     question, with or without JS. The route uses `suggestion` when it's present, and `message`
     otherwise.
-  - They name only what the current toolset answers. Slice 1 has performance and ex-post risk;
-    concentration and backtests arrive with slice 2 (`architecture.md`, "The tools"). So until
-    slice 2, Labs suggests a question about the portfolio, not about the mix.
+  - They name only what Pedro's tools answer (agent's `tools-and-loop.md`, "The tools"). Until
+    slice 2 (PD-31) Labs suggested only a question about the portfolio. Now Pedro's backtest
+    reads the page's mix, or the holdings when Labs shows the default, so Labs asks about the mix
+    first.
   - Draft:
     - Overview and Portfolio: "How has my portfolio done?", "What are my largest holdings?"
     - Risk: "What does my volatility figure mean?", "How risky is my portfolio?"
-    - Labs: "How has my portfolio done?" (until slice 2)
+    - Labs: "How would this mix have done?", "How has my portfolio done?"
     - Elsewhere: Overview's.
 
 ### Consent needed

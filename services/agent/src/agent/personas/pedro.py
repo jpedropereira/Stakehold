@@ -24,7 +24,7 @@ def pedro_spec() -> AgentSpec:
         # Holdings answer most questions, so the runner loads them first. They're not offered too
         # (docs/tools-and-loop.md, "Holdings are preloaded, not chosen").
         preloaded_tools=("get_holdings",),
-        offered_tools=("get_performance", "get_risk"),
+        offered_tools=("get_performance", "get_risk", "get_concentration", "get_backtest"),
         # PD-4's defaults, to be tuned against the first eval baseline (PD-17).
         loop_policy=LoopPolicy(),
         # The first permitted model runs: Haiku, to keep development cheap. Sonnet is listed so

@@ -9,8 +9,9 @@ user's portfolio through `portfolio`'s HTTP API and evaluates it. Built so far: 
 skeleton (settings, `agent serve`, `agent db init`, `/health`, the auth dependency, the
 containers), the runtime core (the `ChatModel` port, the `Tool` protocol and registry, the
 context and usage ports, and `AgentRunner`), the `anthropic` adapter, the model catalogue
-(`config/models.yaml`), the context assembler that labels outside content, slice 1 of Pedro's
-read tools over the `PortfolioClient` port (`clients/`: the HTTP client and an in-package fake),
+(`config/models.yaml`), the context assembler that labels outside content, Pedro's read tools
+(holdings, performance, ex-post and ex-ante risk, look-through concentration and backtest) over
+the `PortfolioClient` port (`clients/`: the HTTP client and an in-package fake),
 Pedro's `AgentSpec` (`personas/`: the versioned prompt, its hash, his tools and model policy),
 persistence (`db/`, `conversations/`, `consent/` and the Postgres `UsageRecorder`; see
 [`docs/schema.md`](docs/schema.md)), and the chat API (`api/`: the conversation routes, SSE, and

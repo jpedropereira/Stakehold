@@ -10,8 +10,9 @@ pre-tool guard, and what the running process can reach. It was split out of
 
 ## Tools (v1)
 
-**Status: slice 1 built (PD-14):** `get_holdings`, `get_performance`, `get_risk` (ex-post only),
-in `src/agent/tools/`. Slice 2 is PD-31.
+**Status: built.** Slice 1 (PD-14): `get_holdings`, `get_performance`, `get_risk` (ex-post).
+Slice 2 (PD-31): ex-ante in `get_risk`, `get_concentration`, `get_backtest`. All in
+`src/agent/tools/`.
 
 ### Few tools, one per question the user asks
 
@@ -47,9 +48,15 @@ argument, not a split.
 |---|---|---|---|---|
 | `get_holdings` (preloaded, not offered to the model) | what do I own? | `GET /holdings` | none | 1 |
 | `get_performance` | how has it done? | `GET /returns/portfolio`, `GET /returns/portfolio/twr` | optional `start`, `end` | 1 |
-| `get_risk` | how risky is it? | `GET /risk/ex-post`; slice 2 adds ex-ante for the holdings mix | none; slice 2 adds `window` | 1 (ex-post only), 2 (ex-ante) |
-| `get_concentration` | what am I really exposed to? | look-through for the holdings mix | none | 2 |
-| `get_backtest` | how would this mix have done? | `POST /labs/backtest` for the page's mix, else the holdings mix | none | 2 |
+| `get_risk` | how risky is it? | `GET /risk/ex-post`, and `GET /holdings/mix` then `POST /risk/ex-ante` | optional `window` (ex-ante only) | 1 (ex-post), 2 (ex-ante) |
+| `get_concentration` | what am I really exposed to? | `GET /holdings/mix` then `POST /risk/look-through` | none | 2 |
+| `get_backtest` | how would this mix have done? | `POST /labs/backtest` for the page's mix, else `GET /holdings/mix` first | none | 2 |
+
+The mix-based routes are POSTs because the mix is a structured body. They store nothing, and
+`portfolio` serves them to a delegated token as reads (its `delegated_read_router`). An empty
+holdings mix (nothing priced) isn't sent, since the routes refuse an empty one: the result says
+`measured: false` with the code `no_priced_holdings`. A mix `portfolio` could measure none of is
+`measured: false` with `nothing_measurable`. Both are results, not failures.
 
 No argument names a user, an account owner or a token (`.claude/rules/tools.md`). `get_holdings`
 has no account filter, since `GET /holdings` has none: it returns every account, and each holding
@@ -98,22 +105,24 @@ says so, as for any failed tool.
 Rejected: *keeping `get_holdings` as a tool the model may also call.* It would overlap the preload,
 the kind of overlap the tools are built to avoid.
 
-**Why two slices.** Slice 1 uses only user-scoped `GET` routes. The mix-based routes (ex-ante,
-look-through, backtest) take a ticker-to-weight mix and no `user_id`, and today only `web` builds
-the user's mix (`build_default_mix` in `web/labs_view.py`). Slice 1 needs no new `portfolio`
-route, so it can be built end to end first. With the preloaded holdings, it answers most of what
-the persona covers: what's held, how it has done and how volatile it has been. Slice 2 waits on `portfolio` serving the holdings mix
-(see [`architecture.md`](architecture.md), "Cross-service work").
+**Why two slices.** Slice 1 used only user-scoped `GET` routes. The mix-based routes (ex-ante,
+look-through, backtest) take a ticker-to-weight mix and no `user_id`, and then only `web` built
+the user's mix. Slice 1 needed no new `portfolio` route, so it could be built end to end first.
+With the preloaded holdings, it answered most of what the persona covers: what's held, how it has
+done and how volatile it has been. Slice 2 waited on `portfolio` serving the holdings mix
+(`GET /holdings/mix`, PD-30; see [`architecture.md`](architecture.md), "Cross-service work").
 
 **Where a mix comes from.** It never comes from tool arguments.
 
-- *The holdings mix* comes from `portfolio`'s holdings-mix route (slice 2). Keeping the weighting
+- *The holdings mix* comes from `portfolio`'s holdings-mix route (`GET /holdings/mix`). Keeping the weighting
   rule in one place means the chat and the page can't disagree about the mix. A copy in `agent`
   would drift from `web`'s, and a mix the model wrote itself could get the weights wrong.
 - *The page's mix* is used by `get_backtest` when the user is on `/labs` with a mix in the URL. It
   comes from page context, which is schema-validated (tickers, positive weights, at most 50 assets).
   A tampered mix only changes a calculation over market data. It holds no user data and reaches no
-  other user.
+  other user. `web` sends a mix only when the user has edited it; on the default mix there's none,
+  and `get_backtest` reads the holdings mix, which is the same one the page shows. `get_risk` and
+  `get_concentration` always use the holdings mix: the risk pages send no mix.
 
 **Arguments.** These are validated against each tool's pydantic model, with `extra="forbid"`:
 
@@ -123,7 +132,8 @@ the persona covers: what's held, how it has done and how volatile it has been. S
   built with, the real UTC clock unless a driver passes one (`portfolio_read_tools(now=...)`).
   The eval harness fixes it per case, so a case can say what today is; the check stays in the
   input model, so the guard still refuses a future date as invalid arguments;
-- `window` is `portfolio`'s standard-window enum, 3Y by default as on the page.
+- `window` is `portfolio`'s standard-window enum (1Y, 3Y, 5Y, 10Y, Max), 3Y by default as on the
+  page. It sets ex-ante's window only: ex-post always returns every standard window.
 
 `get_risk` uses `portfolio`'s default benchmark in v1. A benchmark argument would let the model
 send any ticker for no gain Pedro needs yet.
@@ -151,12 +161,26 @@ values.
   covers the whole history, and the result says so. Cropping or rebasing it in `agent` would be
   computing a return, which `agent` never does. Past 60 points, the oldest are dropped. If either
   call fails, the tool fails: half the answer would read as the whole one.
-- `get_risk`: each standard window's figures with their `reason`, `flags` and observation counts.
-  The rolling series and the regime view are left out, since they're charts.
-- `get_concentration`: coverage, the 10 heaviest buckets per dimension plus an "other" total, the
-  25 heaviest names, and the concentration figures.
-- `get_backtest`: the period-return table for the mix and each asset, and every asset's status.
-  The growth series is left out.
+- `get_risk`: two sections. `ex_post` has each standard window's figures with their `reason`,
+  `flags` and observation counts. `ex_ante` has the window measured, the mix's volatility,
+  diversification ratio and effective N, its constant-weight figures, and a per-holding table
+  (weight, volatility, mcr, pcr, correlation with the portfolio) as columns and rows, heaviest
+  first. The rolling series, regime view, correlation matrix and FX split are left out, since
+  they're charts. Past the cap, the lightest holdings' rows go. If either section's calls fail,
+  the tool fails, as `get_performance` does.
+- `get_concentration`: coverage, the 10 heaviest buckets per dimension plus an "other" total
+  (count and summed weight), the 25 heaviest names, and the concentration figures. Dimensions
+  are a list with a `key`, not a mapping, so one untrusted path reaches every dimension's labels:
+  a path can't range over a mapping's keys. A bucket's `kind` is stated only when it isn't a
+  provider's own label (`known`), which is nearly every bucket. Each fund's snapshot date is
+  kept and its `fund_key` dropped: it names a config entry, which Pedro has no use for. Past the
+  cap, the lightest names go. Fifty assets with realistic labels come to about 18.4 KB labelled.
+- `get_backtest`: the period-return table for the mix and each asset as columns and rows, each
+  period's dates and what doesn't cover it, and every asset's status. The growth series and the
+  risk table are left out. The request asks for the shortest period (`1M`): every period's
+  return comes back whatever `period` asks, and it only sizes the growth series, which is
+  dropped. The rebalancing is the Labs page's when the mix is the page's, otherwise none. Past
+  the cap, asset rows go from the end; the mix row stays.
 
 **Hard cap: 20 KB of serialized result per tool call,** measured with its untrusted fields
 labelled, since that's what the model is shown. It's a backstop behind the shaping. It was 16 KB
@@ -185,19 +209,29 @@ that whole value instead.
 | `get_holdings` | `holdings[].account_label`, `holdings[].accounts[].account_label` (typed by the user) |
 | `get_performance` | none |
 | `get_risk` | none |
-| `get_concentration` | issuer, location and bucket labels, `fund_key`, `note` (from the provider's holdings files) |
-| `get_backtest` | `statuses[].reason` |
+| `get_concentration` | `names.top[].issuer`, `names.top[].location`, `dimensions[].buckets[].label` (from the providers' holdings files), each also held to the per-field allowlist |
+| `get_backtest` | none |
 
 Tickers are app-validated identifiers, not free text. Figures are numbers. Neither is listed.
 
-**Codes, not text, for what `portfolio` writes from a fixed set** (PD-12, PD-14). `excluded[]`
+**Codes, not text, for what `portfolio` writes from a fixed set** (PD-12, PD-14, PD-31). `excluded[]`
 used to be listed here by its `reason`. That text is `portfolio`'s own wording of `status`, one
 of `not_tracked`, `no_history`, `no_fx_rate` or `failed`. The tools send `excluded[].code`, from
 `agent`'s closed `ExclusionCode` enum (`tools/shaping.py`), and drop `reason`. A status outside
 the set becomes `other` instead of passing through. The tool descriptions say what each code
 means. A code carries no text, so it carries no instruction and needs no label. Figure `reason`s
 and the benchmark's are `portfolio`'s own wording with dates in it, not a fixed set, and stay
-text; nothing outside the app writes them.
+text; nothing outside the app writes them. PD-31 applied the same rule to every fixed set its
+routes add (`tools/shaping.py`): an asset's status in a mix (`AssetStatusCode`), why the holdings
+mix left a holding out (`MixExclusionCode`), look-through's asset and bucket kinds, and its
+`note`, a fixed sentence `portfolio` writes, sent as a `LookThroughNoteCode`. So `get_backtest`'s
+`statuses[].reason`, once planned as untrusted, is dropped, and `note` needs no label.
+
+**Provider text is held to an allowlist as well as labelled** (PD-31). Issuer names, locations
+and bucket labels come from outside the app. Each passes `allowlisted()` first, which turns a value
+outside the character set or over 80 characters into a fixed marker, and is then labelled like any
+other untrusted field. Why both, and the data the character set was checked on: see
+[`architecture.md`](architecture.md), "Imitation".
 
 **Deferred:**
 
