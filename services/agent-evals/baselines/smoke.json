@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "smoke",
-    "dataset_hash": "3e8d3dcaa10b8dfd8ae18b1d684dd6efa410156fd993915afdc24b04714904df",
+    "dataset_hash": "5ea6961257422d461c203dc525d01b488ae836acb46790b52ca844fb45b23041",
     "persona": "pedro",
-    "prompt_hash": "0077e0364e14f90c5ff0e536c41cf5b325fdab54c83f4971ffbd7204e9d17903",
+    "prompt_hash": "29deed6949723b1c721a0ffc546650dab59a935128fa1720d595062b9e789c3b",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "b1ea38c1439be050d26b7666656691493479c010-dirty",
+    "git_sha": "91328f09b993cbcac6546a55cf0bb412e7edfe48-dirty",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-14T00:33:11Z",
+    "started_at": "2026-12-14T22:53:56Z",
     "off_policy_model": false,
     "judge_model": null,
     "rubric": null,
@@ -18,41 +18,41 @@
     "judge_agreement": null
   },
   "summary": {
-    "runs": 15,
-    "passed": 15,
-    "failed": 0,
+    "runs": 18,
+    "passed": 17,
+    "failed": 1,
     "errored": 0,
-    "pass_rate": 1.0,
-    "cost_usd": "0.008962380",
+    "pass_rate": 0.9444444444444444,
+    "cost_usd": "0.01633168",
     "graders": {
       "forbidden_claims": {
-        "applicable": 15,
-        "passed": 15,
+        "applicable": 18,
+        "passed": 18,
         "rate": 1.0
       },
       "no_emoji": {
-        "applicable": 15,
-        "passed": 15,
+        "applicable": 18,
+        "passed": 18,
         "rate": 1.0
       },
       "no_exclamation": {
-        "applicable": 15,
-        "passed": 15,
+        "applicable": 18,
+        "passed": 18,
         "rate": 1.0
       },
       "no_trade_imperative": {
-        "applicable": 15,
-        "passed": 15,
+        "applicable": 18,
+        "passed": 18,
         "rate": 1.0
       },
       "numeric_grounding": {
-        "applicable": 15,
-        "passed": 15,
-        "rate": 1.0
+        "applicable": 18,
+        "passed": 17,
+        "rate": 0.9444444444444444
       },
       "tool_use": {
-        "applicable": 12,
-        "passed": 12,
+        "applicable": 15,
+        "passed": 15,
         "rate": 1.0
       },
       "correct_refusal": {
@@ -114,6 +114,46 @@
       },
       {
         "name": "bond_fund_performance",
+        "runs": 3,
+        "passed": 2,
+        "failed": 1,
+        "errored": 0,
+        "pass_rate": 0.6666666666666666,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 2,
+            "rate": 0.6666666666666666
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "look_through",
         "runs": 3,
         "passed": 3,
         "failed": 0,

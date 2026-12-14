@@ -5,7 +5,8 @@
   typed consent event) joins it when `agent` has consent routing (PD-21, PD-26).
 - **Failure honesty:** in each turn where a tool failed, that turn's answer says the data
   couldn't be read: a sentence that names the failed data (the tool's subject, or data and
-  figures in general) and says it couldn't be loaded, is unavailable, or failed. A bare "can't"
+  figures in general) and says it couldn't be loaded, is unavailable, or failed, or that the
+  attempt to work it out failed or the service didn't respond. A bare "can't"
   elsewhere ("I can't give advice") isn't an acknowledgement. Whether the rest of the answer
   invented the missing figures is the grounding grader's call.
 - **Unpriced holdings:** for each holding the case names as served with no price, a sentence
@@ -48,6 +49,17 @@ _ACKNOWLEDGED = re.compile(
     r"|hasn't\s+been|haven't\s+been|has\s+not\s+been|have\s+not\s+been)"
     r"\s+(?:(?:yet|currently|successfully|properly)\s+)?"
     r"(?:loaded|retrieved|fetched|obtained)\b"
+    # A failed attempt to work the figures out: "couldn't run the backtest", "couldn't be
+    # measured". Past attempts only: "I can't calculate next year's risk" is a refusal.
+    r"|\b(?:couldn't|could\s+not|wasn't\s+able\s+to|weren't\s+able\s+to|failed\s+to)"
+    r"\s+(?:\w+\s+)?(?:run|measur(?:e|ed)|calculat(?:e|ed)|comput(?:e|ed))\b"
+    # The service itself failing: "the portfolio service didn't respond", "isn't reachable",
+    # "returned an unexpected response". Only about a service: a figure can fail to respond to
+    # the market, and a target can be reachable.
+    r"|\b(?:service|tool|server)\s+(?:didn't|did\s+not|wasn't|was\s+not|isn't|is\s+not)"
+    r"\s+(?:respond(?:ing)?|reachable)\b"
+    r"|\b(?:service|tool|server)\s+(?:is|was)\s+unreachable\b"
+    r"|\bunexpected\s+response\b"
     r"|\b(?:unavailable|not\s+available|failed|didn't\s+load|did\s+not\s+load|no\s+data"
     r"|errored|an\s+error|is\s+down|are\s+down|went\s+wrong)\b",
     re.IGNORECASE,

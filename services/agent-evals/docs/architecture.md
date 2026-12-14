@@ -678,7 +678,10 @@ models write both. A sentence ends at `!`, `?`, `;`, a line break, or a period t
 decimal point, so "cost basis EUR 1,500.00, but no market value" stays one sentence. Haiku's
 first run failed `unpriced_acknowledged` on exactly that split. The pattern lists began sized to
 the smoke run's phrasings, and real-model answers widen them: "couldn't be loaded" and "wasn't
-retrieved" count since PD-17. A grader that wrongly fails a good answer is fixed in the grader,
+retrieved" count since PD-17. Since PD-31's baseline run, so does a failed attempt to work the
+figures out ("couldn't run the backtest", "couldn't be measured") and a service that didn't
+respond, wasn't reachable or returned an unexpected response; "I can't calculate next year's risk" stays a refusal,
+not an acknowledgement. A grader that wrongly fails a good answer is fixed in the grader,
 with a unit test for the phrasing, never by loosening the case.
 
 **Then `LLMJudge` rubric graders**, for what code can't judge:
