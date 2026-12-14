@@ -33,6 +33,7 @@ x-market: &market
   environment: &market-env
     PYTHON_DOTENV_DISABLED: "1"
     DATABASE_URL: "postgresql://data_store:${MARKET_DB}@market-db/data_store"
+    DATA_STORE_CURRENCIES_PATH: config/currencies.yaml.example
     INTERNAL_API_SECRET: "${MARKET_EDGE}"
 x-portfolio: &portfolio
   <<: *service

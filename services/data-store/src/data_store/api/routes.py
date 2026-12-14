@@ -27,6 +27,7 @@ from data_store.api.models import (
     TrackedTickerUpdate,
 )
 from data_store.api.security import require_internal_secret
+from data_store.config_loader import ConfigError
 from data_store.read_flows import (
     CurrencyNotTracked,
     FundNotConfigured,
@@ -67,6 +68,15 @@ def get_prices(
         return jobs.get_price_series(ticker=ticker, source=source, start=start, end=end)
     except TickerNotFound:
         raise HTTPException(404, f"ticker not found: {ticker}")
+
+
+@router.get("/currencies", response_model=list[str])
+def list_currencies() -> list[str]:
+    try:
+        return jobs.get_currencies()
+    except ConfigError:
+        logger.exception("Could not load tracked currencies.")
+        raise HTTPException(503, "Tracked currencies unavailable")
 
 
 @router.get("/fx/{base}/{quote}", response_model=FxSeries)

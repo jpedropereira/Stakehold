@@ -590,3 +590,16 @@ def test_update_transaction_lets_a_missing_transaction_reach_the_404_handler(mon
 
     with pytest.raises(TransactionNotFound):
         client.put("/transactions", json=_update_body())
+
+
+def test_currency_route_passes_through_data_store_list(monkeypatch, client):
+    class CurrencySource:
+        def list_currencies(self):
+            return ["JPY", "CAD"]
+
+    monkeypatch.setattr(jobs, "_require_datastore_client", lambda *args, **kwargs: CurrencySource())
+
+    response = client.get("/instruments/currencies")
+
+    assert response.status_code == 200
+    assert response.json() == ["JPY", "CAD"]

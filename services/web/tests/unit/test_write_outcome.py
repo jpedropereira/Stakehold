@@ -36,6 +36,9 @@ class FakePortfolioClient:
             Account(id=1, account_label="main", broker="acme", created_at="2026-01-01T00:00:00Z")
         ]
 
+    async def list_currencies(self):
+        return ["JPY", "CAD"]
+
     async def list_tickers(self):
         return []
 

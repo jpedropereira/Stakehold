@@ -1205,6 +1205,12 @@ def get_tickers(*, settings: Settings | None = None) -> list[str]:
     return tickers
 
 
+def get_currencies(*, settings: Settings | None = None) -> list[str]:
+    settings = settings or load_settings()
+    datastore_client = _require_datastore_client(settings, command="the currency list")
+    return datastore_client.list_currencies()
+
+
 # --- tracked tickers: passed through to data-store ------------------------------------------------
 #
 # portfolio adds nothing here but the route, so web only ever talks to portfolio. data-store owns

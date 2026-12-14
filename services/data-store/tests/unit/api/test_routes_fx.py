@@ -1,5 +1,7 @@
 from datetime import date
+from types import SimpleNamespace
 
+import pytest
 from data_store import jobs
 from data_store.read_flows import CurrencyNotTracked
 
@@ -96,3 +98,34 @@ def test_start_after_end_is_400(client):
     response = client.get("/fx/EUR/USD?start=2024-02-01&end=2024-01-01")
 
     assert response.status_code == 400
+
+
+def test_currency_list_uses_enabled_yaml_codes_in_order(monkeypatch, client, tmp_path):
+    path = tmp_path / "currencies.yaml"
+    path.write_text(
+        "base_currency: CAD\ncurrencies:\n"
+        "  - {code: JPY, enabled: true}\n"
+        "  - {code: EUR, enabled: false}\n"
+        "  - {code: CAD, enabled: true}\n"
+    )
+    monkeypatch.setattr(jobs, "load_settings", lambda: SimpleNamespace(currencies_path=path))
+
+    response = client.get("/currencies")
+
+    assert response.status_code == 200
+    assert response.json() == ["JPY", "CAD"]
+
+
+@pytest.mark.parametrize("contents", [None, "base_currency: CAD\ncurrencies: []\n"])
+def test_currency_list_is_unavailable_for_missing_or_invalid_config(
+    monkeypatch, client, tmp_path, contents
+):
+    path = tmp_path / "currencies.yaml"
+    if contents is not None:
+        path.write_text(contents)
+    monkeypatch.setattr(jobs, "load_settings", lambda: SimpleNamespace(currencies_path=path))
+
+    response = client.get("/currencies")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Tracked currencies unavailable"}

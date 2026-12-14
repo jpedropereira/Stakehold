@@ -481,6 +481,8 @@ one-time network creation. See `docs/smoke-test.md` for the full bring-up sequen
   `WEB_PORTFOLIO_INTERNAL_SECRET` as `X-Internal-Secret`. Rebuild triggers aren't called from
   `web`: `portfolio` rebuilds positions and returns itself on each transaction write, and
   refreshes returns on a schedule. `web` only reports the write's rebuild statuses (UI-7).
+  Manual transaction forms fetch currency suggestions through portfolio's
+  `GET /instruments/currencies`, which relays data-store's enabled currency codes.
   Ticker onboarding (TK-8) goes through `portfolio` too: its `/instruments/tickers/{t}/lookup`
   and `/instruments/tracked-tickers` routes pass straight through to `data-store`. So do Labs
   backtests (LB-5): `POST /labs/backtest` reads price and FX history from `data-store` on

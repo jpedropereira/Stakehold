@@ -58,6 +58,9 @@ class FakePortfolioClient:
             raise self.list_transactions_error
         return self.list_transactions_result
 
+    async def list_currencies(self):
+        return ["JPY", "CAD"]
+
     async def list_tickers(self):
         return ["VWCE.DE", "IWDA.AS"]
 
@@ -532,3 +535,28 @@ def test_log_ignores_an_unknown_edit_outcome(client):
     assert "Transaction updated" not in text
     assert "Nothing changed" not in text
     assert "Nothing saved" not in text
+
+
+def test_edit_suggests_tracked_currencies_and_keeps_stored_currency(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_transactions_result = [_deposit()]
+
+    response = _edit_page(test_client, ref="dep-1")
+
+    assert response.status_code == 200
+    assert 'name="native_currency" value="USD"' in response.text
+    options = response.text.split('<datalist id="currency-options">', 1)[1].split("</datalist>")[0]
+    assert re.findall(r'<option value="([A-Z]{3})">', options) == ["JPY", "CAD"]
+
+
+def test_edit_error_page_loads_currency_suggestions(client):
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    response = _post(test_client, trade_datetime="invalid", native_currency="USD")
+
+    assert response.status_code == 400
+    assert 'name="native_currency" value="USD"' in response.text
+    options = response.text.split('<datalist id="currency-options">', 1)[1].split("</datalist>")[0]
+    assert re.findall(r'<option value="([A-Z]{3})">', options) == ["JPY", "CAD"]

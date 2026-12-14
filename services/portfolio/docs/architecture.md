@@ -48,6 +48,10 @@ yfinance (or any other) ingestion — `data-store` already owns getting external
 Postgres correctly; portfolio consumes it through a read API rather than duplicating that
 machinery. See [`flows.md`](flows.md)'s "Cross-service prerequisite".
 
+Portfolio relays `GET /instruments/currencies` to data-store's internal `GET /currencies`
+for the add and edit transaction forms. This follows the ticker picker's service path and
+keeps currency configuration in data-store.
+
 **Explicit non-goals:**
 
 - Not a source of truth for market prices or FX rates — that's `data-store`.

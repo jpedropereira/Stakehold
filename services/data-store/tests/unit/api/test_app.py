@@ -40,8 +40,9 @@ def test_schema_and_docs_endpoints_are_not_served_unauthenticated(client, path):
     assert client.get(path).status_code == 404
 
 
-def test_data_routes_still_require_the_secret(client):
-    assert client.get("/tickers/AAPL").status_code == 401
+@pytest.mark.parametrize("path", ["/tickers/AAPL", "/currencies"])
+def test_data_routes_still_require_the_secret(client, path):
+    assert client.get(path).status_code == 401
 
 
 def test_refuses_to_start_without_a_secret(monkeypatch):
