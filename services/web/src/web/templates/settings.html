@@ -41,7 +41,7 @@
   {% include "partials/_consent_text.html" %}
   {% if consent_problem == "not_configured" %}
     {% call banner("warning") %}<strong>Pedro isn't set up on this deployment.</strong> There's nothing to choose yet.{% endcall %}
-    <div id="form-errors" aria-live="polite">{% if not language_error %}{% include "partials/_form_errors.html" %}{% endif %}</div>
+    <div id="form-errors" aria-live="polite">{% if not model_form_error and not language_error %}{% include "partials/_form_errors.html" %}{% endif %}</div>
   {% else %}
     {% if consent_problem == "unavailable" %}
       {% call banner("warning") %}<strong>Couldn't load your choice.</strong> Try again in a moment.{% endcall %}
@@ -50,7 +50,7 @@
       <div id="form-errors" aria-live="polite">
         {# In this slot so that a later save's error replaces it. #}
         {% if saved %}{% call banner("success") %}<strong>Saved.</strong> Pedro uses this from your next question.{% endcall %}{% endif %}
-        {% if not language_error %}{% include "partials/_form_errors.html" %}{% endif %}
+        {% if not model_form_error and not language_error %}{% include "partials/_form_errors.html" %}{% endif %}
       </div>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="text_version" value="{{ text_version }}">
@@ -80,6 +80,9 @@
     </form>
   {% endif %}
 </section>
+{% if consent_problem != "not_configured" or model_form_error %}
+  {% include "partials/_pedro_model_settings.html" %}
+{% endif %}
 <section class="card" id="answer-language" aria-labelledby="answer-language-heading">
   <h2 id="answer-language-heading">Answer language</h2>
   {% if language_configured %}

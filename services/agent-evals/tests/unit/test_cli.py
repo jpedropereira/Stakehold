@@ -1,6 +1,7 @@
 """The `agent-evals` command. Nothing here reaches a real model: every path stops before one."""
 
 import json
+from dataclasses import replace
 
 import pytest
 from agent_evals import cli, personas
@@ -192,6 +193,11 @@ def test_run_on_a_model_outside_pedro_s_policy_exits_before_any_model_call(
     capsys, monkeypatch, tmp_path
 ):
     import agent.models.adapters as adapters
+
+    spec = personas.PERSONAS["pedro"]()
+    models = ("anthropic:claude-haiku-5-5",)
+    restricted = replace(spec, model_policy=replace(spec.model_policy, models=models))
+    monkeypatch.setitem(personas.PERSONAS, "pedro", lambda: restricted)
 
     def no_model(_entry):
         raise AssertionError("no model is built for a run that's refused")

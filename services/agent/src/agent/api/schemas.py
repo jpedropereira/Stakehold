@@ -5,6 +5,7 @@ naming a user is refused rather than ignored.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -132,6 +133,22 @@ class ConsentOut(BaseModel):
     policy: Policy
     text_version: str | None
     set_at: datetime | None
+
+
+class SetModelPreference(_Strict):
+    model_id: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None
+
+
+class ModelOptionOut(BaseModel):
+    id: str
+    input_usd_per_million: Decimal
+    output_usd_per_million: Decimal
+
+
+class ModelPreferenceOut(BaseModel):
+    preferred_model_id: str | None
+    default_model_id: str
+    options: list[ModelOptionOut]
 
 
 class ReplyLanguageSetting(_Strict):

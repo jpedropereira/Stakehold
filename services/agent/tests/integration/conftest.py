@@ -19,6 +19,7 @@ TABLES = (
     "messages",
     "conversations",
     "consent_changes",
+    "pedro_model_preferences",
     "pedro_preferences",
 )
 

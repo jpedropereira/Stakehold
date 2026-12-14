@@ -105,6 +105,22 @@ def exercise(page, base):
     expect(page.get_by_role("heading", name="AI processing", exact=True)).to_be_visible()
     expect(page.locator("#ai-processing fieldset")).to_be_enabled()
 
+    model = page.locator("#pedro-model")
+    use_default = model.get_by_role("radio", name="Use default (Haiku 5.5)", exact=True)
+    opus = model.get_by_role("radio", name="Opus 5.5", exact=False)
+    expect(use_default).to_be_checked()
+    opus.check()
+    submit(page, "/settings/pedro/model")
+    expect(model.get_by_text("Saved.", exact=True)).to_be_visible()
+    expect(opus).to_be_checked()
+    use_default.check()
+    submit(page, "/settings/pedro/model")
+    expect(model.get_by_text("Saved.", exact=True)).to_be_visible()
+    expect(use_default).to_be_checked()
+    expect(page.locator("#ai-processing input[value=off]")).to_be_checked()
+    page.goto(base + "/settings/pedro")
+    expect(use_default).to_be_checked()
+
 
 def run(base, directory, command, path):
     if (

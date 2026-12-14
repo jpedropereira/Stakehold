@@ -15,6 +15,7 @@ _TABLES = [
     "runs",
     "model_calls",
     "consent_changes",
+    "pedro_model_preferences",
     "pedro_preferences",
 ]
 
@@ -140,7 +141,7 @@ def test_db_init_creates_the_role_and_schema_on_a_first_run(db_env, monkeypatch,
     assert exit_code == 0
     assert capsys.readouterr().out.splitlines() == [
         "role and schema 'agent' created",
-        "6 table(s) created",
+        "7 table(s) created",
         "cross-user role 'agent_cross_user' created",
     ]
     admin = opened[_ADMIN_URL]
@@ -157,7 +158,7 @@ def test_db_init_says_so_when_role_and_schema_already_exist(db_env, monkeypatch,
     assert exit_code == 0
     assert capsys.readouterr().out.splitlines() == [
         "role and schema 'agent' already present",
-        "all 6 tables already present",
+        "all 7 tables already present",
         "cross-user role 'agent_cross_user' already present",
     ]
     assert not any("CREATE ROLE" in s for s in opened[_ADMIN_URL].executed)
@@ -196,7 +197,7 @@ def test_db_init_reports_tables_it_created_on_an_existing_role(db_env, monkeypat
     exit_code = cli.main(["db", "init"])
 
     assert exit_code == 0
-    assert capsys.readouterr().out.splitlines()[1] == "5 table(s) created"
+    assert capsys.readouterr().out.splitlines()[1] == "6 table(s) created"
 
 
 def test_db_init_returns_nothing_to_do_on_a_rerun(db_env, monkeypatch):

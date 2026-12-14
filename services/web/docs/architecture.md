@@ -413,7 +413,7 @@ Every route `web` serves, with what it requires and which upstream calls it make
 
 Each module's job is in [`modules.md`](modules.md), split out of this file for size.
 
-## Consent screen
+## Pedro settings
 
 `GET /settings/pedro` reads the choice in force (`GET /consent`), and `POST /settings/pedro/ai-processing`
 saves `off` or `cloud_allowed` (`PUT /consent`). `local_only` isn't offered until there's a local
@@ -434,6 +434,13 @@ model.
 - **Not configured is its own error** (`AgentNotConfigured`, a kind of `AgentUnavailable`), because
   "try again in a moment" would be wrong there. The page checks the client's `configured` before
   asking `auth` for a token, so a failing `auth` can't hide the reason.
+
+The same page reads Pedro's model preference and the available models with the settings read
+token. `POST /settings/pedro/model` validates CSRF and requests a `model_preference:write` token
+to save or reset the choice through `PUT /pedro/model-preference`. Each setting has its own
+form and feedback. The page shows standard input and output rates from agent's catalogue, and
+a user can choose a model while AI processing is off. A lost save response is confirmed by
+reading the preference back when possible.
 
 ## Deployment
 

@@ -567,8 +567,8 @@ def test_a_delegated_token_verifies_against_the_published_jwks(client, audience)
 # --- settings write tokens ---------------------------------------------
 
 
-@pytest.mark.parametrize("scope", ["consent:write", "preferences:write"])
-def test_delegate_mints_agent_only_settings_write_tokens(client, scope):
+@pytest.mark.parametrize("scope", ["consent:write", "model_preference:write", "preferences:write"])
+def test_delegate_mints_an_agent_write_token_only_when_asked(client, scope):
     test_client, settings = client
     _signup(test_client, settings)
 

@@ -27,7 +27,7 @@
   model and records every turn (`api/turns.py`, `api/routing.py`), SSE encoding (`api/sse.py`),
   the request and response bodies (`api/schemas.py`), and the runner's step sink. See "The HTTP
   API" below;
-- the consent routes (PD-26): `GET`/`PUT /consent`, which `web`'s settings screen calls.
+- the settings routes `GET`/`PUT /consent` (PD-26) and `GET`/`PUT /pedro/model-preference` (PD-34).
 
 `web`'s chat panel and settings screen call the API (PD-24, PD-25, PD-26). Sections below describe the *intended* design
 unless they say what's built, and each says plainly what's decided and what's deferred. When code lands, this document is updated in the same
@@ -182,11 +182,13 @@ Token shape, as `auth` builds it (PD-7; header `alg=EdDSA`, `kid`, `typ=JWT`, an
 | `sub` | the user's UUID | the **only** source of `user_id` in `agent` and on this path into `portfolio` |
 | `aud` | `["agent", "portfolio"]` | a token minted for this path is useless anywhere else |
 | `azp` | `agent` | names the party acting for the user, for logs and future policy |
-| `scope` | `portfolio:read`, `consent:write`, or `preferences:write`; write scopes use `aud=["agent"]` | one scope per token. `consent:write` saves consent and nothing else (PD-26); stage 2 adds no portfolio write scope (see "Action proposals") |
+| `scope` | `portfolio:read`, `consent:write`, `model_preference:write`, or `preferences:write` | one scope per token. Each write scope authorizes only its own settings route and has `aud=["agent"]`. |
 | `iat` | mint time | lets a verifier reject a token from the future |
 | `exp` | `iat` + 300 s (`AUTH_DELEGATED_TOKEN_TTL_SECONDS`) | bounds a leaked token; longer than a turn's wall-clock budget |
 | `jti` | random | traceability; no deny-list is needed at this TTL |
 
+- **Saving a model preference uses `model_preference:write` (PD-34).** A chat token cannot
+  change which model a later question uses, and the settings token cannot grant consent.
 - **Saving consent has its own token (PD-26).** `web` asks for `consent:write` only when the user
   presses Save. A leaked chat token then can't switch sharing on, and a leaked consent token can't
   read anything, or reach `portfolio` at all. `agent`'s tools never see one. Rejected: *saving with
@@ -243,8 +245,8 @@ open part; PD-7 fixed them as above.
   helper. Both `agent` and `portfolio` use it, so it lives in `services/shared` rather than in two
   copies. `agent` builds a `DelegatedTokenVerifier` with `audience="agent"` and answers a
   `TokenRejected` with 401 and `JwksUnavailable` with 503.
-- **`web`:** mints the token per chat request and forwards it. It mints a separate `consent:write`
-  token to save consent (PD-26).
+- **`web`:** obtains a read token per chat or settings request. Each settings save obtains a
+  token with the corresponding write scope.
 - **`portfolio`, for slice 2's tools:** a user-scoped read route that returns the holdings mix
   (its assets, plus the holdings left out and why). This moves `web`'s `build_default_mix` rule into
   `portfolio`, and `web` moves to the route in the same change so only one copy exists. `agent` then
@@ -447,17 +449,16 @@ would be testing something other than what ships.
   serves `web` without a JWKS URL, every `agent` route but `/health` needs the first two and every
   run needs portfolio, so a deployment missing any of them should fail at startup and not on the
   first request.
-- **`api/deps.py`, `authenticate` (built, PD-20):** every route but `/health` takes it, through
-  `api/routes.py`'s `router`. It checks the secret first, so an unauthenticated caller never makes
+- **`api/deps.py` (built, PD-20):** every route except `/health` checks the internal secret
+  and verifies a delegated token with the route's scope. It checks the secret first, so an unauthenticated caller never makes
   `agent` fetch `auth`'s keys. Then it verifies the token in a worker thread, because a JWKS
   refetch blocks. Unavailable keys get a 503 rather than a 401, since `auth` being down says
   nothing about the token. The `Caller` it yields keeps the token out of `repr`.
 
 ## The HTTP API
 
-Built in PD-22, with the consent routes added in PD-26. Every route but `/health` takes `authenticate` (`PUT /consent` takes
-`authenticate_consent_write`), and the user is always the
-token's `sub`: a body naming a user is refused (`extra="forbid"`), and row-level security hides
+Every route except `/health` requires the internal secret and a delegated token. The settings
+PUT routes each require their own write scope. The user is always the token's `sub`: a body naming a user is refused (`extra="forbid"`), and row-level security hides
 every other user's rows, so another user's conversation is a 404, the same as a missing one.
 
 | Route | Answers |
@@ -468,6 +469,8 @@ every other user's rows, so another user's conversation is a 404, the same as a 
 | `POST /conversations/{id}/messages` | `text/event-stream` of `AgentEvent`s. Body: `text`, 1 to 4,000 characters and not blank, and an optional `page_context`. 404 if not the user's, **409 `run_active`** while another message's run is streaming, 409 `unknown_persona` for a conversation pinned to a persona this deployment no longer has, 422 for a bad body. |
 | `GET /consent` | The user's AI-processing consent in force: `policy`, `text_version`, `set_at`. A user who never chose reads as `{"policy": "off", "text_version": null, "set_at": null}`. Built in PD-26. |
 | `PUT /consent` | Records a choice and returns it. Body: `policy` (`off`, `local_only`, `cloud_allowed`) and `text_version`, the version of the consent text `web` showed, 1 to 50 characters; 422 otherwise. It appends a row to the log; nothing is updated. Needs a `consent:write` token, the one route that does; every other route refuses that token with a 401. Built in PD-26. |
+| `GET /pedro/model-preference` | The caller's `preferred_model_id` (null if unset), `default_model_id`, and `options` in policy order. Each option has its catalogue `id` and standard `input_usd_per_million` and `output_usd_per_million` as decimal strings. Uses the read scope. |
+| `PUT /pedro/model-preference` | Accepts `{"model_id": "<catalogue id>"}` or `{"model_id": null}` to reset. Returns the same shape as GET. Rejects a model outside Pedro's policy with 422. Requires `model_preference:write`. |
 | `GET /health` | The schema check (PD-20, PD-21). Open. |
 
 **A turn has two phases, so every refusal before the stream is an ordinary status**
@@ -574,8 +577,9 @@ operator makes for them.
   `cloud_allowed`. The default for a user who has never chosen is `off`. Consent is opt-in.
 - **Resolved before every run**, in the request path (built, PD-22: `api/routing.py`'s
   `select_model`). The persona's model list is filtered by the policy against each catalogue
-  entry's residency class (`off`: none; `local_only`: `local`; `cloud_allowed`: both), and the
-  first that remains runs. A persona that lists no model runs the catalogue's default. If
+  entry's residency class (`off`: none, `local_only`: `local`, `cloud_allowed`: both). Pedro uses
+  the saved preference if it remains eligible, then the first eligible model if it doesn't. A
+  persona that lists no model uses the catalogue's default subject to consent. If
   nothing remains, the turn ends with a typed event and no run of the model: `consent_required`
   when the policy is `off` (no choice made counts as `off`), `no_permitted_model` (with the
   policy) otherwise, e.g. `local_only` with no local model configured, as today. `web` renders
@@ -588,15 +592,19 @@ operator makes for them.
   "what had this user been told when they agreed" is a lookup. `PUT` accepts `local_only`, which
   the routing already handles; `web` doesn't offer it until there's a local model. The routes
   read and write through `ConsentService` and add no logic of their own.
-- **The routing lives in `api/`, not `consent/`.** It joins the user's policy with the catalogue,
-  and `api/` is the layer that may see both; `consent/` stays the record of what the user chose.
+- **`api/` resolves model choice.** It combines the persona policy, catalogue, consent and
+  preference. Each persistence service owns its own user-scoped transaction. Pedro's preference
+  can be set while consent is off and takes effect on the next eligible turn. A retired or
+  ineligible saved model falls back within the permitted list. A provider failure follows the
+  usual failed-run path.
 - **What leaves the deployment under `cloud_allowed`:** the system prompt, the conversation, the
   page context, and every tool result. The tool results include the figures from the user's
   positions, returns, risk and backtests. Account labels and ticker symbols are in there too. The
   user's email, display name and `user_id` are not, because tools take identity from context and
   return portfolio content only. `web`'s consent screen says this in plain words.
-- **Iteration 1** can ship with a single deployment-level model. The consent check still runs on
-  every request, so adding per-user model choice later changes data, not control flow.
+- **Model switches reuse the conversation.** The turn records its actual model and continues
+  replaying history under the existing context policy. Anthropic handles earlier reasoning
+  blocks that the newly selected Claude model cannot read.
 
 ## Personas
 
@@ -632,14 +640,10 @@ and the hash can't come from different files:
 
 - he preloads `get_holdings` and is offered `get_performance` and `get_risk`;
 - he uses the PD-4 loop defaults;
-- he runs on `anthropic:claude-haiku-5-5`, to keep development cheap (PD-18). Moving to Sonnet
-  waits for evals to show it's worth the price. `anthropic:claude-sonnet-5-5` is listed second, so
-  the evals can run it on policy. Both are cloud models, so the driver, which takes the first
-  permitted model, never picks Sonnet. Sampling is left at its defaults. The adapter
-  sends no `temperature`, and the catalogue's `default_max_output_tokens` caps output.
+- he offers Haiku 5.5, Sonnet 5.5, and Opus 5.5 in that order. Haiku remains the default.
+  Sampling uses its existing defaults, with output capped by the catalogue entry.
 
-Filtering the model list by consent and residency is the driver's job (built, PD-22; per-user
-model choice is PD-26), so the spec only names the models.
+The driver resolves consent and the saved preference. The spec supplies the ordered model list.
 
 **Where the prompt hash is recorded:** in `runs.prompt_hash`, copied from the spec when the run
 starts (PD-22), on the run's root span (`stakehold.prompt.hash`), and in the `run_started` log
@@ -1071,7 +1075,7 @@ fourth Postgres instance. Conversation content is sensitive, but it isn't creden
 fences `agent`'s tables from `portfolio`'s and vice versa.
 
 **Conceptual entities only.** The tables are in [`schema.md`](schema.md), signed off in PD-6 per
-[`.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md). All agent tables are
+[`.claude/rules/data-schema.md`](../../../.claude/rules/data-schema.md). All tables are
 under row-level security, as in `portfolio`.
 
 - **Conversation:** owner `user_id` (a trusted plain UUID, no cross-database FK, as in
@@ -1103,6 +1107,8 @@ under row-level security, as in `portfolio`.
   [`observability.md`](observability.md) ("Fields PD-6's schema must hold").
 - **Consent:** per user, an append-only log of choices: the policy, when it was set, and the text
   version shown. Each run references the row in force when it ran.
+- **Pedro model preference:** one optional row per user. Replacing or clearing the row changes
+  future routing. Each run already records the actual catalogue model it used.
 
 **Async database access.** A sync call inside an `async def` route blocks the event loop, which
 is the failure `auth`'s doc warns against. So `agent` uses `shared.db.aio` (PD-9), a small helper
@@ -1111,7 +1117,7 @@ around `psycopg_pool.AsyncConnectionPool` with the same `connection_pool`/`trans
 works but spreads `to_thread` across every call site. `agent db init` is a one-shot CLI, so it
 stays sync.
 
-**Built (PD-21).** The modules, each split into domain, repository and service:
+**Persistence modules.** Services own transactions and repositories issue SQL:
 
 ```mermaid
 flowchart LR
@@ -1121,6 +1127,8 @@ flowchart LR
     UR["observability/postgres_usage.py<br/><i>PostgresUsageRecorder</i>"]
     CR["conversations/repository.py"]
     KR["consent/repository.py"]
+    PS["model_preferences/service.py"]
+    PR["model_preferences/repository.py"]
     CO["conversations/codec.py<br/><i>Message ⇄ row</i>"]
     TR["conversations/transcript.py<br/><i>Step → messages</i>"]
     TX["db/session.py<br/><i>user_transaction</i>"]
@@ -1134,11 +1142,14 @@ flowchart LR
     RS -->|"agent_cross_user, no app.user_id (PD-23)"| PG
     DRV --> CS
     DRV --> KS
+    DRV --> PS
     DRV -.->|"given to the runner"| UR
     DRV --> TR
     CS --> CO
     CS --> CR
     KS --> KR
+    PS --> PR
+    PS --> TX
     CS --> TX
     KS --> TX
     UR --> TX

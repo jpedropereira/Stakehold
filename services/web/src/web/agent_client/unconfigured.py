@@ -14,6 +14,7 @@ from web.agent_client.base import (
     ConsentState,
     Conversation,
     ConversationDetail,
+    ModelPreferenceState,
     Policy,
 )
 from web.agent_client.errors import AgentNotConfigured
@@ -55,4 +56,12 @@ class UnconfiguredAgentClient:
         raise AgentNotConfigured(_REASON)
 
     async def set_consent(self, *, token: str, policy: Policy, text_version: str) -> ConsentState:
+        raise AgentNotConfigured(_REASON)
+
+    async def get_model_preference(self, *, token: str) -> ModelPreferenceState:
+        raise AgentNotConfigured(_REASON)
+
+    async def set_model_preference(
+        self, *, token: str, model_id: str | None
+    ) -> ModelPreferenceState:
         raise AgentNotConfigured(_REASON)

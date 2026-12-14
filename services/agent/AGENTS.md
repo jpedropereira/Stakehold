@@ -15,7 +15,8 @@ Pedro's `AgentSpec` (`personas/`: the versioned prompt, its hash, his tools and 
 persistence (`db/`, `conversations/`, `consent/` and the Postgres `UsageRecorder`; see
 [`docs/schema.md`](docs/schema.md)), and the chat API (`api/`: the conversation routes, SSE, and
 the turn driver that resolves consent and records every turn), which `web`'s chat panel calls, and
-the consent routes (`GET`/`PUT /consent`), which its settings screen and panel use. Read
+the consent routes (`GET`/`PUT /consent`) and Pedro's model preference routes
+(`GET`/`PUT /pedro/model-preference`). Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`). Pedro's tools, the loop's budgets, the
 pre-tool guard and his reach are in [`docs/tools-and-loop.md`](docs/tools-and-loop.md). The model port, the
@@ -24,7 +25,7 @@ adapters and the model catalogue are in [`docs/providers.md`](docs/providers.md)
 ## What it owns, and what it doesn't
 
 - Owns conversations, messages, runs, their traces and per-call consumption, and each user's
-  AI-processing consent.
+  AI-processing consent and Pedro model preference.
 - Owns **no financial data**. Pedro never computes a return, a volatility or a backtest. It reads
   the figures `portfolio` computes, fetched *as the user* with the delegated token.
 - Never writes. Actions are proposals that the user applies through `web`.
@@ -36,7 +37,7 @@ api/ -> runtime/ -> context/ -> personas/
                  -> tools/ -> clients/
                  -> models/ -> models/adapters/
                  -> observability/
-api/ -> conversations/, consent/, models/ (the catalogue, for routing by consent)
+api/ -> conversations/, consent/, model_preferences/, models/ (the catalogue, for routing)
 context/ -> tools/          (tools/base.py's result types only: ToolResult, ToolStatus, and
                             labelled_content)
 personas/ -> models/        (models/types.py's Sampling only)

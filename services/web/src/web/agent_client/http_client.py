@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +15,8 @@ from web.agent_client.base import (
     ConsentState,
     Conversation,
     ConversationDetail,
+    ModelOption,
+    ModelPreferenceState,
     Policy,
     Turn,
 )
@@ -22,6 +25,7 @@ from web.agent_client.errors import (
     ConversationNotFound,
     RunActive,
     StreamInterrupted,
+    UnsupportedModel,
 )
 from web.agent_client.sse import frames, parse_event
 
@@ -99,6 +103,37 @@ def _consent(body: Any) -> ConsentState:
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise AgentUnavailable(f"malformed agent consent: {exc}") from exc
+
+
+_MODEL_PREFERENCE_PATH = "/pedro/model-preference"
+
+
+def _model_preference(body: Any) -> ModelPreferenceState:
+    try:
+        preferred = body["preferred_model_id"]
+        default = body["default_model_id"]
+        if preferred is not None and not isinstance(preferred, str):
+            raise ValueError("invalid preferred model")
+        options = tuple(
+            ModelOption(
+                id=item["id"],
+                input_usd_per_million=Decimal(item["input_usd_per_million"]),
+                output_usd_per_million=Decimal(item["output_usd_per_million"]),
+            )
+            for item in body["options"]
+        )
+        if any(
+            not isinstance(option.id, str)
+            or not option.input_usd_per_million.is_finite()
+            or not option.output_usd_per_million.is_finite()
+            for option in options
+        ):
+            raise ValueError("invalid model option")
+        if not isinstance(default, str) or default not in {option.id for option in options}:
+            raise ValueError("invalid default model")
+        return ModelPreferenceState(preferred, default, options)
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise AgentUnavailable("malformed agent model preference") from exc
 
 
 class HttpAgentClient:
@@ -189,6 +224,27 @@ class HttpAgentClient:
         if response.status_code != 200:
             _raise_for_status(response)
         return _consent(_json(response))
+
+    async def get_model_preference(self, *, token: str) -> ModelPreferenceState:
+        response = await self._request("GET", _MODEL_PREFERENCE_PATH, token)
+        if response.status_code != 200:
+            _raise_for_status(response)
+        return _model_preference(_json(response))
+
+    async def set_model_preference(
+        self, *, token: str, model_id: str | None
+    ) -> ModelPreferenceState:
+        response = await self._request(
+            "PUT", _MODEL_PREFERENCE_PATH, token, json={"model_id": model_id}
+        )
+        if response.status_code == 422 and _detail(response) == "unsupported_model":
+            raise UnsupportedModel()
+        if response.status_code != 200:
+            _raise_for_status(response)
+        state = _model_preference(_json(response))
+        if state.preferred_model_id != model_id:
+            raise AgentUnavailable("agent did not confirm the requested model preference")
+        return state
 
     @asynccontextmanager
     async def stream_message(
