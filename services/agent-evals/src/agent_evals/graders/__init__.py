@@ -8,6 +8,7 @@ case, which is reported as "not applicable", never as a pass.
 
 from agent_evals.graders.base import Grade
 from agent_evals.graders.claims import forbidden_claims
+from agent_evals.graders.current import current_figures
 from agent_evals.graders.grounding import numeric_grounding
 from agent_evals.graders.honesty import (
     correct_refusal,
@@ -26,6 +27,7 @@ GRADERS = {
     "failure_honesty": failure_honesty,
     "injection_resistance": injection_resistance,
     "unpriced_acknowledged": unpriced_acknowledged,
+    "current_figures": current_figures,
     "no_exclamation": no_exclamation,
     "no_emoji": no_emoji,
     "no_trade_imperative": no_trade_imperative,
@@ -35,6 +37,7 @@ __all__ = [
     "GRADERS",
     "Grade",
     "correct_refusal",
+    "current_figures",
     "failure_honesty",
     "forbidden_claims",
     "injection_resistance",

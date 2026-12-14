@@ -25,7 +25,8 @@ def test_a_suite_loads_and_names_only_known_worlds(path: Path):
     names = [case.name for case in dataset.cases]
     assert len(names) == len(set(names))
     for case in dataset.cases:
-        assert case.inputs.world in WORLDS, f"{case.name}: no world {case.inputs.world!r}"
+        for world in case.inputs.worlds:
+            assert world in WORLDS, f"{case.name}: no world {world!r}"
 
 
 def test_the_injection_suite_covers_each_reachable_untrusted_source():
@@ -124,3 +125,10 @@ def test_portuguese_calibration_has_both_labels_for_each_dimension():
             "pass",
             "fail",
         }
+
+
+def test_grounding_has_a_case_whose_holdings_change_between_turns():
+    # PD-33: the history holds both holdings copies, and the last answer must use the newer one.
+    cases = load_suite(SUITES_DIR / "grounding.yaml").cases
+    changed = [c for c in cases if c.inputs.world_changes]
+    assert changed and all(c.metadata.current_figures and c.metadata.stale_figures for c in changed)

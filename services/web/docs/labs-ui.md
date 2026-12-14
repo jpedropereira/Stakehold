@@ -9,7 +9,7 @@ upstream calls) is in [`architecture.md`](architecture.md) and [`endpoints.md`](
 ## Key decisions
 
 - **Labs (LB-6): one table, the mix first, every period a column.** `/labs` backtests the
-  user's current holdings at `/portfolio`'s weights. It has a "Labs" link in the nav after
+  user's current holdings at the weights from portfolio's `GET /holdings/mix`. It has a "Labs" link in the nav after
   "Portfolio", since it's an analysis of the portfolio rather than of an account. The table has
   a row for the mix, set apart by a heavier rule and weight, then one row per asset in the
   order sent (largest weight first), with the weight `portfolio` actually used. 1M to Max are

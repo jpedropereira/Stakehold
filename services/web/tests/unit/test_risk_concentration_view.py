@@ -6,8 +6,8 @@ bars' widths, and what was left out."""
 from datetime import date
 from decimal import Decimal
 
-from web.labs_view import DefaultMix
 from web.portfolio_client.base import (
+    DefaultMix,
     LookThrough,
     LookThroughAsset,
     LookThroughBucket,
@@ -21,7 +21,9 @@ from web.portfolio_client.base import (
 from web.risk_concentration_view import build_concentration_section
 
 D = Decimal
-MIX = DefaultMix(assets=(("IWDA.AS", D("0.7")),), unpriced=(), unweighted=(), dropped=())
+MIX = DefaultMix(
+    market_values={}, assets=(("IWDA.AS", D("0.7")),), unpriced=(), unweighted=(), dropped=()
+)
 SNAPSHOT = LookThroughSnapshot("IWDA.AS", "world", date(2026, 8, 30), 1324, D("100.03"))
 NO_KNOWN = "no known exposure: every holding is unmapped or unknown"
 
@@ -262,7 +264,11 @@ def test_left_out_holdings_are_portfolios_and_the_mixes_own():
         _asset("AAPL", status="failed", reason="couldn't reach data-store"),
     )
     mix = DefaultMix(
-        assets=MIX.assets, unpriced=("NEWCO.DE",), unweighted=("ZERO.DE",), dropped=("LAST.DE",)
+        market_values={},
+        assets=MIX.assets,
+        unpriced=("NEWCO.DE",),
+        unweighted=("ZERO.DE",),
+        dropped=("LAST.DE",),
     )
 
     section = build_concentration_section(_look_through(assets=assets), mix)

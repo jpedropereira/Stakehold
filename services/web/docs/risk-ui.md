@@ -109,7 +109,7 @@ file in the same change. The server side of `/risk` (its router, the upstream ca
     would repeat the five window headers for four rows. *Rejected: checking the ticker against
     the list in web*, a second copy of portfolio's rule that could drift from it.
   - **Ex-ante · constant weights (RK-18).** The second section, now `/risk/ex-ante`: today's mix (the holdings at
-    their market-value weights, `labs_view.build_default_mix`) held through one window, labelled
+    the weights from portfolio's `GET /holdings/mix`) held through one window, labelled
     apart from the ex-post figures (R2). `risk_ex_ante_view.py` builds it. Decisions (agreed):
     - *One column, the measured window.* The window links (`?ex_ante_window=`, 3Y by default,
       spec §7.1) rerun the page, as Labs' `?risk_window=` does, so it works without JS. The

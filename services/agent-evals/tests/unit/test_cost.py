@@ -103,3 +103,15 @@ def test_a_later_turn_is_estimated_with_the_earlier_answers_in_its_history(spec,
     first = estimate(ONE, spec, priced_model_ref)
 
     assert second - first >= answer * EXPECTED_MODEL_CALLS
+
+
+def test_a_world_change_is_priced_with_the_holdings_copy_it_sends(spec, priced_model_ref):
+    messages = ("What is it worth?", "And now?")
+    same = CaseInputs(world="concentrated_tech", messages=messages)
+    changed = CaseInputs(
+        world="concentrated_tech",
+        messages=messages,
+        world_changes={2: "concentrated_tech_repriced"},
+    )
+
+    assert estimate([changed], spec, priced_model_ref) > estimate([same], spec, priced_model_ref)

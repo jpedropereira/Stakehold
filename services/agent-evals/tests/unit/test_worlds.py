@@ -159,3 +159,21 @@ def test_the_failure_worlds_cover_every_tool_and_every_code():
         "not_authorized",
         "bad_response",
     }
+
+
+def test_the_repriced_world_holds_the_same_positions_on_a_later_day_at_other_prices():
+    before, after = load_world("concentrated_tech"), load_world("concentrated_tech_repriced")
+
+    def by_ticker(world):
+        return {h["canonical_ticker"]: h for h in world.holdings["holdings"]}
+
+    assert by_ticker(before).keys() == by_ticker(after).keys()
+    for ticker, held in by_ticker(after).items():
+        was = by_ticker(before)[ticker]
+        assert (held["quantity"], held["cost_basis_eur"]) == (
+            was["quantity"],
+            was["cost_basis_eur"],
+        )
+        assert held["market_value_eur"] != was["market_value_eur"]
+    assert after.holdings["totals"]["price_date"] > before.holdings["totals"]["price_date"]
+    assert after.holdings["totals"]["market_value_eur"] == "22225.00"

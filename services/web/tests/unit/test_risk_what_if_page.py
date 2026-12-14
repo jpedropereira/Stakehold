@@ -78,7 +78,7 @@ def _held(ticker, market_value) -> Holding:
     )
 
 
-# 70/20/10 by market value: build_default_mix sends these weights, largest first.
+# 70/20/10 by market value: portfolio returns these weights, largest first.
 _HOLDINGS = (_held("IWDA.AS", "7000"), _held("TSLA", "1000"), _held("AAPL", "2000"))
 _MIX = (("IWDA.AS", Decimal("0.7")), ("AAPL", Decimal("0.2")), ("TSLA", Decimal("0.1")))
 
@@ -173,7 +173,8 @@ class FakeAuthClient:
 
 
 class FakePortfolioClient:
-    def __init__(self):
+    def __init__(self, holdings_mix_from):
+        self.holdings_mix_from = holdings_mix_from
         self.calls: list[tuple] = []
         self.tickers = ["EGLN.L", "IWDA.AS"]
         self.holdings = Holdings(holdings=_HOLDINGS, totals=None)
@@ -201,11 +202,11 @@ class FakePortfolioClient:
     async def ex_post_risk(self, *, user_id, benchmark):
         return ExPostRisk("ex-post · invested assets", None, None, False, BENCHMARK, (), ())
 
-    async def list_holdings(self, *, user_id):
-        self.calls.append(("list_holdings", user_id))
+    async def get_holdings_mix(self, *, user_id):
+        self.calls.append(("get_holdings_mix", user_id))
         if self.holdings_error:
             raise self.holdings_error
-        return self.holdings
+        return self.holdings_mix_from(self.holdings.holdings)
 
     async def ex_ante_risk(self, *, assets, window, benchmark, exclude, rolling_pair=None):
         self.calls.append(("ex_ante_risk", tuple(assets), window, tuple(exclude)))
@@ -245,8 +246,8 @@ def _settings() -> Settings:
 
 
 @pytest.fixture
-def client():
-    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient()
+def client(holdings_mix_from):
+    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient(holdings_mix_from)
     app = create_app(_settings())
     app.dependency_overrides[get_auth_client] = lambda: fake_auth
     app.dependency_overrides[get_portfolio_client] = lambda: fake_portfolio

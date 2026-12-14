@@ -13,6 +13,10 @@ services:
       # reachable at on stakehold-net.
       WEB_AUTH_API_URL: http://auth-api:8001
       WEB_PORTFOLIO_API_URL: http://portfolio-api:8002
+      # agent-api is never published to the host, so in the stack this is its only address. The
+      # shared secret, WEB_AGENT_INTERNAL_SECRET, still comes from .env: without it web runs with
+      # Pedro unavailable.
+      WEB_AGENT_API_URL: http://agent-api:8003
 
 networks:
   stakehold-net:

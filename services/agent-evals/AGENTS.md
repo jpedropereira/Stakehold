@@ -11,7 +11,10 @@ enough, did a model upgrade regress grounding. Built: the synthetic worlds, the 
 `compare`), Pedro as the persona, five suites in `suites/`, and their committed baselines in
 `baselines/` (PD-16 to PD-18). The voice judge (PD-18): rubric `rubrics/voice/v1.md`, the judge
 over pydantic-ai, the calibration set in `calibration/`, `agent-evals calibrate`, and the
-`voice` suite. Its committed baseline froze that rubric: write `v2.md`, don't edit `v1.md`. Read
+`voice` suite. Its committed baseline froze that rubric: write `v2.md`, don't edit `v1.md`. The
+pairwise voice judge (PD-29): preamble `rubrics/pairwise/v1.md`, its labelled pairs in
+`calibration/pairwise/`, and `agent-evals calibrate-pairwise` and `pairwise`, which compares the
+voice of two existing run reports. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`).
 
@@ -57,8 +60,8 @@ agreement. Draft unlabelled items (`label: null`) and let the user label them.
 uv run pytest services/agent-evals                 # free: unit tests and the fake-model smoke test
 ```
 
-The paid commands are `agent-evals run --suite <name or file> --model <catalogue id>` and
-`agent-evals calibrate`. Don't run them yourself: say which suite and model, and the estimated
+The paid commands are `agent-evals run --suite <name or file> --model <catalogue id>`,
+`agent-evals calibrate`, `agent-evals calibrate-pairwise` and `agent-evals pairwise`. Don't run them yourself: say which suite and model, and the estimated
 cost, and let the user start it. How a person runs them and reads the reports is in
 [`README.md`](README.md); keep that file current when the CLI, the suites or the graders change. `agent-evals baseline` and `agent-evals compare`
 read reports only and are free to run.

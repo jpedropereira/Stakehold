@@ -8,7 +8,7 @@ text itself; it hands the assembler the turn so far and gets a `ModelRequest` ba
 from collections.abc import Sequence
 from typing import Protocol
 
-from agent.context.types import HistoryCut, Step, ToolOutcome, TurnInput
+from agent.context.types import HistoryCut, Step, StoredPreload, ToolOutcome, TurnInput
 from agent.models.types import ModelRequest, ToolSpec
 from agent.personas.spec import AgentSpec
 
@@ -24,6 +24,18 @@ class ContextAssembler(Protocol):
         """
         ...
 
+    def preload_to_show(
+        self, turn: TurnInput, preloaded: Sequence[ToolOutcome]
+    ) -> tuple[StoredPreload, ...]:
+        """The preloaded results this turn shows with its message, in their stored form, or `()`
+        when they equal the newest copy the history replays.
+
+        The driver stores what it returns on the run (`runs.preloaded`), so later turns replay the
+        copy in place. `assemble` shows the same on every step of this turn.
+        docs/architecture.md, "A changed preload".
+        """
+        ...
+
     def assemble(
         self,
         *,
@@ -35,12 +47,11 @@ class ContextAssembler(Protocol):
     ) -> ModelRequest:
         """Build the request for the next model call.
 
-        In order: the persona's system prompt, the preloaded results (after the system prompt and
-        before the history, so the prompt cache can hold them, and never written into the history),
-        the history (append-only: each earlier message exactly as an earlier request sent it,
-        unless this turn cuts it), the page context with the user's message (after the history,
-        since it changes from page to page and would otherwise stop the cache holding the
-        history), then this turn's steps. `tools` is what to offer: empty on the turn's last
-        allowed call.
+        In order: the persona's system prompt, the history (append-only: each earlier message
+        exactly as an earlier request sent it, preload copies and page contexts included, unless
+        this turn cuts it), then the user's message with what `preload_to_show` returns and its
+        page context ahead of it (after the history, since both change and would otherwise stop
+        the cache holding the history), then this turn's steps. `tools` is what to offer: empty
+        on the turn's last allowed call.
         """
         ...

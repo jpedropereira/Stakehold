@@ -132,6 +132,9 @@ class RecordingAssembler:
     def history_cut(self, turn):
         return None
 
+    def preload_to_show(self, turn, preloaded):
+        return ()
+
     def assemble(self, *, spec, turn, preloaded, steps, tools) -> ModelRequest:
         self.calls.append(
             {"preloaded": tuple(preloaded), "steps": tuple(steps), "tools": tuple(tools)}

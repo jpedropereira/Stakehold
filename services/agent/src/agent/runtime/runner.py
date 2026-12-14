@@ -228,6 +228,7 @@ class AgentRunner:
         ctx: ToolContext,
         *,
         on_step: Callable[[Step], None] | None = None,
+        on_preload: Callable[[tuple[ToolOutcome, ...]], None] | None = None,
         on_trace: Callable[[bytes | None], None] | None = None,
     ) -> AsyncIterator[ev.AgentEvent]:
         """Run one turn. Closing the iterator early (the client went away) aborts the run: the
@@ -238,10 +239,15 @@ class AgentRunner:
         step with no tool calls. A call that failed or was cut short by the wall clock or an abort
         hands over nothing; the driver keeps the text it streamed instead.
 
+        `on_preload` receives the preloaded outcomes, failed ones included, once they've run and
+        before the first model call, so the driver can store what the turn showed with its message
+        (`ContextAssembler.preload_to_show`). A persona without preloads hands over nothing.
+
         `on_trace` receives the root span's trace ID before the first event, or None when no trace
         was created.
         """
         sink = on_step or (lambda _step: None)
+        preload_sink = on_preload or (lambda _outcomes: None)
         state = _Turn(run_id=turn.run_id, user_id=ctx.user_id, started=self._clock())
         root = self._tracer.start_span(
             f"{sc.OPERATION_INVOKE_AGENT} {self._spec.name}",
@@ -262,7 +268,7 @@ class AgentRunner:
         try:
             if on_trace is not None:
                 on_trace(_ids(root)[0])
-            async with _closing(self._turn(turn, ctx, state, parent, sink)) as body:
+            async with _closing(self._turn(turn, ctx, state, parent, sink, preload_sink)) as body:
                 async for event in body:
                     if isinstance(event, ev.TERMINAL_EVENTS):
                         state.done = True
@@ -284,6 +290,7 @@ class AgentRunner:
         state: _Turn,
         parent: Context,
         sink: Callable[[Step], None],
+        preload_sink: Callable[[tuple[ToolOutcome, ...]], None],
     ) -> AsyncIterator[ev.AgentEvent]:
         yield ev.RunStarted(
             run_id=turn.run_id,
@@ -300,6 +307,7 @@ class AgentRunner:
                 preloaded = await self._run_tools(
                     requests, step=0, preloaded=True, ctx=ctx, state=state, parent=parent
                 )
+                preload_sink(preloaded)
                 for outcome in preloaded:
                     yield self._finished_event(outcome)
 

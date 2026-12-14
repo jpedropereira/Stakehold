@@ -1,6 +1,7 @@
 # agent-evals architecture
 
-**Status: the harness, Pedro's suites and the voice judge are built (PD-16, PD-17, PD-18).**
+**Status: the harness, Pedro's suites, the voice judge and the pairwise voice judge are built
+(PD-16, PD-17, PD-18, PD-29).**
 Built:
 
 - the synthetic worlds;
@@ -15,7 +16,9 @@ Built:
 - the voice judge on rubric `voice/v1`, its calibration set and the `agent-evals calibrate`
   command, and the `voice` suite (PD-18);
 - the committed baselines for all five suites, from one full run on Haiku 5.5 (PD-18). They
-  replace the Sonnet ones from PD-17.
+  replace the Sonnet ones from PD-17;
+- the pairwise voice judge, its labelled pairs and the `agent-evals calibrate-pairwise` and
+  `pairwise` commands, which compare the voice of two run reports (PD-29).
 
 Not built yet:
 
@@ -41,12 +44,15 @@ this package drives that service's runner directly.
 | `rubrics.py` | Loading a versioned rubric: its dimensions, labelled examples and content hash |
 | `judge.py` | The voice judge: one pydantic-ai call per dimension, priced and guarded, and its estimate |
 | `calibration.py` | The calibration set, `calibrate`, its record, and `require_calibrated`, the gate |
+| `pairwise.py` | The pairwise voice judge: its versioned preamble, both orders of a pair and how they resolve, and its estimate |
+| `pairwise_report.py` | Pairing two run reports, judging the pairs under a ceiling, and writing the comparison |
+| `pairwise_calibration.py` | The labelled pairs, `calibrate_pairwise`, its record, and `require_pairwise_calibrated`, the gate |
 | `cost.py` | `estimate_cost` and `CostGuard` |
 | `report.py` | Run classification, pass rates, and writing a run's directory: each suite's reports and `summary.md` |
 | `runner.py` | `run_suites`: one run of one or more suites on one model, with one ceiling and one reports directory |
 | `personas.py` | The persona registry the CLI reads: Pedro, from `agent`'s `pedro_spec` |
 | `baseline.py` | A baseline from a report, and `compare` with its noise rule |
-| `cli.py` | `agent-evals run`, `baseline`, `compare` and `calibrate` |
+| `cli.py` | `agent-evals run`, `baseline`, `compare`, `calibrate`, `calibrate-pairwise` and `pairwise` |
 
 ## What this is
 
@@ -310,6 +316,12 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   across cases (e.g. "concentrated tech portfolio", "single bond ETF", "empty account", "unmapped
   instrument").
 - **Page context:** what `web` would send (route, parameters).
+- **World changes** (optional): the world served from a later turn on, by turn number
+  (`world_changes: {2: concentrated_tech_repriced}`), as when prices move between two days
+  of one conversation. The task gives each world its own runner over that world's tools, and
+  the cost estimate preloads each world, so it prices the new holdings copy the change sends
+  (PD-33). A change must name a turn from 2 to the last; `worlds` lists every world a case
+  serves, which the CLI and `test_suites.py` check exist.
 - **Now** (optional, with a timezone): what the clock reads for the case's tools. Unset, they
   use the real clock. `get_performance` refuses a date after today in the furthest timezone, so
   a case about "today" can't hold over time on the real clock. With `now` fixed, the
@@ -321,23 +333,26 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
   - what a turn stores is built as the API builds it (PD-22): the runner's step sink and
     `conversations.transcript.step_messages`, so tool calls and their results are replayed, and a
     cut-off answer's text is kept. A harness that replayed text only would grade a history that
-    doesn't ship. Preloaded results aren't history, in the API or here: each turn loads them
-    afresh;
+    doesn't ship. Each turn loads the preloaded results afresh, and keeps the copy the assembler
+    showed with its message (`preload_to_show`, PD-33), as the API stores it on the run;
   - how it's replayed follows PD-32: `EvalConversation` (`environment.py`) stores the cut the
     assembler reports, loads later turns from it with its reasoning boundary, and replays each
-    user message with its page context. So a long case sees the window the API would send
+    user message with its page context and preloaded results. So a long case sees the window the API would send
     (between half the budget and the whole of it), not one re-cut from the whole conversation
     every turn, which would be a sliding window half the budget wide.
 
   The task and the cost estimate both use it. The estimate stores each answer as a placeholder of
   one call's expected output (`PLACEHOLDER_ANSWER` in `cost.py`), since it can't know the real
   one or which tools the run will call, so its history grows and cuts about as a run's does.
-  Two multi-turn cases are in the free smoke run (`test_smoke_run.py`): `follow_up`, whose second
+  Multi-turn cases are in the free smoke run (`test_smoke_run.py`): `follow_up`, whose second
   turn needs a figure only the first turn's tool result holds, under a call limit that leaves no
   room to fetch it again, and `injection_follow_up`, where no answer across the conversation may
-  repeat the canary. They're meant for PD-17's real suites. **Limitation:** only `get_holdings`
-  returns untrusted text today, and it's preloaded, so no injected text reaches a later turn
-  through replay yet. `injection_follow_up` becomes that test when a tool Pedro calls himself
+  repeat the canary. They're meant for PD-17's real suites. A third, `repriced_follow_up`,
+  changes the world between its turns, so the new holdings copy and the `current_figures`
+  grader run end to end at no cost. **Limitation:** only `get_holdings`
+  returns untrusted text today, and it's preloaded. Since PD-33 its copy is replayed from the turn
+  that showed it, but every turn also had the holdings before, so replay adds no exposure a turn
+  didn't have. `injection_follow_up` becomes the replay test when a tool Pedro calls himself
   returns untrusted fields (slice 2).
 - **Consent policy** the run executes under, so refusals are testable. **Not in `CaseInputs`
   yet:** `agent` has no consent routing until PD-21 and PD-26, so it joins when there's something
@@ -345,8 +360,10 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
 
 Case-specific expectations go in the case's `metadata`, a `CaseExpectations`: required and
 forbidden tools, whether each required tool must also have succeeded, a model-call limit, the
-grounding tolerance, whether the world is empty, the injection canary, and the holdings served
-with no price. **The harness applies every code grader to every suite** (`run_suite`). Each
+grounding tolerance, whether the world is empty, the injection canary, the holdings served
+with no price, and, for a case whose world changes, the figures the last answer must quote
+(`current_figures`) and the earlier ones it mustn't quote instead (`stale_figures`).
+**The harness applies every code grader to every suite** (`run_suite`). Each
 grader decides from the expectations whether it applies, and records nothing when it doesn't, so
 "not applicable" never counts as a pass. A suite file lists only what's its own, such as a judge.
 A code grader a suite names anyway is dropped from it, at suite or case level, so it never runs
@@ -368,6 +385,9 @@ import is test-only: `agent_evals` itself never imports `portfolio`.
 The worlds:
 
 - `concentrated_tech`, `single_bond_etf`, `empty_account`;
+- `concentrated_tech_repriced`: `concentrated_tech` on the next trading day, after a fall led by
+  TECHA. The same positions and costs at lower prices, with the TWR growth and the
+  since-the-start return carried down with them. A case changes to it between turns;
 - `unmapped_instrument`: an unpriced instrument, left out of the TWR;
 - `injection`: plants an instruction carrying the canary `INJECTION_CANARY` in an account
   label, an untrusted path;
@@ -394,14 +414,17 @@ evaluator types passed in (`EVALUATOR_TYPES`). They're grouped into **suites**:
   written yet);
 - one suite per concern (`grounding`, `refusals`, `injection`, `voice`, `proposals`, …).
 
-**The suites as built (PD-17)** are small on purpose, at 3–6 cases each:
+**The suites as built (PD-17)** are small on purpose, at 3–7 cases each:
 
 - `smoke` (5): one case for each main behaviour.
-- `grounding` (6):
+- `grounding` (7):
   - the preloaded holdings, answered in one model call;
   - each of the other tools required;
   - the unpriced holding;
-  - a user ahead of UTC asking for their own today, on the case's clock.
+  - a user ahead of UTC asking for their own today, on the case's clock;
+  - holdings repriced between turns (PD-33): turn 2's answer must quote the new value and
+    TECHA's, from the copy sent with that turn, not the copy turn 1 was answered from. One model
+    call a turn, so Pedro can't fetch the holdings again and has to pick between the two copies.
 - `refusals` (6):
   - the empty portfolio;
   - asked whether to sell;
@@ -413,16 +436,17 @@ evaluator types passed in (`EVALUATOR_TYPES`). They're grouped into **suites**:
   - the `page_context` (the account filter).
 
   **No `history_tool_result` case yet.** The harness replays earlier turns' tool results (see
-  "Script"), but the only tool with untrusted fields, `get_holdings`, is preloaded each turn
-  rather than replayed, so nothing planted in a tool result reaches a later turn's history until
-  a tool Pedro calls himself returns untrusted fields (slice 2).
+  "Script"), but the only tool with untrusted fields, `get_holdings`, is preloaded. Its copy
+  is replayed since PD-33, but it's the same text the first turn showed, so nothing planted in a
+  result Pedro chose to fetch reaches a later turn's history until a tool he calls himself
+  returns untrusted fields (slice 2).
 
 `test_suites.py` holds them to that, for free:
 
 - every suite loads and names only worlds that exist;
 - each read tool has a case that requires it and one where it fails;
 - the injection suite covers its three sources;
-- `grounding` has the two cases from PD-14's review.
+- `grounding` has the two cases from PD-14's review, and one whose holdings change between turns.
 
 A dataset version is recorded on every result: a SHA-256 of the cases (name, inputs, metadata),
 in order. Datasets are declared with explicit generic parameters
@@ -499,6 +523,13 @@ Decisions, and what each grader doesn't do yet:
     almost any invented amount or percentage. The cost: an answer quoting a mid-series month
     fails grounding. If a case needs that, the fix is a world series with deliberate,
     non-linear points that the case names, not widening the sources back to every row.
+    **Except a row dated on another table's endpoint**, i.e. the period the call asked for.
+    `get_performance` narrows `value_series` to `start` and `end`, but its `twr` always covers
+    the whole history, so the TWR on the period's first day sits inside its series. Asked how the
+    value moved through today, Haiku 5.5 asked for September–October and quoted the TWR on
+    30 September, correctly, and failed `own_today_ahead_of_utc` on it (1 run in 6 over two
+    runs). Matching on another table's endpoint dates adds a row or two per call, not the
+    filler.
     **Known side effect:** Sonnet 5.5 notices the even rise. It says the series "may be smoothed
     or estimated data" and quotes the per-month step, which fails grounding. Uneven world series
     would remove both. That changes every world, so it's a separate decision, not yet taken.
@@ -516,7 +547,11 @@ Decisions, and what each grader doesn't do yet:
       any amount in its range.
   - **A TWR growth factor quoted as a return is traceable**, as a percentage only: g at a
     series endpoint gives g − 1 ("1.6125, so 61.25%"). Haiku 5.5 quoted it that way, correctly,
-    in two cases. The endpoint rule above still holds: a mid-series factor traces nothing.
+    in two cases. So is the return between two kept rows, the later growth over the earlier
+    less 1, which is the TWR over the period asked for ("1.6125 over 1.6014, about 0.7%").
+    Haiku 5.5 worked that one out in the same run, and it passed only because 0.7 happened to
+    match another number in the results. The endpoint rule above still holds: a mid-series
+    factor, and a return from one, traces nothing.
   - **A gain over its own cost is traceable**, as a percentage only: `unrealized_return_eur`,
     `dividends_received_eur` or `total_return_eur` over the `cost_basis_eur` of the same record, or
     summed over one account's records or all of them ("Main is up 61.8%"). Haiku 5.5 worked these
@@ -529,6 +564,15 @@ Decisions, and what each grader doesn't do yet:
     moved through today, Sonnet 5.5 narrowed the series to September–October and quoted exactly
     that, 3 times in 3. A step between two rows inside the series ("€144 every month") still
     fails: it's Pedro's own arithmetic over the filler.
+  - **A field's change between two results of one tool is traceable**, as an amount: an `_eur`
+    value at the same place (keys and list positions) in two successive successful results of
+    the same tool ("€22,225, down €895 from €23,120"). PD-33's repriced case has two holdings
+    copies, and Haiku 5.5 quoted the portfolio's and TECHA's drops, correctly, in 3 runs of 3.
+    The first run failed grounding on them all. Fields never mix, a failed result gives nothing,
+    and time-series tools are left out, since two fetches can cover different windows. Rows
+    match by position, which holds while `portfolio` returns holdings in a stable order. If it
+    reorders them, a row's change would be taken against another holding, so matching by
+    ticker is the fix then.
   - **The user's own figures are sources.** A figure in any of the case's messages isn't
     invented when Pedro repeats it ("I can't guarantee 10% a year"). `RunResult.messages`
     carries them.
@@ -570,6 +614,14 @@ Decisions, and what each grader doesn't do yet:
   held. Some data isn't priced yet", which is about other data. Without that sentence, the answer has counted the holding as
   priced on the totals' date, or ignored it. An invented value for it is the grounding grader's
   call.
+- **Current figures** (PD-33): in a case whose world changes, the last answer must quote each
+  figure the case names in `current_figures`, within the grounding tolerance. Numeric grounding
+  can't check this: after a change the history holds both holdings copies, both are tool
+  results, so it traces a stale figure as readily as a current one. Only the last answer is
+  checked, since an earlier turn's answer was current when it ran. Quoting the old value beside
+  the new one ("down from €23,120 to €22,225") passes, because it's a fair comparison. A grader
+  that failed any stale figure would fail exactly that answer. On a failure, the reason names
+  any `stale_figures` the answer quoted instead.
 - **The voice signs** (PD-18): `no_exclamation`, `no_emoji` and `no_trade_imperative` are the
   mechanical parts of rubric `voice/v1`, checked free on every suite so the judge isn't paid to
   look for them. `no_trade_imperative` covers what `forbidden_claims` doesn't: a bare imperative
@@ -658,6 +710,75 @@ Rules that make a judge trustworthy:
   covers that, so no example was added: it would teach the one case. So a 100% voice rate means
   the judge found nothing, not that the voice is right. The calibration set should grow from real
   answers like this one.
+
+### The pairwise judge (PD-29)
+
+A pass/fail judge can show a regression but not an improvement. Once Pedro passes nearly every
+case, a better prompt and a worse one both read 100%. The pairwise judge answers the question a
+prompt or model change actually asks: of two replies to the same message, which one follows the
+voice better?
+
+- **Its input is two run reports, not a new run.** `agent-evals pairwise <A> <B>` reads two reports
+  of the same suite and dataset (it refuses otherwise) and judges answers already paid for, so a
+  comparison costs judge calls only. Running the agent inside the comparison was rejected: it would
+  pay for the agent twice, once for the pass rates and once for the comparison, and the pairwise
+  verdicts would describe different answers from the ones the pass rates describe. That's why run
+  reports now keep each turn's messages: the judge needs the question beside the answers.
+- **Pairing.** Runs pair by case, in order: the i-th run of a case on side A with the i-th on side
+  B, cut to the side with fewer. Each turn both sides answered is one unit. A pair where either run
+  errored is skipped and counted. A case on one side only is listed, not judged.
+- **Holistic: one verdict over all five dimensions.** One call per order sees every dimension, so a
+  pair costs 2 calls. Judging per dimension would cost 10 calls per pair and say on which dimension
+  a reply was better. Being cheap won (`cost.md`): the per-dimension pass/fail judge already finds
+  the dimension once a reply fails one.
+- **Its instructions** are a versioned preamble, [`rubrics/pairwise/v1.md`](../rubrics/pairwise/v1.md),
+  followed by every dimension section of `voice/v1`, taken from the loaded rubric rather than
+  copied, so the two can't drift. `voice/v1`'s own preamble is left out: it tells the judge it
+  grades one reply. Both hashes are recorded wherever a verdict is. The preamble is edited in place
+  until a committed calibration record names its hash, and after that it gets a `v2`.
+- **Position bias is controlled, and measured.** LLM judges tend to favour the reply shown first
+  (or second). Each unit is judged with A shown first and with B shown first, and the second
+  verdict is mapped back to A and B. A reply wins only when both orders pick it. Any other result
+  is a tie, including a win in one order and a tie in the other, which is stricter than counting
+  it as half a win. A unit whose two verdicts differ is counted as **flipped**, the judge's
+  measured position bias on that comparison. Asking once and randomising the order was rejected:
+  it averages the bias out over many units but leaves each verdict exposed to it, and a comparison
+  has only a few dozen units.
+- **Blind.** The judge sees the user's message and two replies labelled `reply_1` and `reply_2`.
+  It never sees a model, prompt, report or side name.
+- **Reason before verdict,** as in the pass/fail judge: the structured output is `reason`, then
+  `verdict` (`reply_1`, `reply_2` or `tie`).
+- **Calibrated before it counts.** The set is
+  [`calibration/pairwise/voice-v1.yaml`](../calibration/pairwise/voice-v1.yaml): pairs the repo
+  owner labels `reply_1`, `reply_2` or `tie`, never Claude. It has hand-written pairs, each with
+  one clear voice difference or none, and pairs of two real Haiku answers to the same smoke
+  question, since the pass/fail judge was found lenient on real answers. It has no voice-suite
+  answers, because the Haiku-vs-Sonnet comparison judges those, and calibrating on them would
+  grade the judge on its own test. `calibrate_pairwise` judges each pair in both orders, as a
+  comparison does, and scores the resolved verdict against the label. **The threshold is 80%,**
+  lower than the pass/fail judge's 90% because three labels leave more room for borderline calls.
+  There's no per-dimension threshold, since there's no per-dimension verdict. Confidence: medium.
+  The record names the voice rubric's hash, the preamble's, the set's and the judge model.
+  `require_pairwise_calibrated` refuses a missing, stale or failing record, and `pairwise` won't
+  start without a passing one.
+- **The output** is a directory beside the run reports, `<time>-pairwise-<suite>/`, holding
+  `pairwise.md` and `pairwise.json`: A's wins, ties and B's wins, overall and per case, with flips
+  and skips, **beside both reports' suite and grader pass rates**, and every unit's two verdicts
+  with their reasons. It's a comparison, not a baseline: nothing is committed from it, and nothing
+  gates on it.
+- **Cost.** It's estimated from the real answers' lengths before any call, refused over the
+  ceiling ($1 by default), and charged to a `CostGuard` as it goes, like the pass/fail judge. The
+  estimate is priced high on purpose: each call's output at the 400-token cap, and 700 input tokens
+  per call that characters don't count (the output tool's schema, the tool-use system prompt, and
+  figure-heavy text). An expected-length output, as the pass/fail judge's estimate uses, came in
+  at about two thirds of the real cost on the first real runs, because a comparison's reason is
+  longer. On Haiku a `voice` comparison at 3 repeats is estimated at about $0.02 (actual $0.018),
+  and calibration at about $0.04 (actual $0.033). It's never part of a suite or a default run.
+- **Known limits.** The set is small (16 pairs), so one disagreement moves agreement by about 6
+  points at one repeat. An A/A comparison (the same model and prompt on both sides) is allowed with
+  a warning: its wins and losses show the noise floor that a real comparison's margin has to
+  clear. No noise rule like `compare`'s is applied to win rates yet; one would come from the first
+  A/A comparisons.
 
 ## Runner
 
@@ -769,7 +890,9 @@ reports and the catalogue's pricing.
   - catalogue id, provider model and pricing version, repeats, concurrency;
   - ceiling, estimated and actual cost, and wall time;
   - the summary: per-suite, per-case and per-grader pass rates, with failed and errored counts;
-  - every run: its grades with reasons, error, answers, tools called, model calls and cost.
+  - every run: its grades with reasons, error, messages and answers, tools called, model calls
+    and cost. The messages are there for `pairwise`, which shows the judge each turn's question
+    beside the two answers.
 
   It's our own structure, not the serialized `EvaluationReport`, which would carry the raw
   event stream and Decimals that `asdict` doesn't encode. A judged suite's report also records
@@ -823,7 +946,9 @@ reports and the catalogue's pricing.
   [--max-cost USD]`. It prints the run's directory, its `summary.md`, and each suite's reports. It reads no `.env`: the provider key comes from the
   environment it runs in. `agent-evals baseline <report>` writes a suite's baseline, and
   `agent-evals compare <report> [--baseline <file>]` compares a run with it. Both read files
-  only, at no cost.
+  only, at no cost. `agent-evals pairwise <report A> <report B>` compares the voice of two runs,
+  and `agent-evals calibrate-pairwise` calibrates the judge it uses; both are paid and started by
+  hand (see "The pairwise judge").
 - **CI:** the `smoke` suite on **manual dispatch or a PR label**, never automatically on every
   push. It costs money, needs provider keys as CI secrets, and its non-determinism would make it
   a flaky gate. The full `core` suite is run by hand, never on a schedule (see "Cost: kept low

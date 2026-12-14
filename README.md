@@ -12,10 +12,10 @@ It answers by combining three things:
 - **Several data sources.** Your own transactions, entered by hand or imported from a broker's
   export file; daily prices and dividends; and the holdings of the ETFs you own, so exposure
   is measured through the funds and not just at the ticker level.
-- **AI.** An agent named Pedro (in design, not built yet) will read the same portfolio, risk
-  metrics and backtests you see, give a plain evaluation, and suggest where to improve. Later
-  it will be able to propose changes on the page, such as a position to backtest, which you
-  confirm before anything happens.
+- **AI.** An agent named Pedro answers questions about your portfolio in a chat panel beside
+  every page. He reads the same holdings, returns and risk figures you see, and only after you
+  allow AI processing in settings. Later he will be able to propose changes on the page, such as
+  a position to backtest, which you confirm before anything happens.
 
 Stakehold is built for learning and personal use. It is not financial advice.
 
@@ -33,12 +33,13 @@ It's a uv workspace: five services and two library packages.
   [its architecture](services/web/docs/architecture.md).
 - `services/auth/`: the `auth` package, which owns users, credentials and sessions. See
   [its architecture](services/auth/docs/architecture.md).
-- `services/agent/`: the `agent` package, which will host Pedro. Only the service skeleton is
-  built so far: see [its architecture](services/agent/docs/architecture.md).
+- `services/agent/`: the `agent` package, which hosts Pedro. It owns conversations, runs, their
+  usage and each user's AI-processing consent, and reads the portfolio through `portfolio`'s API
+  as the user. `web` is its only caller. See [its architecture](services/agent/docs/architecture.md).
 - `services/shared/`: a library, not a service. Cross-service Postgres and logging helpers.
 - `services/agent-evals/`: a library, not a service. The offline evals for `agent`, kept
-  deliberately low-cost. Design only so far: see
-  [its architecture](services/agent-evals/docs/architecture.md).
+  deliberately low-cost: five suites with committed baselines. See
+  [its README](services/agent-evals/README.md) for how to run them.
 
 ## Roadmap
 
@@ -142,21 +143,23 @@ by whoever remembered to start the database".
 ## Running the full stack
 
 Each service still comes up independently via its own `services/<service>/docker-compose.yml`.
-To run all four together, wired onto a shared Docker network with in-network service discovery:
+To run all five together, wired onto shared Docker networks with in-network service discovery:
 
 ```bash
-./scripts/stack.sh up      # create the network if missing, start all four, wait for /health
+./scripts/stack.sh up      # create the networks if missing, start all five, wait for health
 ./scripts/stack.sh ps      # status of every service's containers
-./scripts/stack.sh health  # one-shot check of all four /health endpoints
-./scripts/stack.sh down    # stop all four, in reverse order
+./scripts/stack.sh health  # one-shot check of all five services' health
+./scripts/stack.sh down    # stop all five, in reverse order
 ```
 
 `up` still expects each service's real `.env` to already exist with matching shared secrets
-across services — that's your own step, nothing automates it (see below). Pass extra args
-through to `up`, e.g. `./scripts/stack.sh up --build` to rebuild images first.
+across services — that's your own step, nothing automates it (see below). `agent`'s `.env`
+also needs an Anthropic API key for Pedro to answer, and each question costs money. Pass extra
+args through to `up`, e.g. `./scripts/stack.sh up --build` to rebuild images first.
 
 See [`docs/smoke-test.md`](docs/smoke-test.md) for what the script wraps, the one-time
 `docker network create` prerequisite, how to populate each service's `.env` with matching
-shared secrets, and the full register → login → add account → rebuild → view walk-through.
+shared secrets, and the full register → login → add account → rebuild → view → ask Pedro
+walk-through.
 
 For parallel local development, see [isolated worktrees](docs/contributor-harnesses.md#isolated-worktrees).

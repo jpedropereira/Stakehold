@@ -33,15 +33,15 @@ from dataclasses import dataclass
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from web.labs_view import MAX_BACKTEST_ASSETS, DefaultMix
+from web.labs_view import MAX_BACKTEST_ASSETS
 from web.portfolio_client.base import (
     RISK_WINDOWS,
     BenchmarkStatus,
+    DefaultMix,
     ExAnteHolding,
     ExAnteRisk,
     ExAnteWindow,
     FxDecompositionRow,
-    Holding,
     RiskFigure,
 )
 from web.risk_view import (
@@ -237,17 +237,12 @@ def bucket(value: float | None) -> int | None:
 def build_ex_ante_section(
     risk: ExAnteRisk,
     mix: DefaultMix,
-    holdings: Sequence[Holding],
     params: Sequence[tuple[str, str]],
 ) -> ExAnteSection:
     excluded = tuple(s.ticker for s in risk.statuses if s.status == "excluded")
     included = {s.ticker for s in risk.statuses if s.status == "included"}
     measured_value = sum(
-        (
-            h.market_value_eur
-            for h in holdings
-            if h.canonical_ticker in included and h.market_value_eur is not None
-        ),
+        (value for ticker, value in mix.market_values.items() if ticker in included),
         Decimal(0),
     )
     window = risk.window
@@ -419,8 +414,7 @@ def _heat_cell(a: str, b: str, figure: RiskFigure) -> HeatCell:
 
 
 def _left_out(risk: ExAnteRisk, mix: DefaultMix) -> tuple[LeftOut, ...]:
-    """Every holding the figures don't cover and not by request: portfolio's statuses, then the
-    default mix's own (labs_view.build_default_mix), which never reach portfolio."""
+    """Combine the simulation and holdings mix exclusions for the page."""
     return (
         *(
             LeftOut(s.ticker, s.reason or s.status)
@@ -432,8 +426,7 @@ def _left_out(risk: ExAnteRisk, mix: DefaultMix) -> tuple[LeftOut, ...]:
 
 
 def mix_left_out(mix: DefaultMix) -> tuple[LeftOut, ...]:
-    """The holdings the default mix leaves out before anything reaches portfolio, and why: this
-    section's and the concentration section's (risk_concentration_view.py)."""
+    """Format default mix exclusions for the ex-ante and concentration sections."""
     return (
         *(LeftOut(t, "no price yet") for t in mix.unpriced),
         *(LeftOut(t, "worth nothing at today's price") for t in mix.unweighted),

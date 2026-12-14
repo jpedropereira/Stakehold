@@ -1,7 +1,10 @@
 """A case's conversation is kept the way the API driver keeps one: a cut is stored, later turns
-load history from it, and each user message keeps the page context it was sent with."""
+load history from it, and each user message keeps the page context and the preloaded results it
+was sent with."""
 
+from agent.context.types import ToolOutcome
 from agent.models.types import Message, Role, TextBlock
+from agent.tools.base import ToolResult, ToolStatus
 from agent_evals import environment
 from agent_evals.environment import EvalConversation, assembler
 
@@ -64,3 +67,29 @@ def test_a_turn_that_produced_nothing_keeps_only_its_message():
 
     assert second.history == (Message(Role.USER, (TextBlock("q1"),)),)
     assert second.history_page_contexts == {}
+
+
+def holdings(price_date):
+    return ToolOutcome(
+        "get_holdings",
+        None,
+        ToolStatus.OK,
+        ToolResult(content={"totals": {"price_date": price_date}}),
+        preloaded=True,
+    )
+
+
+def test_each_turn_keeps_the_preloaded_results_it_showed_as_the_driver_stores_them():
+    conversation = EvalConversation(assembler())
+    shown = []
+    for n, preloaded in enumerate(
+        [(holdings("2026-11-27"),), (holdings("2026-11-27"),), (holdings("2026-11-30"),)]
+    ):
+        turn = conversation.turn(run_id=n, message=f"q{n}", page_context=None)
+        shown.append(assembler().preload_to_show(turn, preloaded))
+        conversation.end_turn(turn, (Message(Role.ASSISTANT, (TextBlock(f"a{n}"),)),), preloaded)
+
+    last = conversation.turn(run_id=3, message="q3", page_context=None)
+
+    assert shown[0] and not shown[1] and shown[2]
+    assert last.history_preloads == {0: shown[0], 4: shown[2]}

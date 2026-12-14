@@ -26,9 +26,9 @@ window (R12), and concentration has no window.
 from dataclasses import dataclass
 from decimal import Decimal
 
-from web.labs_view import DefaultMix
 from web.portfolio_client.base import (
     LOOK_THROUGH_COVERAGE,
+    DefaultMix,
     LookThrough,
     LookThroughBucket,
     LookThroughConcentration,

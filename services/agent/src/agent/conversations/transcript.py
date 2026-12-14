@@ -3,7 +3,8 @@
 The assistant message is what the model produced, in order, reasoning included: Claude's thinking
 blocks are signed and must be replayed unchanged. Tool results are stored as the tool's own content
 with its untrusted paths and truncation flag, never as the labelled envelope the model was shown,
-so replay labels them again (context/labelled.py). Preloaded results aren't part of the history.
+so replay labels them again (context/labelled.py). Preloaded results aren't messages: a turn that
+showed them stores them on its run (`runs.preloaded`).
 """
 
 from agent.context.types import Step

@@ -5,6 +5,8 @@ import json
 
 from agent_guard import ROOT, claude_denials
 
+GLOB_SCAN_MAX_DEPTH = 4
+
 
 def json_text(value):
     return json.dumps(value, indent=2) + "\n"
@@ -27,7 +29,10 @@ def generated_files():
         "[permissions.stakehold]\n"
         'extends = ":workspace"\n\n'
         "[permissions.stakehold.filesystem]\n"
-        "glob_scan_max_depth = 8\n\n"
+        # Codex lists every folder above this depth to expand the deny globs, and won't start
+        # if one is unreadable. Compose's container-owned Postgres data sits at depth 4
+        # (services/<svc>/.data/postgres); credential files sit at depth 3 or less.
+        f"glob_scan_max_depth = {GLOB_SCAN_MAX_DEPTH}\n\n"
         '[permissions.stakehold.filesystem.":workspace_roots"]\n'
     )
     # Exact names cover each workspace root even when a file appears after a command starts,

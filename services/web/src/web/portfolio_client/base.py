@@ -8,7 +8,7 @@ session; user_id is sent explicitly as trusted input (see portfolio/docs/archite
 "Conceptual entity model").
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -120,6 +120,17 @@ class Holdings:
 
     holdings: tuple[Holding, ...]
     totals: HoldingsTotals | None
+
+
+@dataclass(frozen=True)
+class DefaultMix:
+    """Portfolio's default mix in weight order, with EUR values and exclusions by reason."""
+
+    assets: tuple[tuple[str, Decimal], ...]
+    market_values: Mapping[str, Decimal]
+    unpriced: tuple[str, ...]
+    unweighted: tuple[str, ...]
+    dropped: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -1085,6 +1096,8 @@ class PortfolioClient(Protocol):
     # Every account's open positions summed per ticker, by ticker, plus totals on the home
     # page's rule. Empty (no holdings, totals None) for a user with no accounts.
     async def list_holdings(self, *, user_id: str) -> Holdings: ...
+
+    async def get_holdings_mix(self, *, user_id: str) -> DefaultMix: ...
 
     # The whole portfolio's daily series, across every account. The full history: the chart's
     # ranges crop it on the client. Empty for a user with no accounts.

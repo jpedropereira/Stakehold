@@ -5,7 +5,7 @@ is the whole state:
 
 - `ticker` and `weight` repeat once per row, in order, as a GET form submits them. Any `ticker`
   key at all makes the mix an edited one, so an emptied mix is `?ticker=`; no key is the default
-  mix (labs_view.build_default_mix).
+  mix from portfolio.
 - `remove` is the position of a row to drop, as the form numbered them. The router answers it
   with a redirect to the canonical query, so a reload can't remove a second row.
 - `last_ticker` and `last_weight` are the mix the table showed when the form was submitted.
@@ -21,7 +21,8 @@ from decimal import Decimal, InvalidOperation
 from itertools import zip_longest
 from urllib.parse import urlencode
 
-from web.labs_view import MAX_BACKTEST_ASSETS, DefaultMix
+from web.labs_view import MAX_BACKTEST_ASSETS
+from web.portfolio_client.base import DefaultMix
 
 __all__ = [
     "MAX_BACKTEST_ASSETS",

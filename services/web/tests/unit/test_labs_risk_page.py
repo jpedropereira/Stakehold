@@ -70,7 +70,8 @@ class FakeAuthClient:
 
 
 class FakePortfolioClient:
-    def __init__(self):
+    def __init__(self, holdings_mix_from):
+        self.holdings_mix_from = holdings_mix_from
         self.holdings = Holdings(holdings=(), totals=None)
         self.backtest_result: Backtest | None = None
         self.backtest_calls: list[tuple] = []
@@ -91,8 +92,8 @@ class FakePortfolioClient:
             for ticker, name in self.tracked_names.items()
         ]
 
-    async def list_holdings(self, *, user_id):
-        return self.holdings
+    async def get_holdings_mix(self, *, user_id):
+        return self.holdings_mix_from(self.holdings.holdings)
 
     async def list_saved_labs(self, *, user_id):
         # Saved labs (LF-1) are test_saved_labs_pages.py's; none here.
@@ -119,8 +120,8 @@ def _settings() -> Settings:
 
 
 @pytest.fixture
-def client():
-    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient()
+def client(holdings_mix_from):
+    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient(holdings_mix_from)
     app = create_app(_settings())
     app.dependency_overrides[get_auth_client] = lambda: fake_auth
     app.dependency_overrides[get_portfolio_client] = lambda: fake_portfolio

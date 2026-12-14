@@ -26,9 +26,9 @@ from decimal import Decimal
 
 from web.benchmark_param import MAX_TICKER_LENGTH
 from web.labs_mix import parse_weight
-from web.labs_view import DefaultMix
 from web.portfolio_client.base import (
     WHAT_IF_ROW_KEYS,
+    DefaultMix,
     WhatIf,
     WhatIfCandidate,
     WhatIfFunding,

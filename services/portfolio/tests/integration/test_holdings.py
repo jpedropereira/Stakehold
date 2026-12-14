@@ -178,3 +178,30 @@ def test_get_holdings_needs_the_internal_secret(client):
     response = client.get("/holdings", params={"user_id": str(uuid.uuid4())})
 
     assert response.status_code == 401
+
+
+def test_holdings_mix_uses_only_the_named_users_cross_account_values(client):
+    owner = _seed_two_users()
+    response = client.get(
+        "/holdings/mix", params={"user_id": str(owner)}, headers={"X-Internal-Secret": _SECRET}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["excluded"] == []
+    (asset,) = response.json()["assets"]
+    assert asset["ticker"] == "IWDA.AS"
+    assert isinstance(asset["weight"], str)
+    assert Decimal(asset["weight"]) == Decimal(1)
+    assert isinstance(asset["market_value_eur"], str)
+    assert Decimal(asset["market_value_eur"]) == Decimal("14000")
+
+
+def test_holdings_mix_for_a_user_with_no_accounts_is_empty(client):
+    response = client.get(
+        "/holdings/mix",
+        params={"user_id": str(uuid.uuid4())},
+        headers={"X-Internal-Secret": _SECRET},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"assets": [], "excluded": []}

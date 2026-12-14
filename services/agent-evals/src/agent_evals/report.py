@@ -39,6 +39,8 @@ class RunRecord:
     status: Status
     grades: dict[str, Grade]
     error: str | None = None
+    # Each turn's user message, beside its answer: what a pairwise comparison shows the judge.
+    messages: tuple[str, ...] = ()
     answers: tuple[str, ...] = ()
     tools_called: tuple[str, ...] = ()
     model_calls: int = 0
@@ -48,17 +50,27 @@ class RunRecord:
 
 def record_of(result: ReportCase | ReportCaseFailure) -> RunRecord:
     case = result.source_case_name or result.name
+    messages = tuple(result.inputs.messages)
     if isinstance(result, ReportCaseFailure):
         error = result.error_message
         for prefix in _EXPECTED_ERRORS:
             error = error.removeprefix(prefix)
-        return RunRecord(case, result.name, "errored", {}, error=error, trace_id=result.trace_id)
+        return RunRecord(
+            case,
+            result.name,
+            "errored",
+            {},
+            error=error,
+            messages=messages,
+            trace_id=result.trace_id,
+        )
 
     output: RunResult = result.output
     grades = {
         name: Grade(bool(a.value), a.reason or "") for name, a in sorted(result.assertions.items())
     }
     common = {
+        "messages": messages,
         "answers": output.answers,
         "tools_called": output.tools_called,
         "model_calls": output.model_calls,
@@ -359,6 +371,7 @@ def _record_json(record: RunRecord) -> dict[str, Any]:
         "status": record.status,
         "grades": {n: {"passed": g.passed, "reason": g.reason} for n, g in record.grades.items()},
         "error": record.error,
+        "messages": list(record.messages),
         "answers": list(record.answers),
         "tools_called": list(record.tools_called),
         "model_calls": record.model_calls,

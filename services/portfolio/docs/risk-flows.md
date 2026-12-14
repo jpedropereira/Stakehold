@@ -101,9 +101,9 @@ in `architecture.md`'s `risk/` row.
 
 The mix held at constant weights through history (RK-17; spec §6.2–6.3, §7.1), labelled
 "ex-ante · constant weights". `POST /risk/ex-ante` takes the mix as Labs' backtest does,
-`{assets: [{ticker, weight}], window, benchmark, currency, exclude}`, because web builds it
-from the holdings with `labs_view.build_default_mix`: the weights are worked out in one place,
-and the what-if (RK-19) takes its mix in the same shape. No user data is read.
+`{assets: [{ticker, weight}], window, benchmark, currency, exclude}`. Web reads the default
+weights from `GET /holdings/mix`, and the what-if (RK-19) takes its mix in the same shape.
+The simulation reads market history for the supplied assets.
 `window` is one of 1Y, 3Y, 5Y, 10Y and Max (default 3Y, spec §7.1's), `currency` is `eur`
 (default) or `local`, and `exclude` names tickers from the mix to leave out. A ticker in
 `exclude` but not in the mix, or an `exclude` that leaves nothing, is a 422.
@@ -636,8 +636,8 @@ needs the ticker info first, so the phases can't overlap.
 - **Validation is the route's.** A 422 is returned for an empty mix, more than 50 assets, a
   duplicate ticker, a weight that isn't a positive finite number, a ticker that is empty or
   longer than data-store's 20 characters, or an unknown period.
-- **The cap of 50** sits above any realistic personal portfolio, because web's default mix is the
-  user's whole holdings. It still bounds one request to about 106 data-store calls, and a Max
+- **The cap of 50** applies both to the server's default holdings mix and to mix request validation.
+  It bounds one request to about 106 data-store calls, and a Max
   growth series to one point per trading day for each of 50 assets.
 
 It is a POST because the mix is a structured body. It changes nothing, so it answers 200. The

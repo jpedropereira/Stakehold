@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "scripts/agent_guard.py"
@@ -209,6 +210,32 @@ def test_generated_profile_denies_credential_names_at_each_workspace_root():
     # and two missing files under one missing folder stop its Linux sandbox from starting.
     assert not [path for path in paths if "*" not in path and "/" in path]
     assert ".env.example" not in paths
+
+
+def test_glob_scan_reaches_credential_files_but_not_container_data(project_paths):
+    depth = tomllib.loads((ROOT / ".codex/config.toml").read_text())["permissions"]["stakehold"][
+        "filesystem"
+    ]["glob_scan_max_depth"]
+    # The tracked examples mark where each service keeps its credential file. Codex matches
+    # files up to glob_scan_max_depth path segments deep, so a deeper file would go unprotected.
+    examples = [path for path in project_paths if path.name.startswith(".env.")]
+    assert examples
+    for example in examples:
+        assert len(example.relative_to(ROOT).parts) <= depth, example.relative_to(ROOT)
+    # Compose bind-mounts container-owned data into .data/ folders this user cannot read.
+    # Codex lists every folder shallower than glob_scan_max_depth and refuses to start when
+    # one is unreadable, so each mount must sit at the depth limit or below it.
+    mounts = []
+    for compose in (path for path in project_paths if path.name == "docker-compose.yml"):
+        services = yaml.safe_load(compose.read_text()).get("services") or {}
+        for service in services.values():
+            for volume in service.get("volumes", []):
+                source = volume.split(":")[0] if isinstance(volume, str) else ""
+                if source.startswith("./.data/"):
+                    mounts.append((compose.parent / source).resolve())
+    assert mounts
+    for mount in mounts:
+        assert len(mount.relative_to(ROOT).parts) >= depth, mount.relative_to(ROOT)
 
 
 def test_generated_profile_allows_network_and_live_web_search():

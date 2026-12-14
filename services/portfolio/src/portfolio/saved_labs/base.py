@@ -13,7 +13,7 @@ from decimal import Decimal
 
 from portfolio.errors import InvalidSavedLab
 
-# The backtest's own cap (api/models.MAX_BACKTEST_ASSETS): a lab is something to backtest.
+# The backtest's own cap (holdings/mix.MAX_BACKTEST_ASSETS): a lab is something to backtest.
 MAX_LAB_ASSETS = 50
 MAX_LAB_NAME = 100  # saved_labs.name is VARCHAR(100)
 MAX_TICKER = 20  # saved_lab_assets.ticker is VARCHAR(20), data-store's ticker limit

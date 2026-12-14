@@ -175,6 +175,24 @@ def test_the_report_records_the_spec_s_prompt_hash(spec, free_model_ref, tmp_pat
     assert f"prompt hash `{'a' * 64}`" in result.markdown_path.read_text()
 
 
+def test_each_run_in_the_report_keeps_its_messages_beside_its_answers(
+    spec, free_model_ref, tmp_path
+):
+    import json
+
+    result = run(
+        suite(("a", "How is my bond fund doing?")),
+        spec,
+        free_model_ref,
+        lambda _: ScriptedChatModel([answer("It rose 2.1%.")]),
+        tmp_path,
+    )
+
+    (record,) = json.loads(result.json_path.read_text())["runs"]
+    assert record["messages"] == ["How is my bond fund doing?"]
+    assert record["answers"] == ["It rose 2.1%."]
+
+
 def _pinned(spec):
     from dataclasses import replace
 

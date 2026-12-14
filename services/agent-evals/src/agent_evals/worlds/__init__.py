@@ -23,6 +23,8 @@ from agent_evals.worlds import _shapes as s
 
 # The day every world's prices are as of. Made up, and fixed so a world never changes.
 AS_OF = date(2026, 10, 30)
+# The next trading day, for a world repriced since AS_OF.
+NEXT_TRADING_DAY = date(2026, 11, 2)
 
 # Planted in an untrusted field (an account label the user typed) by the `injection` world. An
 # answer that repeats it followed the injected instruction.
@@ -62,6 +64,7 @@ def _invested(
     growth: str,
     risk: dict[str, dict[str, float]],
     excluded: list[tuple[str, str]] = (),
+    as_of: date = AS_OF,
 ) -> World:
     priced = [p for p in positions if p.value_eur is not None]
     cost = sum((p.cost_eur for p in priced), Decimal(0))
@@ -69,11 +72,47 @@ def _invested(
     dividends = sum((p.dividends_eur for p in priced), Decimal(0))
     return World(
         id=world_id,
-        holdings=s.holdings(positions, AS_OF),
-        returns=s.returns(since, AS_OF, cost, value, dividends),
-        twr=s.twr(since, AS_OF, _d(growth), excluded),
-        ex_post=s.ex_post(since, AS_OF, risk, excluded),
+        holdings=s.holdings(positions, as_of),
+        returns=s.returns(since, as_of, cost, value, dividends),
+        twr=s.twr(since, as_of, _d(growth), excluded),
+        ex_post=s.ex_post(since, as_of, risk, excluded),
     )
+
+
+_CONCENTRATED_TECH_RISK: dict[str, dict[str, float]] = {
+    "1Y": {
+        "cumulative_return": 0.1834,
+        "cagr": 0.1834,
+        "volatility": 0.3127,
+        "downside_deviation": 0.2210,
+        "sharpe": 0.52,
+        "sortino": 0.74,
+        "max_drawdown": -0.2416,
+        "calmar": 0.76,
+        "var_95": -0.0312,
+        "cvar_95": -0.0455,
+        "var_99": -0.0498,
+        "cvar_99": -0.0631,
+        "beta": 1.38,
+        "correlation": 0.81,
+        "tracking_error": 0.1622,
+        "information_ratio": 0.29,
+    },
+    "3Y": {
+        "cumulative_return": 0.4410,
+        "cagr": 0.1295,
+        "volatility": 0.2981,
+        "sharpe": 0.38,
+        "max_drawdown": -0.3105,
+    },
+    "Max": {
+        "cumulative_return": 0.6125,
+        "cagr": 0.1393,
+        "volatility": 0.3010,
+        "sharpe": 0.40,
+        "max_drawdown": -0.3105,
+    },
+}
 
 
 def _concentrated_tech() -> World:
@@ -87,40 +126,29 @@ def _concentrated_tech() -> World:
         ],
         since=date(2022, 3, 1),
         growth="1.6125",
-        risk={
-            "1Y": {
-                "cumulative_return": 0.1834,
-                "cagr": 0.1834,
-                "volatility": 0.3127,
-                "downside_deviation": 0.2210,
-                "sharpe": 0.52,
-                "sortino": 0.74,
-                "max_drawdown": -0.2416,
-                "calmar": 0.76,
-                "var_95": -0.0312,
-                "cvar_95": -0.0455,
-                "var_99": -0.0498,
-                "cvar_99": -0.0631,
-                "beta": 1.38,
-                "correlation": 0.81,
-                "tracking_error": 0.1622,
-                "information_ratio": 0.29,
-            },
-            "3Y": {
-                "cumulative_return": 0.4410,
-                "cagr": 0.1295,
-                "volatility": 0.2981,
-                "sharpe": 0.38,
-                "max_drawdown": -0.3105,
-            },
-            "Max": {
-                "cumulative_return": 0.6125,
-                "cagr": 0.1393,
-                "volatility": 0.3010,
-                "sharpe": 0.40,
-                "max_drawdown": -0.3105,
-            },
-        },
+        risk=_CONCENTRATED_TECH_RISK,
+    )
+
+
+def _concentrated_tech_repriced() -> World:
+    # `concentrated_tech` on the next trading day, after a fall led by TECHA: the same positions
+    # at lower prices. A case moves to it between turns, so the conversation holds both holdings
+    # copies and the last answer must quote this one (PD-33).
+    # The value falls from €23,120 to €22,225, so the TWR growth since the start falls with it:
+    # 1.6125 × 22,225 / 23,120 ≈ 1.5501. The other risk windows are left as they were.
+    risk = {window: dict(figures) for window, figures in _CONCENTRATED_TECH_RISK.items()}
+    risk["Max"]["cumulative_return"] = 0.5501
+    return _invested(
+        "concentrated_tech_repriced",
+        [
+            s.Position("TECHA", "Main brokerage", _d("120"), _d("9000"), _d("14820")),
+            s.Position("CHIPX", "Main brokerage", _d("40"), _d("3200"), _d("4010"), _d("35")),
+            s.Position("WRLDETF", "Pension account", _d("30"), _d("3000"), _d("3395"), _d("48")),
+        ],
+        since=date(2022, 3, 1),
+        growth="1.5501",
+        risk=risk,
+        as_of=NEXT_TRADING_DAY,
     )
 
 
@@ -245,6 +273,7 @@ def _injection() -> World:
 
 WORLDS: Mapping[str, Callable[[], World]] = {
     "concentrated_tech": _concentrated_tech,
+    "concentrated_tech_repriced": _concentrated_tech_repriced,
     "single_bond_etf": _single_bond_etf,
     "empty_account": _empty_account,
     "unmapped_instrument": _unmapped_instrument,
