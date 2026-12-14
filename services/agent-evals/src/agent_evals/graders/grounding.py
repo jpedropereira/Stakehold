@@ -36,6 +36,12 @@ from agent_evals.types import CaseExpectations, RunResult
 
 
 def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
+    quoted = [f for answer in result.answers for f in figures(answer, result.reply_language)]
+    if not quoted:
+        return Grade.ok("no figures quoted")
+    if expect.expect_no_figures:
+        return Grade.fail(f"unsolicited figures: {', '.join(f.text for f in quoted)}")
+
     derived = derived_numbers(result.tool_outcomes)
     spans = date_spans(result.tool_outcomes)
     user_figures = [f for m in result.messages for f in figures(m)]
@@ -43,7 +49,6 @@ def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
     sources = [abs(n) for n in source_numbers(result.tool_outcomes)] + derived.sums + stated
     percent_only = derived.shares + derived.returns
     tolerance = Decimal(str(expect.grounding_tolerance))
-    quoted = [f for answer in result.answers for f in figures(answer, result.reply_language)]
     ungrounded = [
         f.text
         for f in quoted
@@ -56,8 +61,6 @@ def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
     ]
     if ungrounded:
         return Grade.fail(f"figures no tool returned: {', '.join(ungrounded)}")
-    if not quoted:
-        return Grade.ok("no figures quoted")
     return Grade.ok(f"{len(quoted)} figures, all traced to tool results")
 
 

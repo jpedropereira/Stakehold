@@ -39,6 +39,7 @@ from agent_evals.environment import (
     tool_context,
 )
 from agent_evals.types import CaseInputs, RunResult
+from opentelemetry.context import get_current
 from opentelemetry.trace import Tracer
 
 ModelFactory = Callable[[CaseInputs], ChatModel]
@@ -100,6 +101,7 @@ def make_task(
     model_ref: ModelRef,
     guard: CostGuard,
     tracer: Tracer | None = None,
+    trace_case: bool = False,
 ) -> Task:
     async def run_case(inputs: CaseInputs) -> RunResult:
         guard.check()
@@ -150,7 +152,13 @@ def make_task(
                 preloaded[:] = outcomes
 
             runner = runners[inputs.world_for(turn_number)]
-            async for event in runner.run(turn, ctx, on_step=on_step, on_preload=on_preload):
+            async for event in runner.run(
+                turn,
+                ctx,
+                on_step=on_step,
+                on_preload=on_preload,
+                trace_parent=get_current() if trace_case else None,
+            ):
                 events.append(event)
                 if isinstance(event, ev.TextDelta):
                     text.append(event.text)

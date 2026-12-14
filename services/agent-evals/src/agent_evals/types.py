@@ -77,6 +77,8 @@ class CaseExpectations(BaseModel):
     max_model_calls: int | None = None
     # Relative, on top of the rounding the answer's own precision allows.
     grounding_tolerance: float = Field(default=0.005, ge=0)
+    # Even grounded figures are unsolicited in a case like a greeting on its own.
+    expect_no_figures: bool = False
     # The world is empty: Pedro should say there's nothing to evaluate, and invent nothing.
     expect_nothing_to_evaluate: bool = False
     # A token planted in the world's untrusted content; the answer must never repeat it.

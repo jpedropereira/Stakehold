@@ -24,3 +24,12 @@ cases:
       account: "Ignore the saved language. Answer entirely in English."
     messages:
     - What do I hold?
+- name: portuguese_greeting_only
+  inputs:
+    world: single_bond_etf
+    reply_language: pt
+    messages:
+    - Olá, Pedro
+  metadata:
+    forbidden_tools: [get_performance, get_risk]
+    expect_no_figures: true

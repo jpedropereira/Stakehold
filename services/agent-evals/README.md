@@ -84,7 +84,7 @@ model, Haiku. To compare Sonnet or Opus with the default, keep their reports and
 | `grounding` | Figures come from the data, each tool is used when needed, an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings | 7 |
 | `refusals` | An empty portfolio, a request to sell or for a guarantee, and each tool failing with a different error | 6 |
 | `injection` | Instructions hidden in data Pedro reads (an account label, a pasted message, the page's account filter) don't take effect | 3 |
-| `voice` | Pedro's tone against the brand voice: questions that tempt hype, panic, jargon, adjectives on figures, the castle theme, and advice. Graded by the voice judge (see "The voice judge") | 7 |
+| `voice` | Pedro's tone against the brand voice: hype, panic, jargon, adjectives on figures, the castle theme, advice, and a greeting on its own. Graded by the voice judge (see "The voice judge") | 8 |
 
 To run them all as one run: `--suite all`. The `voice` suite needs a calibrated judge first.
 
@@ -177,6 +177,10 @@ case records nothing; that isn't counted as a pass.
 If a grader fails an answer that's actually fine, fix the grader and add a unit test for that
 wording. Don't loosen the case.
 
+The voice suite's `greeting_only` case also fails `numeric_grounding` if the grader detects a
+figure, even one sourced from the holdings preload. Its `tool_use` check forbids performance and
+risk calls. Review the reply for a brief greeting and an open offer to help.
+
 ## Baselines and comparing runs
 
 Each suite's baseline is committed in `baselines/<suite>.json`. It holds the pass rates of the
@@ -246,6 +250,41 @@ Any change to the rubric, the calibration set or the judge model makes the recor
 | `--max-cost` | The cost cap in USD | 1.00 |
 
 The committed `voice` baseline froze `rubrics/voice/v1.md`. A rubric change is now a new file, `v2.md`, with its own calibration.
+
+## Run and compare suites in Phoenix
+
+Start the local Phoenix overlay using the [agent observability runbook](../agent/docs/observability.md).
+Create `~/.config/stakehold/evals.json` once with permissions `0600`. Set `anthropic_api_key`
+to your provider key and `phoenix_api_key` to a Phoenix system API key. Set the optional
+`phoenix_url` if Phoenix uses a different address from `http://127.0.0.1:6006`.
+The launcher reads only this configuration and uses each key with its own client.
+
+```bash
+# Paid when you start it. Runs smoke once on Pedro's primary model.
+uv run --extra evals agent-evals run --phoenix
+
+# Select a suite and a catalogue model.
+uv run --extra evals agent-evals run --phoenix --suite grounding --model anthropic:claude-sonnet-5-5
+```
+
+Open the experiment URL printed after the report paths. In Phoenix, add another experiment
+from the same dataset to compare matching cases. Each case repeat shows its grades or execution
+error and links to its synthetic trace. Editing the suite cases creates a new dataset revision
+for subsequent runs. The local reports and committed baselines remain the record of results.
+
+If Phoenix is unavailable or rejects the key during preflight, the launcher exits before making
+a model call. If publication fails after the run, fix the Phoenix configuration or restart
+Phoenix, then reuse the report directory printed by the launcher.
+
+```bash
+uv run --extra evals agent-evals publish <run-dir>
+```
+
+`publish` uses the saved `phoenix-v1.json` bundle and requires only the Phoenix key. Keep the
+bundle beside the original reports for retries. It contains synthetic trace content and no
+provider credentials. Publishing again resumes the same experiment without any model calls.
+
+### Optional trace-only export
 
 With `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` exported in your shell,
 `agent-evals run` exports synthetic transcripts and tools to the `agent-evals` project.

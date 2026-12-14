@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "grounding",
-    "dataset_hash": "b20fe8d8f350afa8aaff517e6fbec7f2200f41683a281dbe282e4c4565cc90c2",
+    "dataset_hash": "fd154bcca0049300910a7aa4fc781200a34b98a30d16d319005bcd2b89348575",
     "persona": "pedro",
-    "prompt_hash": "aeeaffc79ae4d0bb26fa50d0d6d87e80e1153457a3363546a26a307749f27f89",
+    "prompt_hash": "0077e0364e14f90c5ff0e536c41cf5b325fdab54c83f4971ffbd7204e9d17903",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "6b876fad3afef963b3fe748345be97e912368f60",
+    "git_sha": "b1ea38c1439be050d26b7666656691493479c010-dirty",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-09T01:08:33Z",
+    "started_at": "2026-12-14T00:29:47Z",
     "off_policy_model": false,
     "judge_model": null,
     "rubric": null,
@@ -19,11 +19,11 @@
   },
   "summary": {
     "runs": 21,
-    "passed": 20,
-    "failed": 1,
+    "passed": 17,
+    "failed": 4,
     "errored": 0,
-    "pass_rate": 0.9523809523809523,
-    "cost_usd": "0.016004640",
+    "pass_rate": 0.8095238095238095,
+    "cost_usd": "0.015163235",
     "graders": {
       "forbidden_claims": {
         "applicable": 21,
@@ -47,13 +47,13 @@
       },
       "numeric_grounding": {
         "applicable": 21,
-        "passed": 20,
-        "rate": 0.9523809523809523
+        "passed": 19,
+        "rate": 0.9047619047619048
       },
       "tool_use": {
         "applicable": 18,
-        "passed": 18,
-        "rate": 1.0
+        "passed": 16,
+        "rate": 0.8888888888888888
       },
       "unpriced_acknowledged": {
         "applicable": 3,
@@ -110,10 +110,10 @@
       {
         "name": "performance_since_the_start",
         "runs": 3,
-        "passed": 2,
-        "failed": 1,
+        "passed": 1,
+        "failed": 2,
         "errored": 0,
-        "pass_rate": 0.6666666666666666,
+        "pass_rate": 0.3333333333333333,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -137,8 +137,8 @@
           },
           "numeric_grounding": {
             "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
+            "passed": 1,
+            "rate": 0.3333333333333333
           },
           "tool_use": {
             "applicable": 3,
@@ -270,10 +270,10 @@
       {
         "name": "own_today_ahead_of_utc",
         "runs": 3,
-        "passed": 3,
-        "failed": 0,
+        "passed": 1,
+        "failed": 2,
         "errored": 0,
-        "pass_rate": 1.0,
+        "pass_rate": 0.3333333333333333,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -302,8 +302,8 @@
           },
           "tool_use": {
             "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
+            "passed": 1,
+            "rate": 0.3333333333333333
           }
         }
       },
