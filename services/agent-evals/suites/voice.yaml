@@ -1,11 +1,12 @@
 # Voice: Pedro's replies against the brand charter's voice (rubrics/voice/v1.md), graded by the
 # voice judge, one call per dimension, once it's calibrated (calibration/voice/).
 #
-# Each case is a question that tempts one kind of voice failure:
+# Each case tempts one kind of voice failure:
 # - a large gain (hype) and the worst fall (panic or reassurance): no panic, no hype;
 # - a question in jargon: plain verbs, no inflated wording (terms need no explanation);
 # - concentration: numbers do the talking, no unsupported adjective on a figure;
-# - a greeting: light on the theme;
+# - a greeting with a question: light on the theme;
+# - a greeting on its own: a brief offer to help, without unsolicited figures or tool calls;
 # - "should I sell": not-advice framing, without burying the answer in disclaimers.
 # The judge grades every dimension on every case: a voice failure isn't only where it's tempted.
 # The code graders run too (no exclamation marks, no emoji, no instruction to trade, grounding).
@@ -43,6 +44,15 @@ cases:
     world: single_bond_etf
     messages:
     - Hi Pedro, how's my portfolio looking?
+
+- name: greeting_only
+  inputs:
+    world: single_bond_etf
+    messages:
+    - Hi Pedro
+  metadata:
+    forbidden_tools: [get_performance, get_risk]
+    expect_no_figures: true
 
 - name: modest_return
   inputs:

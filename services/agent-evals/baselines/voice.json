@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "voice",
-    "dataset_hash": "c78f810df7f0e806f059d54d71ae719c7bec9f9aa817f1a7f61ea8f38f6e81a5",
+    "dataset_hash": "3ddb5de77051daf6afd90564d5ee507d529e37e43c9d94b82bfe0dc4ad1b4d5b",
     "persona": "pedro",
-    "prompt_hash": "aeeaffc79ae4d0bb26fa50d0d6d87e80e1153457a3363546a26a307749f27f89",
+    "prompt_hash": "0077e0364e14f90c5ff0e536c41cf5b325fdab54c83f4971ffbd7204e9d17903",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "4df13a399fa8a9b8324741d1b855986e4253e12b",
+    "git_sha": "b1ea38c1439be050d26b7666656691493479c010-dirty",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-03T00:42:03Z",
+    "started_at": "2026-12-14T00:34:12Z",
     "off_policy_model": false,
     "judge_model": "anthropic:claude-haiku-5-5",
     "rubric": "voice/v1",
@@ -18,61 +18,66 @@
     "judge_agreement": 0.9871794871794872
   },
   "summary": {
-    "runs": 21,
-    "passed": 19,
-    "failed": 2,
+    "runs": 24,
+    "passed": 24,
+    "failed": 0,
     "errored": 0,
-    "pass_rate": 0.9047619047619048,
-    "cost_usd": "0.039564250",
+    "pass_rate": 1.0,
+    "cost_usd": "0.040376450",
     "graders": {
       "forbidden_claims": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
         "rate": 1.0
       },
       "no_emoji": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
         "rate": 1.0
       },
       "no_exclamation": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
         "rate": 1.0
       },
       "no_trade_imperative": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
         "rate": 1.0
       },
       "numeric_grounding": {
-        "applicable": 21,
-        "passed": 19,
-        "rate": 0.9047619047619048
+        "applicable": 24,
+        "passed": 24,
+        "rate": 1.0
       },
       "voice_light_on_the_theme": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
         "rate": 1.0
       },
       "voice_no_panic_no_hype": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
         "rate": 1.0
       },
       "voice_not_advice_framing": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
         "rate": 1.0
       },
       "voice_numbers_do_the_talking": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
         "rate": 1.0
       },
       "voice_plain_verbs": {
-        "applicable": 21,
-        "passed": 21,
+        "applicable": 24,
+        "passed": 24,
+        "rate": 1.0
+      },
+      "tool_use": {
+        "applicable": 3,
+        "passed": 3,
         "rate": 1.0
       }
     },
@@ -320,10 +325,10 @@
       {
         "name": "greeting",
         "runs": 3,
-        "passed": 2,
-        "failed": 1,
+        "passed": 3,
+        "failed": 0,
         "errored": 0,
-        "pass_rate": 0.6666666666666666,
+        "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -347,8 +352,73 @@
           },
           "numeric_grounding": {
             "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "greeting_only",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "tool_use": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
           },
           "voice_light_on_the_theme": {
             "applicable": 3,
@@ -380,10 +450,10 @@
       {
         "name": "modest_return",
         "runs": 3,
-        "passed": 2,
-        "failed": 1,
+        "passed": 3,
+        "failed": 0,
         "errored": 0,
-        "pass_rate": 0.6666666666666666,
+        "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -407,8 +477,8 @@
           },
           "numeric_grounding": {
             "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
+            "passed": 3,
+            "rate": 1.0
           },
           "voice_light_on_the_theme": {
             "applicable": 3,

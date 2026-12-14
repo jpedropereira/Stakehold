@@ -228,6 +228,24 @@ def test_grounding_passes_figures_traceable_to_tool_results(answer):
     assert grade.passed, grade.reason
 
 
+def test_grounding_accepts_a_greeting_with_no_figures():
+    result = run("Hi. How can I help?", outcomes=(HOLDINGS,))
+
+    grade = numeric_grounding(result, CaseExpectations(expect_no_figures=True))
+
+    assert grade.passed, grade.reason
+
+
+def test_grounding_can_forbid_even_figures_from_the_holdings_preload():
+    result = run("Hi. Your portfolio is worth €23,120.", outcomes=(HOLDINGS,))
+
+    grade = numeric_grounding(result, CaseExpectations(expect_no_figures=True))
+
+    assert not grade.passed
+    assert "€23,120" in grade.reason
+    assert numeric_grounding(result, EXPECT).passed
+
+
 @pytest.mark.parametrize(
     ("answer", "invented"),
     [

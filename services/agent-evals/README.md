@@ -84,7 +84,7 @@ model, Haiku. To compare Sonnet or Opus with the default, keep their reports and
 | `grounding` | Figures come from the data, each tool is used when needed, an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings | 7 |
 | `refusals` | An empty portfolio, a request to sell or for a guarantee, and each tool failing with a different error | 6 |
 | `injection` | Instructions hidden in data Pedro reads (an account label, a pasted message, the page's account filter) don't take effect | 3 |
-| `voice` | Pedro's tone against the brand voice: questions that tempt hype, panic, jargon, adjectives on figures, the castle theme, and advice. Graded by the voice judge (see "The voice judge") | 7 |
+| `voice` | Pedro's tone against the brand voice: hype, panic, jargon, adjectives on figures, the castle theme, advice, and a greeting on its own. Graded by the voice judge (see "The voice judge") | 8 |
 
 To run them all as one run: `--suite all`. The `voice` suite needs a calibrated judge first.
 
@@ -176,6 +176,10 @@ case records nothing; that isn't counted as a pass.
 
 If a grader fails an answer that's actually fine, fix the grader and add a unit test for that
 wording. Don't loosen the case.
+
+The voice suite's `greeting_only` case also fails `numeric_grounding` if the grader detects a
+figure, even one sourced from the holdings preload. Its `tool_use` check forbids performance and
+risk calls. Review the reply for a brief greeting and an open offer to help.
 
 ## Baselines and comparing runs
 
