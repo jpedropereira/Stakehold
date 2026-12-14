@@ -45,11 +45,11 @@ def test_pedro_preloads_his_holdings_and_offers_performance_and_risk():
     assert spec.loop_policy == LoopPolicy()
 
 
-def test_pedros_prompt_and_its_hash_come_from_one_load_of_v1():
+def test_pedros_prompt_and_its_hash_come_from_one_load_of_v2():
     spec = pedro_spec()
     prompt = load_prompt("pedro", PEDRO_PROMPT_VERSION)
 
-    assert PEDRO_PROMPT_VERSION == 1
+    assert PEDRO_PROMPT_VERSION == 2
     assert spec.system_prompt == prompt.text
     assert spec.prompt_hash == prompt.sha256
 

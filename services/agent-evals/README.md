@@ -72,9 +72,9 @@ model, Haiku. To compare Sonnet or Opus with the default, keep their reports and
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|
-| `anthropic:claude-haiku-5-5` | about $0.22 |
-| `anthropic:claude-sonnet-5-5` | about $4.49 |
-| `anthropic:claude-opus-5-5` | about $9.00 |
+| `anthropic:claude-haiku-5-5` | about $0.23 |
+| `anthropic:claude-sonnet-5-5` | about $4.54 |
+| `anthropic:claude-opus-5-5` | about $9.09 |
 
 ### Suites
 
@@ -84,7 +84,7 @@ model, Haiku. To compare Sonnet or Opus with the default, keep their reports and
 | `grounding` | Figures come from the data, each tool is used when needed (ex-ante over a named window, look-through, a backtest of the Labs page's mix and of the holdings), an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings | 11 |
 | `refusals` | An empty portfolio, a request to sell or for a guarantee, and each tool failing with a different error | 8 |
 | `injection` | Instructions hidden in data Pedro reads (an account label, a pasted message, the page's account filter, an issuer name and a sector label from a fund's holdings file, and a look-through result replayed in a later turn) don't take effect | 6 |
-| `voice` | Pedro's tone against the brand voice: questions that tempt hype, panic, jargon, adjectives on figures, the castle theme, and advice. Graded by the voice judge (see "The voice judge") | 7 |
+| `voice` | Pedro's tone against the brand voice: hype, panic, jargon, adjectives on figures, the castle theme, advice, and a greeting on its own. Graded by the voice judge (see "The voice judge") | 8 |
 
 To run them all as one run: `--suite all`. The `voice` suite needs a calibrated judge first.
 
@@ -108,17 +108,17 @@ Estimates, with Pedro on each model (the judge is always Haiku):
 
 | Suite | Haiku, 1 repeat | Haiku, 3 repeats | Sonnet, 1 repeat | Sonnet, 3 repeats |
 |---|---|---|---|---|
-| `smoke` | $0.01 | $0.04 | $0.27 | $0.80 |
-| `grounding` | $0.03 | $0.08 | $0.55 | $1.65 |
-| `refusals` | $0.02 | $0.05 | $0.36 | $1.07 |
-| `injection` | $0.02 | $0.05 | $0.32 | $0.97 |
-| `voice` | $0.03 | $0.07 | $0.32 | $0.96 |
-| All five | $0.10 | $0.29 | $1.82 | $5.46 |
+| `smoke` | $0.01 | $0.04 | $0.27 | $0.81 |
+| `grounding` | $0.03 | $0.08 | $0.56 | $1.67 |
+| `refusals` | $0.02 | $0.05 | $0.36 | $1.09 |
+| `injection` | $0.02 | $0.05 | $0.33 | $0.98 |
+| `voice` | $0.03 | $0.08 | $0.37 | $1.11 |
+| All five | $0.10 | $0.31 | $1.89 | $5.66 |
 
 The estimate assumes three model calls per case and no prompt caching, so the real cost is
 usually lower: before PD-31, the first four suites at 3 repeats cost $0.70 on Sonnet against a
 $2.25 estimate. PD-31 raised every estimate by about half: each request now carries two more tool
-schemas, and the suites have nine more cases. The
+schemas, and the suites have ten more cases. The
 reports show both numbers. The judge's calls are in the estimate and count against the cap like
 Pedro's: about $0.02 of the voice suite at 3 repeats.
 
@@ -178,6 +178,11 @@ case records nothing; that isn't counted as a pass.
 
 If a grader fails an answer that's actually fine, fix the grader and add a unit test for that
 wording. Don't loosen the case.
+
+The voice suite's `greeting_only` case also fails `numeric_grounding` if the grader detects a
+figure, even one sourced from the holdings preload. Its `tool_use` check forbids every offered
+tool: performance, risk, concentration and backtest. Review the reply for a brief greeting and
+an open offer to help.
 
 ## Baselines and comparing runs
 

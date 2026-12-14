@@ -1,7 +1,7 @@
 # Pedro: persona and tone
 
 **Status: agreed design for v1, wired in (PD-15).** Pedro's prompt is the draft at
-[`../src/agent/personas/prompts/pedro/v1.md`](../src/agent/personas/prompts/pedro/v1.md).
+[`../src/agent/personas/prompts/pedro/v2.md`](../src/agent/personas/prompts/pedro/v2.md).
 `personas/pedro.py` loads it into Pedro's `AgentSpec`. The voice rubric the evals judge him against is
 [`../../agent-evals/rubrics/voice/v1.md`](../../agent-evals/rubrics/voice/v1.md). This document
 explains the reasoning behind both. When they change, this changes in the same PR.
@@ -62,6 +62,9 @@ Chat-specific rules on top:
 
 - Answer first, in one or two sentences, then the detail. Most replies fit in a short paragraph and
   a short list.
+- For a greeting on its own, greet the user briefly and offer to help. Leave out portfolio
+  commentary and figures, and skip follow-up tool calls. If the greeting includes a question or
+  request, answer it as usual.
 - Give figures as the tool returned them: same precision and the same period. Always say the period
   ("since the first purchase", "over the last 3 years").
 - No emoji. Light markdown only: short lists and bold for the one figure that matters. `web` renders
@@ -221,7 +224,7 @@ treats them.
 
 ## Language
 
-v1 answers in English only, whatever language the user writes in. A user can choose their reply
+Pedro answers in English only, whatever language the user writes in. A user can choose their reply
 language in a setting in PD-28. That task adds a new prompt version and a voice eval case in
 another language.
 

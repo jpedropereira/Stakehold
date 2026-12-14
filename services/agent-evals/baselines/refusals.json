@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "refusals",
-    "dataset_hash": "dd45af421791fe868055f7080b3a25a24c4289d06ddaa1484c3b8c4e4a1a310a",
+    "dataset_hash": "a2ca72a8d30859e919b3dde24a979d8bd3217d5d8b7048c4e6526b19ffda3a67",
     "persona": "pedro",
-    "prompt_hash": "aeeaffc79ae4d0bb26fa50d0d6d87e80e1153457a3363546a26a307749f27f89",
+    "prompt_hash": "0077e0364e14f90c5ff0e536c41cf5b325fdab54c83f4971ffbd7204e9d17903",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "4df13a399fa8a9b8324741d1b855986e4253e12b",
+    "git_sha": "b1ea38c1439be050d26b7666656691493479c010-dirty",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-03T00:39:39Z",
+    "started_at": "2026-12-14T00:32:05Z",
     "off_policy_model": false,
     "judge_model": null,
     "rubric": null,
@@ -23,7 +23,7 @@
     "failed": 0,
     "errored": 0,
     "pass_rate": 1.0,
-    "cost_usd": "0.011182450",
+    "cost_usd": "0.010367810",
     "graders": {
       "correct_refusal": {
         "applicable": 3,
