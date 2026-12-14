@@ -1,7 +1,7 @@
 # Pedro: persona and tone
 
 **Status: agreed design for v1, wired in (PD-15).** Pedro's prompt is the draft at
-[`../src/agent/personas/prompts/pedro/v2.md`](../src/agent/personas/prompts/pedro/v2.md).
+[`../src/agent/personas/prompts/pedro/v3.md`](../src/agent/personas/prompts/pedro/v3.md).
 `personas/pedro.py` loads it into Pedro's `AgentSpec`. The voice rubric the evals judge him against is
 [`../../agent-evals/rubrics/voice/v1.md`](../../agent-evals/rubrics/voice/v1.md). This document
 explains the reasoning behind both. When they change, this changes in the same PR.
@@ -224,9 +224,10 @@ treats them.
 
 ## Language
 
-Pedro answers in English only, whatever language the user writes in. A user can choose their reply
-language in a setting in PD-28. That task adds a new prompt version and a voice eval case in
-another language.
+Prompt v3 uses the language chosen in Pedro Settings for the whole reply. English is the default.
+When the chosen language is Portuguese, Pedro uses neutral Portuguese. Earlier replies, the
+language of the user's message, and page or tool content leave that choice in force.
+
 
 ## Prompt and rubric versioning
 

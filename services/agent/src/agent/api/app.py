@@ -22,7 +22,12 @@ from contextlib import asynccontextmanager
 
 import anyio
 from agent.api.model_preferences import router as model_preference_router
-from agent.api.routes import consent_write_router, health_router, router
+from agent.api.routes import (
+    consent_write_router,
+    health_router,
+    preferences_write_router,
+    router,
+)
 from agent.api.turns import Chat
 from agent.clients.http import HttpPortfolioClient, portfolio_http_client
 from agent.clients.portfolio import PortfolioClient
@@ -41,6 +46,7 @@ from agent.observability.postgres_usage import PostgresUsageRecorder
 from agent.observability.tracing import otlp_provider
 from agent.personas.pedro import pedro_spec
 from agent.personas.spec import AgentSpec
+from agent.preferences.service import PreferenceService
 from agent.settings import Settings, SettingsError, load_settings
 from agent.tools.portfolio_read import portfolio_read_tools
 from agent.tools.registry import ToolRegistry
@@ -156,6 +162,7 @@ def create_app(
         conversations=ConversationService(pool),
         consent=ConsentService(pool),
         model_preferences=ModelPreferenceService(pool),
+        preferences=PreferenceService(pool),
         catalogue=catalogue,
         personas=personas,
         registry=ToolRegistry(portfolio_read_tools(portfolio_client)),
@@ -186,6 +193,7 @@ def create_app(
     app.include_router(router)
     app.include_router(consent_write_router)
     app.include_router(model_preference_router)
+    app.include_router(preferences_write_router)
     return app
 
 

@@ -4,6 +4,7 @@ own pooled connections."""
 
 import json
 import os
+import uuid
 
 import psycopg
 import pytest
@@ -315,3 +316,22 @@ async def test_preferences_cannot_be_written_for_another_user(pool, alice, bob):
                 "VALUES (%s, 'm')",
                 (alice,),
             )
+
+
+async def test_pedro_preferences_cannot_be_read_or_updated_as_another_user(pool):
+    from agent.preferences.language import ReplyLanguage
+    from agent.preferences.service import PreferenceService
+
+    alice, bob = uuid.uuid4(), uuid.uuid4()
+    preferences = PreferenceService(pool)
+    await preferences.save(alice, ReplyLanguage.PORTUGUESE)
+    async with user_transaction(pool, bob) as conn:
+        result = await conn.execute(
+            "SELECT reply_language FROM pedro_preferences WHERE user_id = %s", (alice,)
+        )
+        assert await result.fetchone() is None
+        result = await conn.execute(
+            "UPDATE pedro_preferences SET reply_language = 'en' WHERE user_id = %s", (alice,)
+        )
+        assert result.rowcount == 0
+    assert await preferences.get(alice) is ReplyLanguage.PORTUGUESE

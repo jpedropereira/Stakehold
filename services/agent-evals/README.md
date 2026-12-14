@@ -302,6 +302,22 @@ The run's first stderr line says where its spans go, or that tracing is off. It 
 exports without the headers: Phoenix runs with auth on and refuses every span without the key.
 See [agent observability](../agent/docs/observability.md) for authentication and retention.
 
+### Portuguese voice (PD-28)
+
+Review the proposed labels in `calibration/voice/v2.yaml` before calibration. The owner runs
+`uv run agent-evals calibrate --rubric voice/v2` on Haiku 5.5 and commits the passing record.
+This applies the usual 90% overall and 80% per-dimension thresholds to the Portuguese held-out
+set independently of English. Then run the suite on Haiku 5.5 and check the language and voice
+verdicts for both input languages and the page-context override case.
+
+```bash
+uv run agent-evals run --suite voice-portuguese --model anthropic:claude-haiku-5-5
+```
+
+Both commands use the existing cost guard. Until the v2 record exists, use individual calibrated
+suites in place of `--suite all`.
+
+
 ## Comparing two runs' voice
 
 The voice judge says pass or fail. Once Pedro passes nearly every case, a better prompt or model

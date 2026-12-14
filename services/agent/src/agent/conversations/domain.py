@@ -72,6 +72,7 @@ class RunStart:
     prompt_hash: str | None = None
     page_context: Mapping[str, Any] | None = None
     trace_id: bytes | None = None
+    reply_language: str | None = None
 
 
 @dataclass(frozen=True)

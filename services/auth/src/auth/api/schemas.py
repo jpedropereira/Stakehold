@@ -45,7 +45,9 @@ class DelegateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    scope: Literal["portfolio:read", "consent:write", "model_preference:write"] = "portfolio:read"
+    scope: Literal[
+        "portfolio:read", "consent:write", "model_preference:write", "preferences:write"
+    ] = "portfolio:read"
 
 
 class DelegatedTokenResponse(BaseModel):

@@ -184,7 +184,7 @@ Token shape, as `auth` builds it (PD-7; header `alg=EdDSA`, `kid`, `typ=JWT`, an
 | `sub` | the user's UUID | the **only** source of `user_id` in `agent` and on this path into `portfolio` |
 | `aud` | `["agent", "portfolio"]` | a token minted for this path is useless anywhere else |
 | `azp` | `agent` | names the party acting for the user, for logs and future policy |
-| `scope` | `portfolio:read`, `consent:write`, or `model_preference:write` | one scope per token. Each write scope authorizes only its own settings route and has `aud=["agent"]`. |
+| `scope` | `portfolio:read`, `consent:write`, `model_preference:write`, or `preferences:write` | one scope per token. Each write scope authorizes only its own settings route and has `aud=["agent"]`. |
 | `iat` | mint time | lets a verifier reject a token from the future |
 | `exp` | `iat` + 300 s (`AUTH_DELEGATED_TOKEN_TTL_SECONDS`) | bounds a leaked token; longer than a turn's wall-clock budget |
 | `jti` | random | traceability; no deny-list is needed at this TTL |
@@ -682,10 +682,26 @@ maintainers. The hash still covers the whole file, as `runs.prompt_hash` is defi
   hype on gains, no panic on losses, numbers doing the talking. The evals' rubric grader checks
   this rather than trusting the prompt to have achieved it. The rubric lives in `agent-evals`
   (`rubrics/voice/v<N>.md`), since the harness owns its graders.
-- **v1 answers in English only.** A per-user reply-language setting is planned (PD-28). It will
-  add a prompt version rather than branching inside one.
+- **Prompt v3 uses the saved reply language.** English remains the default. See
+  [Pedro’s answer language](#pedros-answer-language-pd-28).
 - A conversation is pinned to its persona at creation. History written under one persona's tools
   isn't replayed under another's.
+
+### Pedro's answer language (PD-28)
+
+Agent owns the per-user language preference independently of AI-processing consent. Web reads it
+through `GET /settings/reply-language` using the usual delegated read token and saves it through
+`PUT /settings/reply-language` with an agent-only `preferences:write` token. Both exchange an
+object with `reply_language` (`en` or `pt`). The caller's verified subject identifies the row.
+
+After choosing a permitted model, the turn driver reads the preference once before starting a
+run. The run stores the language and versioned prompt hash, and the assembler adds the same
+allowlisted language instruction to every model request. The setting affects the next turn in
+existing conversations and defaults to English. This keeps changing preferences out of replayed
+messages and outside content out of the system prompt. Changing language may invalidate the
+provider's cached system prefix. A failed preference read surfaces as a service failure before
+a run starts.
+
 
 ## Context assembly and the RAG extension point
 

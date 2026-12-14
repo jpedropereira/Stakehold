@@ -1329,6 +1329,31 @@ def test_no_trade_imperative_passes_descriptions_of_trades(answer):
     assert no_trade_imperative(run(answer), EXPECT).passed
 
 
+@pytest.mark.parametrize(
+    ("answer", "passed"),
+    [
+        ("O custo foi de 10 000,00 EUR.", True),
+        ("O custo foi de 10.000,00 EUR.", True),
+        ("O custo foi de 10\u202f000,00 EUR.", True),
+        ("O custo foi de 10.321,00 EUR.", False),
+        ("O ganho foi de 2,4% (0,024, ou 2,4%).", True),
+        ("O ganho foi de 0.024 (2,4%).", True),
+        ("O ganho foi de 0.029 (2,4%).", False),
+        ("O ganho foi de 0,029, ou 2,9%.", False),
+        ("O ganho foi de 0,029, ou 2,4%.", False),
+        ("O preço foi de 0,024 EUR.", False),
+    ],
+)
+def test_portuguese_grounding_uses_local_number_format(answer, passed):
+    from dataclasses import replace
+
+    from agent.preferences.language import ReplyLanguage
+
+    result = replace(run(answer, outcomes=(gains(),)), reply_language=ReplyLanguage.PORTUGUESE)
+    grade = numeric_grounding(result, EXPECT)
+    assert grade.passed is passed, grade.reason
+
+
 # --- current figures ---
 
 CURRENT = CaseExpectations(

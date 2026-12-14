@@ -93,7 +93,12 @@ async def estimate_cost(
         for turn_number, message in enumerate(case.messages, start=1):
             registry, preloaded = served[case.world_for(turn_number)]
             tools = registry.specs_for(spec.offered_tools)
-            turn = conversation.turn(run_id=0, message=message, page_context=case.page_context)
+            turn = conversation.turn(
+                run_id=0,
+                message=message,
+                page_context=case.page_context,
+                reply_language=case.reply_language,
+            )
             request = assembler().assemble(
                 spec=spec,
                 turn=turn,

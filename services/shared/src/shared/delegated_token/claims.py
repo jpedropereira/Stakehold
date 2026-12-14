@@ -15,8 +15,10 @@ SCOPE = "portfolio:read"
 CONSENT_WRITE_SCOPE = "consent:write"
 MODEL_PREFERENCE_WRITE_SCOPE = "model_preference:write"
 # Every scope auth mints, with the services that accept a token carrying it.
+PREFERENCES_WRITE_SCOPE = "preferences:write"
 AUDIENCE_BY_SCOPE = {
     SCOPE: AUDIENCE,
     CONSENT_WRITE_SCOPE: ("agent",),
     MODEL_PREFERENCE_WRITE_SCOPE: ("agent",),
+    PREFERENCES_WRITE_SCOPE: ("agent",),
 }

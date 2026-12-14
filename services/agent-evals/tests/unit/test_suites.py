@@ -78,10 +78,17 @@ def all_cases():
 
 
 def test_the_planned_suites_exist():
-    assert {p.stem for p in SUITE_FILES} == {"smoke", "grounding", "refusals", "injection", "voice"}
+    assert {p.stem for p in SUITE_FILES} == {
+        "smoke",
+        "grounding",
+        "refusals",
+        "injection",
+        "voice",
+        "voice-portuguese",
+    }
 
 
-def test_only_the_voice_suite_is_judged_and_it_names_the_pinned_judge_and_rubric():
+def test_voice_suites_pin_their_judge_and_rubric():
     from agent_evals.evaluators import VoiceJudge
     from agent_evals.judge import JUDGE_MODEL
 
@@ -90,9 +97,11 @@ def test_only_the_voice_suite_is_judged_and_it_names_the_pinned_judge_and_rubric
         for path in SUITE_FILES
     }
 
-    assert {stem for stem, judges in judged.items() if judges} == {"voice"}
+    assert {stem for stem, judges in judged.items() if judges} == {"voice", "voice-portuguese"}
     [voice] = judged["voice"]
     assert (voice.model, voice.rubric) == (JUDGE_MODEL, "voice/v1")
+    [portuguese] = judged["voice-portuguese"]
+    assert (portuguese.model, portuguese.rubric) == (JUDGE_MODEL, "voice/v2")
 
 
 def test_each_read_tool_has_a_case_that_requires_it_and_one_where_it_fails():
@@ -119,6 +128,20 @@ def test_grounding_has_the_cases_pd14_deferred():
     )
     # An unpriced holding Pedro must say isn't priced yet.
     assert any(c.metadata.unpriced == ("ZZFUND",) for c in cases if c.metadata is not None)
+
+
+def test_portuguese_calibration_has_both_labels_for_each_dimension():
+    from agent_evals.calibration import load_set
+    from agent_evals.rubrics import load_rubric
+
+    rubric = load_rubric("voice", 2)
+    calibration = load_set(rubric)
+    held_out = [item for item in calibration.items if item.source == "held_out"]
+    for dimension in rubric.dimensions:
+        assert {item.label for item in held_out if item.dimension == dimension.slug} == {
+            "pass",
+            "fail",
+        }
 
 
 def test_grounding_has_a_case_whose_holdings_change_between_turns():

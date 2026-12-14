@@ -247,3 +247,25 @@ DROP POLICY IF EXISTS pedro_model_preferences_owner ON pedro_model_preferences;
 CREATE POLICY pedro_model_preferences_owner ON pedro_model_preferences
     USING (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
     WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
+
+-- PD-28: the current answer language and the language used by each new model-backed run.
+CREATE TABLE IF NOT EXISTS pedro_preferences (
+    user_id UUID PRIMARY KEY,
+    reply_language TEXT NOT NULL CHECK (reply_language IN ('en', 'pt'))
+);
+
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS reply_language TEXT
+    CHECK (reply_language IN ('en', 'pt'));
+
+ALTER TABLE pedro_preferences ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pedro_preferences FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS pedro_preferences_select ON pedro_preferences;
+CREATE POLICY pedro_preferences_select ON pedro_preferences FOR SELECT
+    USING (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
+DROP POLICY IF EXISTS pedro_preferences_insert ON pedro_preferences;
+CREATE POLICY pedro_preferences_insert ON pedro_preferences FOR INSERT
+    WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
+DROP POLICY IF EXISTS pedro_preferences_update ON pedro_preferences;
+CREATE POLICY pedro_preferences_update ON pedro_preferences FOR UPDATE
+    USING (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
+    WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);

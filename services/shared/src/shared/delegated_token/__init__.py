@@ -9,6 +9,7 @@ from shared.delegated_token.claims import (
     CONSENT_WRITE_SCOPE,
     ISSUER,
     MODEL_PREFERENCE_WRITE_SCOPE,
+    PREFERENCES_WRITE_SCOPE,
     SCOPE,
 )
 from shared.delegated_token.errors import (
@@ -34,6 +35,7 @@ __all__ = [
     "AUDIENCE_BY_SCOPE",
     "AUTHORIZED_PARTY",
     "CONSENT_WRITE_SCOPE",
+    "PREFERENCES_WRITE_SCOPE",
     "ISSUER",
     "MODEL_PREFERENCE_WRITE_SCOPE",
     "SCOPE",

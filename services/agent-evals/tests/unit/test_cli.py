@@ -219,7 +219,7 @@ def test_run_on_a_model_outside_pedro_s_policy_exits_before_any_model_call(
 def test_suite_all_names_every_suite_file():
     paths = cli._suite_paths(["all"])
 
-    assert [p.stem for p in paths] == sorted(p.stem for p in cli.SUITES_DIR.glob("*.yaml"))
+    assert [p.stem for p in paths] == [p.stem for p in sorted(cli.SUITES_DIR.glob("*.yaml"))]
 
 
 def test_a_suite_named_twice_runs_once():

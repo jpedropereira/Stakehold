@@ -36,7 +36,7 @@ from agent_evals.types import CaseExpectations, RunResult
 
 
 def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
-    quoted = [f for answer in result.answers for f in figures(answer)]
+    quoted = [f for answer in result.answers for f in figures(answer, result.reply_language)]
     if not quoted:
         return Grade.ok("no figures quoted")
     if expect.expect_no_figures:

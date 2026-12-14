@@ -46,6 +46,7 @@ HEALTHY = (
     "model_calls",
     "consent_changes",
     "pedro_model_preferences",
+    "pedro_preferences",
 )
 
 
@@ -295,6 +296,7 @@ def test_health_needs_no_credential(env):
             "model_calls",
             "consent_changes",
             "pedro_model_preferences",
+            "pedro_preferences",
         ),
     ],
 )
