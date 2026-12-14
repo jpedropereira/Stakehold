@@ -52,7 +52,11 @@ def test_pedros_prompt_and_its_hash_come_from_one_load_of_v1():
 def test_pedro_runs_on_haiku_first_and_allows_sonnet_with_the_default_sampling():
     policy = pedro_spec().model_policy
 
-    assert policy.models == ("anthropic:claude-haiku-5-5", "anthropic:claude-sonnet-5-5")
+    assert policy.models == (
+        "anthropic:claude-haiku-5-5",
+        "anthropic:claude-sonnet-5-5",
+        "anthropic:claude-opus-5-5",
+    )
     assert policy.sampling == Sampling()
 
 

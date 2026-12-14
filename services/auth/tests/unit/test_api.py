@@ -567,14 +567,15 @@ def test_a_delegated_token_verifies_against_the_published_jwks(client, audience)
 # --- consent:write tokens (PD-26) ---------------------------------------------
 
 
-def test_delegate_mints_a_consent_write_token_only_when_asked(client):
+@pytest.mark.parametrize("scope", ["consent:write", "model_preference:write"])
+def test_delegate_mints_an_agent_write_token_only_when_asked(client, scope):
     test_client, settings = client
     _signup(test_client, settings)
 
     response = test_client.post(
         "/tokens/delegate",
         headers={"X-Internal-Secret": settings.internal_secret},
-        json={"scope": "consent:write"},
+        json={"scope": scope},
     )
 
     assert response.status_code == 200
@@ -584,7 +585,7 @@ def test_delegate_mints_a_consent_write_token_only_when_asked(client):
         algorithms=["EdDSA"],
         audience="agent",
     )
-    assert claims["scope"] == "consent:write"
+    assert claims["scope"] == scope
     assert claims["aud"] == ["agent"]
 
 

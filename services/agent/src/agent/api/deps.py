@@ -24,6 +24,7 @@ import anyio.to_thread
 from fastapi import Header, HTTPException, Request, status
 from shared.delegated_token import (
     CONSENT_WRITE_SCOPE,
+    MODEL_PREFERENCE_WRITE_SCOPE,
     DelegatedTokenVerifier,
     JwksUnavailable,
     TokenRejected,
@@ -64,6 +65,16 @@ async def authenticate_consent_write(
     """For saving consent: a token with `consent:write`, which the chat's token lacks."""
     return await _authenticate(
         request, x_internal_secret, authorization, required_scope=CONSENT_WRITE_SCOPE
+    )
+
+
+async def authenticate_model_preference_write(
+    request: Request,
+    x_internal_secret: str | None = Header(default=None, alias="X-Internal-Secret"),
+    authorization: str | None = Header(default=None),
+) -> Caller:
+    return await _authenticate(
+        request, x_internal_secret, authorization, required_scope=MODEL_PREFERENCE_WRITE_SCOPE
     )
 
 

@@ -11,19 +11,20 @@ this way*, see [`architecture.md`](architecture.md) ("Persistence") and
 [`observability.md`](observability.md) ("Fields PD-6's schema must hold"). This document turns
 those conceptual entities into tables.
 
-Five tables, all user-owned and all under row-level security:
+Six tables, all user-owned and all under row-level security:
 
 - `conversations`: a chat, pinned to a persona.
 - `messages`: its ordered turns, with content as blocks.
 - `runs`: one per user turn.
 - `model_calls`: one per model-call attempt, the consumption record.
 - `consent_changes`: each user's AI-processing consent, as an append-only log.
+- `pedro_model_preferences`: each user's optional model choice.
 
 Decided with the owner while drafting (2026-11-28 and 2026-11-29):
 
 - row-level security on every table;
 - content blocks as a `JSONB` array;
-- UUID ids for conversations and `BIGSERIAL` everywhere else;
+- UUID ids for conversations and `BIGSERIAL` ids for the other original tables;
 - consent as an append-only log;
 - persona on `conversations` only;
 - `page_context` and `consent_change_id` on `runs`;
@@ -274,6 +275,19 @@ a user had agreed to when a past run sent their portfolio to a cloud provider. W
 points at the exact row in force. The table has no `UPDATE` or `DELETE` policy, so the database
 enforces the append-only part.
 
+## `pedro_model_preferences`
+
+One optional row per user. No row means Pedro uses the first eligible model in his policy.
+The user ID comes from a verified delegated token.
+
+| Column | Type | Notes |
+|---|---|---|
+| `user_id` | `UUID PRIMARY KEY` | Auth's user ID, with no cross-database foreign key. |
+| `catalogue_model_id` | `VARCHAR(100) NOT NULL` | A catalogue ID. The API validates it against Pedro's policy on write, and routing checks it again against the current policy and consent. |
+
+Saving an explicit model upserts the row. Reset deletes the caller's row. The schema is
+additive and requires no backfill. Historical runs already record the actual model selected.
+
 ## Row-level security
 
 The same mechanism as `portfolio`'s (TA-6, [`../../portfolio/docs/schema.md`](../../portfolio/docs/schema.md),
@@ -292,6 +306,7 @@ The same mechanism as `portfolio`'s (TA-6, [`../../portfolio/docs/schema.md`](..
 | `runs` | the same as `messages`; on `INSERT`, also `user_message_id` is a message of the same conversation | `SELECT`, `INSERT`, `UPDATE` (status, outcome, finished_at, trace_id) |
 | `model_calls` | `user_id = <current> AND run_id IN (SELECT id FROM runs)` | `SELECT`, `INSERT` |
 | `consent_changes` | `user_id = <current>` | `SELECT`, `INSERT` |
+| `pedro_model_preferences` | `user_id = <current>` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
 
 - **Child tables check ownership through `conversations`**, not a copied `user_id`, for the
   reason `portfolio`'s schema gives. The subquery uses `conversations`' `user_id` index.

@@ -135,10 +135,10 @@ and `service.issue_delegated_token`.
   on them, so an override could only break verification. They live in `shared.delegated_token`,
   next to the verifier ([shared doc](../../shared/docs/architecture.md)), and `delegation.py` and
   `signing.py` import them. A unit test mints a token here and runs it through that verifier.
-- **Two scopes, one per token (PD-26).** `POST /tokens/delegate` takes an optional `{"scope": ...}`:
-  `portfolio:read` (the default, so a caller sending no body is unchanged) or `consent:write`, whose
-  audience is `agent` alone. Anything else is a 422. `AUDIENCE_BY_SCOPE` in `shared` holds the pairs.
-  Why saving consent needs its own token is in `agent`'s doc.
+- **One scope per token.** `POST /tokens/delegate` takes an optional `{"scope": ...}`. The
+  default is `portfolio:read`. `consent:write` (PD-26) and `model_preference:write` (PD-34) each
+  have only `agent` as their audience. An unsupported scope is a 422. The scope-to-audience
+  mapping lives in `shared` as `AUDIENCE_BY_SCOPE`.
 - **EdDSA (Ed25519), not HMAC.** With a shared HMAC key every verifier could mint tokens too, so
   a compromised `agent` could forge one for any user. Only `auth` holds the private key.
 - **`kid` is the RFC 7638 thumbprint of the public key**, computed rather than configured, so it

@@ -59,21 +59,16 @@ results").
 
 ### Models
 
-Pedro runs on `anthropic:claude-haiku-5-5`, which keeps development cheap. His policy also lists
-`anthropic:claude-sonnet-5-5`, so you can measure whether it's worth its price; he doesn't use it
-otherwise. The command refuses any other model before calling anything, unless you add
-`--off-policy-model`:
+Pedro defaults to Haiku 5.5. Haiku, Sonnet, and Opus 5.5 are all in his policy, so the harness
+can measure each through the same command:
 
 ```bash
-uv run agent-evals run --suite smoke --model anthropic:claude-opus-5-5 --off-policy-model
+uv run --frozen --all-extras agent-evals run --suite smoke --model anthropic:claude-opus-5-5 --repeats 2
 ```
 
-The report then says the run was off policy, and `compare` warns when either side was.
-
-Baselines are for the model Pedro runs on. `agent-evals baseline` refuses an off-policy run unless
-you pass `--off-policy-model`. It doesn't refuse a Sonnet run, so don't write one from it until
-Pedro moves to Sonnet: compare it with the Haiku baseline instead (`compare` warns that the models
-differ).
+Use the equivalent catalogue IDs for Haiku and Sonnet. Models outside Pedro's policy require
+`--off-policy-model`, which the report records. The committed baseline refers to the default
+model, Haiku. To compare Sonnet or Opus with the default, keep their reports and use `compare`.
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|

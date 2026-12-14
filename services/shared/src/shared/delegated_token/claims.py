@@ -13,5 +13,10 @@ SCOPE = "portfolio:read"
 # Saving the user's AI-processing consent through agent, and nothing else. portfolio is not in its
 # audience, and no token carries both scopes.
 CONSENT_WRITE_SCOPE = "consent:write"
+MODEL_PREFERENCE_WRITE_SCOPE = "model_preference:write"
 # Every scope auth mints, with the services that accept a token carrying it.
-AUDIENCE_BY_SCOPE = {SCOPE: AUDIENCE, CONSENT_WRITE_SCOPE: ("agent",)}
+AUDIENCE_BY_SCOPE = {
+    SCOPE: AUDIENCE,
+    CONSENT_WRITE_SCOPE: ("agent",),
+    MODEL_PREFERENCE_WRITE_SCOPE: ("agent",),
+}

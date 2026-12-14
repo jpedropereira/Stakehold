@@ -869,3 +869,88 @@ async def test_usage_survives_without_a_working_trace_backend(
     capsys.readouterr()
     assert main(["usage", "--by", "run", "--format", "csv"]) == 0
     assert f"\n{run_id},1,1,0," in capsys.readouterr().out
+
+
+_PREFERENCE_PATH = "/pedro/model-preference"
+_HAIKU = "anthropic:claude-haiku-5-5"
+_SONNET = "anthropic:claude-sonnet-5-5"
+_OPUS = "anthropic:claude-opus-5-5"
+
+
+@pytest.fixture
+def model_write_headers(signer):
+    token = signer.mint(scope="model_preference:write", aud=["agent"])
+    return {"X-Internal-Secret": _SECRET, "Authorization": f"Bearer {token}"}
+
+
+async def test_model_choices_apply_to_the_next_turn_in_the_same_conversation(
+    client, headers, model_write_headers, allowed, models, pg_connect, caplog
+):
+    caplog.set_level("INFO", logger="agent.runtime")
+    conversation_id = await new_conversation(client, headers)
+    state = (await client.get(_PREFERENCE_PATH, headers=headers)).json()
+    assert state["preferred_model_id"] is None
+    assert state["default_model_id"] == _HAIKU
+    assert [option["id"] for option in state["options"]] == [_HAIKU, _SONNET, _OPUS]
+
+    for preference, expected in [
+        (None, _HAIKU),
+        (_SONNET, _SONNET),
+        (_OPUS, _OPUS),
+        (None, _HAIKU),
+    ]:
+        response = await client.put(
+            _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": preference}
+        )
+        assert response.status_code == 200
+        assert response.json()["preferred_model_id"] == preference
+        models.run([thought(1), *answer("Pedro answered.")])
+        streamed = events(await send(client, headers, conversation_id))
+        assert streamed[0][1]["model"] == expected
+        assert streamed[-1][0] == "run_completed"
+        run_id = streamed[0][1]["run_id"]
+        assert run_row(pg_connect, run_id)[2] == expected
+        assert any(
+            message.startswith(f"run_started run={run_id} ") and f"model={expected} " in message
+            for message in caplog.messages
+        )
+        if preference is not None:
+            assert any(has_reasoning(message) for message in models.last.requests[0].messages)
+            assert any(
+                "Pedro answered." in getattr(block, "text", "")
+                for message in models.last.requests[0].messages
+                for block in message.content
+            )
+
+
+async def test_preference_has_its_own_scope_and_is_per_user(
+    client, headers, write_headers, model_write_headers, signer
+):
+    for rejected_headers in (headers, write_headers, {}):
+        response = await client.put(
+            _PREFERENCE_PATH, headers=rejected_headers, json={"model_id": _OPUS}
+        )
+        assert response.status_code == 401
+    consent = {"policy": "cloud_allowed", "text_version": _CONSENT_TEXT}
+    assert (
+        await client.put("/consent", headers=model_write_headers, json=consent)
+    ).status_code == 401
+    for invalid in ({}, {"model_id": "anthropic:retired"}, {"model_id": None, "user_id": "x"}):
+        assert (
+            await client.put(_PREFERENCE_PATH, headers=model_write_headers, json=invalid)
+        ).status_code == 422
+    saved = await client.put(
+        _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": _OPUS}
+    )
+    assert saved.status_code == 200
+    other = {**headers, "Authorization": f"Bearer {signer.mint(sub=str(uuid.uuid4()))}"}
+    assert (await client.get(_PREFERENCE_PATH, headers=other)).json()["preferred_model_id"] is None
+    assert (await client.get("/consent", headers=headers)).json()["policy"] == "off"
+    assert (await client.put("/consent", headers=write_headers, json=consent)).status_code == 200
+    consent["policy"] = "off"
+    assert (await client.put("/consent", headers=write_headers, json=consent)).status_code == 200
+    conversation_id = await new_conversation(client, headers)
+    assert events(await send(client, headers, conversation_id))[0][0] == "consent_required"
+    assert (await client.get(_PREFERENCE_PATH, headers=headers)).json()[
+        "preferred_model_id"
+    ] == _OPUS

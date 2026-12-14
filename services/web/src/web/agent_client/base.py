@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal, Protocol
 
 # agent's consent policies (agent/docs/architecture.md, "Consent and model routing").
@@ -28,6 +29,20 @@ class ConsentState:
     policy: Policy
     text_version: str | None
     set_at: datetime | None
+
+
+@dataclass(frozen=True)
+class ModelOption:
+    id: str
+    input_usd_per_million: Decimal
+    output_usd_per_million: Decimal
+
+
+@dataclass(frozen=True)
+class ModelPreferenceState:
+    preferred_model_id: str | None
+    default_model_id: str
+    options: tuple[ModelOption, ...]
 
 
 @dataclass(frozen=True)
@@ -121,7 +136,7 @@ TERMINAL_EVENTS = (RunCompleted, BudgetExceeded, RunFailed, ConsentRequired, NoP
 
 
 class AgentClient(Protocol):
-    """agent's chat API and consent routes. Every call carries the delegated token for the user it
+    """agent's chat and settings API. Every call carries the delegated token for the user it
     acts for: agent takes the user's identity from the token's subject and from nothing else."""
 
     # Whether this deployment has an agent at all, known without a call or a token.
@@ -155,3 +170,9 @@ class AgentClient(Protocol):
     async def set_consent(
         self, *, token: str, policy: Policy, text_version: str
     ) -> ConsentState: ...
+
+    async def get_model_preference(self, *, token: str) -> ModelPreferenceState: ...
+
+    async def set_model_preference(
+        self, *, token: str, model_id: str | None
+    ) -> ModelPreferenceState: ...
