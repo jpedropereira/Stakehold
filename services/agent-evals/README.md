@@ -59,21 +59,16 @@ results").
 
 ### Models
 
-Pedro runs on `anthropic:claude-haiku-5-5`, which keeps development cheap. His policy also lists
-`anthropic:claude-sonnet-5-5`, so you can measure whether it's worth its price; he doesn't use it
-otherwise. The command refuses any other model before calling anything, unless you add
-`--off-policy-model`:
+Pedro defaults to Haiku 5.5. Haiku, Sonnet, and Opus 5.5 are all in his policy, so the harness
+can measure each through the same command:
 
 ```bash
-uv run agent-evals run --suite smoke --model anthropic:claude-opus-5-5 --off-policy-model
+uv run --frozen --all-extras agent-evals run --suite smoke --model anthropic:claude-opus-5-5 --repeats 2
 ```
 
-The report then says the run was off policy, and `compare` warns when either side was.
-
-Baselines are for the model Pedro runs on. `agent-evals baseline` refuses an off-policy run unless
-you pass `--off-policy-model`. It doesn't refuse a Sonnet run, so don't write one from it until
-Pedro moves to Sonnet: compare it with the Haiku baseline instead (`compare` warns that the models
-differ).
+Use the equivalent catalogue IDs for Haiku and Sonnet. Models outside Pedro's policy require
+`--off-policy-model`, which the report records. The committed baseline refers to the default
+model, Haiku. To compare Sonnet or Opus with the default, keep their reports and use `compare`.
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|
@@ -253,6 +248,41 @@ Any change to the rubric, the calibration set or the judge model makes the recor
 | `--max-cost` | The cost cap in USD | 1.00 |
 
 The committed `voice` baseline froze `rubrics/voice/v1.md`. A rubric change is now a new file, `v2.md`, with its own calibration.
+
+## Run and compare suites in Phoenix
+
+Start the local Phoenix overlay using the [agent observability runbook](../agent/docs/observability.md).
+Create `~/.config/stakehold/evals.json` once with permissions `0600`. Set `anthropic_api_key`
+to your provider key and `phoenix_api_key` to a Phoenix system API key. Set the optional
+`phoenix_url` if Phoenix uses a different address from `http://127.0.0.1:6006`.
+The launcher reads only this configuration and uses each key with its own client.
+
+```bash
+# Paid when you start it. Runs smoke once on Pedro's primary model.
+uv run --extra evals agent-evals run --phoenix
+
+# Select a suite and a catalogue model.
+uv run --extra evals agent-evals run --phoenix --suite grounding --model anthropic:claude-sonnet-5-5
+```
+
+Open the experiment URL printed after the report paths. In Phoenix, add another experiment
+from the same dataset to compare matching cases. Each case repeat shows its grades or execution
+error and links to its synthetic trace. Editing the suite cases creates a new dataset revision
+for subsequent runs. The local reports and committed baselines remain the record of results.
+
+If Phoenix is unavailable or rejects the key during preflight, the launcher exits before making
+a model call. If publication fails after the run, fix the Phoenix configuration or restart
+Phoenix, then reuse the report directory printed by the launcher.
+
+```bash
+uv run --extra evals agent-evals publish <run-dir>
+```
+
+`publish` uses the saved `phoenix-v1.json` bundle and requires only the Phoenix key. Keep the
+bundle beside the original reports for retries. It contains synthetic trace content and no
+provider credentials. Publishing again resumes the same experiment without any model calls.
+
+### Optional trace-only export
 
 With `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` exported in your shell,
 `agent-evals run` exports synthetic transcripts and tools to the `agent-evals` project.

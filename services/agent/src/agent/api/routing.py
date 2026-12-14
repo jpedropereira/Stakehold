@@ -1,9 +1,8 @@
 """Which model a run may use, given the user's consent (docs/architecture.md, "Consent and model
 routing").
 
-The persona's model list is filtered by the policy against each catalogue entry's residency, and
-the first that remains runs. Nothing remaining is a refusal the caller reports with a typed event,
-never a silent switch to a model the user didn't allow.
+Filter the persona's models by consent and pick the preference if eligible, or the first
+eligible model otherwise. The caller reports an empty result as a typed refusal.
 """
 
 from collections.abc import Sequence
@@ -19,11 +18,19 @@ _PERMITTED: dict[Policy, frozenset[Residency]] = {
 
 
 def select_model(
-    models: Sequence[str], catalogue: Catalogue, policy: Policy
+    models: Sequence[str],
+    catalogue: Catalogue,
+    policy: Policy,
+    *,
+    preferred_model_id: str | None = None,
 ) -> CatalogueEntry | None:
-    """The first of `models` that `policy` permits, or None. A persona that lists no model runs
+    """The preferred permitted model, then the first permitted model. A persona with no list runs
     the catalogue's default. Raises `UnknownModel` for a listed id the catalogue lacks: that's a
     configuration error, not something to route around."""
     entries = [catalogue.get(m) for m in models] if models else [catalogue.default]
     permitted = _PERMITTED[Policy(policy)]
-    return next((entry for entry in entries if entry.residency in permitted), None)
+    eligible = [entry for entry in entries if entry.residency in permitted]
+    return next(
+        (entry for entry in eligible if entry.id == preferred_model_id),
+        eligible[0] if eligible else None,
+    )

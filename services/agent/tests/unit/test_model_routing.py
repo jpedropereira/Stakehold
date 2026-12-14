@@ -65,3 +65,26 @@ def test_a_persona_that_lists_no_model_runs_the_catalogue_default(shipped):
 def test_a_listed_model_missing_from_the_catalogue_is_a_configuration_error(shipped):
     with pytest.raises(UnknownModel):
         select_model(("anthropic:gone", HAIKU), shipped, Policy.CLOUD_ALLOWED)
+
+
+def test_preference_wins_over_the_default(shipped):
+    assert (
+        select_model((HAIKU, SONNET), shipped, Policy.CLOUD_ALLOWED, preferred_model_id=SONNET).id
+        == SONNET
+    )
+
+
+@pytest.mark.parametrize("preferred", [SONNET, "anthropic:retired"])
+def test_preference_outside_the_policy_falls_back_to_first_permitted(catalogue, preferred):
+    assert (
+        select_model(
+            (HAIKU, LOCAL), catalogue, Policy.CLOUD_ALLOWED, preferred_model_id=preferred
+        ).id
+        == HAIKU
+    )
+
+
+@pytest.mark.parametrize(("policy", "expected"), [(Policy.OFF, None), (Policy.LOCAL_ONLY, LOCAL)])
+def test_preference_cannot_override_consent(catalogue, policy, expected):
+    entry = select_model((SONNET, LOCAL), catalogue, policy, preferred_model_id=SONNET)
+    assert (entry.id if entry else None) == expected

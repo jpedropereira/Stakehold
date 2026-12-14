@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS consent_changes (
 CREATE INDEX IF NOT EXISTS idx_consent_changes_user_latest
     ON consent_changes (user_id, set_at DESC, id DESC);
 
+-- Optional current choice. The allowed models come from Pedro's policy, which can change
+-- independently of stored preferences.
+CREATE TABLE IF NOT EXISTS pedro_model_preferences (
+    user_id             UUID          PRIMARY KEY,
+    catalogue_model_id  VARCHAR(100)  NOT NULL
+);
+
 -- messages.run_id and runs.user_message_id reference each other. messages is created first,
 -- without its run_id foreign key, which is added below once runs exists.
 CREATE TABLE IF NOT EXISTS messages (
@@ -150,8 +157,8 @@ CREATE INDEX IF NOT EXISTS idx_model_calls_user_finished
 -- none set a table shows no rows and refuses inserts.
 --
 -- One policy per allowed command. A command with no policy matches no rows, so messages,
--- model_calls and consent_changes are append-only, and nothing can be deleted, in the database
--- itself. Child tables check their owner through conversations rather than a copied user_id.
+-- model_calls and consent_changes are append-only. Child tables check their owner through
+-- conversations rather than a copied user_id.
 --
 -- DROP + CREATE rather than a guard: a rerun rewrites each policy to this file's definition.
 -- ENABLE/FORCE are already idempotent. agent_cross_user (BYPASSRLS) and its grants are set up by
@@ -231,4 +238,12 @@ CREATE POLICY consent_changes_select ON consent_changes FOR SELECT
     USING (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
 DROP POLICY IF EXISTS consent_changes_insert ON consent_changes;
 CREATE POLICY consent_changes_insert ON consent_changes FOR INSERT
+    WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
+
+
+ALTER TABLE pedro_model_preferences ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pedro_model_preferences FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS pedro_model_preferences_owner ON pedro_model_preferences;
+CREATE POLICY pedro_model_preferences_owner ON pedro_model_preferences
+    USING (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid)
     WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);

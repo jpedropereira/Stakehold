@@ -3,6 +3,16 @@
 .env.local
 .env.*.local
 *.tfvars
+# Codex's sandbox creates an empty file at each path .codex/config.toml denies that doesn't
+# exist yet, and these names hold real credentials when they do exist.
+.env.ci
+.env.dev
+.env.development
+.env.prod
+.env.production
+.env.staging
+.env.test
+secrets
 
 # Python
 __pycache__/

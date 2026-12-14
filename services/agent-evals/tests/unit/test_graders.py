@@ -305,6 +305,64 @@ def test_grounding_traces_a_series_endpoints():
     assert grade.passed, grade.reason
 
 
+def performance_for_a_period() -> ToolOutcome:
+    """A get_performance result asked for 28 September to 28 October: its value series covers
+    the period, and its TWR, which `start` and `end` don't change, the whole history, moving in
+    a straight line from 1.0000 to 1.6125 as the worlds' series do."""
+    twr = [
+        [f"2026-{month:02d}-28", f"{Decimal(1) + Decimal('0.6125') * (month - 1) / 9:.4f}"]
+        for month in range(1, 11)
+    ]
+    return ToolOutcome(
+        "get_performance",
+        "c2",
+        ToolStatus.OK,
+        ToolResult(
+            content={
+                "value_series": {
+                    "columns": ["date", "market_value_eur"],
+                    "rows": [["2026-09-28", "22976.00"], ["2026-10-28", "23120.00"]],
+                },
+                "twr": {"columns": ["date", "twr_growth"], "rows": twr},
+            }
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # The TWR row on the period's first day, though it's inside the whole-history series.
+        "The index went from 1.5444 on 28 September to 1.6125 on 28 October.",
+        # The period's own return: 1.6125 / 1.5444 - 1.
+        "That's a time-weighted return of 4.4% over the period.",
+    ],
+)
+def test_grounding_traces_the_twr_at_the_period_the_call_asked_for(answer):
+    # Haiku 5.5, asked how the value moved through today, narrowed the period to September and
+    # October and quoted the TWR on 30 September (own_today_ahead_of_utc).
+    grade = numeric_grounding(run(answer, outcomes=(performance_for_a_period(),)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        # 28 August is no endpoint of the period: still filler.
+        ("On 28 August the index was 1.4764.", "1.4764"),
+        ("Since 28 August that's 9.2%.", "9.2%"),
+        # The period's return is a percentage only.
+        ("The index rose by 0.044.", "0.044"),
+    ],
+)
+def test_grounding_traces_no_other_twr_row_or_ratio(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(performance_for_a_period(),)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason
+
+
 def holdings(
     *rows: tuple[str, str, str, str], status=ToolStatus.OK, total: str = "23120.00"
 ) -> ToolOutcome:

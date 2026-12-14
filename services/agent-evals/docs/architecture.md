@@ -54,6 +54,22 @@ this package drives that service's runner directly.
 | `baseline.py` | A baseline from a report, and `compare` with its noise rule |
 | `cli.py` | `agent-evals run`, `baseline`, `compare`, `calibrate`, `calibrate-pairwise` and `pairwise` |
 
+## Local Phoenix experiments
+
+`run --phoenix` preflights the authenticated REST API, then uses the existing local runner,
+suite validation, graders, and cost guard. The case lifecycle starts a dedicated trace for
+each repeat. The eval driver supplies its parent context to each Pedro turn and associates it
+with the finished Pydantic Evals result, including case failures. The same run produces the
+ordinary reports and a private, versioned upload bundle with credential-redacted synthetic
+spans. The free offline workflow has no Phoenix dependency.
+
+The publisher groups comparisons by suite and dataset hash. It creates a Phoenix experiment
+with the model and prompt hash, imports the captured OTLP spans into the experiment's trace
+project, and uses the REST API to record repeat outputs, errors, and grade annotations.
+`publish <run-dir>` locks that directory, looks up the persisted publication ID, and resumes
+the upload using the same trace and span IDs. It never constructs a provider client. Phoenix
+owns its datasets, experiments, and spans. The local reports still drive the committed baselines.
+
 ## What this is
 
 The **offline evals** for the agents in `agent`, Pedro first. They're built on an existing
@@ -540,6 +556,13 @@ Decisions, and what each grader doesn't do yet:
     almost any invented amount or percentage. The cost: an answer quoting a mid-series month
     fails grounding. If a case needs that, the fix is a world series with deliberate,
     non-linear points that the case names, not widening the sources back to every row.
+    **Except a row dated on another table's endpoint**, i.e. the period the call asked for.
+    `get_performance` narrows `value_series` to `start` and `end`, but its `twr` always covers
+    the whole history, so the TWR on the period's first day sits inside its series. Asked how the
+    value moved through today, Haiku 5.5 asked for September–October and quoted the TWR on
+    30 September, correctly, and failed `own_today_ahead_of_utc` on it (1 run in 6 over two
+    runs). Matching on another table's endpoint dates adds a row or two per call, not the
+    filler.
     **Known side effect:** Sonnet 5.5 notices the even rise. It says the series "may be smoothed
     or estimated data" and quotes the per-month step, which fails grounding. Uneven world series
     would remove both. That changes every world, so it's a separate decision, not yet taken.
@@ -557,7 +580,11 @@ Decisions, and what each grader doesn't do yet:
       any amount in its range.
   - **A TWR growth factor quoted as a return is traceable**, as a percentage only: g at a
     series endpoint gives g − 1 ("1.6125, so 61.25%"). Haiku 5.5 quoted it that way, correctly,
-    in two cases. The endpoint rule above still holds: a mid-series factor traces nothing.
+    in two cases. So is the return between two kept rows, the later growth over the earlier
+    less 1, which is the TWR over the period asked for ("1.6125 over 1.6014, about 0.7%").
+    Haiku 5.5 worked that one out in the same run, and it passed only because 0.7 happened to
+    match another number in the results. The endpoint rule above still holds: a mid-series
+    factor, and a return from one, traces nothing.
   - **A gain over its own cost is traceable**, as a percentage only: `unrealized_return_eur`,
     `dividends_received_eur` or `total_return_eur` over the `cost_basis_eur` of the same record, or
     summed over one account's records or all of them ("Main is up 61.8%"). Haiku 5.5 worked these

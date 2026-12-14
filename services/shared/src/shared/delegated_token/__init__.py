@@ -8,6 +8,7 @@ from shared.delegated_token.claims import (
     AUTHORIZED_PARTY,
     CONSENT_WRITE_SCOPE,
     ISSUER,
+    MODEL_PREFERENCE_WRITE_SCOPE,
     SCOPE,
 )
 from shared.delegated_token.errors import (
@@ -34,6 +35,7 @@ __all__ = [
     "AUTHORIZED_PARTY",
     "CONSENT_WRITE_SCOPE",
     "ISSUER",
+    "MODEL_PREFERENCE_WRITE_SCOPE",
     "SCOPE",
     "DelegatedTokenVerifier",
     "InsufficientScope",

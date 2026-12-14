@@ -1,0 +1,42 @@
+<section class="card" id="pedro-model" aria-labelledby="pedro-model-heading">
+  <h2 id="pedro-model-heading">Model</h2>
+  {% if model_preference %}
+    {% if not consent or consent.policy != "cloud_allowed" %}
+      <p class="field-hint">Pedro can answer when AI processing is allowed.</p>
+    {% endif %}
+    <form class="settings-form" hx-post="/settings/pedro/model" hx-target="#model-form-errors" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" method="post" action="/settings/pedro/model">
+      <div id="model-form-errors" aria-live="polite">
+        {% if model_saved %}{% call banner("success") %}<strong>Saved.</strong> Pedro uses this from your next question.{% endcall %}{% endif %}
+        {% if model_form_error %}{% include "partials/_form_errors.html" %}{% endif %}
+      </div>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% set current = model_preference.preferred_model_id %}
+      {% set options = model_preference.options %}
+      {% set default = model_preference.default_model_id %}
+      <fieldset aria-describedby="pedro-model-rates">
+        <legend>Choose Pedro’s model</legend>
+        <p id="pedro-model-rates" class="field-hint">Standard rates in USD per million tokens.</p>
+        <label class="choice">
+          <input type="radio" name="model_id" value="default"{% if current not in (options | map(attribute="id") | list) %} checked{% endif %}>
+          <span><strong>Use default ({{ model_names.get(default, default) }})</strong></span>
+        </label>
+        {% for option in options %}
+          <label class="choice">
+            <input type="radio" name="model_id" value="{{ option.id }}"{% if current == option.id %} checked{% endif %}>
+            <span><strong>{{ model_names.get(option.id, option.id) }}</strong> · <span class="num">${{ option.input_usd_per_million }}</span> input · <span class="num">${{ option.output_usd_per_million }}</span> output</span>
+          </label>
+        {% endfor %}
+        <div class="confirm-actions">
+          <button type="submit" class="btn btn-primary">Save model</button>
+        </div>
+      </fieldset>
+      <span class="htmx-indicator busy" role="status">Saving…</span>
+    </form>
+  {% else %}
+    {% if model_form_error %}
+      <div id="model-form-errors" aria-live="polite">{% include "partials/_form_errors.html" %}</div>
+    {% elif consent_problem != "not_configured" %}
+      {% call banner("warning") %}<strong>Couldn't load your model choice.</strong> Try again in a moment.{% endcall %}
+    {% endif %}
+  {% endif %}
+</section>
