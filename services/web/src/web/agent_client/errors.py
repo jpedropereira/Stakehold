@@ -35,3 +35,7 @@ class StreamInterrupted(AgentClientError):
     """The answer's stream broke after it began: the connection dropped, a frame couldn't be
     read, or it ended without a terminal event. The events read before it stand; agent records
     the run's partial text as incomplete."""
+
+
+class UnsupportedModel(AgentClientError):
+    """The submitted model is outside Pedro's current policy."""

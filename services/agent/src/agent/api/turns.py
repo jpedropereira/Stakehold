@@ -37,6 +37,7 @@ from agent.context.types import Step, TurnInput
 from agent.conversations.domain import RunStart, RunStatus
 from agent.conversations.service import ConversationService
 from agent.conversations.transcript import step_messages
+from agent.model_preferences.service import ModelPreferenceService
 from agent.models.catalogue import Catalogue, CatalogueEntry
 from agent.models.port import ChatModel
 from agent.models.types import Message, Role, TextBlock
@@ -67,6 +68,7 @@ class Chat:
 
     conversations: ConversationService
     consent: ConsentService
+    model_preferences: ModelPreferenceService
     catalogue: Catalogue
     personas: Mapping[str, AgentSpec]
     registry: ToolRegistry
@@ -96,7 +98,12 @@ async def prepare(
 
     consent = await chat.consent.current(user_id)
     policy = Policy.OFF if consent is None else consent.policy
-    entry = select_model(spec.model_policy.models, chat.catalogue, policy)
+    preferred = None
+    if spec.name == "pedro" and policy is not Policy.OFF:
+        preferred = await chat.model_preferences.current(user_id)
+    entry = select_model(
+        spec.model_policy.models, chat.catalogue, policy, preferred_model_id=preferred
+    )
     refusal: ev.AgentEvent | None = None
     if entry is None:
         refusal = (

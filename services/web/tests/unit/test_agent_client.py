@@ -473,3 +473,37 @@ async def test_an_unconfigured_client_is_always_unavailable():
             token=TOKEN, conversation_id=CONV, text="q", page_context=None
         ):
             pass
+
+
+async def test_model_preference_wire_format():
+    from decimal import Decimal
+
+    model = "anthropic:claude-haiku-5-5"
+    calls = []
+
+    def handler(request):
+        assert request.url.path == "/pedro/model-preference"
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        assert request.headers["x-internal-secret"] == INTERNAL_SECRET
+        calls.append(request.method)
+        if request.method == "PUT":
+            assert json.loads(request.content) == {"model_id": None}
+        return httpx.Response(
+            200,
+            json={
+                "preferred_model_id": model if request.method == "GET" else None,
+                "default_model_id": model,
+                "options": [
+                    {"id": model, "input_usd_per_million": "0.10", "output_usd_per_million": "0.50"}
+                ],
+            },
+        )
+
+    client = _client(handler)
+    state = await client.get_model_preference(token=TOKEN)
+    assert state.preferred_model_id == state.default_model_id == model
+    assert state.options[0].input_usd_per_million == Decimal("0.10")
+    assert (
+        await client.set_model_preference(token=TOKEN, model_id=None)
+    ).preferred_model_id is None
+    assert calls == ["GET", "PUT"]

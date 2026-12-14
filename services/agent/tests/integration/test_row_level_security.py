@@ -43,6 +43,11 @@ async def _seed(pool, user):
             "VALUES (%s, 'cloud_allowed', 'v1')",
             (user,),
         )
+        await conn.execute(
+            "INSERT INTO pedro_model_preferences (user_id, catalogue_model_id) "
+            "VALUES (%s, 'm') ON CONFLICT (user_id) DO NOTHING",
+            (user,),
+        )
     return conversation_id, message_id, run_id
 
 
@@ -53,7 +58,15 @@ async def _count(pool, user, table):
 
 
 @pytest.mark.parametrize(
-    "table", ["conversations", "messages", "runs", "model_calls", "consent_changes"]
+    "table",
+    [
+        "conversations",
+        "messages",
+        "runs",
+        "model_calls",
+        "consent_changes",
+        "pedro_model_preferences",
+    ],
 )
 async def test_a_user_sees_only_their_own_rows(pool, alice, bob, table):
     await _seed(pool, alice)
@@ -64,7 +77,15 @@ async def test_a_user_sees_only_their_own_rows(pool, alice, bob, table):
 
 
 @pytest.mark.parametrize(
-    "table", ["conversations", "messages", "runs", "model_calls", "consent_changes"]
+    "table",
+    [
+        "conversations",
+        "messages",
+        "runs",
+        "model_calls",
+        "consent_changes",
+        "pedro_model_preferences",
+    ],
 )
 async def test_with_no_user_set_nothing_is_visible(pool, alice, table):
     await _seed(pool, alice)
@@ -274,3 +295,23 @@ async def test_the_cross_user_role_can_close_a_run_but_not_rewrite_it(pool, alic
         conn.commit()
         with pytest.raises(errors.InsufficientPrivilege):
             conn.execute("UPDATE runs SET page_context = '{}' WHERE id = %s", (run_id,))
+
+
+async def test_preferences_cannot_be_written_for_another_user(pool, alice, bob):
+    await _seed(pool, alice)
+    async with user_transaction(pool, bob) as conn:
+        changed = await conn.execute(
+            "UPDATE pedro_model_preferences SET catalogue_model_id = 'other' WHERE user_id = %s",
+            (alice,),
+        )
+        deleted = await conn.execute(
+            "DELETE FROM pedro_model_preferences WHERE user_id = %s", (alice,)
+        )
+        assert changed.rowcount == deleted.rowcount == 0
+    with pytest.raises(errors.InsufficientPrivilege):
+        async with user_transaction(pool, bob) as conn:
+            await conn.execute(
+                "INSERT INTO pedro_model_preferences (user_id, catalogue_model_id) "
+                "VALUES (%s, 'm')",
+                (alice,),
+            )

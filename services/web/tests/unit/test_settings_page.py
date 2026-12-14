@@ -8,12 +8,13 @@ Like test_account_rename_pages.py, this file carries its own minimal fakes.
 import hashlib
 import re
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from web import settings as settings_module
-from web.agent_client.base import ConsentState
+from web.agent_client.base import ConsentState, ModelOption, ModelPreferenceState
 from web.agent_client.errors import AgentUnavailable
 from web.api import settings_page
 from web.api.app import create_app
@@ -26,6 +27,14 @@ SESSION_COOKIE = "stakehold_session=tok; Path=/; HttpOnly; SameSite=lax"
 CSRF_TOKEN = "csrf-tok"
 TOKEN = "delegated-jwt"
 WRITE_TOKEN = "consent-write-jwt"
+HAIKU = "anthropic:claude-haiku-5-5"
+SONNET = "anthropic:claude-sonnet-5-5"
+OPUS = "anthropic:claude-opus-5-5"
+MODEL_OPTIONS = (
+    ModelOption(HAIKU, Decimal("0.10"), Decimal("0.50")),
+    ModelOption(SONNET, Decimal("2"), Decimal("10")),
+    ModelOption(OPUS, Decimal("4"), Decimal("20")),
+)
 _TEMPLATES = Path(settings_page.__file__).resolve().parents[1] / "templates"
 
 
@@ -59,6 +68,10 @@ class FakeAgentClient:
         # agent stored the choice, then its answer was lost.
         self.stores_before_error = False
         self.saved: list[tuple] = []
+        self.preferred_model_id = None
+        self.model_saved: list[tuple] = []
+        self.model_read_error = None
+        self.model_write_error = None
 
     async def get_consent(self, *, token):
         if self.get_error:
@@ -75,6 +88,20 @@ class FakeAgentClient:
         if self.set_error:
             raise self.set_error
         return self.state
+
+    async def get_model_preference(self, *, token):
+        if self.model_read_error:
+            raise self.model_read_error
+        return ModelPreferenceState(self.preferred_model_id, HAIKU, MODEL_OPTIONS)
+
+    async def set_model_preference(self, *, token, model_id):
+        self.model_saved.append((token, model_id))
+        if self.model_write_error and not self.stores_before_error:
+            raise self.model_write_error
+        self.preferred_model_id = model_id
+        if self.model_write_error:
+            raise self.model_write_error
+        return ModelPreferenceState(model_id, HAIKU, MODEL_OPTIONS)
 
 
 def _settings(**overrides) -> Settings:
@@ -450,3 +477,61 @@ def test_the_consent_text_is_pinned_to_its_version():
         # pragma: allowlist nextline secret
         "57eef10e3705a32010e08e3f738f894ed167eb661b10095bbce47828e6867a8c",
     )
+
+
+def _save_model(client, model_id, *, csrf_token=CSRF_TOKEN, headers=None):
+    return client.post(
+        "/settings/pedro/model",
+        data={"model_id": model_id, "csrf_token": csrf_token},
+        headers=headers,
+        follow_redirects=False,
+    )
+
+
+def test_shows_model_options_and_rates_with_consent_off(client):
+    html = client.get("/settings/pedro").text
+    assert "Use default (Haiku" in _text(html)
+    assert "$0.10" in html and "$10" in html and "$20" in html
+    assert "Pedro can answer when AI processing is allowed." in html
+    assert 'value="default" checked' in html
+
+
+def test_saves_and_resets_the_model_without_saving_consent(client, fake_auth, fake_agent):
+    assert (
+        _save_model(client, OPUS).headers["location"] == "/settings/pedro?model_saved=1#pedro-model"
+    )
+    assert fake_auth.scopes == ["model_preference:write"]
+    assert fake_agent.model_saved == [(WRITE_TOKEN, OPUS)]
+    assert fake_agent.saved == []
+    assert f'value="{OPUS}" checked' in client.get("/settings/pedro").text
+    response = _save_model(client, "default", headers={"HX-Request": "true"})
+    assert response.headers["HX-Redirect"] == "/settings/pedro?model_saved=1#pedro-model"
+    assert fake_agent.model_saved[-1] == (WRITE_TOKEN, None)
+
+
+def test_model_form_checks_csrf(client, fake_agent):
+    response = _save_model(client, OPUS, csrf_token="invalid", headers={"HX-Request": "true"})
+    assert response.status_code == 400
+    assert response.headers["X-Form-Error"] == "true"
+    assert fake_agent.model_saved == []
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_model_save_reads_back_when_response_is_lost(client, fake_agent, stored):
+    fake_agent.model_write_error = AgentUnavailable("lost response")
+    fake_agent.stores_before_error = stored
+    response = _save_model(client, SONNET)
+    if stored:
+        assert response.headers["location"] == "/settings/pedro?model_saved=1#pedro-model"
+    else:
+        assert response.status_code == 503
+        assert "couldn't confirm" in _text(response.text)
+
+
+def test_model_state_can_be_unavailable_while_consent_is_available(client, fake_agent):
+    fake_agent.model_read_error = AgentUnavailable("unavailable")
+    html = client.get("/settings/pedro?model_saved=1#pedro-model").text
+    assert "Couldn't load your model choice." in _text(html)
+    assert _checked(html) == ["off"]
+    assert 'value="default"' not in html
+    assert "Saved." not in html

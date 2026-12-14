@@ -13,7 +13,14 @@ from shared.db import aio
 # run against anything else. Never load this service's own dotenv file here: it points at the dev
 # stack, and the fixture below truncates every agent table.
 
-TABLES = ("model_calls", "runs", "messages", "conversations", "consent_changes")
+TABLES = (
+    "model_calls",
+    "runs",
+    "messages",
+    "conversations",
+    "consent_changes",
+    "pedro_model_preferences",
+)
 
 
 def connect():
