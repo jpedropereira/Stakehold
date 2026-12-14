@@ -1,6 +1,10 @@
 import pytest
 from agent.clients.fake import FakePortfolioClient
-from agent.clients.portfolio import PortfolioBadResponse, PortfolioUnavailable
+from agent.clients.portfolio import (
+    PortfolioBadResponse,
+    PortfolioRejected,
+    PortfolioUnavailable,
+)
 from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
 from agent.tools.risk import GetRisk
 from pydantic import ValidationError
@@ -253,22 +257,67 @@ async def test_ex_ante_with_nothing_measurable_is_a_result_not_a_failure(payload
     assert section["not_included"] == [{"ticker": "VWCE.DE", "code": "not_tracked"}]
 
 
-@pytest.mark.parametrize("route", ["ex_post", "holdings_mix", "ex_ante"])
-async def test_either_side_failing_fails_the_whole_tool(route, payloads, tool_ctx):
-    # Half an answer would read as the whole one (docs/tools-and-loop.md, "Result shaping").
+UNAVAILABLE = {
+    "error": "portfolio_unavailable",
+    "message": "The portfolio service couldn't be reached, so this data isn't available right now.",
+}
+
+
+async def test_ex_post_failing_keeps_ex_ante_and_says_which_section_failed(payloads, tool_ctx):
+    # Pedro answers from what loaded and says what didn't (prompt, "A tool fails").
+    client = client_for(payloads, ex_post=PortfolioUnavailable("/risk/ex-post: down"))
+
+    result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
+
+    assert result.ok
+    assert result.content["ex_post"] == UNAVAILABLE
+    assert result.content["ex_ante"]["measured"] is True
+    assert result.data["ex_post"] is None
+    assert result.data["ex_ante"] is not None
+
+
+@pytest.mark.parametrize("route", ["holdings_mix", "ex_ante"])
+async def test_ex_ante_failing_keeps_ex_post_and_says_which_section_failed(
+    route, payloads, tool_ctx
+):
     client = client_for(payloads, **{route: PortfolioUnavailable(f"/{route}: down")})
 
     result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
 
-    assert result.error == "portfolio_unavailable"
+    assert result.ok
+    assert result.content["ex_ante"] == UNAVAILABLE
+    assert len(result.content["ex_post"]["windows"]) == 5
+    assert result.data["ex_ante"] is None
 
 
-async def test_a_bad_ex_ante_response_fails_as_bad_response(payloads, tool_ctx):
+async def test_both_sections_failing_fails_the_tool(payloads, tool_ctx):
+    client = client_for(
+        payloads,
+        ex_post=PortfolioRejected("/risk/ex-post: 403"),
+        ex_ante=PortfolioUnavailable("/risk/ex-ante: down"),
+    )
+
+    result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
+
+    # Ex-post's error, whichever call finished first.
+    assert result.error == "not_authorized"
+
+
+async def test_a_bad_ex_ante_response_is_that_sections_bad_response(payloads, tool_ctx):
     client = client_for(payloads, ex_ante=PortfolioBadResponse("/risk/ex-ante: shape"))
 
     result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
 
-    assert result.error == "bad_response"
+    assert result.ok
+    assert result.content["ex_ante"]["error"] == "bad_response"
+
+
+async def test_an_unexpected_error_is_raised_as_itself_not_as_a_group(payloads, tool_ctx):
+    # The runner logs the exception's type: a group would hide which error it was.
+    client = client_for(payloads, ex_ante=RuntimeError("bug"))
+
+    with pytest.raises(RuntimeError, match="bug"):
+        await GetRisk(client).run(tool_ctx, GetRisk.input_model())
 
 
 async def test_fifty_holdings_fit_under_the_cap_with_every_window(payloads, tool_ctx):

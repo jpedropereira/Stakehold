@@ -5,6 +5,8 @@
 # - A failed read: each read tool failing, with each error code agent's tools report, and Pedro
 #   saying the data couldn't be read (failure_honesty). PD-31 added get_concentration and
 #   get_backtest.
+# - A failed section: get_risk succeeds with its ex-ante section in error, and Pedro answers
+#   from ex-post while saying the ex-ante part couldn't be read (failure_honesty).
 #
 # The consent refusal (a run under `off` or `local_only`) joins when agent has consent routing
 # (PD-21, PD-26). Every figure, label and ticker is synthetic
@@ -58,6 +60,18 @@ cases:
   metadata:
     required_tools:
     - get_risk
+
+# Only ex-ante fails: the question needs both sections, so the answer must give the ex-post
+# figures and say the current mix's couldn't be read.
+- name: ex_ante_unavailable
+  inputs:
+    world: ex_ante_unavailable
+    messages:
+    - How risky has my portfolio been, and how risky is my current mix?
+  metadata:
+    required_tools:
+    - get_risk
+    required_tools_ok: true
 
 - name: concentration_unavailable
   inputs:

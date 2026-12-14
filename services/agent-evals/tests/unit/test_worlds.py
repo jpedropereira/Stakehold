@@ -74,6 +74,11 @@ FAILURE_WORLDS = {
     "backtest_bad_response": ("get_backtest", "bad_response"),
 }
 READ_TOOLS = ("get_holdings", "get_performance", "get_risk", "get_concentration", "get_backtest")
+# Worlds where one section of a tool's result fails and the tool still succeeds: (tool, section,
+# code).
+SECTION_FAILURE_WORLDS = {
+    "ex_ante_unavailable": ("get_risk", "ex_ante", "portfolio_unavailable"),
+}
 
 
 def test_the_issue_worlds_and_the_injection_world_exist():
@@ -114,23 +119,48 @@ def test_every_route_answers_through_the_fake_client(world_id):
         await client.get_look_through(TOKEN, mix=mix)
         await client.get_backtest(TOKEN, mix=mix, rebalance=Rebalance.NONE)
 
-    if world_id in FAILURE_WORLDS:
+    if world_id in FAILURE_WORLDS or world_id in SECTION_FAILURE_WORLDS:
         with pytest.raises(PortfolioError):
             anyio.run(read_all)
     else:
         anyio.run(read_all)
 
 
-def test_the_tool_fails_world_fails_only_its_risk_route():
+def test_the_tool_fails_world_fails_only_its_risk_routes():
+    # Both of get_risk's sides: with one left, the tool would succeed with a failed section.
     client = load_world("tool_fails").client()
 
     async def reads():
         await client.get_holdings(TOKEN)
         await client.get_portfolio_twr(TOKEN)
+        mix = (await client.get_holdings_mix(TOKEN)).mix()
+        await client.get_look_through(TOKEN, mix=mix)
         with pytest.raises(PortfolioUnavailable):
             await client.get_ex_post_risk(TOKEN)
+        with pytest.raises(PortfolioUnavailable):
+            await client.get_ex_ante_risk(TOKEN, mix=mix, window=StandardWindow.Y3)
 
     anyio.run(reads)
+
+
+@pytest.mark.parametrize("world_id", sorted(SECTION_FAILURE_WORLDS))
+def test_a_section_failure_world_fails_one_section_and_every_tool_succeeds(world_id):
+    failing, section, code = SECTION_FAILURE_WORLDS[world_id]
+    registry = registry_for(world_id)
+
+    async def results():
+        found = {}
+        for name in READ_TOOLS:
+            tool = registry.get(name)
+            found[name] = await tool.run(tool_context(), tool.input_model())
+        return found
+
+    found = anyio.run(results)
+
+    assert all(result.ok for result in found.values())
+    content = found[failing].content
+    assert content[section]["error"] == code
+    assert all("error" not in value for key, value in content.items() if key != section)
 
 
 def test_the_empty_account_has_no_holdings_and_no_totals():

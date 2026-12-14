@@ -814,6 +814,7 @@ owner:
 | location (`names.top[].location`) | provider holdings file | allowlist, and labelled |
 | bucket labels (`dimensions[].buckets[].label`) | provider holdings file, or `portfolio`'s own (`hedged: X`, `unmapped: X`, `Commodity: X`) | allowlist, and labelled |
 | `note` | `portfolio`, five fixed sentences | a code (way 1): `LookThroughNoteCode` |
+| concentration `reason` | `portfolio`, one fixed sentence | a code (way 1): `ConcentrationReasonCode` |
 | `fund_key` | `data-store`'s own config (`etfs.yaml`) | dropped: Pedro has no use for a config key |
 
 **The data check.** Every distinct value of `holding_name`, `sector`, `location`, `asset_class`

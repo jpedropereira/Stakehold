@@ -166,8 +166,13 @@ values.
   diversification ratio and effective N, its constant-weight figures, and a per-holding table
   (weight, volatility, mcr, pcr, correlation with the portfolio) as columns and rows, heaviest
   first. The rolling series, regime view, correlation matrix and FX split are left out, since
-  they're charts. Past the cap, the lightest holdings' rows go. If either section's calls fail,
-  the tool fails, as `get_performance` does.
+  they're charts. Past the cap, the lightest holdings' rows go. The two sections are read
+  concurrently and stand alone, unlike `get_performance`'s two calls: a section whose calls fail
+  carries the failure's `error` code and `message` in place of its figures, and the other is
+  kept, so Pedro answers from what loaded and says what didn't (the prompt's "A tool fails").
+  The section names what failed, so the answer can't read as the whole one. If both fail, the
+  tool fails. An error other than `PortfolioError` is re-raised as itself, not as the task
+  group's `ExceptionGroup`, so the runner's `tool_error` log names it.
 - `get_concentration`: coverage, the 10 heaviest buckets per dimension plus an "other" total
   (count and summed weight), the 25 heaviest names, and the concentration figures. Dimensions
   are a list with a `key`, not a mapping, so one untrusted path reaches every dimension's labels:
@@ -224,8 +229,10 @@ and the benchmark's are `portfolio`'s own wording with dates in it, not a fixed 
 text; nothing outside the app writes them. PD-31 applied the same rule to every fixed set its
 routes add (`tools/shaping.py`): an asset's status in a mix (`AssetStatusCode`), why the holdings
 mix left a holding out (`MixExclusionCode`), look-through's asset and bucket kinds, and its
-`note`, a fixed sentence `portfolio` writes, sent as a `LookThroughNoteCode`. So `get_backtest`'s
-`statuses[].reason`, once planned as untrusted, is dropped, and `note` needs no label.
+`note`, a fixed sentence `portfolio` writes, sent as a `LookThroughNoteCode`. A concentration's
+`reason` (why it has no Herfindahl index) is a fixed sentence too, sent as a
+`ConcentrationReasonCode`. So `get_backtest`'s `statuses[].reason`, once planned as untrusted, is
+dropped, and neither `note` nor `reason` needs a label.
 
 **Provider text is held to an allowlist as well as labelled** (PD-31). Issuer names, locations
 and bucket labels come from outside the app. Each passes `allowlisted()` first, which turns a value

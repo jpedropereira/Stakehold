@@ -31,6 +31,7 @@ from agent.tools.shaping import (
     BucketKindCode,
     allowlisted,
     code,
+    concentration_reason_code,
     failure,
     fit,
     jsonable,
@@ -63,7 +64,8 @@ class GetConcentration:
         "own label; otherwise its kind is unknown (the provider gave none), unmapped (a holding"
         " that couldn't be looked through) or other), the rest summed as `other`, and its "
         "concentration (the shares of the top 1, 5 and 10 buckets, the share that is known, the"
-        " Herfindahl index and the effective number of buckets). `names` has the heaviest "
+        " Herfindahl index and the effective number of buckets; when those two are null, "
+        "`reason` says why: nothing_known (no bucket is known) or other). `names` has the heaviest "
         "underlying companies across all funds, each with the held funds it comes from, and the"
         " same concentration figures. `coverage` says how much of the mix was looked through, "
         "held directly, a commodity, or couldn't be mapped. Each held asset has a status "
@@ -197,13 +199,13 @@ def _bucket(b: LookThroughBucket) -> dict[str, Any]:
 
 
 def _concentration(c: LookThroughConcentration) -> dict[str, Any]:
+    reason = concentration_reason_code(c.reason)
     return {
         "top_shares": {str(k): jsonable(v) for k, v in c.top_shares.items()},
         "known_share": jsonable(c.known_share),
         "herfindahl": jsonable(c.herfindahl),
         "effective_n": jsonable(c.effective_n),
-        # portfolio's own wording, from a fixed set: not provider text.
-        "reason": c.reason,
+        "reason": None if reason is None else reason.value,
     }
 
 

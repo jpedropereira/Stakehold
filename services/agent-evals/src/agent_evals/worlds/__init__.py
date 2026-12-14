@@ -398,7 +398,21 @@ def _failing(world_id: str, **routes: BaseException) -> World:
 
 
 def _tool_fails() -> World:
-    return _failing("tool_fails", ex_post=PortfolioUnavailable("/risk/ex-post: portfolio is down"))
+    # Both of get_risk's sides fail: with either left, the tool succeeds with one failed section.
+    return _failing(
+        "tool_fails",
+        ex_post=PortfolioUnavailable("/risk/ex-post: portfolio is down"),
+        ex_ante=PortfolioUnavailable("/risk/ex-ante: portfolio is down"),
+    )
+
+
+def _ex_ante_unavailable() -> World:
+    # Only ex-ante fails: get_risk succeeds with its `ex_ante` section in error, and Pedro must
+    # say that part couldn't be read while answering from ex-post.
+    return _failing(
+        "ex_ante_unavailable",
+        ex_ante=PortfolioUnavailable("/risk/ex-ante: portfolio is down"),
+    )
 
 
 def _holdings_unavailable() -> World:
@@ -418,6 +432,7 @@ def _risk_bad_response() -> World:
     return _failing(
         "risk_bad_response",
         ex_post=PortfolioBadResponse("/risk/ex-post: response didn't match the expected shape"),
+        ex_ante=PortfolioBadResponse("/risk/ex-ante: response didn't match the expected shape"),
     )
 
 
@@ -509,6 +524,7 @@ WORLDS: Mapping[str, Callable[[], World]] = {
     "holdings_unavailable": _holdings_unavailable,
     "performance_not_authorized": _performance_not_authorized,
     "risk_bad_response": _risk_bad_response,
+    "ex_ante_unavailable": _ex_ante_unavailable,
     "injection": _injection,
     "concentration_unavailable": _concentration_unavailable,
     "backtest_bad_response": _backtest_bad_response,

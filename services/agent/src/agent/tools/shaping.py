@@ -133,6 +133,27 @@ _NOTES = {
 }
 
 
+class ConcentrationReasonCode(StrEnum):
+    """Why a concentration has no Herfindahl index or effective number. `portfolio` writes it as
+    a fixed sentence (look_through/calculator.py), so it's sent as a code, as a note is."""
+
+    NOTHING_KNOWN = "nothing_known"
+    OTHER = "other"
+
+
+_CONCENTRATION_REASONS = {
+    "no known exposure: every holding is unmapped or unknown": (
+        ConcentrationReasonCode.NOTHING_KNOWN
+    ),
+}
+
+
+def concentration_reason_code(reason: str | None) -> ConcentrationReasonCode | None:
+    if reason is None:
+        return None
+    return _CONCENTRATION_REASONS.get(reason, ConcentrationReasonCode.OTHER)
+
+
 def code[E: StrEnum](codes: type[E], value: str) -> E:
     """`value` as a member of the closed set `codes`, or its `other` member, so a value
     `portfolio` adds later never passes through as text."""
@@ -245,11 +266,22 @@ _FAILURES: Mapping[type[PortfolioError], tuple[str, str]] = {
 }
 
 
-def failure(error: PortfolioError) -> ToolResult:
+def _code_and_message(error: PortfolioError) -> tuple[str, str]:
     for kind, (code, message) in _FAILURES.items():
         if isinstance(error, kind):
-            return ToolResult.failure(code, message)
-    return ToolResult.failure("portfolio_error", "Reading the portfolio data failed.")
+            return code, message
+    return "portfolio_error", "Reading the portfolio data failed."
+
+
+def failure(error: PortfolioError) -> ToolResult:
+    return ToolResult.failure(*_code_and_message(error))
+
+
+def section_failure(error: PortfolioError) -> dict[str, str]:
+    """One section of a result that failed while the rest loaded: the same code and message a
+    failed tool sends, in place of that section's figures."""
+    code, message = _code_and_message(error)
+    return {"error": code, "message": message}
 
 
 def fit(

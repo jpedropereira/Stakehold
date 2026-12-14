@@ -64,6 +64,26 @@ async def test_dimensions_are_a_list_with_their_heaviest_buckets(payloads, tool_
     assert country["key"] == "country"
 
 
+@pytest.mark.parametrize(
+    ("reason", "code"),
+    [
+        ("no known exposure: every holding is unmapped or unknown", "nothing_known"),
+        ("a sentence portfolio adds later", "other"),
+    ],
+)
+async def test_why_a_concentration_has_no_figures_is_a_code(reason, code, payloads, tool_ctx):
+    # portfolio's wording never reaches Pedro as text, as for an asset's note.
+    look = payloads.look_through()
+    unknown = payloads.concentration(herfindahl=None, effective_n=None, reason=reason)
+    look["exposures"]["dimensions"]["sector"]["concentration"] = unknown
+    look["exposures"]["names"]["concentration"] = unknown
+
+    result, _ = await run(payloads, tool_ctx, look_through=look)
+
+    assert result.content["dimensions"][0]["concentration"]["reason"] == code
+    assert result.content["names"]["concentration"]["reason"] == code
+
+
 async def test_a_bucket_that_is_not_a_providers_label_says_what_it_is(payloads, tool_ctx):
     look = payloads.look_through(
         dimensions={"sector": [payloads.bucket("unmapped: GLDX", kind="unmapped")]}

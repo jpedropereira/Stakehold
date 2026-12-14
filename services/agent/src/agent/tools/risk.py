@@ -31,6 +31,7 @@ from agent.tools.shaping import (
     left_out_of_mix,
     no_priced_holdings,
     not_included,
+    section_failure,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -76,7 +77,8 @@ class GetRisk:
         "held at constant weights over `window`: its volatility, diversification ratio and "
         "effective number of holdings, the same return and risk figures, and per holding its "
         "weight, volatility, marginal contribution to risk (mcr), share of the portfolio's risk "
-        "(pcr; negative for a hedge) and correlation with the portfolio. A figure with a null "
+        "(pcr; negative for a hedge) and correlation with the portfolio. A section that couldn't "
+        "be loaded has `error` and `message` in place of its figures. A figure with a null "
         "value couldn't be measured, and its `reason` says why; `flags` mark figures to treat "
         f"with care. {EXCLUSION_CODES_DOC} {ASSET_STATUS_DOC} {MIX_EXCLUSION_DOC} "
         f"{NOT_MEASURED_DOC}"
@@ -90,12 +92,16 @@ class GetRisk:
     async def run(self, ctx: ToolContext, args: BaseModel) -> ToolResult:
         assert isinstance(args, RiskArgs)
         got: dict[str, Any] = {}
+        errors: dict[str, PortfolioError] = {}
+        unexpected: list[Exception] = []
 
         async def ex_post() -> None:
             try:
                 got["ex_post"] = await self._client.get_ex_post_risk(ctx.token)
             except PortfolioError as error:
-                got.setdefault("error", error)
+                errors["ex_post"] = error
+            except Exception as exc:  # re-raised below as itself, not as a task group's group
+                unexpected.append(exc)
 
         async def ex_ante() -> None:
             # The mix is portfolio's, never the model's (docs/tools-and-loop.md, "Where a mix
@@ -107,44 +113,59 @@ class GetRisk:
                         ctx.token, mix=mix.mix(), window=args.window
                     )
             except PortfolioError as error:
-                got.setdefault("error", error)
+                errors["ex_ante"] = error
+            except Exception as exc:
+                unexpected.append(exc)
 
         async with anyio.create_task_group() as tg:
             tg.start_soon(ex_post)
             tg.start_soon(ex_ante)
 
-        # Half an answer would read as the whole one, so either side failing fails the tool.
-        if "error" in got:
-            return failure(got["error"])
-        risk: ExPostRisk = got["ex_post"]
-        mix: HoldingsMix = got["holdings_mix"]
+        if unexpected:
+            raise unexpected[0]
+        # Each section stands alone: one that failed says so in its place and the other is kept,
+        # so Pedro answers from what loaded and says what didn't. With nothing loaded, the tool
+        # fails (docs/tools-and-loop.md, "Result shaping and size caps").
+        if len(errors) == 2:
+            return failure(errors["ex_post"])
+        risk: ExPostRisk | None = got.get("ex_post")
+        mix: HoldingsMix | None = got.get("holdings_mix")
         ante: ExAnteRisk | None = got.get("ex_ante")
 
         # Five windows of figures is far under the cap, and the rolling series, regime view,
         # correlation matrix and FX split (the large parts) are left out, since they're charts.
         # Only the ex-ante holdings table grows with the portfolio, so it's what gives way.
-        ex_post_section = {
-            "base_date": jsonable(risk.base_date),
-            "end_date": jsonable(risk.end_date),
-            "rf_available": risk.rf_available,
-            "benchmark": {k: jsonable(v) for k, v in risk.benchmark.model_dump().items()},
-            "windows": [_window(w) for w in risk.windows],
-            "n_excluded": risk.n_excluded,
-            "excluded": excluded(risk.excluded),
-        }
+        ex_post_section = (
+            section_failure(errors["ex_post"])
+            if risk is None
+            else {
+                "base_date": jsonable(risk.base_date),
+                "end_date": jsonable(risk.end_date),
+                "rf_available": risk.rf_available,
+                "benchmark": {k: jsonable(v) for k, v in risk.benchmark.model_dump().items()},
+                "windows": [_window(w) for w in risk.windows],
+                "n_excluded": risk.n_excluded,
+                "excluded": excluded(risk.excluded),
+            }
+        )
+        ex_ante_error = errors.get("ex_ante")
         rows = _holding_rows(ante)
 
         def build(n: int) -> dict[str, Any]:
             return {
                 "ex_post": ex_post_section,
-                "ex_ante": _ex_ante(mix, ante, rows, n),
+                "ex_ante": (
+                    section_failure(ex_ante_error)
+                    if ex_ante_error is not None
+                    else _ex_ante(mix, ante, rows, n)
+                ),
                 "units": UNITS,
             }
 
         content, truncated = fit(build, len(rows), tool=self.name, untrusted_paths=())
         data = {
-            "ex_post": risk.model_dump(mode="json"),
-            "holdings_mix": mix.model_dump(mode="json"),
+            "ex_post": None if risk is None else risk.model_dump(mode="json"),
+            "holdings_mix": None if mix is None else mix.model_dump(mode="json"),
             "ex_ante": None if ante is None else ante.model_dump(mode="json"),
         }
         return ToolResult(content=content, data=data, truncated=truncated)
