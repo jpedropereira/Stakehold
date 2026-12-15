@@ -93,6 +93,7 @@ flowchart TD
         IMP["broker_import/<br/>base · discovery<br/><i>implementations installed as plugins</i>"]
         MAP["ticker_mapping/<br/>base · repository"]
         TXN["transactions/<br/>base · repository"]
+        CONTRIB["contributions/<br/>base · calculator<br/><i>read-time contribution totals (CT-1)</i>"]
         POS["positions/<br/>calculator · repository"]
         RET["returns/<br/>calculator · performance · repository"]
         HOLD["holdings/<br/>aggregator · mix"]
@@ -172,6 +173,7 @@ flowchart TD
     PIPE --> RET
     PIPE --> DSC
     PIPE --> ERR
+    CONTRIB --> TXN
     TXN --> ERR
     JOBS --> SH
     ACC --> SH
@@ -451,6 +453,15 @@ ticker, date-range, order and limit/offset parameters. They travel as one
 `TransactionQuery()` is the whole log, oldest first, so no existing caller changed. Why paging
 has no total count, why `ticker` doesn't resolve through mappings, and the known cost of
 offset paging are in [`flows.md`](flows.md)'s HTTP API limitations.
+
+### Contributions on read
+
+The contributions calculator uses the stored EUR amounts from canonical transactions. It
+chooses the source separately for each account so a ledger and the trades it funded cannot
+both count toward contributions. Trade-only accounts use net trades as an estimate, which
+can count reinvested dividends or reused sale proceeds as new money. Importing the cash
+ledger switches that account to ledger-based totals. See
+[Contributions across accounts](flows.md#contributions-across-accounts).
 
 ## The three-file shape of a domain module
 
