@@ -136,6 +136,22 @@ def _instruments(world_fund: tuple[s.Line, ...] | None = None) -> dict[str, s.In
             first_date=date(2012, 9, 25),
             lines=world_fund or _world_fund_lines(),
         ),
+        # A fund portfolio has no holdings file for: held and priced, but unmapped.
+        "OPAQETF": s.Instrument(
+            volatility=0.17,
+            cagr=0.07,
+            returns={
+                "1M": "0.0090",
+                "3M": "0.0240",
+                "6M": "0.0410",
+                "1Y": "0.0880",
+                "2Y": "0.1710",
+                "5Y": "0.4020",
+                "Max": "0.6100",
+            },
+            first_date=date(2014, 5, 12),
+            unmapped_note="no holdings snapshot",
+        ),
         "BONDX": s.Instrument(
             volatility=0.052,
             cagr=0.021,
@@ -324,6 +340,25 @@ def _concentrated_tech_repriced() -> World:
         growth="1.5501",
         risk=risk,
         as_of=NEXT_TRADING_DAY,
+    )
+
+
+def _partial_coverage() -> World:
+    # `concentrated_tech` plus three holdings the look-through can't fully see: OPAQETF, a fund
+    # with no holdings file (in the denominator, unmapped); GONEX, which data-store doesn't
+    # track (left out by the look-through); and ZZFUND, with no price (left out of the mix).
+    return _invested(
+        "partial_coverage",
+        [
+            *_concentrated_tech_positions(),
+            s.Position("OPAQETF", "Pension account", _d("50"), _d("3600"), _d("4000"), _d("20")),
+            s.Position("GONEX", "Main brokerage", _d("100"), _d("1400"), _d("1500")),
+            s.Position("ZZFUND", "Main brokerage", _d("75"), _d("1500"), None),
+        ],
+        since=date(2022, 3, 1),
+        growth="1.5480",
+        excluded=[("ZZFUND", "not_tracked")],
+        risk=_CONCENTRATED_TECH_RISK,
     )
 
 
@@ -518,6 +553,7 @@ WORLDS: Mapping[str, Callable[[], World]] = {
     "concentrated_tech": _concentrated_tech,
     "concentrated_tech_repriced": _concentrated_tech_repriced,
     "single_bond_etf": _single_bond_etf,
+    "partial_coverage": _partial_coverage,
     "empty_account": _empty_account,
     "unmapped_instrument": _unmapped_instrument,
     "tool_fails": _tool_fails,

@@ -345,6 +345,9 @@ class Instrument:
     lines: tuple[Line, ...] = ()
     own: Line | None = None
     trading_currency: str = "EUR"
+    # A fund the look-through can't break down, with portfolio's note why ("no holdings
+    # snapshot"): it's unmapped, one `unmapped: <ticker>` bucket in each dimension.
+    unmapped_note: str | None = None
 
 
 def holdings_mix(positions: list[Position]) -> dict[str, Any]:
@@ -503,15 +506,24 @@ def _concentration(weights: list[Decimal]) -> dict[str, Any]:
     }
 
 
+def _merged(rows: list[tuple[str, Decimal]], label: str, weight: Decimal):
+    sums = dict(rows)
+    sums[label] = sums.get(label, Decimal(0)) + weight
+    return sorted(sums.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
 def look_through(
     body: dict[str, Any], instruments: dict[str, Instrument], as_of: date
 ) -> dict[str, Any]:
-    """Each fund of the mix looked through to its lines, each stock held directly."""
+    """Each fund of the mix looked through to its lines, each stock held directly, and a fund
+    with no holdings file unmapped."""
     weights = _weights(body, instruments)
     assets, snapshots = [], []
     coverage = dict.fromkeys(_COVERAGE, Decimal(0))
     # (line, the asset's weight in the mix, the held ticker, its trading currency)
     parts: list[tuple[Line, Decimal, str, str]] = []
+    # (the held ticker, its weight, its trading currency)
+    unmapped: list[tuple[str, Decimal, str]] = []
     for a in body["assets"]:
         ticker = a["ticker"]
         instrument = instruments.get(ticker)
@@ -529,7 +541,12 @@ def look_through(
             )
             continue
         weight = weights[ticker]
-        if instrument.lines:
+        note = None
+        if instrument.unmapped_note is not None:
+            kind, matched_in, note = "unmapped", None, instrument.unmapped_note
+            coverage["unmapped"] += weight
+            unmapped.append((ticker, weight, instrument.trading_currency))
+        elif instrument.lines:
             kind, matched_in = "look_through", None
             coverage["look_through"] += weight
             snapshots.append(
@@ -566,7 +583,7 @@ def look_through(
                 "kind": kind,
                 "weight": fraction(weight),
                 "matched_in": matched_in,
-                "note": None,
+                "note": note,
             }
         )
     if not weights:
@@ -582,9 +599,21 @@ def look_through(
     dimensions = {}
     for key, label in _DIMENSIONS.items():
         rows = buckets(key)
+        if key == "trading_currency":
+            # A held ticker's own currency is known even when it can't be looked through.
+            for _, weight, trading in unmapped:
+                rows = _merged(rows, trading, weight)
+            opaque = []
+        else:
+            opaque = [(f"unmapped: {t}", w) for t, w, _ in unmapped]
+        listed = [{"label": b, "weight": w, "kind": "known"} for b, w in rows] + [
+            {"label": b, "weight": w, "kind": "unmapped"} for b, w in opaque
+        ]
+        listed.sort(key=lambda b: (-b["weight"], b["label"]))
         dimensions[key] = {
             "label": label,
-            "buckets": [{"label": b, "weight": fraction(w), "kind": "known"} for b, w in rows],
+            "buckets": [{**b, "weight": fraction(b["weight"])} for b in listed],
+            # As portfolio does: measured over the known buckets, their share beside it.
             "concentration": _concentration([w for _, w in rows]),
         }
     names: dict[str, dict[str, Any]] = {}

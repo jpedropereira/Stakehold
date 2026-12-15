@@ -6,6 +6,7 @@ and bucket labels from the providers' holdings files. Each is held to the per-fi
 before the model sees it, and still listed as untrusted (docs/architecture.md, "Imitation").
 """
 
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -22,7 +23,6 @@ from agent.clients.portfolio import (
 )
 from agent.tools.base import ToolContext, ToolKind, ToolResult
 from agent.tools.shaping import (
-    MIX_EXCLUSION_DOC,
     NOT_MEASURED_DOC,
     NOTHING_MEASURABLE,
     UNITS,
@@ -44,6 +44,12 @@ from pydantic import BaseModel, ConfigDict
 # Per dimension, the heaviest buckets; the rest are summed into one `other`.
 MAX_BUCKETS = 10
 
+# What every weight is a share of (portfolio's look_through/flows.py and calculator.py).
+DENOMINATOR = (
+    "the market value of the holdings in `holdings.included` and `holdings.included_unmapped`, "
+    "rescaled to 100% over them; `left_out_by_look_through` and `left_out_of_mix` aren't in it"
+)
+
 ISSUER_PATH = "names.top[].issuer"
 LOCATION_PATH = "names.top[].location"
 BUCKET_LABEL_PATH = "dimensions[].buckets[].label"
@@ -57,23 +63,30 @@ class ConcentrationArgs(BaseModel):
 class GetConcentration:
     name = "get_concentration"
     description = (
-        "What the portfolio is really exposed to: the current holdings mix (each priced holding"
-        " weighted by its market value) with each fund looked through to what it holds. "
-        "`dimensions` splits the exposure by currency, trading currency, sector, country and "
-        "asset class: each has its heaviest buckets (a bucket with no `kind` is the provider's "
-        "own label; otherwise its kind is unknown (the provider gave none), unmapped (a holding"
-        " that couldn't be looked through) or other), the rest summed as `other`, and its "
-        "concentration (the shares of the top 1, 5 and 10 buckets, the share that is known, the"
-        " Herfindahl index and the effective number of buckets; when those two are null, "
-        "`reason` says why: nothing_known (no bucket is known) or other). `names` has the heaviest "
-        "underlying companies across all funds, each with the held funds it comes from, and the"
-        " same concentration figures. `coverage` says how much of the mix was looked through, "
-        "held directly, a commodity, or couldn't be mapped. Each held asset has a status "
-        "(included, not_tracked, failed or other) and a kind (look_through, direct, commodity, "
-        "unmapped or other); an unmapped one has a `note`: no_holdings_data, never_ingested, "
-        "no_snapshot, snapshot_unavailable (the data couldn't be fetched), unknown_etc or "
-        "other. `snapshots` gives each fund's holdings date. "
-        f"{MIX_EXCLUSION_DOC} {NOT_MEASURED_DOC}"
+        "What the portfolio is really exposed to: the current holdings mix with each fund looked"
+        " through to what it holds. `denominator` says what every weight is a share of. "
+        "`holdings` sorts each holding: `included` (in the figures: look_through, a fund broken "
+        "down to its lines; direct, a stock, with `matched_in` naming a fund whose line "
+        "describes it; commodity), `included_unmapped` (in the denominator but not broken down, "
+        "so it sits in an unmapped bucket of every dimension and isn't among the names; `note` "
+        "says why: no_holdings_data, never_ingested, no_snapshot, snapshot_unavailable (the "
+        "data couldn't be fetched), unknown_etc or other), `left_out_by_look_through` (sent but "
+        "left out, and the others' weights rescaled to 100% without it; code not_tracked, failed"
+        " or other) and `left_out_of_mix` (never sent; code unpriced, non_positive_weight, "
+        "over_cap or other). `coverage` gives the denominator's share by how it was resolved: "
+        "look_through, direct_matched, direct_unmatched, commodity and unmapped. `dimensions` "
+        "splits the exposure by listing currency of holdings, trading currency, sector, country "
+        "and asset class: each has its heaviest buckets (a bucket with no `kind` is the "
+        "provider's own label; otherwise its kind is unknown (the provider gave none), unmapped "
+        "or other), the rest summed as `other`, and its concentration (the shares of the top 1, "
+        "5 and 10 buckets, the share that is known, the Herfindahl index and the effective "
+        "number of buckets; when those two are null, `reason` says why: nothing_known or other)."
+        " `names` has the heaviest underlying companies, each with its weight of the whole "
+        "denominator and `sources`, the held tickers it comes through: the stock itself when "
+        "held directly and each fund that holds it. The split of its weight between those "
+        "sources isn't given. `snapshots` gives the date each fund's holdings file was "
+        "downloaded (`scraped_on`), not the fund's own as-of date. "
+        f"{NOT_MEASURED_DOC}"
     )
     kind = ToolKind.READ
     input_model = ConcentrationArgs
@@ -92,14 +105,9 @@ class GetConcentration:
         except PortfolioError as error:
             return failure(error)
 
-        assets = [_asset(a) for a in look.assets]
+        holdings = _holdings(look.assets, mix)
         if look.exposures is None:
-            content = {
-                "measured": False,
-                "code": NOTHING_MEASURABLE,
-                "assets": assets,
-                "left_out_of_mix": left_out_of_mix(mix),
-            }
+            content = {"measured": False, "code": NOTHING_MEASURABLE, "holdings": holdings}
             return _result(content, mix, look)
 
         exposures = look.exposures
@@ -119,7 +127,8 @@ class GetConcentration:
         def build(n: int) -> dict[str, Any]:
             return {
                 "measured": True,
-                "mix": "the current holdings, weighted by market value",
+                "denominator": DENOMINATOR,
+                "holdings": holdings,
                 "coverage": {k: jsonable(v) for k, v in exposures.coverage.items()},
                 "dimensions": dimensions,
                 "names": {
@@ -128,9 +137,7 @@ class GetConcentration:
                     "n_names": exposures.names.n_names,
                     "concentration": _concentration(exposures.names.concentration),
                 },
-                "assets": assets,
                 "snapshots": _snapshots(exposures),
-                "left_out_of_mix": left_out_of_mix(mix),
                 "units": UNITS,
             }
 
@@ -153,19 +160,38 @@ def _result(
     )
 
 
-def _asset(a: LookThroughAsset) -> dict[str, Any]:
-    # Only what's set: a left-out asset has no kind or weight.
-    asset: dict[str, Any] = {"ticker": a.ticker, "status": code(AssetStatusCode, a.status).value}
-    if a.kind is not None:
-        asset["kind"] = code(AssetKindCode, a.kind).value
-    if a.weight is not None:
-        asset["weight"] = jsonable(a.weight)
-    if a.matched_in is not None:
-        asset["matched_in"] = a.matched_in
-    note = note_code(a.note)
-    if note is not None:
-        asset["note"] = note.value
-    return asset
+def _holdings(assets: Sequence[LookThroughAsset], mix: HoldingsMix) -> dict[str, Any]:
+    """Each holding by whether it's in the denominator, so an answer can say what the figures
+    cover: in it and broken down, in it but unmapped, or left out at one of two stages."""
+    included, unmapped, left_out = [], [], []
+    for a in assets:
+        status = code(AssetStatusCode, a.status)
+        if status is not AssetStatusCode.INCLUDED:
+            left_out.append({"ticker": a.ticker, "code": status.value})
+            continue
+        kind = code(AssetKindCode, a.kind)
+        if kind is AssetKindCode.UNMAPPED:
+            note = note_code(a.note)
+            unmapped.append(
+                {
+                    "ticker": a.ticker,
+                    "weight": jsonable(a.weight),
+                    "note": None if note is None else note.value,
+                }
+            )
+            continue
+        asset: dict[str, Any] = {"ticker": a.ticker, "kind": kind.value}
+        if a.weight is not None:
+            asset["weight"] = jsonable(a.weight)
+        if a.matched_in is not None:
+            asset["matched_in"] = a.matched_in
+        included.append(asset)
+    return {
+        "included": included,
+        "included_unmapped": unmapped,
+        "left_out_by_look_through": left_out,
+        "left_out_of_mix": left_out_of_mix(mix),
+    }
 
 
 def _dimension(key: str, d: LookThroughDimension) -> dict[str, Any]:
@@ -210,4 +236,6 @@ def _concentration(c: LookThroughConcentration) -> dict[str, Any]:
 
 
 def _snapshots(exposures: LookThroughExposures) -> list[dict[str, Any]]:
-    return [{"ticker": s.ticker, "as_of_date": jsonable(s.as_of_date)} for s in exposures.snapshots]
+    # data-store stores the day it downloaded a fund's holdings file as the snapshot's date
+    # (its docs/schema.md, `as_of_date`), so that's what it is called here.
+    return [{"ticker": s.ticker, "scraped_on": jsonable(s.as_of_date)} for s in exposures.snapshots]

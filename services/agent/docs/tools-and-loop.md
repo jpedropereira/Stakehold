@@ -183,13 +183,34 @@ values.
   loaded would be lost. The deadline is fixed, not read from the run, so the tool protocol stays
   as it is. A turn already short of its wall-clock budget can still cancel the whole tool. An error other than `PortfolioError` is re-raised as itself, not as the task
   group's `ExceptionGroup`, so the runner's `tool_error` log names it.
-- `get_concentration`: coverage, the 10 heaviest buckets per dimension plus an "other" total
-  (count and summed weight), the 25 heaviest names, and the concentration figures. Dimensions
-  are a list with a `key`, not a mapping, so one untrusted path reaches every dimension's labels:
-  a path can't range over a mapping's keys. A bucket's `kind` is stated only when it isn't a
-  provider's own label (`known`), which is nearly every bucket. Each fund's snapshot date is
-  kept and its `fund_key` dropped: it names a config entry, which Pedro has no use for. Past the
-  cap, the lightest names go. Fifty assets with realistic labels come to about 18.4 KB labelled.
+- `get_concentration`: the denominator, each holding sorted by whether it's in it, coverage,
+  the 10 heaviest buckets per dimension plus an "other" total (count and summed weight), the 25
+  heaviest names, and the concentration figures.
+  - *The denominator.* Every weight is a share of the market value of the holdings the
+    look-through included, rescaled to 100% over them. A holding can be outside the figures in
+    three ways, and an answer has to be able to say which. So `holdings` lists them apart
+    rather than as one list of statuses:
+    - `left_out_of_mix`: never sent (no price, a non-positive value, past the 50-asset cap);
+    - `left_out_by_look_through`: sent, but left out (not tracked, or its lookup failed), with
+      the others rescaled without it;
+    - `included_unmapped`: in the denominator, but not broken down. It's one `unmapped:` bucket
+      in every dimension, and not among the names.
+    The `denominator` sentence is fixed text, so the model reads the rule rather than inferring
+    it from the coverage keys.
+  - *Names.* Each name's `sources` are the held tickers it comes through: the stock itself when
+    held directly, and each fund holding it. `portfolio` doesn't split the weight between them,
+    so the description says no split is given, and Pedro can't invent one.
+  - *Snapshot dates* are sent as `scraped_on`. data-store stores the day it downloaded the
+    holdings file as the snapshot's date, not the fund's own as-of date (data-store's
+    `docs/schema.md`), so calling it an as-of date would claim more than is known. `fund_key` is
+    dropped: it names a config entry, which Pedro has no use for.
+  - Dimensions are a list with a `key`, not a mapping, so one untrusted path reaches every
+    dimension's labels: a path can't range over a mapping's keys. A bucket's `kind` is stated
+    only when it isn't a provider's own label (`known`), which is nearly every bucket.
+  - Past the cap, the lightest names go. Fifty assets with realistic labels came to about
+    18.4 KB labelled. Splitting `holdings` made the result no larger: in a 50-fund worst case it
+    keeps 23 of the 25 names, against 20 before, because an included holding no longer repeats
+    its status.
 - `get_backtest`: the period-return table for the mix and each asset as columns and rows, each
   period's dates and what doesn't cover it, and every asset's status. The growth series and the
   risk table are left out. The request asks for the shortest period (`1M`): every period's

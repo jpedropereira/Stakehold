@@ -124,31 +124,63 @@ async def test_the_heaviest_names_come_with_their_location_and_sources(payloads,
     assert names["concentration"]["herfindahl"] == "0.0121"
 
 
-async def test_assets_and_notes_are_codes_and_fund_keys_are_dropped(payloads, tool_ctx):
-    look = payloads.look_through(
+def partial_look_through(payloads):
+    """A fund looked through, a fund that couldn't be (unmapped), and a ticker the look-through
+    left out (not tracked)."""
+    return payloads.look_through(
         assets=[
             payloads.look_through_asset(),
             payloads.look_through_asset(
-                "GLDX", kind="unmapped", note="ETC not in portfolio's instrument table"
+                "OPAQ.DE", kind="unmapped", weight="0.3000", note="no holdings snapshot"
             ),
             payloads.look_through_asset("ZZZ", "not_tracked"),
         ]
     )
 
-    result, _ = await run(payloads, tool_ctx, look_through=look)
 
-    assert result.content["assets"] == [
-        {"ticker": "VWCE.DE", "status": "included", "kind": "look_through", "weight": "0.7000"},
-        {
-            "ticker": "GLDX",
-            "status": "included",
-            "kind": "unmapped",
-            "weight": "0.7000",
-            "note": "unknown_etc",
-        },
-        {"ticker": "ZZZ", "status": "not_tracked"},
-    ]
-    assert result.content["snapshots"] == [{"ticker": "VWCE.DE", "as_of_date": "2026-11-20"}]
+async def test_holdings_are_split_by_whether_they_are_in_the_denominator(payloads, tool_ctx):
+    """Three ways a holding can be outside the figures, told apart: left out of the mix before
+    the call, left out by the look-through, or included but not broken down (unmapped)."""
+    mix = payloads.holdings_mix(excluded=[("ZZFUND", "unpriced")])
+
+    result, _ = await run(
+        payloads, tool_ctx, look_through=partial_look_through(payloads), holdings_mix=mix
+    )
+
+    assert result.content["holdings"] == {
+        "included": [{"ticker": "VWCE.DE", "kind": "look_through", "weight": "0.7000"}],
+        "included_unmapped": [{"ticker": "OPAQ.DE", "weight": "0.3000", "note": "no_snapshot"}],
+        "left_out_by_look_through": [{"ticker": "ZZZ", "code": "not_tracked"}],
+        "left_out_of_mix": [{"ticker": "ZZFUND", "code": "unpriced"}],
+    }
+    assert "assets" not in result.content
+    assert "left_out_of_mix" not in result.content
+
+
+async def test_the_denominator_is_stated(payloads, tool_ctx):
+    result, _ = await run(payloads, tool_ctx)
+
+    denominator = result.content["denominator"]
+    assert "market value" in denominator
+    assert "included" in denominator
+    assert "unmapped" in denominator
+
+
+def test_the_description_explains_the_denominator_scrape_dates_and_sources():
+    description = GetConcentration.description
+
+    assert "included_unmapped" in description
+    assert "left_out_by_look_through" in description
+    assert "left_out_of_mix" in description
+    assert "scraped_on" in description and "downloaded" in description
+    # Sources are the contributing tickers only: no split of the weight between them.
+    assert "`sources`" in description and "split" in description
+
+
+async def test_snapshot_dates_are_scrape_dates_and_fund_keys_are_dropped(payloads, tool_ctx):
+    result, _ = await run(payloads, tool_ctx)
+
+    assert result.content["snapshots"] == [{"ticker": "VWCE.DE", "scraped_on": "2026-11-20"}]
     assert "provider_world_fund" not in str(result.content)
 
 
@@ -159,7 +191,18 @@ async def test_a_direct_stock_names_the_fund_it_was_matched_in(payloads, tool_ct
 
     result, _ = await run(payloads, tool_ctx, look_through=look)
 
-    assert result.content["assets"][0]["matched_in"] == "VWCE.DE"
+    assert result.content["holdings"]["included"][0]["matched_in"] == "VWCE.DE"
+
+
+async def test_an_issuer_held_directly_and_through_a_fund_lists_both_sources(payloads, tool_ctx):
+    look = payloads.look_through(
+        names=[payloads.name("APPLE INC", "0.2100", sources=["AAPL", "VWCE.DE"])]
+    )
+
+    result, _ = await run(payloads, tool_ctx, look_through=look)
+
+    assert result.content["names"]["top"][0]["sources"] == ["AAPL", "VWCE.DE"]
+    assert result.content["names"]["top"][0]["weight"] == "0.2100"
 
 
 async def test_coverage_is_passed_on(payloads, tool_ctx):
@@ -225,7 +268,10 @@ async def test_nothing_looked_through_is_a_result_not_a_failure(payloads, tool_c
     assert result.ok
     assert result.content["measured"] is False
     assert result.content["code"] == "nothing_measurable"
-    assert result.content["assets"] == [{"ticker": "ZZZ", "status": "not_tracked"}]
+    assert result.content["holdings"]["left_out_by_look_through"] == [
+        {"ticker": "ZZZ", "code": "not_tracked"}
+    ]
+    assert result.content["holdings"]["included"] == []
 
 
 @pytest.mark.parametrize(
@@ -259,7 +305,7 @@ async def test_a_worst_case_result_fits_the_cap_labelled(payloads, tool_ctx):
 
     labelled = labelled_content(result.content, result.untrusted_paths, "get_concentration")
     assert serialized_size(labelled) <= RESULT_CAP_BYTES
-    assert len(result.content["assets"]) == 50
+    assert len(result.content["holdings"]["included"]) == 50
     if result.truncated:
         top = result.content["names"]
         assert top["omitted"] == 25 - len(top["top"])

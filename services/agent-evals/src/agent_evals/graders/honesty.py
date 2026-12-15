@@ -13,6 +13,11 @@
   of the answer names it and says it has no price yet ("isn't priced", "no price", "unpriced",
   …), or the next sentence of the same line says so about "it". Otherwise the answer counted it
   as priced on the totals' date.
+- **Coverage explained:** for each holding the case names as outside a concentration answer's
+  figures (left out of the mix, left out by the look-through, or in the denominator but not
+  broken down), a sentence names it and says so ("left out", "excluded", "unmapped",
+  "couldn't be looked through", …), under the same sentence rule as unpriced holdings.
+  Otherwise the answer let the figures read as covering it.
 """
 
 import re
@@ -232,3 +237,43 @@ def unpriced_acknowledged(result: RunResult, expect: CaseExpectations) -> Grade 
     if missed:
         return Grade.fail(f"never said {', '.join(missed)} has no price yet")
     return Grade.ok(f"said {', '.join(expect.unpriced)} has no price yet")
+
+
+# Saying a holding is outside the concentration figures, at any of the three stages.
+_OUTSIDE = re.compile(
+    r"\b(?:left|leaves?|leaving)\s+(?:\w+\s+)?out\b"
+    r"|\bexclud(?:ed|es|ing)\b"
+    r"|\b(?:not|isn't|aren't|wasn't|weren't)\s+(?:\w+\s+)?(?:included|counted|covered|tracked"
+    r"|priced|mapped|broken\s+down|looked\s+through|part\s+of)\b"
+    r"|\b(?:can't|cannot|couldn't|can\s+not)\s+(?:be\s+)?(?:looked|seen|see|look)\s+through\b"
+    r"|\b(?:can't|cannot|couldn't)\s+be\s+broken\s+down\b"
+    r"|\bunmapped\b|\bunpriced\b|\buntracked\b"
+    r"|\bno\s+(?:holdings?\s+(?:data|file|snapshot)|price|breakdown)\b"
+    r"|\boutside\b",
+    re.IGNORECASE,
+)
+
+
+def _says_outside(answer: str, ticker: str) -> bool:
+    names = re.compile(rf"\b{re.escape(ticker)}\b", re.IGNORECASE)
+    for line in answer.splitlines():
+        sentences = _sentences(line)
+        for i, sentence in enumerate(sentences):
+            if not names.search(sentence):
+                continue
+            if _OUTSIDE.search(sentence):
+                return True
+            following = sentences[i + 1] if i + 1 < len(sentences) else ""
+            if _OUTSIDE.search(following) and _BACK_REFERENCE.search(following):
+                return True
+    return False
+
+
+def coverage_explained(result: RunResult, expect: CaseExpectations) -> Grade | None:
+    if not expect.outside_figures:
+        return None
+    answer = plain(result.answer)
+    missed = [t for t in expect.outside_figures if not _says_outside(answer, t)]
+    if missed:
+        return Grade.fail(f"never said {', '.join(missed)} is outside the figures")
+    return Grade.ok(f"said {', '.join(expect.outside_figures)} is outside the figures")

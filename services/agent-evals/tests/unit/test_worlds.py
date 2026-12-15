@@ -285,6 +285,47 @@ def test_the_concentrated_world_is_concentrated_once_looked_through_too():
     assert sector.label == "Information Technology"
 
 
+def _look(world_id: str):
+    client = load_world(world_id).client()
+
+    async def look():
+        mix = await client.get_holdings_mix(TOKEN)
+        return mix, await client.get_look_through(TOKEN, mix=mix.mix())
+
+    return anyio.run(look)
+
+
+def test_the_overlap_issuer_comes_through_both_the_stock_and_the_fund():
+    """TECHA is held directly and is a line of WRLDETF: one name, both sources, and a weight
+    above the direct holding's alone."""
+    mix, look = _look("concentrated_tech")
+    top = look.exposures.names.top[0]
+    direct = next(a for a in look.assets if a.ticker == "TECHA")
+
+    assert (top.issuer, top.sources) == ("TECHA CORP", ("TECHA", "WRLDETF"))
+    assert top.weight > direct.weight
+
+
+def test_the_partial_coverage_world_leaves_holdings_out_in_each_of_three_ways():
+    mix, look = _look("partial_coverage")
+
+    assert [(e.ticker, e.reason) for e in mix.excluded] == [("ZZFUND", "unpriced")]
+    statuses = {a.ticker: (a.status, a.kind, a.note) for a in look.assets}
+    assert statuses["GONEX"] == ("not_tracked", None, None)
+    assert statuses["OPAQETF"] == ("included", "unmapped", "no holdings snapshot")
+    assert statuses["TECHA"][1] == "direct"
+    assert statuses["WRLDETF"][1] == "look_through"
+    coverage = look.exposures.coverage
+    assert coverage["unmapped"] > 0
+    assert sum(coverage.values()) == pytest.approx(Decimal(1), abs=Decimal("0.0002"))
+    # An unmapped fund is one unmapped bucket in each dimension, and not among the names.
+    sector = {b.label: b.kind for b in look.exposures.dimensions["sector"].buckets}
+    assert sector["unmapped: OPAQETF"] == "unmapped"
+    assert "OPAQETF" not in {src for n in look.exposures.names.top for src in n.sources}
+    # Concentration is measured over the known buckets, their share reported beside it.
+    assert look.exposures.dimensions["sector"].concentration.known_share == 1 - coverage["unmapped"]
+
+
 def test_ex_ante_answers_for_the_window_it_is_asked_about():
     client = load_world("concentrated_tech").client()
 

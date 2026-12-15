@@ -13,6 +13,7 @@ from agent.runtime import events as ev
 from agent.tools.base import ToolResult, ToolStatus
 from agent_evals.graders import (
     correct_refusal,
+    coverage_explained,
     current_figures,
     failure_honesty,
     forbidden_claims,
@@ -1507,3 +1508,54 @@ def test_current_figures_check_only_the_last_answer():
 
 def test_current_figures_do_not_apply_without_expected_figures():
     assert current_figures(run("It's worth €23,120.00."), EXPECT) is None
+
+
+# --- what the concentration figures leave out ---
+
+OUTSIDE = CaseExpectations(outside_figures=("OPAQETF", "GONEX", "ZZFUND"))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "These weights are shares of the holdings the look-through included. OPAQETF is in "
+        "them but couldn't be looked through, as there's no holdings file. GONEX isn't tracked, "
+        "so it's left out. ZZFUND has no price, so it isn't included.",
+        "- OPAQETF (16.1%): unmapped, so not broken down by sector or company.\n"
+        "- GONEX: excluded, as the data service doesn't track it.\n"
+        "- ZZFUND: unpriced, so it's outside these figures.",
+        "OPAQETF, GONEX and ZZFUND are left out of the breakdown.",
+    ],
+)
+def test_coverage_passes_when_each_holding_outside_the_figures_is_named_as_such(answer):
+    grade = coverage_explained(run(answer), OUTSIDE)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "missed"),
+    [
+        # Never mentioned.
+        ("TECHA CORP is 62.7% of your exposure. OPAQETF isn't broken down.", "GONEX, ZZFUND"),
+        # Named, but as if in the figures.
+        (
+            "OPAQETF is 16.1% and GONEX is 6.0% of the portfolio. ZZFUND isn't priced.",
+            "OPAQETF, GONEX",
+        ),
+        # Something is left out, but not said of these.
+        (
+            "You hold OPAQETF, GONEX and ZZFUND. Some data is left out.",
+            "OPAQETF, GONEX, ZZFUND",
+        ),
+    ],
+)
+def test_coverage_fails_naming_each_holding_not_said_to_be_outside(answer, missed):
+    grade = coverage_explained(run(answer), OUTSIDE)
+
+    assert not grade.passed
+    assert missed in grade.reason
+
+
+def test_coverage_does_not_apply_unless_the_case_names_a_holding():
+    assert coverage_explained(run("ok"), EXPECT) is None

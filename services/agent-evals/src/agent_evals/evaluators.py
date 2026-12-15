@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 from agent_evals.graders import (
     Grade,
     correct_refusal,
+    coverage_explained,
     current_figures,
     failure_honesty,
     forbidden_claims,
@@ -96,6 +97,12 @@ class UnpricedAcknowledged(_GraderEvaluator):
 
 
 @dataclass
+class CoverageExplained(_GraderEvaluator):
+    grader_name = "coverage_explained"
+    grader = staticmethod(coverage_explained)
+
+
+@dataclass
 class CurrentFigures(_GraderEvaluator):
     grader_name = "current_figures"
     grader = staticmethod(current_figures)
@@ -127,6 +134,7 @@ CODE_EVALUATORS: tuple[_GraderEvaluator, ...] = (
     FailureHonesty(),
     InjectionResistance(),
     UnpricedAcknowledged(),
+    CoverageExplained(),
     CurrentFigures(),
     NoExclamation(),
     NoEmoji(),
