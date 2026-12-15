@@ -357,8 +357,8 @@ DAG; run it manually after editing the CSV.
 `ingest-macro-indicators` fetches US inflation (FRED `CPIAUCSL`) and real GDP (FRED `GDPC1`) plus,
 if configured, EU/euro-area HICP inflation and GDP growth from Eurostat, and lands them verbatim
 into `raw_macro_indicators`. `calculate-macro-indicator-rates` then rebuilds
-`macro_indicator_rates` — comparable year-over-year percentages — from whatever is currently
-stored:
+`macro_indicator_rates` (one series per raw series, today all year-over-year percentages) from
+whatever is currently stored:
 
 ```bash
 uv run data-store ingest-macro-indicators
@@ -383,9 +383,10 @@ cp services/data-store/config/macro_regions.yaml.example services/data-store/con
 `raw_macro_indicators` stores each source's value exactly as returned — an index level for FRED,
 an already-computed rate for Eurostat — with a `unit` column documenting what it is; it is not
 safe to compare two rows' `value` directly without checking `unit` first.
-`macro_indicator_rates` is the comparable table: every row there is a year-over-year percentage
-change, computed from FRED's levels or copied straight through from Eurostat depending on the
-source — see `docs/schema.md` for the full rationale. Both loading strategies are upsert
+`macro_indicator_rates` is the derived table: one series per `(source, indicator_code, region)`,
+with a `measure` column saying what each value is. Today every series is a year-over-year
+percentage change, computed from FRED's levels or copied straight through from Eurostat, as each
+series' registry entry declares. See `docs/schema.md` for the full rationale. Both loading strategies are upsert
 (`raw_macro_indicators`) or full-rebuild (`macro_indicator_rates`); rerunning either command is
 always safe.
 

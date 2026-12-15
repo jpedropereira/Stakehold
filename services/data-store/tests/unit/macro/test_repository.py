@@ -175,7 +175,19 @@ def test_get_raw_indicators_returns_every_row():
 def test_save_macro_indicator_rates_creates_temp_table_copies_and_upserts():
     conn = FakeConnection()
     df = make_rate_df(
-        [["eurostat", "EA", "inflation", date(2024, 1, 1), "monthly", 2.8, "source_reported"]]
+        [
+            [
+                "eurostat",
+                "prc_hicp_manr",
+                "EA",
+                "inflation",
+                "yoy_pct",
+                date(2024, 1, 1),
+                "monthly",
+                2.8,
+                "source_reported",
+            ]
+        ]
     )
 
     count = save_macro_indicator_rates(conn, df)
@@ -188,14 +200,36 @@ def test_save_macro_indicator_rates_creates_temp_table_copies_and_upserts():
     assert "ON CONFLICT" in upsert_sql
     assert "DO UPDATE" in upsert_sql
     assert "calculated_at = now()" in upsert_sql
+    assert "ON CONFLICT (source, indicator_code, region, observation_date)" in upsert_sql
+    assert "measure = EXCLUDED.measure" in upsert_sql
     assert conn.committed is True
 
 
 def test_save_macro_indicator_rates_drops_a_row_whose_value_is_out_of_range(caplog):
     caplog.set_level("WARNING")
     conn = FakeConnection()
-    good = ["eurostat", "EA", "inflation", date(2024, 1, 1), "monthly", 2.8, "source_reported"]
-    bad = ["fred", "US", "inflation", date(2024, 2, 1), "monthly", 1e11, "yoy_pct_change"]
+    good = [
+        "eurostat",
+        "prc_hicp_manr",
+        "EA",
+        "inflation",
+        "yoy_pct",
+        date(2024, 1, 1),
+        "monthly",
+        2.8,
+        "source_reported",
+    ]
+    bad = [
+        "fred",
+        "CPIAUCSL",
+        "US",
+        "inflation",
+        "yoy_pct",
+        date(2024, 2, 1),
+        "monthly",
+        1e11,
+        "yoy_pct_change",
+    ]
     df = make_rate_df([good, bad])
 
     count = save_macro_indicator_rates(conn, df)
@@ -203,15 +237,57 @@ def test_save_macro_indicator_rates_drops_a_row_whose_value_is_out_of_range(capl
     assert count == 1
     assert len(conn._cursor.copy_rows) == 1
     assert any("rate_value" in r.message for r in caplog.records)
+    assert any("CPIAUCSL" in r.message for r in caplog.records)
 
 
 def test_save_macro_indicator_rates_reports_what_the_database_wrote_not_the_frame_length():
     conn = FakeConnection(rowcount=1)
     df = make_rate_df(
         [
-            ["eurostat", "EA", "inflation", date(2024, 1, 1), "monthly", 2.8, "source_reported"],
-            ["eurostat", "EA", "inflation", date(2024, 2, 1), "monthly", 2.6, "source_reported"],
+            [
+                "eurostat",
+                "prc_hicp_manr",
+                "EA",
+                "inflation",
+                "yoy_pct",
+                date(2024, 1, 1),
+                "monthly",
+                2.8,
+                "source_reported",
+            ],
+            [
+                "eurostat",
+                "prc_hicp_manr",
+                "EA",
+                "inflation",
+                "yoy_pct",
+                date(2024, 2, 1),
+                "monthly",
+                2.6,
+                "source_reported",
+            ],
         ]
     )
 
     assert save_macro_indicator_rates(conn, df) == 1
+
+
+def test_save_macro_indicator_rates_copies_every_rate_column_in_order():
+    conn = FakeConnection()
+    row = [
+        "fred",
+        "CPILFESL",
+        "US",
+        "inflation",
+        "yoy_pct",
+        date(2024, 1, 1),
+        "monthly",
+        3.1,
+        "yoy_pct_change",
+    ]
+
+    save_macro_indicator_rates(conn, make_rate_df([row]))
+
+    assert conn._cursor.copy_rows == [row]
+    assert "indicator_code" in conn._cursor.copy_calls[0]
+    assert "measure" in conn._cursor.copy_calls[0]

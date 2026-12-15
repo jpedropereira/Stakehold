@@ -20,13 +20,17 @@ from data_store.holdings.repository import (
 )
 from data_store.holdings.scraper import get_holdings_csv_url
 from data_store.macro.calculator import compute_indicator_rates
-from data_store.macro.eurostat_source import EurostatMacroIndicatorSource
-from data_store.macro.fred_source import FredMacroIndicatorSource
+from data_store.macro.eurostat_source import (
+    EUROSTAT_DATASETS,
+    EurostatMacroIndicatorSource,
+)
+from data_store.macro.fred_source import FRED_SERIES, FredMacroIndicatorSource
 from data_store.macro.repository import (
     get_raw_indicators,
     save_macro_indicator_rates,
     save_raw_macro_indicators,
 )
+from data_store.macro.series import build_series_treatments
 from data_store.market_data.repository import (
     get_earliest_dates,
     get_latest_close_dates,
@@ -84,6 +88,13 @@ FX_RATE_SOURCES = {
 MACRO_INDICATOR_SOURCES = {
     "fred": FredMacroIndicatorSource,
     "eurostat": EurostatMacroIndicatorSource,
+}
+
+# Each source's series registry, which declares how calculate_macro_indicator_rates treats each
+# series it fetches (macro/series.py). Keyed by the same names as MACRO_INDICATOR_SOURCES.
+MACRO_SERIES_REGISTRIES = {
+    "fred": FRED_SERIES,
+    "eurostat": EUROSTAT_DATASETS,
 }
 
 RISK_FREE_RATE_SOURCES = {
@@ -1153,7 +1164,30 @@ def calculate_macro_indicator_rates(conn) -> dict[str, int | str]:
         )
         return build_run_result(units_total=0, rows_saved=0, failed=0)
 
-    rates = compute_indicator_rates(raw)
+    series_key = ["source", "indicator_code", "region"]
+    series_total = len(raw.drop_duplicates(series_key))
+    logger.info(f"calculate-macro-indicator-rates: {series_total} series, {len(raw)} raw row(s).")
+    rates = compute_indicator_rates(raw, build_series_treatments(MACRO_SERIES_REGISTRIES))
+    # A series with no rates was either skipped (no declared treatment, unknown frequency: the
+    # calculator has warned which) or is still shorter than its YoY lag. Either way the table is
+    # missing a series it should show, so the run says so rather than looking like a clean
+    # success.
+    without_rates = series_total - len(rates.drop_duplicates(series_key))
+    if without_rates:
+        logger.warning(
+            f"calculate-macro-indicator-rates: {without_rates} of {series_total} series "
+            "produced no rates: skipped (see the warnings above) or too short for a YoY "
+            "change yet."
+        )
     saved = save_macro_indicator_rates(conn, rates)
-    logger.info(f"calculate-macro-indicator-rates complete: {saved} row(s).")
-    return build_run_result(units_total=len(raw), rows_saved=saved, failed=0)
+    logger.info(
+        f"calculate-macro-indicator-rates complete: {saved} row(s) across "
+        f"{series_total - without_rates} series."
+    )
+    return build_run_result(
+        units_total=len(raw),
+        rows_saved=saved,
+        failed=without_rates,
+        series_total=series_total,
+        series_without_rates=without_rates,
+    )

@@ -7,11 +7,13 @@ import psycopg
 import pytest
 from data_store.macro.calculator import compute_indicator_rates
 from data_store.macro.repository import (
+    _RATE_COLUMNS,
     _RAW_COLUMNS,
     get_raw_indicators,
     save_macro_indicator_rates,
     save_raw_macro_indicators,
 )
+from data_store.macro.series import SOURCE_REPORTED, YOY_PCT_CHANGE, SeriesTreatment
 from shared.db.connection import apply_schema
 
 pytestmark = pytest.mark.integration
@@ -34,7 +36,10 @@ def clean_tables():
     def _delete():
         conn = _connect()
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM raw_macro_indicators WHERE indicator_code = %s", ("TEST",))
+            cur.execute(
+                "DELETE FROM raw_macro_indicators WHERE indicator_code = %s OR region = %s",
+                ("TEST", "TEST"),
+            )
             cur.execute("DELETE FROM macro_indicator_rates WHERE region = %s", ("TEST",))
         conn.commit()
         conn.close()
@@ -147,7 +152,10 @@ def test_calculate_macro_indicator_rates_round_trip_against_a_live_database():
     save_raw_macro_indicators(conn, make_raw_df(rows))
 
     raw = get_raw_indicators(conn)
-    rates = compute_indicator_rates(raw[raw["indicator_code"] == "TEST"])
+    rates = compute_indicator_rates(
+        raw[raw["indicator_code"] == "TEST"],
+        {("eurostat", "TEST"): SeriesTreatment("yoy_pct", SOURCE_REPORTED)},
+    )
     count = save_macro_indicator_rates(conn, rates)
 
     with conn.cursor() as cur:
@@ -167,16 +175,20 @@ def test_calculate_macro_indicator_rates_round_trip_against_a_live_database():
 def test_save_macro_indicator_rates_upserts_and_bumps_calculated_at():
     conn = _connect()
     first = pd.DataFrame(
-        [["eurostat", "TEST", "inflation", date(2024, 1, 1), "monthly", 2.8, "source_reported"]],
-        columns=[
-            "source",
-            "region",
-            "indicator_type",
-            "observation_date",
-            "frequency",
-            "rate_value",
-            "calculation_method",
+        [
+            [
+                "eurostat",
+                "TEST",
+                "TEST",
+                "inflation",
+                "yoy_pct",
+                date(2024, 1, 1),
+                "monthly",
+                2.8,
+                "source_reported",
+            ]
         ],
+        columns=_RATE_COLUMNS,
     )
     second = first.copy()
     second["rate_value"] = 3.1
@@ -201,4 +213,118 @@ def test_save_macro_indicator_rates_upserts_and_bumps_calculated_at():
 
     assert float(rate_value) == 3.1
     assert second_calculated_at >= first_calculated_at
+    conn.close()
+
+
+def test_two_series_of_one_type_in_one_region_are_both_stored():
+    conn = _connect()
+    rows = []
+    for code, base in (("TEST", 100.0), ("TEST_CORE", 200.0)):
+        rows += [
+            ["fred", code, "TEST", date(2023, m, 1), "inflation", "monthly", base + m, "Index"]
+            for m in range(1, 13)
+        ]
+        rows.append(
+            ["fred", code, "TEST", date(2024, 1, 1), "inflation", "monthly", base * 1.1, "Index"]
+        )
+    save_raw_macro_indicators(conn, make_raw_df(rows))
+
+    raw = get_raw_indicators(conn)
+    rates = compute_indicator_rates(
+        raw[raw["region"] == "TEST"],
+        {
+            ("fred", "TEST"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+            ("fred", "TEST_CORE"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+        },
+    )
+    count = save_macro_indicator_rates(conn, rates)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT indicator_code, measure, rate_value FROM macro_indicator_rates "
+            "WHERE region = %s ORDER BY indicator_code",
+            ("TEST",),
+        )
+        stored = cur.fetchall()
+
+    assert count == 2
+    assert [(code, measure) for code, measure, _ in stored] == [
+        ("TEST", "yoy_pct"),
+        ("TEST_CORE", "yoy_pct"),
+    ]
+    assert float(stored[0][2]) == pytest.approx((110.0 / 101.0 - 1) * 100)
+    assert float(stored[1][2]) == pytest.approx((220.0 / 201.0 - 1) * 100)
+    conn.close()
+
+
+def _rate_columns(conn):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'macro_indicator_rates'"
+        )
+        return {name for (name,) in cur.fetchall()}
+
+
+def test_applying_the_schema_rebuilds_a_rates_table_without_series_identity():
+    # A database created before MC-1 has the old table, keyed by indicator_type. The schema
+    # drops it and creates the new one; calculate-macro-indicator-rates then refills it.
+    conn = psycopg.connect(os.environ["DATABASE_URL"])
+    with conn.cursor() as cur:
+        cur.execute("DROP TABLE IF EXISTS macro_indicator_rates")
+        cur.execute("""
+            CREATE TABLE macro_indicator_rates (
+                source              VARCHAR(20)    NOT NULL,
+                region              VARCHAR(10)    NOT NULL,
+                indicator_type      VARCHAR(20)    NOT NULL,
+                observation_date    DATE           NOT NULL,
+                frequency           VARCHAR(10)    NOT NULL,
+                rate_value          NUMERIC(18,8)  NOT NULL,
+                calculation_method  VARCHAR(30)    NOT NULL,
+                calculated_at       TIMESTAMPTZ    NOT NULL DEFAULT now(),
+                PRIMARY KEY (source, region, indicator_type, observation_date)
+            )
+            """)
+        cur.execute("""
+            INSERT INTO macro_indicator_rates (source, region, indicator_type, observation_date,
+                                               frequency, rate_value, calculation_method)
+            VALUES ('eurostat', 'TEST', 'inflation', '2024-01-01', 'monthly', 2.8,
+                    'source_reported')
+            """)
+    conn.commit()
+
+    apply_schema(conn, SCHEMA_PATH)
+
+    assert {"indicator_code", "measure"} <= _rate_columns(conn)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM macro_indicator_rates")
+        assert cur.fetchone() == (0,)
+    conn.close()
+
+
+def test_applying_the_schema_again_keeps_rates_already_written():
+    conn = _connect()
+    rate = pd.DataFrame(
+        [
+            [
+                "eurostat",
+                "TEST",
+                "TEST",
+                "inflation",
+                "yoy_pct",
+                date(2024, 1, 1),
+                "monthly",
+                2.8,
+                "source_reported",
+            ]
+        ],
+        columns=_RATE_COLUMNS,
+    )
+    save_macro_indicator_rates(conn, rate)
+
+    apply_schema(conn, SCHEMA_PATH)
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM macro_indicator_rates WHERE region = %s", ("TEST",))
+        assert cur.fetchone() == (1,)
     conn.close()

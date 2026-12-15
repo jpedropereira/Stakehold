@@ -23,8 +23,10 @@ _RAW_NUMERIC_BOUNDS = {"value": 10**14}
 
 _RATE_COLUMNS = [
     "source",
+    "indicator_code",
     "region",
     "indicator_type",
+    "measure",
     "observation_date",
     "frequency",
     "rate_value",
@@ -102,9 +104,9 @@ def save_macro_indicator_rates(conn, df: pd.DataFrame) -> int:
     with transaction(conn), conn.cursor() as cur:
         cur.execute("""
             CREATE TEMP TABLE tmp_macro_indicator_rates (
-                source VARCHAR(20), region VARCHAR(10), indicator_type VARCHAR(20),
-                observation_date DATE, frequency VARCHAR(10), rate_value NUMERIC(18,8),
-                calculation_method VARCHAR(30)
+                source VARCHAR(20), indicator_code VARCHAR(50), region VARCHAR(10),
+                indicator_type VARCHAR(20), measure VARCHAR(20), observation_date DATE,
+                frequency VARCHAR(10), rate_value NUMERIC(18,8), calculation_method VARCHAR(30)
             ) ON COMMIT DROP
             """)
 
@@ -116,9 +118,10 @@ def save_macro_indicator_rates(conn, df: pd.DataFrame) -> int:
                 if out_of_range is not None:
                     column, value = out_of_range
                     logger.warning(
-                        "save_macro_indicator_rates: dropping %s %s %s -- %s=%s is out of range "
-                        "for its column, skipping this row.",
+                        "save_macro_indicator_rates: dropping %s %s %s %s -- %s=%s is out of "
+                        "range for its column, skipping this row.",
                         row["source"],
+                        row["indicator_code"],
                         row["region"],
                         row["observation_date"],
                         column,
@@ -128,12 +131,15 @@ def save_macro_indicator_rates(conn, df: pd.DataFrame) -> int:
                 copy.write_row([row[column] for column in _RATE_COLUMNS])
 
         cur.execute("""
-            INSERT INTO macro_indicator_rates (source, region, indicator_type, observation_date,
-                                                frequency, rate_value, calculation_method)
-            SELECT source, region, indicator_type, observation_date, frequency, rate_value,
-                   calculation_method
+            INSERT INTO macro_indicator_rates (source, indicator_code, region, indicator_type,
+                                                measure, observation_date, frequency,
+                                                rate_value, calculation_method)
+            SELECT source, indicator_code, region, indicator_type, measure, observation_date,
+                   frequency, rate_value, calculation_method
             FROM tmp_macro_indicator_rates
-            ON CONFLICT (source, region, indicator_type, observation_date) DO UPDATE SET
+            ON CONFLICT (source, indicator_code, region, observation_date) DO UPDATE SET
+                indicator_type = EXCLUDED.indicator_type,
+                measure = EXCLUDED.measure,
                 frequency = EXCLUDED.frequency,
                 rate_value = EXCLUDED.rate_value,
                 calculation_method = EXCLUDED.calculation_method,
