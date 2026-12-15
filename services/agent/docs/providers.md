@@ -142,17 +142,21 @@ a client. The app closes the client's pool on shutdown.
   `instructions`. User text and tool results retain the assembler's labels. Calls and results
   share a `call_id`. Function schemas are sent with `strict=false` so tool input stays under the
   existing runner validation. Output caps follow the catalogue and request. The optional
-  `effort` option controls reasoning depth on reasoning-capable entries.
+  `effort` option uses the SDK's documented values. Set it to a value supported by the model
+  in the entry. Failed tool results carry an explicit failure marker before their content.
 - An encrypted reasoning item is stored as opaque JSON with its requested model name. The adapter
   replays the item in place for the same provider and model, including on tool continuations.
-  Other reasoning is omitted and the shared history-cut policy still applies. Text, calls and
+  Replay skips incomplete items and items without subsequent assistant text or a retained call
+  in that step. The shared history-cut policy still applies. Text, calls and
   results stay in the conversation across model switches.
 - Text streams in output order. Parallel tool items are kept in provider output order even when
   argument fragments or completion events interleave. The final function item supplies the
-  complete JSON arguments. Tool calls are exposed only after a completed response. An output cap
+  complete JSON arguments. Blank arguments mean an empty object. Tool calls are exposed only
+  after a completed response. An output cap
   or a refusal ends the step without executing pending calls.
 - The adapter reports each attempt and owns retries with the same backoff policy as Anthropic.
-  It closes every stream, including when a turn is cancelled. It subtracts cached input from total
+  A valid `retry-after-ms` takes precedence over `Retry-After`. It closes every stream, including
+  when a turn is cancelled. It subtracts cached input from total
   input and records it as cache reads. Output already includes reasoning tokens. Responses usage
   has no cache-write count. An abort keeps the latest reported counts, or zero when none arrived.
   A typed failure exposes a sanitized code and optional HTTP status.

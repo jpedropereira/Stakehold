@@ -476,3 +476,121 @@ async def test_http_failure_preserves_status_and_sanitizes_body(exchanges, retry
     assert "private" not in str(caught.value)
     assert len(requests) == 1
     assert delays == []
+
+
+@pytest.mark.parametrize("reason", ["max_output_tokens", "content_filter"])
+async def test_adverse_stop_does_not_replay_reasoning_for_a_discarded_call(
+    exchanges, harness, reason
+):
+    build, requests, responses, _ = exchanges
+    model = build()
+    assembler = LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=1024)
+    h = harness(model, assembler=assembler)
+    call = function("call_cut_off", "{", "incomplete")
+    responses.append(
+        sse(
+            item_done(0, REASONING),
+            terminal("incomplete", reason=reason, output=(REASONING, call)),
+        )
+    )
+    steps = []
+    _ = [e async for e in h.runner.run(h.turn, h.ctx, on_step=steps.append)]
+    history = (
+        Message(Role.USER, (TextBlock(h.turn.user_message),)),
+        *(
+            decode(*encode(message), CONTENT_VERSION)
+            for step in steps
+            for message in step_messages(step)
+        ),
+    )
+    assert any(REASONING["id"] in repr(message) for message in history)
+
+    responses.append(sse(delta("Follow-up"), terminal()))
+    turn = replace(h.turn, history=history, user_message="Next question")
+    _ = [e async for e in h.runner.run(turn, h.ctx)]
+    assert not any(item.get("type") == "reasoning" for item in requests[1]["input"])
+
+
+async def test_replay_keeps_reasoning_only_with_its_assistant_output(exchanges):
+    build, requests, responses, _ = exchanges
+    reasoning = ReasoningBlock("openai", {"model": MODEL, "item": REASONING})
+    unfinished = ReasoningBlock(
+        "openai",
+        {
+            "model": MODEL,
+            "item": dict(REASONING, id="rs_unfinished", status="incomplete"),
+        },
+    )
+    trailing = ReasoningBlock(
+        "openai",
+        {
+            "model": MODEL,
+            "item": dict(REASONING, id="rs_trailing"),
+        },
+    )
+    messages = (
+        *REQUEST.messages,
+        Message(Role.ASSISTANT, (unfinished, reasoning, TextBlock("Kept"), trailing)),
+        Message(Role.USER, (TextBlock("Next"),)),
+    )
+    responses.append(sse(terminal()))
+    _ = [e async for e in build().stream(replace(REQUEST, messages=messages))]
+    assert requests[0]["input"][1:-1] == [REASONING, {"role": "assistant", "content": "Kept"}]
+
+
+@pytest.mark.parametrize("arguments", ["", " \t"])
+async def test_blank_tool_arguments_mean_empty_object(exchanges, arguments):
+    build, _, responses, _ = exchanges
+    call = function("call_empty", arguments)
+    responses.append(sse(terminal(output=(call,))))
+    events = [e async for e in build().stream(REQUEST)]
+    assert ToolCall("call_empty", "risk", {}) in events
+
+
+@pytest.mark.parametrize(
+    ("headers", "delay"),
+    [
+        ({"retry-after-ms": "1750", "retry-after": "4"}, 1.75),
+        ({"retry-after-ms": "bad", "retry-after": "2"}, 2.0),
+        ({"retry-after-ms": "-100", "retry-after": "2"}, 2.0),
+        ({"retry-after-ms": "nan", "retry-after": "2"}, 2.0),
+    ],
+)
+async def test_millisecond_retry_hint_and_fallback(exchanges, headers, delay):
+    build, _, responses, delays = exchanges
+    responses.extend([httpx2.Response(429, headers=headers), sse(terminal())])
+    _ = [e async for e in build().stream(REQUEST)]
+    assert delays == [delay]
+
+
+async def test_unanswered_replayed_call_and_unwrapped_error_are_marked(exchanges, harness):
+    build, requests, responses, _ = exchanges
+    model = build()
+    assembler = LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=1024)
+    h = harness(model, assembler=assembler)
+    history = (
+        Message(Role.USER, (TextBlock("Earlier question"),)),
+        Message(Role.ASSISTANT, (ToolCallBlock("call_missing", "risk", {}),)),
+    )
+    responses.extend([sse(terminal()), sse(terminal())])
+    turn = replace(h.turn, history=history)
+    _ = [e async for e in h.runner.run(turn, h.ctx)]
+
+    direct = replace(
+        REQUEST,
+        messages=(
+            *REQUEST.messages,
+            history[1],
+            Message(
+                Role.USER,
+                (ToolResultBlock("call_missing", "No figures available.", is_error=True),),
+            ),
+        ),
+    )
+    _ = [e async for e in model.stream(direct)]
+    results = [
+        next(item["output"] for item in sent["input"] if item.get("type") == "function_call_output")
+        for sent in requests
+    ]
+    assert results[0].startswith("Tool call failed.\n")
+    assert results[1] == "Tool call failed.\nNo figures available."

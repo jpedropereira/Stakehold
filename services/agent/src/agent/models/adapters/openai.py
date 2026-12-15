@@ -8,7 +8,8 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, Literal
+from math import isfinite
+from typing import Any
 
 import anyio
 import httpx2
@@ -38,6 +39,7 @@ from openai import (
     AsyncOpenAI,
 )
 from openai.types import responses
+from openai.types.shared import ReasoningEffort
 from pydantic import BaseModel, ConfigDict
 
 logger = logging.getLogger("agent.models.openai")
@@ -54,15 +56,22 @@ _TRANSIENT_CODES = {
 class OpenAIOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    effort: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None = None
+    effort: ReasoningEffort = None
 
 
 def _input_items(request: ModelRequest, model_name: str) -> Iterator[dict[str, Any]]:
     for message in request.messages:
+        # A reasoning item needs its subsequent assistant output in the same step. A stored
+        # step can lose a call that was cut off or never executed.
+        pending_reasoning: list[dict[str, Any]] = []
         for block in message.content:
             if isinstance(block, TextBlock) and block.text:
+                yield from pending_reasoning
+                pending_reasoning.clear()
                 yield {"role": message.role.value, "content": block.text}
             elif isinstance(block, ToolCallBlock):
+                yield from pending_reasoning
+                pending_reasoning.clear()
                 yield {
                     "type": "function_call",
                     "call_id": block.id,
@@ -73,7 +82,9 @@ def _input_items(request: ModelRequest, model_name: str) -> Iterator[dict[str, A
                 yield {
                     "type": "function_call_output",
                     "call_id": block.call_id,
-                    "output": block.content,
+                    "output": (
+                        f"Tool call failed.\n{block.content}" if block.is_error else block.content
+                    ),
                 }
             elif isinstance(block, ReasoningBlock) and block.provider == _PROVIDER:
                 item = block.payload.get("item")
@@ -82,8 +93,9 @@ def _input_items(request: ModelRequest, model_name: str) -> Iterator[dict[str, A
                     and isinstance(item, Mapping)
                     and item.get("type") == "reasoning"
                     and item.get("encrypted_content")
+                    and item.get("status") in {None, "completed"}
                 ):
-                    yield dict(item)
+                    pending_reasoning.append(dict(item))
 
 
 class OpenAIChatModel:
@@ -338,6 +350,8 @@ def _is_refusal(item: responses.ResponseOutputItem) -> bool:
 
 
 def _arguments(value: str) -> dict[str, Any]:
+    if not value.strip():
+        return {}
     try:
         args = json.loads(value)
     except ValueError:
@@ -383,6 +397,15 @@ def _classify(exc: Exception) -> _Failure:
 
 
 def _retry_after(headers: Mapping[str, str]) -> float:
+    milliseconds = headers.get("retry-after-ms")
+    if milliseconds is not None:
+        try:
+            delay = float(milliseconds) / 1000
+        except ValueError:
+            pass
+        else:
+            if isfinite(delay) and delay >= 0:
+                return delay
     value = headers.get("retry-after")
     if value is None:
         return 0.0
