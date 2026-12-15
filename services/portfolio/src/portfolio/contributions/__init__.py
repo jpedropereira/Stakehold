@@ -1,0 +1,1 @@
+"""Read-time contribution calculations."""
