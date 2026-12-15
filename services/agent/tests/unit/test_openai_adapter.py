@@ -209,6 +209,14 @@ async def test_ordered_parallel_calls_and_persisted_replay(exchanges):
     build, requests, responses, _ = exchanges
     first = function("call_first", '{"window":"1Y"}')
     second = function("call_second", '{"window":"3Y"}')
+    message = {
+        "type": "message",
+        "id": "msg_3",
+        "role": "assistant",
+        "status": "completed",
+        "phase": "commentary",
+        "content": [{"type": "output_text", "text": "After the calls", "annotations": []}],
+    }
     responses.append(
         sse(
             item_done(0, REASONING),
@@ -221,30 +229,30 @@ async def test_ordered_parallel_calls_and_persisted_replay(exchanges):
             item_done(2, second),
             delta("After the calls", 3),
             item_done(1, first),
-            terminal(output=(REASONING, first, second)),
+            terminal(output=(REASONING, first, second, message)),
         )
     )
     model = build()
     events = [event async for event in model.stream(REQUEST)]
-    reasoning = next(event for event in events if isinstance(event, ReasoningBlock))
     calls = [
         ToolCall("call_first", "risk", {"window": "1Y"}),
         ToolCall("call_second", "risk", {"window": "3Y"}),
     ]
-    assert [event for event in events if not isinstance(event, UsageReport)] == [
-        reasoning,
+    assert [e for e in events if isinstance(e, (ToolCall, TextDelta, Stop))] == [
         *calls,
         TextDelta("After the calls"),
         Stop(StopReason.TOOL_USE, "resp_test", MODEL),
     ]
-    assistant = Message(
-        Role.ASSISTANT,
+    blocks = tuple(
         (
-            reasoning,
-            *(ToolCallBlock(c.id, c.name, c.args) for c in calls),
-            TextBlock("After the calls"),
-        ),
+            ToolCallBlock(e.id, e.name, e.args)
+            if isinstance(e, ToolCall)
+            else TextBlock(e.text) if isinstance(e, TextDelta) else e
+        )
+        for e in events
+        if isinstance(e, (ToolCall, TextDelta, ReasoningBlock))
     )
+    assistant = Message(Role.ASSISTANT, blocks)
     result = Message(
         Role.USER,
         (
@@ -263,7 +271,7 @@ async def test_ordered_parallel_calls_and_persisted_replay(exchanges):
         assert [event async for event in backend.stream(replay)]
     continuation, stored, switched = (request["input"] for request in requests[1:])
     assert continuation == stored
-    assert continuation[1] == REASONING
+    assert continuation[1:5] == [REASONING, first, second, message]
     assert [item.get("call_id") for item in continuation[2:7]] == [
         calls[0].id,
         calls[1].id,
@@ -272,7 +280,9 @@ async def test_ordered_parallel_calls_and_persisted_replay(exchanges):
         calls[1].id,
     ]
     assert continuation[5]["output"] == "labelled result 1"
-    assert switched == [item for item in stored if item.get("type") != "reasoning"]
+    assert all(item.get("type") != "reasoning" and "id" not in item for item in switched)
+    assert switched[1]["call_id"] == calls[0].id
+    assert switched[3] == {"role": "assistant", "content": "After the calls"}
 
 
 @pytest.mark.parametrize(
@@ -528,14 +538,22 @@ async def test_replay_keeps_reasoning_only_with_its_assistant_output(exchanges):
             "item": dict(REASONING, id="rs_trailing"),
         },
     )
+    original = {
+        "type": "message",
+        "id": "msg_kept",
+        "role": "assistant",
+        "status": "completed",
+        "content": [{"type": "output_text", "text": "Kept", "annotations": []}],
+    }
+    replay = ReasoningBlock("openai", {"model": MODEL, "item": original})
     messages = (
         *REQUEST.messages,
-        Message(Role.ASSISTANT, (unfinished, reasoning, TextBlock("Kept"), trailing)),
+        Message(Role.ASSISTANT, (unfinished, reasoning, TextBlock("Kept"), replay, trailing)),
         Message(Role.USER, (TextBlock("Next"),)),
     )
     responses.append(sse(terminal()))
     _ = [e async for e in build().stream(replace(REQUEST, messages=messages))]
-    assert requests[0]["input"][1:-1] == [REASONING, {"role": "assistant", "content": "Kept"}]
+    assert requests[0]["input"][1:-1] == [REASONING, original]
 
 
 @pytest.mark.parametrize("arguments", ["", " \t"])

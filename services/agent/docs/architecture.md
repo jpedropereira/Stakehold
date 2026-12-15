@@ -604,8 +604,8 @@ operator makes for them.
   return portfolio content only. `web`'s consent screen says this in plain words.
 - **Model switches reuse the conversation.** The turn records its actual model and continues
   replaying history under the existing context policy. Anthropic handles compatibility among
-  Claude models. OpenAI replays encrypted reasoning from the same configured model only.
-  Both adapters omit reasoning from other providers.
+  Claude models. OpenAI replays original Responses items and associated encrypted reasoning for
+  the same configured model. Both adapters omit reasoning from other providers.
 
 ## Personas
 
@@ -1386,7 +1386,7 @@ PD-27 adds `agent` to `scripts/stack.sh` and to the [smoke test](../../../docs/s
     `AGENT_POSTGRES_USER` / `AGENT_POSTGRES_PASSWORD` and `AGENT_CROSS_USER_POSTGRES_USER` /
     `AGENT_CROSS_USER_POSTGRES_PASSWORD`, pointed at `app-postgres:5432`.
   - The Phoenix API key in `OTEL_EXPORTER_OTLP_HEADERS` (built, PD-23), in `.env`: it's the
-    agent's own. OpenAI reads `OPENAI_API_KEY` when an OpenAI entry is first used.
+    agent's own. Startup checks `OPENAI_API_KEY` when a persona can select an OpenAI entry.
   - Phoenix's own secrets (`PHOENIX_SQL_DATABASE_URL`, `PHOENIX_SECRET`,
     `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD`) are not the agent's and never go in its `.env`,
     which is the agent containers' `env_file` and is loaded by every host-run `agent` command.

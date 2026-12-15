@@ -177,7 +177,12 @@ async def test_conformance(adapter, case, replay):
     calls = [(e.name, dict(e.args)) for e in content if isinstance(e, ToolCall)]
     assert tuple(calls) == expected.calls
     assert len({e.id for e in content if isinstance(e, ToolCall)}) == len(calls)
-    reasoning = [e for e in content if isinstance(e, ReasoningBlock)]
+    reasoning = [
+        e
+        for e in content
+        if isinstance(e, ReasoningBlock)
+        and (adapter != "openai" or e.payload["item"]["type"] == "reasoning")
+    ]
     assert len(reasoning) == expected.reasoning
     assert all(block.provider == adapter for block in reasoning)
 
@@ -207,11 +212,20 @@ async def test_a_failed_attempt_sends_no_content_before_a_retry(adapter, replay)
 async def test_a_reasoning_block_is_sent_back_unchanged(adapter, replay, exchange):
     first = await collect(replay(adapter, "reasoning").model)
     block = next(e for e in first.events if isinstance(e, ReasoningBlock))
+    replay_blocks = (block, TextBlock("Two funds."))
+    if adapter == "openai":
+        text = next(e for e in first.events if isinstance(e, TextDelta))
+        item = next(
+            e
+            for e in first.events
+            if isinstance(e, ReasoningBlock) and e.payload["item"]["type"] == "message"
+        )
+        replay_blocks = (block, TextBlock(text.text), item)
     follow_up = ModelRequest(
         system=REQUEST.system,
         messages=(
             *REQUEST.messages,
-            Message(Role.ASSISTANT, (block, TextBlock("Two funds."))),
+            Message(Role.ASSISTANT, replay_blocks),
             Message(Role.USER, (TextBlock("Which is riskier?"),)),
         ),
     )
@@ -221,6 +235,6 @@ async def test_a_reasoning_block_is_sent_back_unchanged(adapter, replay, exchang
 
     sent = r.transport.requests[0]
     if adapter == "openai":
-        assert sent["input"][1] == block.payload["item"]
+        assert sent["input"][1:3] == [block.payload["item"], item.payload["item"]]
     else:
         assert dict(block.payload) in sent["messages"][1]["content"]

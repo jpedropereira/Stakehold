@@ -59,25 +59,40 @@ class OpenAIOptions(BaseModel):
     effort: ReasoningEffort = None
 
 
+def _stored_item(block: object, model_name: str) -> Mapping[str, Any]:
+    if isinstance(block, ReasoningBlock) and block.provider == _PROVIDER:
+        item = block.payload.get("item")
+        if block.payload.get("model") == model_name and isinstance(item, Mapping):
+            return item
+    return {}
+
+
 def _input_items(request: ModelRequest, model_name: str) -> Iterator[dict[str, Any]]:
     for message in request.messages:
-        # A reasoning item needs its subsequent assistant output in the same step. A stored
-        # step can lose a call that was cut off or never executed.
         pending_reasoning: list[dict[str, Any]] = []
-        for block in message.content:
-            if isinstance(block, TextBlock) and block.text:
-                yield from pending_reasoning
+        for index, block in enumerate(message.content):
+            if isinstance(block, (TextBlock, ToolCallBlock)):
+                if isinstance(block, TextBlock):
+                    if not block.text:
+                        continue
+                    fallback = {"role": message.role.value, "content": block.text}
+                else:
+                    fallback = {
+                        "type": "function_call",
+                        "call_id": block.id,
+                        "name": block.name,
+                        "arguments": json.dumps(dict(block.args)),
+                    }
+                following = message.content[index + 1] if index + 1 < len(message.content) else None
+                original = _stored_item(following, model_name)
+                if _matches_output(block, original):
+                    yield from pending_reasoning
+                    yield dict(original)
+                else:
+                    # Older history, model switches, and history cuts can lack provider items.
+                    # Never attach reasoning to a reconstructed output item.
+                    yield fallback
                 pending_reasoning.clear()
-                yield {"role": message.role.value, "content": block.text}
-            elif isinstance(block, ToolCallBlock):
-                yield from pending_reasoning
-                pending_reasoning.clear()
-                yield {
-                    "type": "function_call",
-                    "call_id": block.id,
-                    "name": block.name,
-                    "arguments": json.dumps(dict(block.args)),
-                }
             elif isinstance(block, ToolResultBlock):
                 yield {
                     "type": "function_call_output",
@@ -86,16 +101,30 @@ def _input_items(request: ModelRequest, model_name: str) -> Iterator[dict[str, A
                         f"Tool call failed.\n{block.content}" if block.is_error else block.content
                     ),
                 }
-            elif isinstance(block, ReasoningBlock) and block.provider == _PROVIDER:
-                item = block.payload.get("item")
+            elif isinstance(block, ReasoningBlock):
+                item = _stored_item(block, model_name)
                 if (
-                    block.payload.get("model") == model_name
-                    and isinstance(item, Mapping)
-                    and item.get("type") == "reasoning"
+                    item.get("type") == "reasoning"
                     and item.get("encrypted_content")
                     and item.get("status") in {None, "completed"}
                 ):
                     pending_reasoning.append(dict(item))
+
+
+def _matches_output(block: TextBlock | ToolCallBlock, item: Mapping[str, Any]) -> bool:
+    if isinstance(block, ToolCallBlock):
+        return (
+            item.get("type") == "function_call"
+            and bool(item.get("id"))
+            and item.get("call_id") == block.id
+            and item.get("name") == block.name
+        )
+    return (
+        item.get("type") == "message"
+        and bool(item.get("id"))
+        and block.text
+        == "".join(part["text"] for part in item["content"] if part["type"] == "output_text")
+    )
 
 
 class OpenAIChatModel:
@@ -303,14 +332,20 @@ class _Attempt:
         if item is None:
             return
         if item.type == "reasoning" and item.encrypted_content:
-            yield ReasoningBlock(
-                _PROVIDER,
-                {"model": self.model_name, "item": item.model_dump(mode="json", exclude_none=True)},
-            )
-        elif item.type == "message" and not output.streamed_text:
-            for part in item.content:
-                if part.type == "output_text" and part.text:
-                    yield TextDelta(part.text)
+            yield self._remember(item)
+        elif item.type == "message":
+            text = "".join(part.text for part in item.content if part.type == "output_text")
+            if text and not output.streamed_text:
+                yield TextDelta(text)
+            if text and item.status == "completed" and not _is_refusal(item):
+                yield self._remember(item)
+
+    def _remember(self, item: responses.ResponseOutputItem) -> ReasoningBlock:
+        # Keep replay-only data after its normalized output, invisible to tools and SSE.
+        return ReasoningBlock(
+            _PROVIDER,
+            {"model": self.model_name, "item": item.model_dump(mode="json", exclude_none=True)},
+        )
 
     def stop_reason(self, response: responses.Response) -> StopReason:
         details = response.incomplete_details
@@ -341,6 +376,7 @@ class _Attempt:
                         raise _Failure("invalid_tool_arguments")
                     self.has_calls = True
                     yield ToolCall(item.call_id, item.name, _arguments(item.arguments))
+                    yield self._remember(item)
             else:
                 yield from self._completed_item(output)
 

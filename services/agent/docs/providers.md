@@ -135,20 +135,23 @@ sends to the context window.
   the runner's cost estimate before a call covers input only.
 
 **OpenAI Responses (PD-42).** The registered `openai` adapter uses the official async SDK and
-the app's lazy model cache. It reads `OPENAI_API_KEY` from the process environment when it builds
-a client. The app closes the client's pool on shutdown.
+the app's lazy model cache. Startup requires `OPENAI_API_KEY` when a persona can select an OpenAI
+entry. The adapter reads the key from the process environment when it builds a client. The app
+closes the client's pool on shutdown.
 
 - Requests use `store=false` and send the ordered input on every call. Instructions go in
   `instructions`. User text and tool results retain the assembler's labels. Calls and results
   share a `call_id`. Function schemas are sent with `strict=false` so tool input stays under the
   existing runner validation. Output caps follow the catalogue and request. The optional
-  `effort` option uses the SDK's documented values. Set it to a value supported by the model
-  in the entry. Failed tool results carry an explicit failure marker before their content.
-- An encrypted reasoning item is stored as opaque JSON with its requested model name. The adapter
-  replays the item in place for the same provider and model, including on tool continuations.
-  Replay skips incomplete items and items without subsequent assistant text or a retained call
-  in that step. The shared history-cut policy still applies. Text, calls and
-  results stay in the conversation across model switches.
+  `effort` option uses the SDK's documented values and requires `capabilities.reasoning: true`.
+  Set it to a value supported by the model in the entry. Failed tool results carry an explicit
+  failure marker before their content.
+- The adapter saves encrypted reasoning and original completed Responses message and function-call
+  items in the existing opaque replay payload. It preserves provider IDs, assistant phase, and item
+  order on continuation and stored replay. Original output items replay only alongside their
+  corresponding normalized text or call for the same model. Earlier history without original items,
+  cross-model history, and history cuts can still replay as normalized text, calls, and results.
+  Reasoning is omitted when its original following output is unavailable.
 - Text streams in output order. Parallel tool items are kept in provider output order even when
   argument fragments or completion events interleave. The final function item supplies the
   complete JSON arguments. Blank arguments mean an empty object. Tool calls are exposed only
