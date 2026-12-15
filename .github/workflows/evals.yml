@@ -1,0 +1,115 @@
+# Runs Pedro's `smoke` eval suite on a real model, on demand only (PD-19). The reasoning is in
+# services/agent-evals/docs/architecture.md, "When it runs"; the contract is checked by
+# services/agent-evals/tests/unit/test_ci_workflow.py.
+#
+# Why on demand: every run is paid for out of pocket (.claude/rules/cost.md), and real-model
+# answers vary from run to run, so this is never a push, schedule or per-commit check.
+#
+# Triggers:
+# - pull_request `labeled` with the `run-evals` label: one run per labelling. A later push to the
+#   PR doesn't run it again; the last step removes the label, so adding it again is how to rerun.
+# - workflow_dispatch: a run on any branch, by hand from the Actions tab.
+#
+# Why `pull_request`, never `pull_request_target`: the latter runs with secrets in the base repo's
+# context, which on a fork's PR would hand the key to code the fork wrote. Under `pull_request` a
+# fork's PR gets no secrets at all. Only people with triage access can add a label.
+#
+# The key: ANTHROPIC_API_KEY, a secret of the `evals` environment, so no other workflow or job can
+# read it. Use a dedicated key with a low monthly spend limit set in the Anthropic console. That
+# limit backs up the run's own --max-cost ceiling.
+#
+# Report only: the comparison with the committed baseline goes to the job summary but never fails
+# the job, because a non-deterministic suite would make a flaky gate.
+
+name: Evals
+
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: "How many times each case runs (the committed baseline used 3)"
+        type: number
+        default: 3
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-evals'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: evals
+    # One run per PR or branch at a time; a second labelling waits rather than cancelling a run
+    # already paid for.
+    concurrency:
+      group: evals-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write # only for removing the label
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.0.1
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras --dev
+
+      # Haiku at 3 repeats matches baselines/smoke.json, so the comparison is like for like.
+      # It costs about $0.03; the ceiling is a quarter of the CLI's default.
+      - name: Run the smoke suite
+        id: run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REPEATS: ${{ inputs.repeats || 3 }}
+        run: |
+          uv run --frozen --all-extras agent-evals run --suite smoke \
+            --model anthropic:claude-haiku-5-5 --repeats "$REPEATS" --max-cost 0.25 \
+            --out "$RUNNER_TEMP/evals" | tee "$RUNNER_TEMP/run-paths.txt"
+          echo "run_dir=$(head -n 1 "$RUNNER_TEMP/run-paths.txt")" >> "$GITHUB_OUTPUT"
+
+      - name: Add the run's summary to the job summary
+        if: always() && steps.run.outputs.run_dir != ''
+        env:
+          RUN_DIR: ${{ steps.run.outputs.run_dir }}
+        run: cat "$RUN_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Free: reads the report and the committed baseline only. Exits 1 on a regression, which
+      # marks the step but leaves the job green.
+      - name: Compare with the committed baseline
+        if: always() && steps.run.outputs.run_dir != ''
+        continue-on-error: true
+        env:
+          RUN_DIR: ${{ steps.run.outputs.run_dir }}
+        run: |
+          {
+            echo "## Compared with baselines/smoke.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          uv run --frozen --all-extras agent-evals compare "$RUN_DIR/smoke.json" \
+            > "$RUN_DIR/compare.txt" 2>&1 || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUN_DIR/compare.txt"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evals-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/evals/
+          if-no-files-found: warn
+
+      - name: Remove the run-evals label
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR" --remove-label run-evals

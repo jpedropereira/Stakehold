@@ -181,6 +181,35 @@ The voice suite's `greeting_only` case also fails `numeric_grounding` if the gra
 figure, even one sourced from the holdings preload. Its `tool_use` check forbids performance and
 risk calls. Review the reply for a brief greeting and an open offer to help.
 
+## Running in CI
+
+`.github/workflows/evals.yml` runs the `smoke` suite in GitHub Actions, never on its own:
+
+- **On a PR:** add the `run-evals` label. It runs once, on Haiku 5.5 at 3 repeats (about $0.03,
+  capped at $0.25), and removes the label when it ends. Pushing to the PR doesn't run it again;
+  add the label again for another run.
+- **By hand:** Actions → Evals → Run workflow, on any branch, with a number of repeats.
+
+The job summary shows `summary.md` and the comparison with `baselines/smoke.json`. The full
+reports are the run's artifact, `evals-smoke-<run id>`. A regression shows as a failed
+"Compare" step, but the job stays green: one run of a non-deterministic suite isn't a gate. Read
+the comparison yourself.
+
+A fork's PR gets no secrets, so a labelled run there can't reach the model and costs nothing.
+
+One-time setup, by the repo owner:
+
+1. In the Anthropic console, create a key used only for CI, in a workspace with a low monthly
+   spend limit.
+2. Create the `evals` environment and put the key in it:
+
+   ```bash
+   gh api -X PUT repos/jpedropereira/Stakehold/environments/evals
+   gh secret set ANTHROPIC_API_KEY --env evals
+   ```
+
+3. Create the label: `gh label create run-evals --description "Run the paid smoke eval suite"`.
+
 ## Baselines and comparing runs
 
 Each suite's baseline is committed in `baselines/<suite>.json`. It holds the pass rates of the

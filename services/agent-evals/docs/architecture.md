@@ -1,7 +1,7 @@
 # agent-evals architecture
 
-**Status: the harness, Pedro's suites, the voice judge and the pairwise voice judge are built
-(PD-16, PD-17, PD-18, PD-29).**
+**Status: the harness, Pedro's suites, the voice judge, the pairwise voice judge and the CI
+workflow are built (PD-16, PD-17, PD-18, PD-29, PD-19).**
 Built:
 
 - the synthetic worlds;
@@ -18,11 +18,12 @@ Built:
 - the committed baselines for all five suites, from one full run on Haiku 5.5 (PD-18). They
   replace the Sonnet ones from PD-17;
 - the pairwise voice judge, its labelled pairs and the `agent-evals calibrate-pairwise` and
-  `pairwise` commands, which compare the voice of two run reports (PD-29).
+  `pairwise` commands, which compare the voice of two run reports (PD-29);
+- the CI workflow, `.github/workflows/evals.yml`, which runs `smoke` on a PR label or by hand
+  (PD-19).
 
 Not built yet:
 
-- the CI workflow (PD-19);
 - the multi-model matrix loop.
 
 How a person runs a suite and reads its report is in [`../README.md`](../README.md). The harness,
@@ -425,7 +426,7 @@ The worlds:
 They're validated against the JSON Schema pydantic-evals generates, which needs our custom
 evaluator types passed in (`EVALUATOR_TYPES`). They're grouped into **suites**:
 
-- `smoke`: a handful of cases, quick and cheap, run on a PR when it's labelled;
+- `smoke`: a handful of cases, quick and cheap, run in CI on a PR labelled `run-evals`;
 - `core`: the full regression set, run by hand, e.g. before changing the default model (not
   written yet);
 - one suite per concern (`grounding`, `refusals`, `injection`, `voice`, `proposals`, …).
@@ -967,7 +968,21 @@ reports and the catalogue's pricing.
   hand (see "The pairwise judge").
 - **CI:** the `smoke` suite on **manual dispatch or a PR label**, never automatically on every
   push. It costs money, needs provider keys as CI secrets, and its non-determinism would make it
-  a flaky gate. The full `core` suite is run by hand, never on a schedule (see "Cost: kept low
+  a flaky gate. As built, `.github/workflows/evals.yml`:
+  - starts on `pull_request` `labeled` with `run-evals`, or on `workflow_dispatch`. A push to an
+    already-labelled PR doesn't start it. The workflow removes the label when it ends, so a rerun
+    is a deliberate relabel rather than a side effect of pushing;
+  - uses `pull_request`, never `pull_request_target`, which would run a fork's code with the
+    base repo's secrets. A fork's PR gets no secrets, so its run errors rather than spends;
+  - reads `ANTHROPIC_API_KEY` from the `evals` GitHub Environment, in the run step only. The key is
+    a dedicated one with a low spend limit in the Anthropic console, a ceiling outside the
+    harness that backs up `--max-cost`;
+  - runs Haiku 5.5 at 3 repeats, like `baselines/smoke.json`, so `compare` is like for like,
+    under a `--max-cost` of $0.25 (about $0.03 is expected);
+  - writes `summary.md` and the `compare` output to the job summary and uploads the run's
+    directory as an artifact. A regression marks the compare step but leaves the job green:
+    it's a report, not a gate, for the reason above. `tests/unit/test_ci_workflow.py` holds the
+    workflow to these points. The full `core` suite is run by hand, never on a schedule (see "Cost: kept low
   on purpose"). The fake-model harness
   smoke test (see "The tiers") is the exception: it's free and deterministic, and runs with the
   unit suite.
