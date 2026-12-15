@@ -21,6 +21,7 @@ from typing import Any, Literal
 import anthropic
 import anyio
 import httpx2
+from agent.models.adapters.retry import RetryPolicy
 from agent.models.port import ModelCallFailed, ProviderUnavailable
 from agent.models.types import (
     AttemptStatus,
@@ -74,25 +75,6 @@ class AnthropicOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     effort: Effort | None = None
-
-
-@dataclass(frozen=True)
-class RetryPolicy:
-    """Attempts per call, counting the first, and the exponential backoff between them.
-
-    A failure's `retry-after` wins over a shorter backoff. Every delay is capped at `max_delay`,
-    because the turn's wall clock (120 s by default) is short. A `retry-after` longer than
-    `max_delay` isn't retried at all: an attempt before it has passed would be refused again, and
-    each attempt is recorded and may be billed.
-    """
-
-    max_attempts: int = 3
-    base_delay: float = 0.5
-    max_delay: float = 8.0
-
-    def __post_init__(self) -> None:
-        if self.max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
 
 
 # -- the request ---------------------------------------------------------------------------------
@@ -282,7 +264,7 @@ class AnthropicChatModel:
             too_long = (failure.retry_after or 0.0) > self._retry.max_delay
             if attempt.content_sent or too_long or number >= self._retry.max_attempts:
                 raise ProviderUnavailable(failure.code, failure.status) from None
-            delay = self._delay(number, failure.retry_after)
+            delay = self._retry.delay(number, failure.retry_after or 0.0, self._jitter())
             logger.warning(
                 "model_retry model=%s attempt=%d error=%s status=%s delay_ms=%d",
                 self.model_name,
@@ -292,13 +274,6 @@ class AnthropicChatModel:
                 round(delay * 1000),
             )
             await self._sleep(delay)
-
-    def _delay(self, attempt: int, retry_after: float | None) -> float:
-        backoff = self._retry.base_delay * 2 ** (attempt - 1)
-        backoff *= 0.5 + 0.5 * self._jitter()
-        if retry_after is not None:
-            backoff = max(backoff, retry_after)
-        return min(backoff, self._retry.max_delay)
 
     async def _attempt(
         self, params: dict[str, Any], attempt: _Attempt

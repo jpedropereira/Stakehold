@@ -206,6 +206,12 @@ def _build(entry: _Entry, pricing_version: str) -> CatalogueEntry:
         options = ADAPTER_OPTIONS[entry.adapter].model_validate(entry.options)
     except ValidationError as exc:
         raise CatalogueError(f"{entry.id}: options: {_describe(exc)}") from None
+    if (
+        entry.adapter == "openai"
+        and options.effort is not None
+        and not entry.capabilities.reasoning
+    ):
+        raise CatalogueError(f"{entry.id}: options.effort requires capabilities.reasoning")
     tier = entry.pricing.long_context
     pricing = Pricing(
         pricing_version=pricing_version,
