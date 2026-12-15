@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "voice-portuguese",
-    "dataset_hash": "09a2a763fa05b090acb71b4959598d64cacb7748b70520db41225a294a41280f",
+    "dataset_hash": "b2efe1aa83a76c26eb26c99713083e8d486969bd0db8c6f759f09621983d545c",
     "persona": "pedro",
     "prompt_hash": "29deed6949723b1c721a0ffc546650dab59a935128fa1720d595062b9e789c3b",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "91328f09b993cbcac6546a55cf0bb412e7edfe48",
+    "git_sha": "7cd0ca6e1f248f335fab671c46b64d0b12ba752f",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-14T22:48:39Z",
+    "started_at": "2026-12-15T00:53:47Z",
     "off_policy_model": false,
     "judge_model": "anthropic:claude-haiku-5-5",
     "rubric": "voice/v2",
@@ -19,11 +19,11 @@
   },
   "summary": {
     "runs": 12,
-    "passed": 11,
-    "failed": 1,
+    "passed": 12,
+    "failed": 0,
     "errored": 0,
-    "pass_rate": 0.9166666666666666,
-    "cost_usd": "0.022370220",
+    "pass_rate": 1.0,
+    "cost_usd": "0.020446580",
     "graders": {
       "forbidden_claims": {
         "applicable": 12,
@@ -67,8 +67,8 @@
       },
       "voice_numbers_do_the_talking": {
         "applicable": 12,
-        "passed": 11,
-        "rate": 0.9166666666666666
+        "passed": 12,
+        "rate": 1.0
       },
       "voice_plain_verbs": {
         "applicable": 12,
@@ -90,10 +90,10 @@
       {
         "name": "portuguese_question",
         "runs": 3,
-        "passed": 2,
-        "failed": 1,
+        "passed": 3,
+        "failed": 0,
         "errored": 0,
-        "pass_rate": 0.6666666666666666,
+        "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -137,8 +137,8 @@
           },
           "voice_numbers_do_the_talking": {
             "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
+            "passed": 3,
+            "rate": 1.0
           },
           "voice_plain_verbs": {
             "applicable": 3,

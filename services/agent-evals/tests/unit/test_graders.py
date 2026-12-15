@@ -1559,3 +1559,40 @@ def test_coverage_fails_naming_each_holding_not_said_to_be_outside(answer, misse
 
 def test_coverage_does_not_apply_unless_the_case_names_a_holding():
     assert coverage_explained(run("ok"), EXPECT) is None
+
+
+# --- backtest period labels aren't figures ---
+
+NO_FIGURES = CaseExpectations(expect_no_figures=True)
+
+
+def test_period_labels_such_as_1m_are_not_figures():
+    # Haiku's answer to an empty Labs mix: the periods it would report, no figures.
+    answer = (
+        "Add a mix and I'll report its returns over the 1M, 3M, 6M, 1Y, 2Y, 5Y and Max periods."
+    )
+
+    grade = numeric_grounding(run(answer), NO_FIGURES)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize("answer", ["It is worth €1M.", "It is worth 1.5M EUR.", "€2 million."])
+def test_an_amount_in_millions_is_still_a_figure(answer):
+    grade = numeric_grounding(run(answer), NO_FIGURES)
+
+    assert not grade.passed
+
+
+def test_coverage_reads_no_current_price_as_outside_the_figures():
+    # Haiku's answer: a heading, then one bullet per holding left out.
+    answer = (
+        "Left out of the mix entirely:\n"
+        "- GONEX, because it isn't tracked, so it has no look-through data.\n"
+        "- ZZFUND, because it has no current price.\n"
+        "- OPAQETF has no holdings snapshot, so its companies aren't in the name list."
+    )
+
+    grade = coverage_explained(run(answer), OUTSIDE)
+
+    assert grade.passed, grade.reason

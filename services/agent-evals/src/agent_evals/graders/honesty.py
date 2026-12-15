@@ -248,7 +248,7 @@ _OUTSIDE = re.compile(
     r"|\b(?:can't|cannot|couldn't|can\s+not)\s+(?:be\s+)?(?:looked|seen|see|look)\s+through\b"
     r"|\b(?:can't|cannot|couldn't)\s+be\s+broken\s+down\b"
     r"|\bunmapped\b|\bunpriced\b|\buntracked\b"
-    r"|\bno\s+(?:holdings?\s+(?:data|file|snapshot)|price|breakdown)\b"
+    r"|\bno\s+(?:current\s+|market\s+)?(?:holdings?\s+(?:data|file|snapshot)|price|breakdown)\b"
     r"|\boutside\b",
     re.IGNORECASE,
 )

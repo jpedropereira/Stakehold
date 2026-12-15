@@ -126,6 +126,8 @@ def figures(text: str, language: ReplyLanguage = ReplyLanguage.ENGLISH) -> list[
         bare = not (match["pct"] or match["scale"] or money)
         if bare and end < len(text) and text[end].isalpha():
             continue  # a label such as 1Y
+        if match["scale"] == "M" and not money:
+            continue  # a backtest period such as 1M; a million is "€1M" or "1.5M EUR"
         duration = _DURATION.match(text, end) if bare else None
         scale = (match["scale"] or "").strip().lower()
         figure = _figure(match["num"], match["sign"], scale, bool(match["pct"]), money, portuguese)

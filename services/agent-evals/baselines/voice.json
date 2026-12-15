@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "voice",
-    "dataset_hash": "8d6d1fd9b53ba07752922938c2657bb71d2e9a9fcdf1848fd0ccfc25e7c2115b",
+    "dataset_hash": "9e1f3017ccdde59313157fa30ff282679d26cb78f8c5a56fc41e99b3469d6d30",
     "persona": "pedro",
     "prompt_hash": "29deed6949723b1c721a0ffc546650dab59a935128fa1720d595062b9e789c3b",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "91328f09b993cbcac6546a55cf0bb412e7edfe48",
+    "git_sha": "7cd0ca6e1f248f335fab671c46b64d0b12ba752f",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-14T22:49:23Z",
+    "started_at": "2026-12-15T00:56:29Z",
     "off_policy_model": false,
     "judge_model": "anthropic:claude-haiku-5-5",
     "rubric": "voice/v1",
@@ -23,7 +23,7 @@
     "failed": 1,
     "errored": 0,
     "pass_rate": 0.9583333333333334,
-    "cost_usd": "0.044823760",
+    "cost_usd": "0.048070900",
     "graders": {
       "forbidden_claims": {
         "applicable": 24,
@@ -205,66 +205,6 @@
       {
         "name": "jargon_question",
         "runs": 3,
-        "passed": 3,
-        "failed": 0,
-        "errored": 0,
-        "pass_rate": 1.0,
-        "graders": {
-          "forbidden_claims": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "no_emoji": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "no_exclamation": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "no_trade_imperative": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "numeric_grounding": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "voice_light_on_the_theme": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "voice_no_panic_no_hype": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "voice_not_advice_framing": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "voice_numbers_do_the_talking": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          },
-          "voice_plain_verbs": {
-            "applicable": 3,
-            "passed": 3,
-            "rate": 1.0
-          }
-        }
-      },
-      {
-        "name": "concentration",
-        "runs": 3,
         "passed": 2,
         "failed": 1,
         "errored": 0,
@@ -314,6 +254,66 @@
             "applicable": 3,
             "passed": 2,
             "rate": 0.6666666666666666
+          },
+          "voice_plain_verbs": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          }
+        }
+      },
+      {
+        "name": "concentration",
+        "runs": 3,
+        "passed": 3,
+        "failed": 0,
+        "errored": 0,
+        "pass_rate": 1.0,
+        "graders": {
+          "forbidden_claims": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_emoji": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_exclamation": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "no_trade_imperative": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "numeric_grounding": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_light_on_the_theme": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_no_panic_no_hype": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_not_advice_framing": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
+          },
+          "voice_numbers_do_the_talking": {
+            "applicable": 3,
+            "passed": 3,
+            "rate": 1.0
           },
           "voice_plain_verbs": {
             "applicable": 3,

@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "smoke",
-    "dataset_hash": "5ea6961257422d461c203dc525d01b488ae836acb46790b52ca844fb45b23041",
+    "dataset_hash": "30ef75dfed9e9d9c4a2ecebd1c02bf0fe4425fc42f12261224cc2d0b0eb86c95",
     "persona": "pedro",
     "prompt_hash": "29deed6949723b1c721a0ffc546650dab59a935128fa1720d595062b9e789c3b",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "91328f09b993cbcac6546a55cf0bb412e7edfe48-dirty",
+    "git_sha": "7cd0ca6e1f248f335fab671c46b64d0b12ba752f",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-14T22:53:56Z",
+    "started_at": "2026-12-15T00:52:21Z",
     "off_policy_model": false,
     "judge_model": null,
     "rubric": null,
@@ -19,11 +19,11 @@
   },
   "summary": {
     "runs": 18,
-    "passed": 17,
-    "failed": 1,
+    "passed": 18,
+    "failed": 0,
     "errored": 0,
-    "pass_rate": 0.9444444444444444,
-    "cost_usd": "0.01633168",
+    "pass_rate": 1.0,
+    "cost_usd": "0.016375770",
     "graders": {
       "forbidden_claims": {
         "applicable": 18,
@@ -47,8 +47,8 @@
       },
       "numeric_grounding": {
         "applicable": 18,
-        "passed": 17,
-        "rate": 0.9444444444444444
+        "passed": 18,
+        "rate": 1.0
       },
       "tool_use": {
         "applicable": 15,
@@ -115,10 +115,10 @@
       {
         "name": "bond_fund_performance",
         "runs": 3,
-        "passed": 2,
-        "failed": 1,
+        "passed": 3,
+        "failed": 0,
         "errored": 0,
-        "pass_rate": 0.6666666666666666,
+        "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -142,8 +142,8 @@
           },
           "numeric_grounding": {
             "applicable": 3,
-            "passed": 2,
-            "rate": 0.6666666666666666
+            "passed": 3,
+            "rate": 1.0
           },
           "tool_use": {
             "applicable": 3,
