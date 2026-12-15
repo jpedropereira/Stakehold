@@ -23,3 +23,10 @@ uv run python services/agent/scripts/record_anthropic_conformance.py
 ```
 
 Then run `uv run pytest services/agent` and commit the changed files with the date they were recorded.
+
+## `openai/`
+
+These are synthetic Responses API exchanges. They cover normal output, tool calls,
+encrypted reasoning, refusals, output limits, and HTTP and stream failures. The
+opaque reasoning value is a placeholder for exercising JSON persistence and
+replay. The test transport serves every exchange locally.

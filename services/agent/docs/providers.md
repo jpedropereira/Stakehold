@@ -32,8 +32,9 @@ are spent. They carry a code and an HTTP status, never the provider's message. A
 `Pricing` and `cost_usd` (`models/pricing.py`), and `ScriptedChatModel` (`models/scripted.py`).
 **Built (PD-13):** the `anthropic` adapter (`models/adapters/anthropic.py`), the adapter registry
 (`models/adapters/__init__.py`), the catalogue file and its loader (`config/models.yaml`,
-`models/catalogue.py`), and the conformance suite. **Not built:** the `openai` and local-runtime
-adapters (rollout steps 2 and 3).
+`models/catalogue.py`), and the conformance suite. **Built (PD-42):** the `openai` Responses
+adapter and its synthetic conformance fixtures. PD-43 supplies Pedro's selectable OpenAI models and pricing.
+The local-runtime adapter is still planned.
 
 **Reasoning blocks (PD-13).** Claude Sonnet 5.5, Haiku 5.5 and Opus 5.5 all think adaptively,
 and Opus 5.5 can't turn it off. Their thinking blocks are signed, must be sent back unchanged on
@@ -71,8 +72,8 @@ ways: request out, stream in. They own everything provider-specific:
 
 - the SDK client;
 - authentication;
-- the provider's tool-call wire format (Anthropic's `tool_use` content blocks vs OpenAI's
-  `tool_calls`);
+- the provider's tool-call wire format, such as Anthropic's `tool_use` blocks and
+  OpenAI Responses' `function_call` items;
 - reassembling streamed tool-call argument fragments into one parsed call;
 - mapping stop reasons and usage;
 - **retries with backoff on transient errors** (rate limits, 5xx, dropped streams before the
@@ -133,6 +134,29 @@ sends to the context window.
   allow 128K output tokens on one call, about $2.56 on Opus 5.5 against a $0.25 turn budget, and
   the runner's cost estimate before a call covers input only.
 
+**OpenAI Responses (PD-42).** The registered `openai` adapter uses the official async SDK and
+the app's lazy model cache. It reads `OPENAI_API_KEY` from the process environment when it builds
+a client. The app closes the client's pool on shutdown.
+
+- Requests use `store=false` and send the ordered input on every call. Instructions go in
+  `instructions`. User text and tool results retain the assembler's labels. Calls and results
+  share a `call_id`. Function schemas are sent with `strict=false` so tool input stays under the
+  existing runner validation. Output caps follow the catalogue and request. The optional
+  `effort` option controls reasoning depth on reasoning-capable entries.
+- An encrypted reasoning item is stored as opaque JSON with its requested model name. The adapter
+  replays the item in place for the same provider and model, including on tool continuations.
+  Other reasoning is omitted and the shared history-cut policy still applies. Text, calls and
+  results stay in the conversation across model switches.
+- Text streams in output order. Parallel tool items are kept in provider output order even when
+  argument fragments or completion events interleave. The final function item supplies the
+  complete JSON arguments. Tool calls are exposed only after a completed response. An output cap
+  or a refusal ends the step without executing pending calls.
+- The adapter reports each attempt and owns retries with the same backoff policy as Anthropic.
+  It closes every stream, including when a turn is cancelled. It subtracts cached input from total
+  input and records it as cache reads. Output already includes reasoning tokens. Responses usage
+  has no cache-write count. An abort keeps the latest reported counts, or zero when none arrived.
+  A typed failure exposes a sanitized code and optional HTTP status.
+
 **Model catalogue.** This is a config file, not code (`config/models.yaml`, loaded by
 `models/catalogue.py`). It maps a catalogue id (e.g. `anthropic:<model>`) to:
 
@@ -189,11 +213,9 @@ a checklist.
 1. `anthropic` (official `anthropic` SDK, async client).
 2. `openai` (official `openai` SDK).
 3. A local runtime. Both candidates, Ollama and LM Studio, document OpenAI-compatible HTTP
-   endpoints, so the expectation is that step 3 needs only catalogue entries pointing the
-   OpenAI-compatible adapter at a `base_url`. **That is an expectation to verify against each
-   runtime's docs and the conformance suite when step 3 starts, not a fact this design relies
-   on.** In particular, tool-call support and streaming tool-call fragments vary by runtime and
-   by model.
+   endpoints. Verify support for Responses, tool calling, and streaming in the conformance
+   suite when step 3 starts. Chat Completions compatibility alone does not establish Responses
+   compatibility.
 
 **No automatic cross-provider fallback.** If the configured provider is down, the turn fails
 with a typed `provider_unavailable` event. It doesn't retry on another provider. Silent fallback

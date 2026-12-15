@@ -359,7 +359,37 @@ ANTHROPIC_CASES = {
     "bad_request": [http(400, "invalid_request_error.json"), sse("plain_answer.sse")],
 }
 
-CONFORMANCE_CASES = {"anthropic": ANTHROPIC_CASES}
+OPENAI_CASES = {
+    **{
+        name: [sse(f"{name}.sse")]
+        for name in (
+            "plain_answer",
+            "one_tool_call",
+            "parallel_tool_calls",
+            "fragmented_tool_arguments",
+            "stop_by_length",
+            "refusal",
+            "reasoning",
+        )
+    },
+    "rate_limited_then_answers": [
+        http(429, "http_error.json", **{"retry-after": "2"}),
+        sse("plain_answer.sse"),
+    ],
+    "server_error_then_answers": [http(500, "http_error.json"), sse("plain_answer.sse")],
+    "overloaded_then_answers": [http(503, "http_error.json"), sse("plain_answer.sse")],
+    "connection_error_then_answers": [Exchange("connect_error"), sse("plain_answer.sse")],
+    "timeout_then_answers": [Exchange("timeout"), sse("plain_answer.sse")],
+    "overloaded_mid_stream_then_answers": [
+        sse("overloaded_mid_stream.sse"),
+        sse("plain_answer.sse"),
+    ],
+    "retries_exhausted": [http(503, "http_error.json")] * 3,
+    "dropped_after_text": [Exchange("drop", "partial_text.sse"), sse("plain_answer.sse")],
+    "bad_request": [http(400, "http_error.json"), sse("plain_answer.sse")],
+}
+
+CONFORMANCE_CASES = {"anthropic": ANTHROPIC_CASES, "openai": OPENAI_CASES}
 
 
 class _Dropped(httpx2.AsyncByteStream):
@@ -472,7 +502,33 @@ def _anthropic_replay(transport: ReplayTransport, sleeps: list[float], **overrid
     return AnthropicChatModel(**kwargs)
 
 
-_REPLAY_BUILDERS = {"anthropic": _anthropic_replay}
+def _openai_replay(transport: ReplayTransport, sleeps: list[float], **overrides) -> Any:
+    from agent.models.adapters.openai import OpenAIChatModel, OpenAIOptions
+    from openai import AsyncOpenAI
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    client = AsyncOpenAI(
+        api_key=FAKE_PROVIDER_KEY,
+        base_url="https://example.invalid/v1",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=transport),
+    )
+    kwargs = {
+        "model_name": "gpt-test",
+        "capabilities": DEFAULT_CAPABILITIES,
+        "options": OpenAIOptions(),
+        "default_max_output_tokens": 8_000,
+        "client": client,
+        "sleep": sleep,
+        "jitter": lambda: 1.0,
+    }
+    kwargs.update(overrides)
+    return OpenAIChatModel(**kwargs)
+
+
+_REPLAY_BUILDERS = {"anthropic": _anthropic_replay, "openai": _openai_replay}
 
 
 @pytest.fixture

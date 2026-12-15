@@ -28,7 +28,7 @@ from agent.models.types import (
 
 pytestmark = pytest.mark.anyio
 
-ADAPTERS = ["anthropic"]
+ADAPTERS = ["anthropic", "openai"]
 
 OK, ERROR = AttemptStatus.OK, AttemptStatus.ERROR
 
@@ -220,4 +220,7 @@ async def test_a_reasoning_block_is_sent_back_unchanged(adapter, replay, exchang
     [event async for event in r.model.stream(follow_up)]
 
     sent = r.transport.requests[0]
-    assert dict(block.payload) in sent["messages"][1]["content"]
+    if adapter == "openai":
+        assert sent["input"][1] == block.payload["item"]
+    else:
+        assert dict(block.payload) in sent["messages"][1]["content"]

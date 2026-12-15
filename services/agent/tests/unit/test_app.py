@@ -321,3 +321,35 @@ def test_health_is_503_when_the_database_is_unreachable(env):
 
     assert response.status_code == 503
     assert response.json() == {"status": "database_unreachable"}
+
+
+def test_openai_catalogue_entry_uses_the_app_cache_and_closes_on_shutdown(
+    env, monkeypatch, fake_provider_key
+):
+    from dataclasses import replace
+
+    from agent.models.adapters.openai import OpenAIOptions
+    from agent.models.catalogue import load_catalogue
+    from openai import AsyncOpenAI
+
+    catalogue = load_catalogue(load_settings().model_catalogue)
+    entry = replace(
+        catalogue.default,
+        id="openai:gpt-test",
+        adapter="openai",
+        provider="openai",
+        model_name="gpt-test",
+        options=OpenAIOptions(),
+    )
+    catalogue = replace(catalogue, entries={**catalogue.entries, entry.id: entry})
+    monkeypatch.setenv("OPENAI_API_KEY", fake_provider_key)
+    app = create_app(load_settings(), pool=FakePool(), catalogue=catalogue)
+
+    with TestClient(app):
+        model = app.state.chat.model_factory(entry)
+        assert app.state.chat.model_factory(entry) is model
+        assert isinstance(model.client, AsyncOpenAI)
+        assert model.client.max_retries == 0
+        assert not model.client.is_closed()
+
+    assert model.client.is_closed()
