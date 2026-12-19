@@ -1,7 +1,7 @@
 """The CI eval workflow runs only when someone asks for it (docs/architecture.md, "When it runs").
 
 Each run spends real money on a real model (`.claude/rules/cost.md`), so the workflow's triggers,
-its cost ceiling and where the provider key can reach are contract, checked here rather than
+its cost ceiling and how it signs in to the provider are contract, checked here rather than
 left to review. GitHub Actions has no local dry run, so this reads the workflow file itself.
 """
 
@@ -65,7 +65,7 @@ def test_a_pr_event_runs_only_for_the_eval_label(workflow):
     assert f"github.event.label.name == '{LABEL}'" in condition
 
 
-def test_the_key_comes_from_the_evals_environment(workflow):
+def test_it_runs_in_the_environment_the_federation_rule_trusts(workflow):
     assert smoke_job(workflow)["environment"] == "evals"
 
 
@@ -86,12 +86,35 @@ def test_its_ceiling_is_no_higher_than_the_default(workflow):
     assert 0 < ceiling <= DEFAULT_MAX_COST_USD
 
 
-def test_only_the_run_step_sees_the_provider_key(workflow):
-    holders = [s.get("name") for s in steps(workflow) if "ANTHROPIC_API_KEY" in str(s)]
+def test_no_stored_credential_is_used(workflow):
+    # A set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN would also outrank federation in the SDK.
+    assert "secrets." not in str(workflow)
+    assert "ANTHROPIC_API_KEY" not in str(workflow)
+    assert "ANTHROPIC_AUTH_TOKEN" not in str(workflow)
 
-    assert holders == [run_step(workflow)["name"]]
-    assert "ANTHROPIC_API_KEY" not in str(workflow.get("env", {}))
-    assert "ANTHROPIC_API_KEY" not in str(smoke_job(workflow).get("env", {}))
+
+def test_the_job_may_request_an_identity_token(workflow):
+    assert smoke_job(workflow)["permissions"]["id-token"] == "write"
+
+
+def test_the_run_step_signs_in_by_federation(workflow):
+    env = run_step(workflow)["env"]
+
+    assert env["ANTHROPIC_FEDERATION_RULE_ID"] == "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}"
+    assert env["ANTHROPIC_ORGANIZATION_ID"] == "${{ vars.ANTHROPIC_ORGANIZATION_ID }}"
+    assert env["ANTHROPIC_IDENTITY_TOKEN_FILE"]
+
+
+def test_the_identity_token_is_fetched_just_before_the_run(workflow):
+    # GitHub's token expires about 5 minutes after it's issued, so nothing slow may come between.
+    position = steps(workflow).index(run_step(workflow))
+
+    assert "ACTIONS_ID_TOKEN_REQUEST_URL" in steps(workflow)[position - 1]["run"]
+
+
+def test_a_failed_run_is_not_hidden_by_the_pipe_to_tee(workflow):
+    # GitHub's default shell has no pipefail; naming bash explicitly turns it on.
+    assert workflow["defaults"]["run"]["shell"] == "bash"
 
 
 def test_a_regression_against_the_baseline_does_not_fail_the_job(workflow):

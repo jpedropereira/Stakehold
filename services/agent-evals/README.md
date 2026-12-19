@@ -195,20 +195,32 @@ reports are the run's artifact, `evals-smoke-<run id>`. A regression shows as a 
 "Compare" step, but the job stays green: one run of a non-deterministic suite isn't a gate. Read
 the comparison yourself.
 
-A fork's PR gets no secrets, so a labelled run there can't reach the model and costs nothing.
+A fork's PR can't sign in to Anthropic, so a labelled run there fails and costs nothing.
 
 One-time setup, by the repo owner:
 
-1. In the Anthropic console, create a key used only for CI, in a workspace with a low monthly
-   spend limit.
-2. Create the `evals` environment and put the key in it:
+1. In the Claude Console, create a workspace for CI with a low monthly spend limit. Then go to
+   [Workload identity](https://platform.claude.com/keys/workload-identity) → Connect workload →
+   GitHub Actions, and create a rule for that workspace only. No API key is needed. Set:
+
+   - audience: `https://api.anthropic.com`
+   - subject: `repo:jpedropereira@84179710/Stakehold@1333573936:environment:evals`. This repo's
+     tokens carry GitHub's numeric ids, so the plain `repo:owner/name:…` form doesn't match.
+   - token lifetime: 1200 seconds, the job's timeout
+
+2. Create the `evals` environment and give it the rule's and the organization's ids, which aren't
+   secrets:
 
    ```bash
    gh api -X PUT repos/jpedropereira/Stakehold/environments/evals
-   gh secret set ANTHROPIC_API_KEY --env evals
+   gh variable set ANTHROPIC_FEDERATION_RULE_ID --env evals --body "fdrl_..."
+   gh variable set ANTHROPIC_ORGANIZATION_ID --env evals --body "<organization id>"
    ```
 
 3. Create the label: `gh label create run-evals --description "Run the paid smoke eval suite"`.
+
+If every case errors with a 401, the sign-in was refused. The Workload identity page's history tab
+usually gives the reason.
 
 ## Baselines and comparing runs
 

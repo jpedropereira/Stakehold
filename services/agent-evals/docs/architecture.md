@@ -967,16 +967,20 @@ reports and the catalogue's pricing.
   and `agent-evals calibrate-pairwise` calibrates the judge it uses; both are paid and started by
   hand (see "The pairwise judge").
 - **CI:** the `smoke` suite on **manual dispatch or a PR label**, never automatically on every
-  push. It costs money, needs provider keys as CI secrets, and its non-determinism would make it
+  push. It costs money, needs access to a provider from CI, and its non-determinism would make it
   a flaky gate. As built, `.github/workflows/evals.yml`:
   - starts on `pull_request` `labeled` with `run-evals`, or on `workflow_dispatch`. A push to an
     already-labelled PR doesn't start it. The workflow removes the label when it ends, so a rerun
     is a deliberate relabel rather than a side effect of pushing;
-  - uses `pull_request`, never `pull_request_target`, which would run a fork's code with the
-    base repo's secrets. A fork's PR gets no secrets, so its run errors rather than spends;
-  - reads `ANTHROPIC_API_KEY` from the `evals` GitHub Environment, in the run step only. The key is
-    a dedicated one with a low spend limit in the Anthropic console, a ceiling outside the
-    harness that backs up `--max-cost`;
+  - uses `pull_request`, never `pull_request_target`, which would run a fork's code in the
+    base repo's context. A fork's PR can't request an identity token, so it can't spend;
+  - signs in by **Workload Identity Federation**, not a stored API key, so there's no long-lived
+    credential to leak or rotate. The job asks GitHub for a signed identity token and the SDK
+    exchanges it for a short-lived Anthropic one. The federation rule trusts only this repo's
+    `evals` GitHub Environment. `agent`'s adapter needs no change: its client takes whatever
+    credential the environment gives, and an `ANTHROPIC_API_KEY` there would win over federation.
+    The rule's workspace has a low spend limit, a ceiling outside the harness that backs up
+    `--max-cost`, because federation protects the credential, not the spending;
   - runs Haiku 5.5 at 3 repeats, like `baselines/smoke.json`, so `compare` is like for like,
     under a `--max-cost` of $0.25 (about $0.03 is expected);
   - writes `summary.md` and the `compare` output to the job summary and uploads the run's

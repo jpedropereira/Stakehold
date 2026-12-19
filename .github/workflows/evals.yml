@@ -10,13 +10,15 @@
 #   PR doesn't run it again; the last step removes the label, so adding it again is how to rerun.
 # - workflow_dispatch: a run on any branch, by hand from the Actions tab.
 #
-# Why `pull_request`, never `pull_request_target`: the latter runs with secrets in the base repo's
-# context, which on a fork's PR would hand the key to code the fork wrote. Under `pull_request` a
-# fork's PR gets no secrets at all. Only people with triage access can add a label.
+# Why `pull_request`, never `pull_request_target`: the latter runs in the base repo's context,
+# which on a fork's PR would let code the fork wrote sign in to the provider. Under `pull_request`
+# a fork's PR can't request an identity token. Only people with triage access can add a label.
 #
-# The key: ANTHROPIC_API_KEY, a secret of the `evals` environment, so no other workflow or job can
-# read it. Use a dedicated key with a low monthly spend limit set in the Anthropic console. That
-# limit backs up the run's own --max-cost ceiling.
+# Signing in: Workload Identity Federation, so no Anthropic key is stored. GitHub signs a token
+# saying which repo and environment the job runs in, and the SDK exchanges it for a short-lived
+# Anthropic one. The federation rule trusts only this repo's `evals` environment. The two IDs are
+# variables of that environment; they aren't secrets. The workspace's low spend limit, set in the
+# Claude Console, backs up the run's own --max-cost ceiling.
 #
 # Report only: the comparison with the committed baseline goes to the job summary but never fails
 # the job, because a non-deterministic suite would make a flaky gate.
@@ -36,6 +38,12 @@ on:
 permissions:
   contents: read
 
+# Naming bash turns on pipefail, which the default shell lacks. Without it, a failed run piped to
+# `tee` would leave the job green.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   smoke:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-evals'
@@ -49,6 +57,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write # request the identity token the federation rule checks
       pull-requests: write # only for removing the label
 
     steps:
@@ -60,12 +69,24 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --all-extras --dev
 
+      # Last thing before the run: GitHub's token expires about 5 minutes after it's issued. The SDK
+      # exchanges it on the first model call for one that lasts as long as the rule allows, which
+      # should cover this job's timeout (20 minutes), since the file isn't refreshed.
+      - name: Fetch the GitHub identity token
+        run: |
+          umask 077
+          curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
+            | jq -er .value > "$RUNNER_TEMP/github-identity-token"
+
       # Haiku at 3 repeats matches baselines/smoke.json, so the comparison is like for like.
       # It costs about $0.03; the ceiling is a quarter of the CLI's default.
       - name: Run the smoke suite
         id: run
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/github-identity-token
           REPEATS: ${{ inputs.repeats || 3 }}
         run: |
           uv run --frozen --all-extras agent-evals run --suite smoke \
