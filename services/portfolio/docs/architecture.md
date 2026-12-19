@@ -345,6 +345,12 @@ module that calls data-store), and two small pure modules of its own rules, `iss
 **Built as of task 6** — `import_transactions`, `list_unmapped_instruments`, and the real
 `BROKER_PARSERS` registry replacing task 5's placeholder `KNOWN_BROKERS` tuple.
 
+**TA-5: account attribution for unmapped instruments.** The per-user report includes the
+owning account's label, unique within that user, alongside the identifier and broker.
+This lets web filter the existing report for an account or combine it for the portfolio view
+in one read. Resolution still uses broker-scoped symbol mappings and global ISIN mappings.
+The admin report continues to expose only identifiers and mapping scope across users.
+
 **Revised after task 6** — `add_account` no longer reads `BROKER_PARSERS` at all. The original
 version gated account creation on `broker in tuple(BROKER_PARSERS)`, which meant an install with
 no broker-parser plugins available (`BROKER_PARSERS` empty) could create *no* account at all —

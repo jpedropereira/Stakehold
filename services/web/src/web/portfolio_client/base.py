@@ -259,8 +259,10 @@ class TickerMapping:
 class UnmappedInstrument:
     kind: str
     identifier: str
-    # None for an ISIN: one ISIN mapping covers every broker, so the admin list doesn't split it.
+    # None for an ISIN in the admin list, where one mapping covers every broker.
     broker: str | None
+    # The per-user list identifies the owning account; the global admin list omits it.
+    account_label: str | None = None
 
 
 @dataclass(frozen=True)

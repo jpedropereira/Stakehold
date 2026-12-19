@@ -593,8 +593,10 @@ def test_holdings_page_degrades_when_returns_unavailable(client):
 # --- UI-7: instruments waiting for a ticker mapping, and freshness ---------------------------
 
 
-def _unmapped(identifier, broker="acme", kind="ISIN") -> UnmappedInstrument:
-    return UnmappedInstrument(kind=kind, identifier=identifier, broker=broker)
+def _unmapped(identifier, broker="acme", kind="ISIN", account_label="main") -> UnmappedInstrument:
+    return UnmappedInstrument(
+        kind=kind, identifier=identifier, broker=broker, account_label=account_label
+    )
 
 
 def _mapping_notice(html):
@@ -615,14 +617,18 @@ def test_mapping_notice_is_a_warning_banner(client):
     assert re.search(r'<div id="unmapped-notice">\s*<div class="banner" data-kind="warning">', html)
 
 
-def test_holdings_page_lists_instruments_waiting_for_a_mapping_at_this_broker(client):
+def test_holdings_page_lists_only_this_accounts_instruments(client):
     test_client, _, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
     fake_portfolio.list_positions_result = [_position()]
+    fake_portfolio.list_accounts_result.append(
+        Account(id=2, account_label="savings", broker="acme", created_at="2026-01-01T00:00:00Z")
+    )
     fake_portfolio.list_unmapped_instruments_result = [
         _unmapped("IE00B4L5Y983"),
         _unmapped("SGLD", kind="SYMBOL"),
-        _unmapped("US0000000001", broker="globex"),
+        _unmapped("SGLD", kind="SYMBOL", account_label="savings"),
+        _unmapped("US0000000001", account_label="savings"),
     ]
 
     response = test_client.get("/accounts/holdings", params={"account": "main"})
@@ -633,6 +639,13 @@ def test_holdings_page_lists_instruments_waiting_for_a_mapping_at_this_broker(cl
     assert '<span class="mono">SYMBOL SGLD</span>' in notice
     assert "US0000000001" not in response.text
     assert "They appear as holdings once mapped." in notice
+
+    savings = _mapping_notice(
+        test_client.get("/accounts/holdings", params={"account": "savings"}).text
+    )
+    assert "US0000000001" in savings
+    assert "SGLD" in savings
+    assert "IE00B4L5Y983" not in savings
 
 
 def test_holdings_page_shows_the_mapping_notice_with_no_holdings_yet(client):
@@ -676,7 +689,7 @@ def test_holdings_page_mapping_notice_links_an_admin_to_the_mappings_page(client
 def test_holdings_page_has_no_mapping_notice_when_everything_is_mapped(client):
     test_client, _, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
-    fake_portfolio.list_unmapped_instruments_result = [_unmapped("X", broker="globex")]
+    fake_portfolio.list_unmapped_instruments_result = [_unmapped("X", account_label="savings")]
 
     response = test_client.get("/accounts/holdings", params={"account": "main"})
 
@@ -698,8 +711,8 @@ def test_holdings_page_degrades_when_unmapped_instruments_unavailable(client):
     assert _holding_cells(response.text, "AAPL")[3] == '<span class="mono">€1,600.00</span>'
 
 
-def test_holdings_page_shows_no_mapping_notice_when_the_broker_is_unknown(client):
-    # The account list failed, so the header degraded and the broker can't be matched.
+def test_holdings_page_shows_no_mapping_notice_when_the_account_is_unknown(client):
+    # The account list failed, so the header cannot confirm the account.
     test_client, _, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
     fake_portfolio.list_accounts_error = PortfolioUnavailable("boom")

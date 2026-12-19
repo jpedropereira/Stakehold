@@ -237,9 +237,15 @@ def _opt_status(body: dict, key: str) -> str | None:
     return value
 
 
-def _unmapped_instrument(item: dict) -> UnmappedInstrument:
+def _unmapped_instrument(item: dict, *, account_scoped: bool = False) -> UnmappedInstrument:
+    account_label = item["account_label"] if account_scoped else None
+    if account_scoped and not isinstance(account_label, str):
+        raise TypeError("account_label is not a string")
     return UnmappedInstrument(
-        kind=item["kind"], identifier=item["identifier"], broker=item["broker"]
+        kind=item["kind"],
+        identifier=item["identifier"],
+        broker=item["broker"],
+        account_label=account_label,
     )
 
 
@@ -851,7 +857,9 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         try:
-            return [_unmapped_instrument(item) for item in _json_body(response)]
+            return [
+                _unmapped_instrument(item, account_scoped=True) for item in _json_body(response)
+            ]
         except (KeyError, TypeError) as exc:
             raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
 

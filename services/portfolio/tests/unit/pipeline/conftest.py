@@ -118,7 +118,14 @@ class FakeTransactionsRepo:
             account = self._accounts_repo.get_by_id(txn.account_id)
             if account is None or account.user_id != user_id:
                 continue
-            pairs.add((txn.instrument_identifier_kind, txn.instrument_identifier, account.broker))
+            pairs.add(
+                (
+                    txn.instrument_identifier_kind,
+                    txn.instrument_identifier,
+                    account.broker,
+                    account.account_label,
+                )
+            )
         return sorted(pairs)
 
     def list_distinct_instruments_all(self, conn):

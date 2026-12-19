@@ -1316,7 +1316,7 @@ def fakes():
             )
 
         async def list_unmapped_instruments(self, *, user_id):
-            return [UnmappedInstrument("ISIN", "IE00B4L5Y983", None)]
+            return [UnmappedInstrument("ISIN", "IE00B4L5Y983", "acme", "main")]
 
         async def list_all_unmapped_instruments(self):
             return [

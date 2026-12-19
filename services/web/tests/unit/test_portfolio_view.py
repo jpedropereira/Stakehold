@@ -23,7 +23,7 @@ from web.portfolio_view import (
     summarize_accounts,
     summarize_latest_returns,
     unmapped_across_brokers,
-    unmapped_for_broker,
+    unmapped_for_account,
 )
 
 
@@ -594,33 +594,35 @@ def test_build_holdings_empty_inputs():
     assert build_holdings([], [_latest("AAPL", "1", "1")]) == []
 
 
-# --- unmapped_for_broker (UI-7) ----------------------------------------------------------
+# --- unmapped_for_account (UI-7) ----------------------------------------------------------
 
 
-def _unmapped(identifier: str, broker: str, kind: str = "ISIN") -> UnmappedInstrument:
-    return UnmappedInstrument(kind=kind, identifier=identifier, broker=broker)
+def _unmapped(identifier: str, account_label: str, kind: str = "ISIN") -> UnmappedInstrument:
+    return UnmappedInstrument(
+        kind=kind, identifier=identifier, broker="acme", account_label=account_label
+    )
 
 
-def test_unmapped_for_broker_keeps_only_the_accounts_broker_sorted():
+def test_unmapped_for_account_keeps_only_the_account_sorted():
     unmapped = [
-        _unmapped("SGLD", "acme", kind="SYMBOL"),
-        _unmapped("IE00B4L5Y983", "globex"),
-        _unmapped("IE00BK5BQT80", "acme"),
+        _unmapped("SGLD", "main", kind="SYMBOL"),
+        _unmapped("IE00B4L5Y983", "savings"),
+        _unmapped("IE00BK5BQT80", "main"),
     ]
 
-    assert unmapped_for_broker(unmapped, "acme") == [
-        _unmapped("IE00BK5BQT80", "acme"),
-        _unmapped("SGLD", "acme", kind="SYMBOL"),
+    assert unmapped_for_account(unmapped, "main") == [
+        _unmapped("IE00BK5BQT80", "main"),
+        _unmapped("SGLD", "main", kind="SYMBOL"),
     ]
 
 
-def test_unmapped_for_broker_with_nothing_unmapped():
-    assert unmapped_for_broker([], "acme") == []
+def test_unmapped_for_account_with_nothing_unmapped():
+    assert unmapped_for_account([], "main") == []
 
 
-def test_unmapped_for_broker_with_no_known_broker_shows_nothing():
-    # The account header degraded and the broker isn't known: no guess across brokers.
-    assert unmapped_for_broker([_unmapped("IE00B4L5Y983", "acme")], None) == []
+def test_unmapped_for_account_with_no_known_account_shows_nothing():
+    # The account header degraded and the account could not be confirmed.
+    assert unmapped_for_account([_unmapped("IE00B4L5Y983", "main")], None) == []
 
 
 # --- summarize_accounts (UI-11) ----------------------------------------------------------

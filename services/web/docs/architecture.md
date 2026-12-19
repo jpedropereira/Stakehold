@@ -350,13 +350,11 @@ out of that one. All four count as part of this document under `.claude/rules/ar
     row, and is shown as a notice under the Holdings heading instead. The notice shows even with
     zero holdings, which is exactly the case that used to look like a bug. It comes from
     `portfolio`'s per-user `GET /instruments/unmapped`, fetched as the page's fourth concurrent
-    call and filtered by `portfolio_view.unmapped_for_broker` to the account's broker. Admins get
-    a link to `/admin/mappings`; everyone else is told an admin needs to map them.
-    **Known sharp edge:** that list says which *broker* an instrument came through, not which
-    account. Two accounts at the same broker therefore each show the other's unmapped
-    instruments. The fix is a per-account unmapped endpoint in `portfolio`, deferred because
-    this UI chunk adds no `portfolio` endpoints. When the account header degraded and the broker
-    is unknown, no notice is shown rather than a guess.
+    call and filtered by `portfolio_view.unmapped_for_account` to the account label (TA-5).
+    Since labels are unique within a user, accounts at the same broker have independent notices.
+    The portfolio view deduplicates the same report by kind and identifier. Admins get a link
+    to `/admin/mappings`; everyone else is told an admin needs to map them. When the account
+    header cannot confirm the account, the account notice is omitted.
   - A plain freshness line ("Prices update daily; returns are recalculated a few times a day.")
     sits next to "Prices as of" and in the no-history empty state. It names no interval because
     the refresh period is `portfolio`'s config (`PORTFOLIO_RETURNS_REFRESH_SECONDS`), not
