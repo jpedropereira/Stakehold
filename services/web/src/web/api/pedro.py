@@ -126,13 +126,14 @@ def _conversation_id(raw: str) -> str | None:
         return None
 
 
-async def _known_tickers(portfolio_client: PortfolioClient) -> frozenset[str]:
-    """The tickers the renderer puts in mono. Optional: without them, figures are still mono."""
+async def _known_tickers(portfolio_client: PortfolioClient) -> frozenset[str] | None:
+    """The tracked tickers: the renderer puts them in mono, and a Labs edit is checked against
+    them. None when they can't be loaded: figures are still mono, and any ticker passes."""
     try:
         return frozenset(await portfolio_client.list_tickers())
     except PortfolioClientError as exc:
-        logger.warning("pedro: ticker list unavailable, rendering without it: %s", exc)
-        return frozenset()
+        logger.warning("pedro: ticker list unavailable, going on without it: %s", exc)
+        return None
 
 
 def _turn_views(turns: tuple[Turn, ...], tickers: frozenset[str]) -> list[TurnView]:
@@ -233,8 +234,8 @@ async def _loaded_body(
     finally:
         if consent_read is not None:
             consent_read.cancel()  # Does nothing once it's finished.
-    tickers = await _known_tickers(portfolio_client) if detail and detail.turns else frozenset()
-    turns = _turn_views(detail.turns, tickers) if detail else []
+    tickers = await _known_tickers(portfolio_client) if detail and detail.turns else None
+    turns = _turn_views(detail.turns, tickers or frozenset()) if detail else []
     return _body_context(detail=detail, turns=turns, consent_off=consent_off, **context)
 
 
@@ -351,7 +352,7 @@ async def _turn(
     *,
     conversation_id: str | None,
     text: str,
-    context: dict[str, Any] | None,
+    page_path: str,
 ) -> AsyncIterator[tuple[str, str]]:
     """One message's (event, data) pairs: ("notice", kind) when no answer could start, else
     the conversation's id, the user's message, then the answer (pedro_stream.answer_events).
@@ -370,7 +371,9 @@ async def _turn(
         logger.warning("pedro: no delegated token: %s", exc)
         yield "notice", "unavailable"
         return
-    fragments = _Fragments(macros, await _known_tickers(portfolio_client))
+    tickers = await _known_tickers(portfolio_client)
+    fragments = _Fragments(macros, tickers or frozenset())
+    context = page_context(page_path, tickers)
     logger.info("pedro: sending a message (%d characters).", len(text))
     try:
         # A second attempt only when agent no longer has the conversation the page held.
@@ -475,7 +478,7 @@ async def pedro_message(
         macros,
         conversation_id=known_conversation,
         text=text,
-        context=page_context(page_path),
+        page_path=page_path,
     )
 
     if streamed:

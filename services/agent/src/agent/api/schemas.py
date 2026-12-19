@@ -45,7 +45,9 @@ _ParamValue = (
     | Annotated[float, Field(allow_inf_nan=False)]
     | bool
 )
-_Ticker = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")]
+# Every symbol data-store can track (its ticker_onboarding.py): `^GSPC` and `EURUSD=X` too, since
+# Labs backtests them and web sends what Labs backtests.
+_Ticker = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9.\-=^]{1,20}$")]
 _Weight = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 
 

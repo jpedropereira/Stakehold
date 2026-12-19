@@ -533,8 +533,9 @@ context (`architecture.md`, "Context assembly"):
   - On Labs, the mix it backtests, so Pedro's backtest is the one on the page: the edit when it
     passes Labs' checks, otherwise the mix the table kept showing (`last_*`), otherwise an empty
     mix, since Labs then shows no backtest. The default view sends no mix: it's the holdings,
-    which Pedro reads himself. Labs' check against the tracked tickers needs a call this doesn't
-    make, so an untracked ticker passes here and `portfolio` reports it in the backtest.
+    which Pedro reads himself. The edit's tickers are checked against the tracked list, as on
+    Labs. The message already fetches that list to render the answer, so it costs no extra
+    call. If it can't be loaded, any ticker passes, as on Labs.
 - **Where it comes from.**
   - In the panel: a hidden `page` field. The script sets it from `location` at send time, so a
     section swap that pushed a new URL (UX-10) is reflected.

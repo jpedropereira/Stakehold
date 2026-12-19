@@ -12,7 +12,7 @@ import pytest
 from web.pedro_context import page_context
 
 _PARAM_KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-_TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")
+_TICKER = re.compile(r"^[A-Z0-9.\-=^]{1,20}$")
 
 
 @pytest.mark.parametrize("page", ["/", "/accounts", "/glossary", "/tickers", "/risk/concentration"])
@@ -219,3 +219,36 @@ def test_every_context_fits_agents_schema(page):
     assert all(
         _TICKER.match(t) and math.isfinite(w) and w > 0 for t, w in context.get("mix", {}).items()
     )
+
+
+_TRACKED = ["VWCE.DE", "IWDA.AS", "^GSPC", "EURUSD=X"]
+
+
+def test_an_edit_with_an_untracked_ticker_sends_the_mix_labs_still_shows():
+    page = f"/labs?ticker=NOPE&weight=60&ticker=VWCE.DE&weight=40{_LAST}"
+
+    assert page_context(page, _TRACKED)["mix"] == {"IWDA.AS": 75.0, "VWRL.AS": 25.0}
+
+
+def test_without_the_tracked_list_any_ticker_passes_as_on_labs():
+    assert page_context("/labs?ticker=NOPE&weight=60", None)["mix"] == {"NOPE": 60.0}
+
+
+def test_an_empty_tracked_list_is_not_an_unavailable_one():
+    assert page_context("/labs?ticker=VWCE.DE&weight=60", [])["mix"] == {}
+
+
+def test_index_and_currency_tickers_are_sent():
+    """Every symbol data-store can track (`^`, `=`, up to 20 characters)."""
+    page = "/labs?ticker=%5Egspc&weight=60&ticker=EURUSD%3DX&weight=40"
+
+    assert page_context(page, _TRACKED)["mix"] == {"^GSPC": 60.0, "EURUSD=X": 40.0}
+
+
+@pytest.mark.parametrize("weight", ["1e1000000", "1e999999", "1e-1000010"])
+def test_a_weight_too_large_or_small_to_compute_is_an_error_not_a_crash(weight):
+    page = f"/labs?ticker=VWCE.DE&weight={weight}{_LAST}"
+
+    assert page_context(page)["mix"] == {"IWDA.AS": 75.0, "VWRL.AS": 25.0}
+    last = f"/labs?ticker=&weight=1&last_ticker=VWCE.DE&last_weight={weight}"
+    assert page_context(last)["mix"] == {}

@@ -124,10 +124,10 @@ done and how volatile it has been. Slice 2 waited on `portfolio` serving the hol
   the edit when it passes Labs' checks; otherwise the mix the table kept showing; otherwise an
   empty mix, when Labs shows no backtest (every row cleared, or an edit with errors and no
   earlier mix). On the default view there's no mix, and `get_backtest` reads the holdings mix,
-  which is the same one the page shows. One difference remains: Labs also checks tickers
-  against the tracked list, which `web`'s page context doesn't fetch. An edit with an untracked
-  ticker shows the earlier mix on the page, while Pedro backtests the edit, and `portfolio`
-  reports that ticker as `not_tracked`. `get_risk` and
+  which is the same one the page shows. `web` checks the edit's tickers against the tracked list,
+  as Labs does, and the schema takes every symbol `data-store` can track (`^GSPC`, `EURUSD=X`).
+  If the list can't be loaded, any ticker passes on both, and `portfolio` reports an untracked
+  one as `not_tracked`. `get_risk` and
   `get_concentration` always use the holdings mix: the risk pages send no mix.
 
 **Arguments.** These are validated against each tool's pydantic model, with `extra="forbid"`:
@@ -194,7 +194,9 @@ values.
     - `left_out_by_look_through`: sent, but left out (not tracked, or its lookup failed), with
       the others rescaled without it;
     - `included_unmapped`: in the denominator, but not broken down. It's one `unmapped:` bucket
-      in every dimension, and not among the names.
+      in every dimension except trading currency, and not among the names. Trading currency is
+      the holding's own listing currency, which `portfolio` knows without a holdings file, so
+      it counts there (as `unknown` if it isn't known).
     The `denominator` sentence is fixed text, so the model reads the rule rather than inferring
     it from the coverage keys.
   - *Names.* Each name's `sources` are the held tickers it comes through: the stock itself when

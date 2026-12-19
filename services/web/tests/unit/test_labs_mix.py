@@ -259,3 +259,12 @@ def test_an_empty_mix_is_valid_with_nothing_to_send():
     assert checked.valid
     assert checked.assets == ()
     assert checked.total == Decimal("0")
+
+
+@pytest.mark.parametrize("weight", ["1e1000000", "1e400", "1e-400", "1e-1000010"])
+def test_a_weight_outside_a_floats_range_is_an_error_not_a_crash(weight):
+    checked = check_mix([MixRow("AAPL", weight), MixRow("VWCE.DE", "50")], None)
+
+    assert not checked.valid
+    assert checked.rows[0].weight_error is not None
+    assert checked.total == Decimal("0.5")

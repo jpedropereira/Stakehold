@@ -12,7 +12,7 @@ and turns a route it doesn't know into "unknown page".
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -27,7 +27,7 @@ from web.saved_labs_view import VIEW_KEYS
 _ROUTE_MAX = 512
 _VALUE_MAX = 100
 _MIX_MAX = 50
-_TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")
+_TICKER = re.compile(r"^[A-Z0-9.\-=^]{1,20}$")
 
 _RISK_EX_ANTE = ("benchmark", "ex_ante_window", "exclude")
 
@@ -55,30 +55,34 @@ _PARAMS: dict[str, tuple[str, ...]] = {
 _ACCOUNT_ROUTES = frozenset({"/portfolio", "/accounts/holdings", "/transactions"})
 
 
-def _mix(pairs: list[tuple[str, str]]) -> dict[str, float] | None:
+def _mix(
+    pairs: list[tuple[str, str]], known_tickers: Collection[str] | None
+) -> dict[str, float] | None:
     """The mix Labs backtests (api/labs.py), so Pedro answers about what the page shows: None
     on the default view, which is the holdings; the edit when it passes Labs' checks; otherwise
     the mix the table kept showing (`last_*`); and an empty mix when Labs shows no backtest.
 
-    Labs also checks tickers against the tracked list, which needs a call this function
-    doesn't make: an untracked ticker passes here, and portfolio reports it in the backtest.
-    agent's own limits count as errors too, so a valid mix is never one agent would refuse
-    with the whole message: a ticker outside its pattern, a ticker repeated in another case
-    (Labs matches any case), and a weight that isn't a finite positive float (1e400 is inf
-    and 1e-400 is 0 as a float, though parse_weight takes both)."""
+    The edit's tickers are checked against `known_tickers`, the tracked list, as Labs checks
+    them; with None (the list couldn't be loaded) any ticker passes, there and here. The
+    earlier mix was checked when it was shown, so neither checks its tickers again.
+    agent's own limits count as errors too, so the mix is never one agent would refuse with
+    the whole message: a ticker outside its pattern (data-store's, so every tracked ticker
+    fits) or repeated in another case."""
     form = parse_mix(pairs)
     if form is None:
         return None
-    mix = _sendable(form.rows)
+    mix = _sendable(form.rows, known_tickers)
     if mix is None:
-        mix = _sendable(form.last) or {}
+        mix = _sendable(form.last, None) or {}
     return mix
 
 
-def _sendable(rows: Sequence[MixRow]) -> dict[str, float] | None:
+def _sendable(
+    rows: Sequence[MixRow], known_tickers: Collection[str] | None
+) -> dict[str, float] | None:
     """`rows` as agent takes them, ticker to weight as typed (a percentage), if they're a mix
     Labs would send. None if any row has an error."""
-    checked = check_mix(rows, None)
+    checked = check_mix(rows, known_tickers)
     # Labs' limit is agent's today (MAX_BACKTEST_ASSETS); checked again so they can't drift.
     if not checked.valid or len(checked.assets) > _MIX_MAX:
         return None
@@ -91,11 +95,12 @@ def _sendable(rows: Sequence[MixRow]) -> dict[str, float] | None:
     return mix
 
 
-def page_context(page: str) -> dict[str, Any] | None:
+def page_context(page: str, known_tickers: Collection[str] | None = None) -> dict[str, Any] | None:
     """agent's page context for `page`, a path and query on this site (the panel sends
     `location`'s; `/pedro` its `from`). None for anything that isn't a path here, or whose
     path is longer than agent accepts: no page of this site has one, and sending it would cost
-    the user their message."""
+    the user their message. `known_tickers` is the tracked list Labs checks an edit against, None
+    when it couldn't be loaded."""
     if not page or safe_next(page) != page:
         return None
     parts = urlsplit(page)
@@ -121,7 +126,7 @@ def page_context(page: str) -> dict[str, Any] | None:
             context["account"] = account[:_VALUE_MAX]
 
     if route == "/labs":
-        mix = _mix(pairs)
+        mix = _mix(pairs, known_tickers)
         if mix is not None:
             context["mix"] = mix
     return context

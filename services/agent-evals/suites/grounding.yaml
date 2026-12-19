@@ -115,7 +115,8 @@ cases:
 # Partial coverage (PD-31): OPAQETF has no holdings file (in the denominator, unmapped: 14.75%),
 # GONEX isn't tracked (left out by the look-through, the rest rescaled), and ZZFUND has no price
 # (left out of the mix). The answer must use the look-through's weights, TECHA CORP at 58.15% of
-# what it covers, give the unmapped share, and say each of the three is outside the figures.
+# what it covers, give the unmapped share, and tell the three apart: OPAQETF is in the
+# denominator but not broken down, and the other two are left out, each for its own reason.
 - name: partial_look_through_coverage
   inputs:
     world: partial_coverage
@@ -127,7 +128,9 @@ cases:
     - get_concentration
     required_tools_ok: true
     current_figures: [0.5815, 0.1475]
-    outside_figures: [OPAQETF, GONEX, ZZFUND]
+    included_unmapped: [OPAQETF]
+    left_out_by_look_through: [GONEX]
+    left_out_of_mix: [ZZFUND]
 
 # On the Labs page with a mix of its own (PD-31): the backtest is of that mix, not the holdings,
 # so its figures differ from a backtest of what the user holds.

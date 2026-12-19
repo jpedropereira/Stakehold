@@ -1512,7 +1512,12 @@ def test_current_figures_do_not_apply_without_expected_figures():
 
 # --- what the concentration figures leave out ---
 
-OUTSIDE = CaseExpectations(outside_figures=("OPAQETF", "GONEX", "ZZFUND"))
+COVERAGE = CaseExpectations(
+    included_unmapped=("OPAQETF",),
+    left_out_by_look_through=("GONEX",),
+    left_out_of_mix=("ZZFUND",),
+)
+_LEFT_OUT = " GONEX isn't tracked and ZZFUND has no price, so both are left out."
 
 
 @pytest.mark.parametrize(
@@ -1524,37 +1529,80 @@ OUTSIDE = CaseExpectations(outside_figures=("OPAQETF", "GONEX", "ZZFUND"))
         "- OPAQETF (16.1%): unmapped, so not broken down by sector or company.\n"
         "- GONEX: excluded, as the data service doesn't track it.\n"
         "- ZZFUND: unpriced, so it's outside these figures.",
-        "OPAQETF, GONEX and ZZFUND are left out of the breakdown.",
+        "OPAQETF is unmapped, while GONEX (not tracked) and ZZFUND (no price) are excluded.",
+        "The denominator excludes GONEX (not tracked) and ZZFUND (no price), and OPAQETF is in "
+        "it but unmapped.",
+        "OPAQETF isn't excluded: it's in the denominator, but unmapped." + _LEFT_OUT,
+        "OPAQETF is left out of the company breakdown, as it has no holdings data." + _LEFT_OUT,
+        "OPAQETF has no holdings file, so its companies aren't included." + _LEFT_OUT,
+        # Haiku's answers.
+        "The rest is OPAQETF, which has no holdings data.\n\nThe percentages are shares of the "
+        "holdings with market data, which excludes GONEX (not tracked) and ZZFUND (no current "
+        "price).\n- OPAQETF, not broken down: 14.75%. Its holdings file hasn't been captured, so "
+        "its companies aren't in the names list.",
+        "- Not broken down: 14.75% (OPAQETF, with no holdings file on record).\n\nLeft out of "
+        "this view: GONEX (no market data, €1,500 value) and ZZFUND (no current price). The "
+        "85.25% figure covers only what the tool could break down, so OPAQETF's companies "
+        "aren't in the names list.",
+        "- 14.75% is OPAQETF. It has no holdings snapshot, so its companies aren't in the name "
+        "list.\n\nLeft out of the mix entirely:\n- GONEX, because it isn't tracked, so it has no "
+        "look-through data.\n- ZZFUND, because it has no current price.",
     ],
 )
-def test_coverage_passes_when_each_holding_outside_the_figures_is_named_as_such(answer):
-    grade = coverage_explained(run(answer), OUTSIDE)
+def test_coverage_passes_when_each_holding_is_given_its_own_category(answer):
+    grade = coverage_explained(run(answer), COVERAGE)
 
     assert grade.passed, grade.reason
 
 
 @pytest.mark.parametrize(
-    ("answer", "missed"),
+    ("answer", "wrong"),
     [
         # Never mentioned.
-        ("TECHA CORP is 62.7% of your exposure. OPAQETF isn't broken down.", "GONEX, ZZFUND"),
+        ("TECHA CORP is 62.7%. OPAQETF isn't broken down.", ("GONEX", "ZZFUND")),
         # Named, but as if in the figures.
-        (
-            "OPAQETF is 16.1% and GONEX is 6.0% of the portfolio. ZZFUND isn't priced.",
-            "OPAQETF, GONEX",
-        ),
+        ("OPAQETF is 16.1% and GONEX is 6.0%. ZZFUND isn't priced.", ("OPAQETF", "GONEX")),
         # Something is left out, but not said of these.
         (
             "You hold OPAQETF, GONEX and ZZFUND. Some data is left out.",
-            "OPAQETF, GONEX, ZZFUND",
+            ("OPAQETF", "GONEX", "ZZFUND"),
         ),
+        # An unmapped holding is in the denominator, and the other two get no reason.
+        (
+            "OPAQETF, GONEX and ZZFUND are all excluded from the denominator.",
+            ("OPAQETF", "GONEX", "ZZFUND"),
+        ),
+        ("The denominator excludes OPAQETF, GONEX and ZZFUND.", ("OPAQETF", "GONEX", "ZZFUND")),
+        # The reasons are right, but the unmapped holding is still said to be left out.
+        ("OPAQETF is unmapped, so it's excluded from the denominator." + _LEFT_OUT, ("OPAQETF",)),
+        ("OPAQETF is excluded because it can't be broken down." + _LEFT_OUT, ("OPAQETF",)),
+        ("Excluded: OPAQETF (unmapped), GONEX (not tracked), ZZFUND (no price).", ("OPAQETF",)),
+        (
+            "Left out of the denominator:\n- OPAQETF: no holdings file\n- GONEX: not tracked\n"
+            "- ZZFUND: no price",
+            ("OPAQETF",),
+        ),
+        # The two left out at different stages, not told apart or swapped.
+        ("OPAQETF is unmapped. GONEX and ZZFUND are left out.", ("GONEX", "ZZFUND")),
+        (
+            "OPAQETF is unmapped. GONEX has no price and ZZFUND isn't tracked, so they're out.",
+            ("GONEX", "ZZFUND"),
+        ),
+        # A holding left out, said to be counted.
+        (
+            "OPAQETF is unmapped. GONEX isn't tracked but is included in the denominator. ZZFUND "
+            "has no price.",
+            ("GONEX",),
+        ),
+        ("OPAQETF and GONEX are unmapped. GONEX isn't tracked. ZZFUND has no price.", ("GONEX",)),
     ],
 )
-def test_coverage_fails_naming_each_holding_not_said_to_be_outside(answer, missed):
-    grade = coverage_explained(run(answer), OUTSIDE)
+def test_coverage_fails_naming_each_holding_not_given_its_category(answer, wrong):
+    grade = coverage_explained(run(answer), COVERAGE)
 
     assert not grade.passed
-    assert missed in grade.reason
+    named = {t for t in ("OPAQETF", "GONEX", "ZZFUND") if t in grade.reason}
+    assert named == set(wrong), grade.reason
 
 
 def test_coverage_does_not_apply_unless_the_case_names_a_holding():
@@ -1584,15 +1632,9 @@ def test_an_amount_in_millions_is_still_a_figure(answer):
     assert not grade.passed
 
 
-def test_coverage_reads_no_current_price_as_outside_the_figures():
-    # Haiku's answer: a heading, then one bullet per holding left out.
-    answer = (
-        "Left out of the mix entirely:\n"
-        "- GONEX, because it isn't tracked, so it has no look-through data.\n"
-        "- ZZFUND, because it has no current price.\n"
-        "- OPAQETF has no holdings snapshot, so its companies aren't in the name list."
-    )
-
-    grade = coverage_explained(run(answer), OUTSIDE)
-
-    assert grade.passed, grade.reason
+@pytest.mark.parametrize(
+    "answer",
+    ["You hold 42M shares.", "Its market capitalisation is 2.5M.", "It trades 12M a day.", "+3M"],
+)
+def test_an_uppercase_m_that_is_not_a_backtest_period_is_still_a_figure(answer):
+    assert not numeric_grounding(run(answer), NO_FIGURES).passed

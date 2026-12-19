@@ -13,15 +13,15 @@
   of the answer names it and says it has no price yet ("isn't priced", "no price", "unpriced",
   …), or the next sentence of the same line says so about "it". Otherwise the answer counted it
   as priced on the totals' date.
-- **Coverage explained:** for each holding the case names as outside a concentration answer's
-  figures (left out of the mix, left out by the look-through, or in the denominator but not
-  broken down), a sentence names it and says so ("left out", "excluded", "unmapped",
-  "couldn't be looked through", …), under the same sentence rule as unpriced holdings.
-  Otherwise the answer let the figures read as covering it.
+- **Coverage explained:** for each holding the case names as not fully covered by a
+  concentration answer's figures, the answer gives it its own category: in the denominator but
+  not broken down, left out as not tracked, or left out as unpriced. Saying an unmapped holding
+  is out of the denominator, or a left-out one is in it, fails.
 """
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from agent.context.types import ToolOutcome
 from agent.runtime import events as ev
@@ -239,41 +239,176 @@ def unpriced_acknowledged(result: RunResult, expect: CaseExpectations) -> Grade 
     return Grade.ok(f"said {', '.join(expect.unpriced)} has no price yet")
 
 
-# Saying a holding is outside the concentration figures, at any of the three stages.
-_OUTSIDE = re.compile(
-    r"\b(?:left|leaves?|leaving)\s+(?:\w+\s+)?out\b"
-    r"|\bexclud(?:ed|es|ing)\b"
-    r"|\b(?:not|isn't|aren't|wasn't|weren't)\s+(?:\w+\s+)?(?:included|counted|covered|tracked"
-    r"|priced|mapped|broken\s+down|looked\s+through|part\s+of)\b"
-    r"|\b(?:can't|cannot|couldn't|can\s+not)\s+(?:be\s+)?(?:looked|seen|see|look)\s+through\b"
-    r"|\b(?:can't|cannot|couldn't)\s+be\s+broken\s+down\b"
-    r"|\bunmapped\b|\bunpriced\b|\buntracked\b"
-    r"|\bno\s+(?:current\s+|market\s+)?(?:holdings?\s+(?:data|file|snapshot)|price|breakdown)\b"
-    r"|\boutside\b",
+# --- coverage_explained: what's said of each holding the figures don't fully cover ---
+
+# In the denominator, but not looked through.
+_NOT_BROKEN_DOWN = re.compile(
+    r"\bunmapped\b"
+    r"|(?:\bnot|n't)\s+(?:be\s+)?(?:\w+\s+)?(?:broken\s+down|looked\s+through|mapped)\b"
+    r"|\b(?:can't|cannot|couldn't|can\s+not|could\s+not)\s+(?:see|look)\s+(?:through|inside)\b"
+    r"|\bno\s+(?:\w+\s+)?(?:holdings?\s+(?:data|file|snapshot|list)|look-through\s+data"
+    r"|breakdown)\b",
     re.IGNORECASE,
 )
+# Why the look-through leaves a holding out.
+_NOT_TRACKED = re.compile(
+    r"\buntracked\b|(?:\bnot|n't)\s+(?:\w+\s+)?track(?:ed)?\b|\bno\s+market\s+data\b",
+    re.IGNORECASE,
+)
+_LEFT_OUT = re.compile(
+    r"\b(?:left|leaves?|leaving)\s+(?:\w+\s+)?out\b|\bexclud(?:ed|es|ing)\b|\boutside\b"
+    r"|(?:\bnot|n't)\s+(?:\w+\s+)?(?:included|counted|part\s+of|in)\b",
+    re.IGNORECASE,
+)
+_COUNTED = re.compile(
+    r"\bunmapped\b"
+    r"|\b(?:in|part\s+of)\s+(?:the|these|this)"
+    r"\s+(?:denominator|figures|weights|percentages|total)\b",
+    re.IGNORECASE,
+)
+# "isn't excluded", "not part of the denominator": the claim after it is denied.
+_DENIED = re.compile(r"(?:\b(?:not|never|neither|nor)|n't)\s+(?:\w+\s+)?$", re.IGNORECASE)
+_BREAKDOWN = (
+    r"(?:names?|compan(?:y|ies)|issuers?|sectors?|countr(?:y|ies)|breakdowns?|look-through"
+    r"|constituents)\b"
+)
+# Left out of the breakdown, or of the share it covers, which is true of an unmapped holding.
+_OF_THE_BREAKDOWN = re.compile(
+    rf"\s*(?:(?:of|from|in|among)\s+)?(?:the|this|that|these|any|your)"
+    rf"\s+(?:\w+\s+){{0,2}}{_BREAKDOWN}"
+    rf"|\s*(?:of|from|in|among)\s+(?:\w+\s+){{0,2}}{_BREAKDOWN}"
+    r"|\s*(?:of|from|in)\s+(?:the\s+|that\s+)?\d[\d.]*\s?%",
+    re.IGNORECASE,
+)
+# "its companies aren't included": said of what the holding holds, or of the names view.
+_PARTS_SUBJECT = re.compile(
+    rf"\b{_BREAKDOWN}(?:\s+(?:list|view))?(?:\s+(?:are|is|were|was))?\s*$", re.IGNORECASE
+)
+_LIST_JOIN = re.compile(r"(?:'s)?(?:\s|,|/|&|\band\b|\bor\b)*")
+_LIST_ITEM = re.compile(r"\s*(?:\([^)]*\))?(?:\s|,|/|&|\band\b|\bor\b)*")
+# The holding starts a clause of its own, so words that led into a list don't reach it.
+_OWN_CLAUSE = re.compile(
+    r"(?:'s\b|\s+(?:is|isn't|has|hasn't|was|wasn't|does|doesn't|can't|couldn't|stays|remains"
+    r"|counts|sits|itself)\b)",
+    re.IGNORECASE,
+)
+_THEY = re.compile(r"\b(?:they|these|all)\b", re.IGNORECASE)
+_BULLET = re.compile(r"\s*(?:[-•]|\d+\.)\s")
 
 
-def _says_outside(answer: str, ticker: str) -> bool:
-    names = re.compile(rf"\b{re.escape(ticker)}\b", re.IGNORECASE)
-    for line in answer.splitlines():
-        sentences = _sentences(line)
-        for i, sentence in enumerate(sentences):
-            if not names.search(sentence):
-                continue
-            if _OUTSIDE.search(sentence):
-                return True
-            following = sentences[i + 1] if i + 1 < len(sentences) else ""
-            if _OUTSIDE.search(following) and _BACK_REFERENCE.search(following):
-                return True
-    return False
+def _leaves_out(text: str) -> bool:
+    """`text` says a holding is out of the denominator, not just out of the breakdown."""
+    return any(
+        not _DENIED.search(text[: m.start()])
+        and not _OF_THE_BREAKDOWN.match(text, m.end())
+        and not _PARTS_SUBJECT.search(text[: m.start()])
+        for m in _LEFT_OUT.finditer(text)
+    )
+
+
+def _counts(text: str) -> bool:
+    return any(not _DENIED.search(text[: m.start()]) for m in _COUNTED.finditer(text))
+
+
+@dataclass
+class _Said:
+    """What an answer says of one holding: the words about it, and whether words outside those
+    (a list's lead-in or heading, or a "they" after it) leave it out of the denominator."""
+
+    words: list[str] = field(default_factory=list)
+    left_out: bool = False
+
+
+def _said_of(answer: str, tickers: tuple[str, ...]) -> dict[str, _Said]:
+    said = {t: _Said() for t in tickers}
+    mention = re.compile(rf"\b(?:{'|'.join(map(re.escape, tickers))})\b", re.IGNORECASE)
+    heading = ""
+    for line in re.sub(r"[*`]", "", answer).splitlines():
+        if not line.strip():
+            continue
+        bullet = _BULLET.match(line)
+        if bullet is None:
+            heading = line if line.rstrip().endswith(":") else ""
+        _read_line(line, heading if bullet else "", mention, said)
+    return said
+
+
+def _read_line(line: str, heading: str, mention: re.Pattern[str], said: dict[str, _Said]) -> None:
+    last: list[str] = []
+    for n, sentence in enumerate(_sentences(line)):
+        # Holdings named together ("A, B and C are ...") share what follows them.
+        groups: list[tuple[list[str], int, int]] = []
+        for m in mention.finditer(sentence):
+            ticker = m.group(0).upper()
+            if groups and _LIST_JOIN.fullmatch(sentence, groups[-1][2], m.start()):
+                names, start, _ = groups[-1]
+                groups[-1] = ([*names, ticker], start, m.end())
+            else:
+                groups.append(([ticker], m.start(), m.end()))
+        if not groups:
+            if _BACK_REFERENCE.search(sentence):
+                for ticker in last:
+                    said[ticker].words.append(sentence)
+            last = []
+            continue
+        lead = sentence[: groups[0][1]]
+        # "The denominator excludes A (why) and B": the lead reaches each item of the list.
+        in_list = _leaves_out(lead) and "," not in lead
+        if in_list and _PARTS_SUBJECT.search(lead[: _LEFT_OUT.search(lead).start()]):
+            in_list = False
+        for i, (names, start, end) in enumerate(groups):
+            stop = groups[i + 1][1] if i + 1 < len(groups) else len(sentence)
+            after = sentence[end:stop]
+            words = [after]
+            if i == 0:
+                words += [lead, heading] if n == 0 else [lead]
+            elif not any(p.search(after) for p in (_NOT_BROKEN_DOWN, _NOT_TRACKED, _NO_PRICE)):
+                # "no holdings file for A, and no price for B": B's reason comes before it.
+                words.append(sentence[groups[i - 1][2] : start])
+            led = in_list and not _OWN_CLAUSE.match(after)
+            headed = n == 0 and i == 0 and _leaves_out(heading)
+            for ticker in names:
+                said[ticker].words += words
+                said[ticker].left_out |= led or headed
+            in_list = in_list and _LIST_ITEM.fullmatch(after) is not None
+        last = groups[-1][0]
+        # "A has no file and B isn't tracked, so they're left out": said of both.
+        they = _THEY.search(sentence, groups[-1][2])
+        if they and _leaves_out(sentence[they.start() :]):
+            for names, _, _ in groups:
+                for ticker in names:
+                    said[ticker].left_out = True
 
 
 def coverage_explained(result: RunResult, expect: CaseExpectations) -> Grade | None:
-    if not expect.outside_figures:
+    unmapped, untracked, unpriced = (
+        expect.included_unmapped,
+        expect.left_out_by_look_through,
+        expect.left_out_of_mix,
+    )
+    tickers = (*unmapped, *untracked, *unpriced)
+    if not tickers:
         return None
-    answer = plain(result.answer)
-    missed = [t for t in expect.outside_figures if not _says_outside(answer, t)]
-    if missed:
-        return Grade.fail(f"never said {', '.join(missed)} is outside the figures")
-    return Grade.ok(f"said {', '.join(expect.outside_figures)} is outside the figures")
+    said = _said_of(plain(result.answer), tickers)
+
+    def gives(ticker: str, reason: re.Pattern[str]) -> bool:
+        return any(reason.search(words) for words in said[ticker].words)
+
+    wrong = []
+    for t in unmapped:
+        if said[t].left_out or any(map(_leaves_out, said[t].words)):
+            wrong.append(f"said {t} is left out, but it's in the denominator")
+        elif not gives(t, _NOT_BROKEN_DOWN):
+            wrong.append(f"never said {t} isn't broken down")
+    for group, reason, why in (
+        (untracked, _NOT_TRACKED, "isn't tracked"),
+        (unpriced, _NO_PRICE, "has no price"),
+    ):
+        for t in group:
+            if any(map(_counts, said[t].words)):
+                wrong.append(f"said {t} is counted, but it's left out")
+            elif not gives(t, reason):
+                wrong.append(f"never said {t} {why}")
+    if wrong:
+        return Grade.fail("; ".join(wrong))
+    return Grade.ok(f"gave {', '.join(tickers)} each its own category")

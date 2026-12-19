@@ -309,3 +309,10 @@ async def test_a_worst_case_result_fits_the_cap_labelled(payloads, tool_ctx):
     if result.truncated:
         top = result.content["names"]
         assert top["omitted"] == 25 - len(top["top"])
+
+
+def test_the_description_says_trading_currency_has_no_unmapped_bucket():
+    """portfolio counts an unmapped holding's own listing currency there (calculator.py)."""
+    description = GetConcentration.description
+
+    assert "unmapped bucket of every dimension except trading currency" in description
