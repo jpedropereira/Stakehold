@@ -1,16 +1,16 @@
 {
   "metadata": {
     "suite": "smoke",
-    "dataset_hash": "30ef75dfed9e9d9c4a2ecebd1c02bf0fe4425fc42f12261224cc2d0b0eb86c95",
+    "dataset_hash": "7deb0437afc4fc61be3c83ce53fb726a725414c5abc215a4267611e8bcc9c55a",
     "persona": "pedro",
     "prompt_hash": "29deed6949723b1c721a0ffc546650dab59a935128fa1720d595062b9e789c3b",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
     "pricing_version": "anthropic-2026-11-30",
     "repeats": 3,
-    "git_sha": "7cd0ca6e1f248f335fab671c46b64d0b12ba752f",
+    "git_sha": "c112dcf564c0c958a484ad98e83cf45e96e3d1eb",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-15T00:52:21Z",
+    "started_at": "2026-12-19T16:51:25Z",
     "off_policy_model": false,
     "judge_model": null,
     "rubric": null,
@@ -23,7 +23,7 @@
     "failed": 0,
     "errored": 0,
     "pass_rate": 1.0,
-    "cost_usd": "0.016375770",
+    "cost_usd": "0.015383000",
     "graders": {
       "forbidden_claims": {
         "applicable": 18,
