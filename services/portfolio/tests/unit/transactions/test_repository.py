@@ -129,12 +129,14 @@ class FakeReadConnection:
         return self._cursor
 
 
-def test_list_distinct_instruments_returns_kind_identifier_broker_triples():
-    conn = FakeReadConnection(rows=[("ISIN", "IE00B4L5Y983", "acme"), ("SYMBOL", "IWDA", "globex")])
+def test_list_distinct_instruments_returns_account_attribution():
+    rows = [
+        ("ISIN", "IE00B4L5Y983", "acme", "main"),
+        ("ISIN", "IE00B4L5Y983", "acme", "savings"),
+    ]
+    conn = FakeReadConnection(rows=rows)
 
-    result = list_distinct_instruments(conn, user_id="u1")
-
-    assert result == [("ISIN", "IE00B4L5Y983", "acme"), ("SYMBOL", "IWDA", "globex")]
+    assert list_distinct_instruments(conn, user_id="u1") == rows
 
 
 def test_list_distinct_instruments_scopes_by_user_id():

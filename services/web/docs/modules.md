@@ -84,7 +84,7 @@ change.
   `positions_rebuild`/`returns_rebuild` to `TransactionWriteResult`. They are `None` when an
   older response lacks them, so a version skew degrades the banner rather than failing the
   write. UI-7 also added `list_unmapped_instruments` (the per-user `GET /instruments/unmapped`),
-  which reuses `UnmappedInstrument`. UI-14 changed `list_brokers` to return `Broker`
+  which reuses `UnmappedInstrument` and requires its account label (TA-5). UI-14 changed `list_brokers` to return `Broker`
   dataclasses (a key plus its import kinds) and added `import_cashflow`, which shares
   `import_transactions`' multipart upload helper. Unlike UI-7's optional fields, a `/brokers`
   response in the old bare-string shape is raised as `PortfolioUnavailable` rather than
@@ -154,7 +154,7 @@ change.
 - `portfolio_view.py` (task 12) — pure, I/O-free reshaping of what `routes.py` fetches for
   `GET /accounts/holdings`: `filter_open_positions`, `aggregate_portfolio_returns`, and (UI-6)
   `summarize_latest_returns` and `build_holdings` with its `HoldingRow`, and (UI-7)
-  `unmapped_for_broker` (see "Key decisions"), and (UI-11) `summarize_accounts` with its
+  `unmapped_for_account` (TA-5, see "Key decisions"), and (UI-11) `summarize_accounts` with its
   `AccountOverview`, for `GET /`, and (PF-4) `build_portfolio_holdings` (weight over priced
   rows only) and `unmapped_across_brokers`, and (PF-6)
   `build_portfolio_chart_payload`, for `GET /portfolio`. No FastAPI/httpx dependency, tested in isolation, mirroring how `portfolio`'s own

@@ -246,6 +246,10 @@ class UnmappedInstrumentResponse(BaseModel):
     broker: str
 
 
+class AccountUnmappedInstrumentResponse(UnmappedInstrumentResponse):
+    account_label: str
+
+
 class UnmappedInstrumentAnyBrokerResponse(BaseModel):
     """The admin's cross-user view: an ISIN carries no broker, since one mapping covers them all."""
 

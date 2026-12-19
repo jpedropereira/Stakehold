@@ -13,11 +13,11 @@ from uuid import UUID
 from portfolio.transactions.base import CanonicalTransaction
 
 _DISTINCT_INSTRUMENTS_SQL = """
-    SELECT DISTINCT t.instrument_identifier_kind, t.instrument_identifier, a.broker
+    SELECT DISTINCT t.instrument_identifier_kind, t.instrument_identifier, a.broker, a.account_label
     FROM transactions t
     JOIN accounts a ON a.id = t.account_id
     WHERE a.user_id = %s AND t.instrument_identifier IS NOT NULL
-    ORDER BY t.instrument_identifier_kind, t.instrument_identifier, a.broker
+    ORDER BY t.instrument_identifier_kind, t.instrument_identifier, a.broker, a.account_label
 """
 
 # Unscoped: the admin page's view across every user. Only kind/identifier/broker leave here --
@@ -117,19 +117,20 @@ def insert_transactions(conn, transactions: Sequence[CanonicalTransaction]) -> i
     return saved
 
 
-def list_distinct_instruments(conn, user_id: UUID) -> list[tuple[str, str, str]]:
-    """Every (kind, identifier, broker) triple this user's transactions reference.
+def list_distinct_instruments(conn, user_id: UUID) -> list[tuple[str, str, str, str]]:
+    """Every (kind, identifier, broker, account_label) this user's transactions reference.
 
     Powers list-unmapped-instruments: the caller diffs these against the loaded TickerMappings
     in application code, through the same TickerMappings.resolve a rebuild uses, so "unmapped"
-    can never mean something different in the two places. Scoped through accounts.user_id, the
-    isolation chokepoint, and includes the
-    owning account's broker because SYMBOL mappings are broker-scoped (schema.md); joining here
-    is also what removes the need for an unscoped account lookup.
+    can never mean something different in the two places. Scoped through accounts.user_id,
+    with the owning account's label for attribution and broker for broker-scoped SYMBOL
+    mappings (schema.md). The join avoids an unscoped account lookup.
     """
     with conn.cursor() as cur:
         cur.execute(_DISTINCT_INSTRUMENTS_SQL, (user_id,))
-        return [(kind, identifier, broker) for kind, identifier, broker in cur.fetchall()]
+        return [
+            (kind, identifier, broker, label) for kind, identifier, broker, label in cur.fetchall()
+        ]
 
 
 def list_distinct_instruments_all(conn) -> list[tuple[str, str, str]]:
