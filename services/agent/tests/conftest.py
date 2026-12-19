@@ -295,6 +295,231 @@ class Payloads:
             },
         }
 
+    # --- slice 2 (PD-31): the holdings mix and the routes that take a mix ---
+
+    @staticmethod
+    def holdings_mix(
+        assets: list[tuple[str, str]] | None = None, excluded: list[tuple[str, str]] | None = None
+    ) -> dict[str, Any]:
+        assets = [("VWCE.DE", "0.7000"), ("AGGH.L", "0.3000")] if assets is None else assets
+        return {
+            "assets": [
+                {"ticker": t, "weight": w, "market_value_eur": "1000.00"} for t, w in assets
+            ],
+            "excluded": [{"ticker": t, "reason": r} for t, r in (excluded or [])],
+        }
+
+    @staticmethod
+    def series_risk(**overrides) -> dict[str, Any]:
+        window = Payloads.window()
+        for key in ("label", "start", "end", "covered", "relative"):
+            window.pop(key)
+        window.update(overrides)
+        return window
+
+    @staticmethod
+    def ex_ante_holding(ticker: str = "VWCE.DE", weight: float = 0.7, **overrides):
+        holding = {
+            "ticker": ticker,
+            "weight": weight,
+            "volatility": 0.15,
+            "mcr": 0.11,
+            "cr": 0.077,
+            "pcr": 0.64,
+            "corr_with_portfolio": 0.93,
+        }
+        holding.update(overrides)
+        return holding
+
+    @staticmethod
+    def asset_status(ticker: str, status: str = "included", reason: str | None = None):
+        return {"ticker": ticker, "status": status, "reason": reason}
+
+    @staticmethod
+    def ex_ante(
+        holdings: list[dict] | None = None, statuses: list[dict] | None = None, **overrides
+    ) -> dict[str, Any]:
+        holdings = (
+            [Payloads.ex_ante_holding(), Payloads.ex_ante_holding("AGGH.L", 0.3)]
+            if holdings is None
+            else holdings
+        )
+        statuses = (
+            [Payloads.asset_status(h["ticker"]) for h in holdings] if statuses is None else statuses
+        )
+        payload = {
+            "label": "ex-ante · constant weights",
+            "currency": "eur",
+            "rf_available": True,
+            "window": {
+                "label": "3Y",
+                "requested_start": "2023-11-27",
+                "start": "2023-11-24",
+                "end": "2026-11-27",
+                "limited_by": [],
+            },
+            "benchmark": {
+                "ticker": "VWCE.DE",
+                "available": True,
+                "reason": None,
+                "first_date": "2019-07-25",
+            },
+            "statuses": statuses,
+            "sigma_p": _figure(0.118, frequency="weekly", q=52.0, n_obs=156),
+            "diversification_ratio": _figure(1.21, frequency="weekly", q=52.0, n_obs=156),
+            "effective_n": 1.7,
+            "holdings": holdings,
+            "constant_weight": Payloads.series_risk(),
+            "correlation": {"keys": [], "benchmark_key": None, "cells": []},
+            "rolling": None,
+            "rolling_correlation": None,
+            "fx_decomposition": [],
+            "regimes": None,
+        }
+        payload.update(overrides)
+        return payload
+
+    @staticmethod
+    def concentration(**overrides) -> dict[str, Any]:
+        concentration = {
+            "top_shares": {"1": "0.0480", "5": "0.1630", "10": "0.2410"},
+            "known_share": "0.9900",
+            "herfindahl": "0.0121",
+            "effective_n": "82.6",
+            "reason": None,
+        }
+        concentration.update(overrides)
+        return concentration
+
+    @staticmethod
+    def bucket(label: str, weight: str = "0.1000", kind: str = "known") -> dict[str, Any]:
+        return {"label": label, "weight": weight, "kind": kind}
+
+    @staticmethod
+    def name(issuer: str = "APPLE INC", weight: str = "0.0480", **overrides) -> dict[str, Any]:
+        name = {
+            "issuer": issuer,
+            "location": "United States",
+            "weight": weight,
+            "sources": ["VWCE.DE"],
+        }
+        name.update(overrides)
+        return name
+
+    @staticmethod
+    def look_through_asset(ticker: str = "VWCE.DE", status: str = "included", **overrides):
+        asset = {
+            "ticker": ticker,
+            "status": status,
+            "reason": None if status == "included" else "not tracked",
+            "kind": "look_through" if status == "included" else None,
+            "weight": "0.7000" if status == "included" else None,
+            "matched_in": None,
+            "note": None,
+        }
+        asset.update(overrides)
+        return asset
+
+    @staticmethod
+    def look_through(
+        dimensions: dict[str, list[dict]] | None = None,
+        names: list[dict] | None = None,
+        assets: list[dict] | None = None,
+        exposures: Any = "default",
+    ) -> dict[str, Any]:
+        if dimensions is None:
+            dimensions = {
+                "sector": [
+                    Payloads.bucket("Information Technology", "0.2500"),
+                    Payloads.bucket("Financials", "0.1500"),
+                ],
+                "country": [Payloads.bucket("United States", "0.6500")],
+            }
+        names = [Payloads.name()] if names is None else names
+        assets = [Payloads.look_through_asset()] if assets is None else assets
+        if exposures == "default":
+            exposures = {
+                "snapshots": [
+                    {
+                        "ticker": "VWCE.DE",
+                        "fund_key": "provider_world_fund",
+                        "as_of_date": "2026-11-20",
+                        "n_lines": 1400,
+                        "raw_weight_sum": "99.98",
+                    }
+                ],
+                "coverage": {
+                    "look_through": "0.7000",
+                    "direct_matched": "0",
+                    "direct_unmatched": "0",
+                    "commodity": "0",
+                    "unmapped": "0",
+                },
+                "dimensions": {
+                    key: {
+                        "label": key.replace("_", " ").title(),
+                        "buckets": buckets,
+                        "concentration": Payloads.concentration(),
+                    }
+                    for key, buckets in dimensions.items()
+                },
+                "names": {
+                    "top": names,
+                    "n_names": len(names),
+                    "concentration": Payloads.concentration(),
+                },
+            }
+        return {"assets": assets, "exposures": exposures}
+
+    BACKTEST_PERIODS = ("1M", "3M", "6M", "1Y", "2Y", "5Y", "Max")
+
+    @staticmethod
+    def period_return(return_pct: str | None = "0.0500", **overrides) -> dict[str, Any]:
+        period = {
+            "start": "2025-11-27",
+            "end": "2026-11-27",
+            "covered": return_pct is not None,
+            "return_pct": return_pct,
+            "gaps": 0,
+            "left_out": [],
+        }
+        period.update(overrides)
+        return period
+
+    @staticmethod
+    def backtest_row(ticker: str | None, weight: str = "1", **periods) -> dict[str, Any]:
+        return {
+            "ticker": ticker,
+            "weight": weight,
+            "periods": {
+                p: periods.get(p, Payloads.period_return()) for p in Payloads.BACKTEST_PERIODS
+            },
+        }
+
+    @staticmethod
+    def backtest(
+        assets: list[dict] | None = None, statuses: list[dict] | None = None, **overrides
+    ) -> dict[str, Any]:
+        assets = (
+            [Payloads.backtest_row("VWCE.DE", "0.7"), Payloads.backtest_row("AGGH.L", "0.3")]
+            if assets is None
+            else assets
+        )
+        statuses = (
+            [Payloads.asset_status(a["ticker"]) for a in assets] if statuses is None else statuses
+        )
+        payload = {
+            "end_date": "2026-11-27",
+            "mix": Payloads.backtest_row(None),
+            "assets": assets,
+            "growth": {"period": "1M", "dates": [], "mix": [], "assets": {}, "left_out": []},
+            "statuses": statuses,
+            "risk": None,
+            "rebalance": "none",
+        }
+        payload.update(overrides)
+        return payload
+
 
 @pytest.fixture
 def payloads() -> type[Payloads]:

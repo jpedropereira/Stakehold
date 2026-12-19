@@ -12,7 +12,7 @@ import pytest
 from web.pedro_context import page_context
 
 _PARAM_KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-_TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")
+_TICKER = re.compile(r"^[A-Z0-9.\-=^]{1,20}$")
 
 
 @pytest.mark.parametrize("page", ["/", "/accounts", "/glossary", "/tickers", "/risk/concentration"])
@@ -96,23 +96,48 @@ def test_labs_sends_its_view_and_the_edited_mix():
     }
 
 
-def test_labs_mix_keeps_only_rows_agent_accepts():
-    context = page_context(
-        "/labs?ticker=VWCE.DE&weight=70&ticker=bad%20one&weight=10&ticker=AAPL&weight=0"
-        "&ticker=MSFT&weight=abc&ticker=NVDA&weight=-5&ticker=&weight=5&ticker=SAP.DE&weight="
-        "&ticker=nan&weight=nan&ticker=INF&weight=inf"
-    )
-
-    assert context["mix"] == {"VWCE.DE": 70.0}
+# The mix sent is the one Labs backtests (api/labs.py): the edit when every row passes Labs'
+# checks, otherwise the mix the table kept showing (`last_*`), otherwise none, sent as empty.
+_LAST = "&last_ticker=IWDA.AS&last_weight=75&last_ticker=VWRL.AS&last_weight=25"
 
 
-@pytest.mark.parametrize("weight", ["1e400", "1e-400"])
-def test_labs_mix_drops_a_weight_that_is_not_a_finite_positive_float(weight):
-    """parse_weight accepts any finite positive Decimal, but agent takes a float: 1e400 would
-    be inf and 1e-400 would be 0, and agent would refuse the whole message."""
-    context = page_context(f"/labs?ticker=VWCE.DE&weight={weight}&ticker=AAPL&weight=30")
+@pytest.mark.parametrize(
+    "rows",
+    [
+        "ticker=IWDA.AS&weight=abc&ticker=VWRL.AS&weight=25",
+        "ticker=bad%20one&weight=10&ticker=VWRL.AS&weight=25",
+        "ticker=VWRL.AS&weight=0",
+        "ticker=VWRL.AS&weight=-5",
+        "ticker=VWRL.AS&weight=",
+        "ticker=&weight=5&ticker=VWRL.AS&weight=25",
+        "ticker=VWRL.AS&weight=nan",
+        "ticker=VWRL.AS&weight=1e400",
+        "ticker=VWRL.AS&weight=1e-400",
+        "ticker=vwrl.as&weight=60&ticker=VWRL.AS&weight=40",
+    ],
+)
+def test_an_edit_with_an_error_sends_the_mix_labs_still_shows(rows):
+    """Labs doesn't send a form with errors: it backtests the mix the table showed before. A
+    weight agent can't take as a float (1e400 is inf, 1e-400 is 0) and a ticker repeated in
+    another case (Labs matches tickers in any case) count as errors here too."""
+    context = page_context(f"/labs?{rows}{_LAST}")
 
-    assert context["mix"] == {"AAPL": 30.0}
+    assert context["mix"] == {"IWDA.AS": 75.0, "VWRL.AS": 25.0}
+
+
+def test_an_edit_with_an_error_and_no_earlier_mix_sends_an_empty_mix():
+    assert page_context("/labs?ticker=bad%20one&weight=10") == {"route": "/labs", "mix": {}}
+
+
+def test_an_unusable_earlier_mix_sends_an_empty_mix():
+    page = "/labs?ticker=VWRL.AS&weight=abc&last_ticker=bad%20one&last_weight=10"
+
+    assert page_context(page)["mix"] == {}
+
+
+def test_a_mix_with_every_row_cleared_sends_an_empty_mix():
+    """`?ticker=` is an edited, empty mix: Labs shows no backtest, not the holdings."""
+    assert page_context(f"/labs?ticker=&weight={_LAST}") == {"route": "/labs", "mix": {}}
 
 
 def test_labs_mix_uppercases_tickers_as_labs_matches_any_case():
@@ -121,25 +146,24 @@ def test_labs_mix_uppercases_tickers_as_labs_matches_any_case():
     assert context["mix"] == {"VWCE.DE": 60.0, "AGGH": 40.0}
 
 
-def test_labs_mix_treats_tickers_differing_only_in_case_as_one():
-    context = page_context("/labs?ticker=aapl&weight=60&ticker=AAPL&weight=40")
-
-    assert context["mix"] == {"AAPL": 60.0}
-
-
 def test_a_path_longer_than_agents_limit_sends_no_context():
     assert page_context("/" + "a" * 512) is None
     assert page_context("/" + "a" * 511) == {"route": "/" + "a" * 511}
 
 
-def test_labs_with_no_usable_row_sends_no_mix():
-    assert page_context("/labs?ticker=bad%20one&weight=10") == {"route": "/labs"}
+def test_the_default_labs_view_sends_no_mix():
+    """No `ticker` key is the default mix, the holdings: Pedro reads those himself."""
+    assert page_context("/labs?last_ticker=A&last_weight=1") == {"route": "/labs"}
 
 
-def test_labs_mix_is_capped_at_agents_limit():
-    query = "&".join(f"ticker=T{i}&weight=1" for i in range(60))
+def test_a_mix_of_fifty_assets_is_sent_and_one_over_labs_limit_is_an_error():
+    fifty = "&".join(f"ticker=T{i}&weight=1" for i in range(50))
 
-    assert len(page_context(f"/labs?{query}")["mix"]) == 50
+    assert len(page_context(f"/labs?{fifty}")["mix"]) == 50
+    assert page_context(f"/labs?{fifty}&ticker=T50&weight=1{_LAST}")["mix"] == {
+        "IWDA.AS": 75.0,
+        "VWRL.AS": 25.0,
+    }
 
 
 def test_long_values_are_cut_to_agents_limit():
@@ -195,3 +219,36 @@ def test_every_context_fits_agents_schema(page):
     assert all(
         _TICKER.match(t) and math.isfinite(w) and w > 0 for t, w in context.get("mix", {}).items()
     )
+
+
+_TRACKED = ["VWCE.DE", "IWDA.AS", "^GSPC", "EURUSD=X"]
+
+
+def test_an_edit_with_an_untracked_ticker_sends_the_mix_labs_still_shows():
+    page = f"/labs?ticker=NOPE&weight=60&ticker=VWCE.DE&weight=40{_LAST}"
+
+    assert page_context(page, _TRACKED)["mix"] == {"IWDA.AS": 75.0, "VWRL.AS": 25.0}
+
+
+def test_without_the_tracked_list_any_ticker_passes_as_on_labs():
+    assert page_context("/labs?ticker=NOPE&weight=60", None)["mix"] == {"NOPE": 60.0}
+
+
+def test_an_empty_tracked_list_is_not_an_unavailable_one():
+    assert page_context("/labs?ticker=VWCE.DE&weight=60", [])["mix"] == {}
+
+
+def test_index_and_currency_tickers_are_sent():
+    """Every symbol data-store can track (`^`, `=`, up to 20 characters)."""
+    page = "/labs?ticker=%5Egspc&weight=60&ticker=EURUSD%3DX&weight=40"
+
+    assert page_context(page, _TRACKED)["mix"] == {"^GSPC": 60.0, "EURUSD=X": 40.0}
+
+
+@pytest.mark.parametrize("weight", ["1e1000000", "1e999999", "1e-1000010"])
+def test_a_weight_too_large_or_small_to_compute_is_an_error_not_a_crash(weight):
+    page = f"/labs?ticker=VWCE.DE&weight={weight}{_LAST}"
+
+    assert page_context(page)["mix"] == {"IWDA.AS": 75.0, "VWRL.AS": 25.0}
+    last = f"/labs?ticker=&weight=1&last_ticker=VWCE.DE&last_weight={weight}"
+    assert page_context(last)["mix"] == {}

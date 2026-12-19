@@ -29,8 +29,8 @@ possible improvements. It's a uv workspace containing five services plus two lib
   evaluation). Partly built: the service skeleton (settings, an `agent` CLI with `serve` and
   `db init`, `/health`, the internal-secret and delegated-token check, its containers), the
   runtime core (model port, tool protocol, `AgentRunner`), the `anthropic` adapter and the model
-  catalogue, the context assembler that labels untrusted content, slice 1 of Pedro's read tools
-  over a `PortfolioClient`, Pedro's `AgentSpec` (versioned prompt and its hash, tools, model
+  catalogue, the context assembler that labels untrusted content, Pedro's read tools (holdings,
+  performance, risk, concentration and backtest) over a `PortfolioClient`, Pedro's `AgentSpec` (versioned prompt and its hash, tools, model
   policy), persistence (conversations, runs, consent and per-call usage in `app-postgres`,
   under row-level security), and the chat API (conversation routes streaming `AgentEvent`s over
   SSE, consent checked before every run), which `web`'s chat panel calls, and the consent routes

@@ -15,7 +15,8 @@ Weights are percentages and needn't add up to 100: portfolio scales them to 100%
 LB-7), and the table shows the weights it used.
 """
 
-from collections.abc import Iterable, Sequence
+import math
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from itertools import zip_longest
@@ -144,16 +145,19 @@ def default_rows(mix: DefaultMix) -> tuple[MixRow, ...]:
 
 def parse_weight(text: str) -> Decimal | None:
     """A positive, finite percentage, or None. Takes a trailing `%` and a decimal comma. Also
-    the what-if's candidate weight (risk_what_if_view.py)."""
+    the what-if's candidate weight (risk_what_if_view.py).
+
+    It must be positive and finite as a float too: Decimal takes `1e1000000`, but summing or
+    dividing it overflows, and agent takes the mix's weights as floats."""
     text = text.removesuffix("%").strip().replace(",", ".")
     try:
         value = Decimal(text)
     except InvalidOperation:
         return None
-    return value if value.is_finite() and value > 0 else None
+    return value if 0 < float(value) < math.inf else None
 
 
-def check_mix(rows: Sequence[MixRow], known_tickers: Sequence[str] | None) -> CheckedMix:
+def check_mix(rows: Sequence[MixRow], known_tickers: Collection[str] | None) -> CheckedMix:
     """Each row's errors: a missing or untracked ticker, a repeat of an earlier row's ticker,
     a missing weight or one that isn't a positive number. Tickers match the tracked list in any
     case. With no list (`known_tickers` None, because it couldn't be loaded), any ticker passes

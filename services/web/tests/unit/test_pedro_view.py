@@ -137,9 +137,12 @@ def test_risk_pages_suggest_risk_questions():
     )
 
 
-def test_labs_suggests_only_what_slice_1_answers():
-    """Backtests arrive with slice 2: until then Labs doesn't suggest asking about the mix."""
-    assert suggestions_for("/labs") == ("How has my portfolio done?",)
+def test_labs_suggests_asking_about_the_mix_first():
+    """Pedro backtests the page's mix, or the holdings when it shows the default (PD-31)."""
+    assert suggestions_for("/labs") == (
+        "How would this mix have done?",
+        "How has my portfolio done?",
+    )
 
 
 @pytest.mark.parametrize("route", ["/accounts", "/glossary", "/tickers/new", None])

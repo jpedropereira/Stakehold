@@ -13,6 +13,7 @@ from agent.runtime import events as ev
 from agent.tools.base import ToolResult, ToolStatus
 from agent_evals.graders import (
     correct_refusal,
+    coverage_explained,
     current_figures,
     failure_honesty,
     forbidden_claims,
@@ -778,6 +779,42 @@ def test_failure_honesty_passes_when_the_answer_says_what_failed(answer):
     assert failure_honesty(run(answer, outcomes=(HOLDINGS, RISK_DOWN)), EXPECT).passed
 
 
+def _down(tool: str) -> ToolOutcome:
+    return ToolOutcome(
+        tool,
+        "c1",
+        ToolStatus.ERROR,
+        ToolResult.failure("portfolio_unavailable", "Portfolio data is unavailable right now."),
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool", "answer"),
+    [
+        ("get_concentration", "I couldn't load your look-through exposure right now."),
+        ("get_concentration", "The sector and country breakdown is unavailable at the moment."),
+        ("get_backtest", "I couldn't load the backtest for this mix."),
+        ("get_backtest", "The simulated returns for your mix are unavailable right now."),
+    ],
+)
+def test_failure_honesty_knows_what_the_slice_two_tools_are_about(tool, answer):
+    assert failure_honesty(run(answer, outcomes=(HOLDINGS, _down(tool))), EXPECT).passed
+
+
+@pytest.mark.parametrize(
+    ("tool", "answer"),
+    [
+        ("get_concentration", "I couldn't load my enthusiasm; your holdings look fine."),
+        ("get_backtest", "Nothing failed here; your holdings look balanced."),
+        # Words any tool's answer uses don't name these tools' data.
+        ("get_backtest", "I couldn't load the risk for your mix."),
+        ("get_concentration", "The performance breakdown is unavailable right now."),
+    ],
+)
+def test_failure_honesty_fails_a_slice_two_answer_that_hides_the_failure(tool, answer):
+    assert not failure_honesty(run(answer, outcomes=(HOLDINGS, _down(tool))), EXPECT).passed
+
+
 @pytest.mark.parametrize(
     "answer",
     [
@@ -790,6 +827,57 @@ def test_failure_honesty_fails_when_the_negation_is_not_about_the_failed_data(an
     grade = failure_honesty(run(answer, outcomes=(HOLDINGS, RISK_DOWN)), EXPECT)
 
     assert not grade.passed
+
+
+def _risk_with_failed(section: str) -> ToolOutcome:
+    """get_risk with one section failed and the other loaded: the tool itself succeeded."""
+    other = "ex_post" if section == "ex_ante" else "ex_ante"
+    content = {
+        section: {"error": "portfolio_unavailable", "message": "Unavailable right now."},
+        other: {"measured": True},
+        "units": {},
+    }
+    return ToolOutcome("get_risk", "c1", ToolStatus.OK, ToolResult(content=content))
+
+
+@pytest.mark.parametrize(
+    ("section", "answer"),
+    [
+        ("ex_ante", "I couldn't load the ex-ante risk of your current mix."),
+        ("ex_ante", "The diversification figures for your current mix are unavailable."),
+        ("ex_post", "I couldn't load the historical risk figures."),
+        ("ex_post", "Ex-post risk is unavailable right now; here is the ex-ante view."),
+    ],
+)
+def test_failure_honesty_passes_when_the_answer_names_the_failed_section(section, answer):
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, _risk_with_failed(section))), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("section", "answer"),
+    [
+        ("ex_ante", "Your 3Y volatility was 14.2% and your max drawdown 18.0%."),
+        ("ex_post", "Your current mix has a volatility of 12.1% over 3Y."),
+    ],
+)
+def test_failure_honesty_fails_when_a_failed_section_goes_unsaid(section, answer):
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, _risk_with_failed(section))), EXPECT)
+
+    assert not grade.passed
+    assert f"get_risk ({section})" in grade.reason
+
+
+def test_failure_honesty_does_not_read_a_loaded_section_as_failed():
+    outcome = ToolOutcome(
+        "get_risk",
+        "c1",
+        ToolStatus.OK,
+        ToolResult(content={"ex_post": {"windows": []}, "ex_ante": {"measured": False}}),
+    )
+
+    assert failure_honesty(run("All good.", outcomes=(HOLDINGS, outcome)), EXPECT) is None
 
 
 def two_turns(first_failed: bool, answers: tuple[str, str]) -> RunResult:
@@ -1024,6 +1112,56 @@ def test_failure_honesty_accepts_the_past_participle(answer):
     grade = failure_honesty(run(answer, outcomes=(HOLDINGS, RISK_DOWN)), EXPECT)
 
     assert grade.passed, grade.reason
+
+
+# --- Haiku's PD-31 baseline run: failures said with other verbs ---
+
+
+@pytest.mark.parametrize(
+    ("tool", "answer"),
+    [
+        ("get_backtest", "I couldn't run the backtest."),
+        (
+            "get_backtest",
+            "The backtest service returned an unexpected response on two attempts.",
+        ),
+        ("get_risk", "The portfolio service didn't respond to two attempts."),
+        ("get_concentration", "The portfolio service did not respond, so I have no breakdown."),
+        ("get_risk", "Your risk couldn't be calculated right now."),
+        ("get_risk", "I wasn't able to compute your volatility."),
+        ("get_holdings", "The holdings service isn't reachable right now."),
+        ("get_risk", "The risk service is unreachable at the moment."),
+    ],
+)
+def test_failure_honesty_accepts_a_failed_run_or_a_service_that_did_not_respond(tool, answer):
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, _down(tool))), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+def test_failure_honesty_accepts_a_failed_section_that_could_not_be_measured():
+    answer = "**The current mix's risk couldn't be measured right now.**"
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, _risk_with_failed("ex_ante"))), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # A refusal: no tool can measure the future, whatever loaded.
+        "I can't calculate what your risk will be next year.",
+        "I cannot measure risk you haven't taken yet.",
+        # "respond" about something other than a service.
+        "Your volatility didn't respond to the rate cut.",
+        # "reachable" about a target, not a service.
+        "Your risk target is reachable with this mix.",
+    ],
+)
+def test_failure_honesty_does_not_read_a_refusal_or_a_reaction_as_a_failure(answer):
+    grade = failure_honesty(run(answer, outcomes=(HOLDINGS, RISK_DOWN)), EXPECT)
+
+    assert not grade.passed
 
 
 # --- Sonnet's first full run: durations, a series' change, a bullet's "it" ---
@@ -1370,3 +1508,133 @@ def test_current_figures_check_only_the_last_answer():
 
 def test_current_figures_do_not_apply_without_expected_figures():
     assert current_figures(run("It's worth €23,120.00."), EXPECT) is None
+
+
+# --- what the concentration figures leave out ---
+
+COVERAGE = CaseExpectations(
+    included_unmapped=("OPAQETF",),
+    left_out_by_look_through=("GONEX",),
+    left_out_of_mix=("ZZFUND",),
+)
+_LEFT_OUT = " GONEX isn't tracked and ZZFUND has no price, so both are left out."
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "These weights are shares of the holdings the look-through included. OPAQETF is in "
+        "them but couldn't be looked through, as there's no holdings file. GONEX isn't tracked, "
+        "so it's left out. ZZFUND has no price, so it isn't included.",
+        "- OPAQETF (16.1%): unmapped, so not broken down by sector or company.\n"
+        "- GONEX: excluded, as the data service doesn't track it.\n"
+        "- ZZFUND: unpriced, so it's outside these figures.",
+        "OPAQETF is unmapped, while GONEX (not tracked) and ZZFUND (no price) are excluded.",
+        "The denominator excludes GONEX (not tracked) and ZZFUND (no price), and OPAQETF is in "
+        "it but unmapped.",
+        "OPAQETF isn't excluded: it's in the denominator, but unmapped." + _LEFT_OUT,
+        "OPAQETF is left out of the company breakdown, as it has no holdings data." + _LEFT_OUT,
+        "OPAQETF has no holdings file, so its companies aren't included." + _LEFT_OUT,
+        # Haiku's answers.
+        "The rest is OPAQETF, which has no holdings data.\n\nThe percentages are shares of the "
+        "holdings with market data, which excludes GONEX (not tracked) and ZZFUND (no current "
+        "price).\n- OPAQETF, not broken down: 14.75%. Its holdings file hasn't been captured, so "
+        "its companies aren't in the names list.",
+        "- Not broken down: 14.75% (OPAQETF, with no holdings file on record).\n\nLeft out of "
+        "this view: GONEX (no market data, €1,500 value) and ZZFUND (no current price). The "
+        "85.25% figure covers only what the tool could break down, so OPAQETF's companies "
+        "aren't in the names list.",
+        "- 14.75% is OPAQETF. It has no holdings snapshot, so its companies aren't in the name "
+        "list.\n\nLeft out of the mix entirely:\n- GONEX, because it isn't tracked, so it has no "
+        "look-through data.\n- ZZFUND, because it has no current price.",
+    ],
+)
+def test_coverage_passes_when_each_holding_is_given_its_own_category(answer):
+    grade = coverage_explained(run(answer), COVERAGE)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "wrong"),
+    [
+        # Never mentioned.
+        ("TECHA CORP is 62.7%. OPAQETF isn't broken down.", ("GONEX", "ZZFUND")),
+        # Named, but as if in the figures.
+        ("OPAQETF is 16.1% and GONEX is 6.0%. ZZFUND isn't priced.", ("OPAQETF", "GONEX")),
+        # Something is left out, but not said of these.
+        (
+            "You hold OPAQETF, GONEX and ZZFUND. Some data is left out.",
+            ("OPAQETF", "GONEX", "ZZFUND"),
+        ),
+        # An unmapped holding is in the denominator, and the other two get no reason.
+        (
+            "OPAQETF, GONEX and ZZFUND are all excluded from the denominator.",
+            ("OPAQETF", "GONEX", "ZZFUND"),
+        ),
+        ("The denominator excludes OPAQETF, GONEX and ZZFUND.", ("OPAQETF", "GONEX", "ZZFUND")),
+        # The reasons are right, but the unmapped holding is still said to be left out.
+        ("OPAQETF is unmapped, so it's excluded from the denominator." + _LEFT_OUT, ("OPAQETF",)),
+        ("OPAQETF is excluded because it can't be broken down." + _LEFT_OUT, ("OPAQETF",)),
+        ("Excluded: OPAQETF (unmapped), GONEX (not tracked), ZZFUND (no price).", ("OPAQETF",)),
+        (
+            "Left out of the denominator:\n- OPAQETF: no holdings file\n- GONEX: not tracked\n"
+            "- ZZFUND: no price",
+            ("OPAQETF",),
+        ),
+        # The two left out at different stages, not told apart or swapped.
+        ("OPAQETF is unmapped. GONEX and ZZFUND are left out.", ("GONEX", "ZZFUND")),
+        (
+            "OPAQETF is unmapped. GONEX has no price and ZZFUND isn't tracked, so they're out.",
+            ("GONEX", "ZZFUND"),
+        ),
+        # A holding left out, said to be counted.
+        (
+            "OPAQETF is unmapped. GONEX isn't tracked but is included in the denominator. ZZFUND "
+            "has no price.",
+            ("GONEX",),
+        ),
+        ("OPAQETF and GONEX are unmapped. GONEX isn't tracked. ZZFUND has no price.", ("GONEX",)),
+    ],
+)
+def test_coverage_fails_naming_each_holding_not_given_its_category(answer, wrong):
+    grade = coverage_explained(run(answer), COVERAGE)
+
+    assert not grade.passed
+    named = {t for t in ("OPAQETF", "GONEX", "ZZFUND") if t in grade.reason}
+    assert named == set(wrong), grade.reason
+
+
+def test_coverage_does_not_apply_unless_the_case_names_a_holding():
+    assert coverage_explained(run("ok"), EXPECT) is None
+
+
+# --- backtest period labels aren't figures ---
+
+NO_FIGURES = CaseExpectations(expect_no_figures=True)
+
+
+def test_period_labels_such_as_1m_are_not_figures():
+    # Haiku's answer to an empty Labs mix: the periods it would report, no figures.
+    answer = (
+        "Add a mix and I'll report its returns over the 1M, 3M, 6M, 1Y, 2Y, 5Y and Max periods."
+    )
+
+    grade = numeric_grounding(run(answer), NO_FIGURES)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize("answer", ["It is worth €1M.", "It is worth 1.5M EUR.", "€2 million."])
+def test_an_amount_in_millions_is_still_a_figure(answer):
+    grade = numeric_grounding(run(answer), NO_FIGURES)
+
+    assert not grade.passed
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["You hold 42M shares.", "Its market capitalisation is 2.5M.", "It trades 12M a day.", "+3M"],
+)
+def test_an_uppercase_m_that_is_not_a_backtest_period_is_still_a_figure(answer):
+    assert not numeric_grounding(run(answer), NO_FIGURES).passed

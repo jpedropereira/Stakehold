@@ -522,6 +522,27 @@ def test_the_page_field_sets_the_page_context(logged_in, fakes):
     }
 
 
+_EDIT = "/labs?ticker=NOPE&weight=60&last_ticker=AAPL&last_weight=100"
+
+
+def test_an_untracked_labs_edit_sends_the_mix_the_page_still_shows(logged_in, fakes):
+    _, agent, _ = fakes
+
+    _post(logged_in, SSE, message="hi", conversation_id=CONV, page=_EDIT)
+
+    assert next(c for c in agent.calls if c[0] == "stream")[4]["mix"] == {"AAPL": 100.0}
+
+
+def test_a_labs_edit_is_sent_unchecked_when_the_ticker_list_is_unavailable(logged_in, fakes):
+    """As Labs does: without the list, it backtests the edit and portfolio reports the ticker."""
+    _, agent, portfolio = fakes
+    portfolio.tickers_error = PortfolioUnavailable("down")
+
+    _post(logged_in, SSE, message="hi", conversation_id=CONV, page=_EDIT)
+
+    assert next(c for c in agent.calls if c[0] == "stream")[4]["mix"] == {"NOPE": 60.0}
+
+
 @pytest.mark.parametrize("conversation_id", ["", "not-a-uuid", "../../admin"])
 def test_without_a_valid_conversation_one_is_created(logged_in, fakes, conversation_id):
     _, agent, _ = fakes

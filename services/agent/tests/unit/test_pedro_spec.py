@@ -36,7 +36,12 @@ def test_pedro_preloads_his_holdings_and_offers_performance_and_risk():
 
     assert spec.name == "pedro"
     assert spec.preloaded_tools == ("get_holdings",)
-    assert spec.offered_tools == ("get_performance", "get_risk")
+    assert spec.offered_tools == (
+        "get_performance",
+        "get_risk",
+        "get_concentration",
+        "get_backtest",
+    )
     assert spec.loop_policy == LoopPolicy()
 
 
@@ -133,7 +138,7 @@ async def test_pedro_answers_a_turn_end_to_end(harness, payloads, spans):
         ("get_performance", False, ToolStatus.OK),
     ]
     assert events[-1].incomplete is False
-    assert [path for path, _, _ in client.calls] == [
+    assert [call[0] for call in client.calls] == [
         "/holdings",
         "/returns/portfolio",
         "/returns/portfolio/twr",
@@ -141,7 +146,12 @@ async def test_pedro_answers_a_turn_end_to_end(harness, payloads, spans):
 
     first = model.requests[0]
     assert first.system[0].text == spec.system_prompt
-    assert [t.name for t in first.tools] == ["get_performance", "get_risk"]
+    assert [t.name for t in first.tools] == [
+        "get_performance",
+        "get_risk",
+        "get_concentration",
+        "get_backtest",
+    ]
     assert first.sampling == spec.model_policy.sampling
     preload = json.loads(first.messages[0].content[0].text)
     assert preload["tool"] == "get_holdings" and preload["preloaded"] is True

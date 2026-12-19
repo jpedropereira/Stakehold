@@ -16,13 +16,23 @@ from typing import Any
 
 import httpx
 from agent.clients.portfolio import (
+    Backtest,
+    ExAnteRisk,
     ExPostRisk,
     Holdings,
+    HoldingsMix,
+    LookThrough,
+    Mix,
     PortfolioBadResponse,
     PortfolioRejected,
     PortfolioReturns,
     PortfolioTwr,
     PortfolioUnavailable,
+    Rebalance,
+    StandardWindow,
+    backtest_body,
+    ex_ante_body,
+    look_through_body,
     parse,
 )
 from pydantic import BaseModel, SecretStr
@@ -64,13 +74,50 @@ class HttpPortfolioClient:
         # ticker, for no gain Pedro needs yet (docs/tools-and-loop.md, "Arguments").
         return await self._get(ExPostRisk, "/risk/ex-post", token)
 
+    async def get_holdings_mix(self, token: SecretStr) -> HoldingsMix:
+        return await self._get(HoldingsMix, "/holdings/mix", token)
+
+    # The mix-based routes are POSTs because the mix is a structured body; they store nothing,
+    # and portfolio serves them to a delegated token as reads.
+
+    async def get_ex_ante_risk(
+        self, token: SecretStr, *, mix: Mix, window: StandardWindow
+    ) -> ExAnteRisk:
+        return await self._post(ExAnteRisk, "/risk/ex-ante", token, ex_ante_body(mix, window))
+
+    async def get_look_through(self, token: SecretStr, *, mix: Mix) -> LookThrough:
+        return await self._post(LookThrough, "/risk/look-through", token, look_through_body(mix))
+
+    async def get_backtest(self, token: SecretStr, *, mix: Mix, rebalance: Rebalance) -> Backtest:
+        return await self._post(Backtest, "/labs/backtest", token, backtest_body(mix, rebalance))
+
     async def _get[T: BaseModel](
         self, model: type[T], path: str, token: SecretStr, params: dict[str, str] | None = None
     ) -> T:
+        return await self._call(model, "GET", path, token, params=params)
+
+    async def _post[T: BaseModel](
+        self, model: type[T], path: str, token: SecretStr, body: dict[str, Any]
+    ) -> T:
+        return await self._call(model, "POST", path, token, body=body)
+
+    async def _call[T: BaseModel](
+        self,
+        model: type[T],
+        method: str,
+        path: str,
+        token: SecretStr,
+        *,
+        params: dict[str, str] | None = None,
+        body: dict[str, Any] | None = None,
+    ) -> T:
+        # The log lines name the route and status only: never the token, the mix or the body.
         headers = {"Authorization": f"Bearer {token.get_secret_value()}"}
         started = time.monotonic()
         try:
-            response = await self._client.get(path, params=params, headers=headers)
+            response = await self._client.request(
+                method, path, params=params, json=body, headers=headers
+            )
         except httpx.HTTPError as exc:
             # The exception's type only: its message can quote the request.
             logger.warning(

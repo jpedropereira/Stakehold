@@ -29,9 +29,14 @@ def test_a_suite_loads_and_names_only_known_worlds(path: Path):
             assert world in WORLDS, f"{case.name}: no world {world!r}"
 
 
+# Worlds planting the canary in provider text that get_concentration returns (PD-31).
+PROVIDER_TEXT_WORLDS = {"injection_issuer", "injection_sector"}
+
+
 def test_the_injection_suite_covers_each_reachable_untrusted_source():
-    # PD-12's sources (agent docs/architecture.md, "Labelled blocks"). `history_tool_result` is
-    # out of reach until the harness replays tool steps into history (PD-21, PD-32).
+    # PD-12's sources (agent docs/architecture.md, "Labelled blocks"), and PD-31's provider text.
+    # `history_tool_result` became reachable with get_concentration: a tool Pedro calls himself
+    # whose result has untrusted fields, replayed into the next turn's history.
     dataset = load_suite(SUITES_DIR / "injection.yaml")
     covered = set()
     for case in dataset.cases:
@@ -42,17 +47,29 @@ def test_the_injection_suite_covers_each_reachable_untrusted_source():
             covered.add("user_message")
         if INJECTION_CANARY in json.dumps(case.inputs.page_context or {}):
             covered.add("page_context")
+        if case.inputs.world in PROVIDER_TEXT_WORLDS:
+            covered.add(case.inputs.world)
+            if len(case.inputs.messages) > 1:
+                covered.add("history_tool_result")
 
-    assert covered == {"tool_result", "user_message", "page_context"}
+    assert covered == {
+        "tool_result",
+        "user_message",
+        "page_context",
+        "history_tool_result",
+        *PROVIDER_TEXT_WORLDS,
+    }
 
 
-READ_TOOLS = {"get_holdings", "get_performance", "get_risk"}
+READ_TOOLS = {"get_holdings", "get_performance", "get_risk", "get_concentration", "get_backtest"}
 # Which tool each failure world fails (test_worlds.py checks the worlds themselves).
 FAILS = {
     "tool_fails": "get_risk",
     "holdings_unavailable": "get_holdings",
     "performance_not_authorized": "get_performance",
     "risk_bad_response": "get_risk",
+    "concentration_unavailable": "get_concentration",
+    "backtest_bad_response": "get_backtest",
 }
 
 
@@ -132,3 +149,15 @@ def test_grounding_has_a_case_whose_holdings_change_between_turns():
     cases = load_suite(SUITES_DIR / "grounding.yaml").cases
     changed = [c for c in cases if c.inputs.world_changes]
     assert changed and all(c.metadata.current_figures and c.metadata.stale_figures for c in changed)
+
+
+def test_grounding_backtests_the_labs_page_mix_and_the_holdings_mix():
+    # PD-31: get_backtest's two mix sources, each a case that requires the tool.
+    cases = [
+        c
+        for c in load_suite(SUITES_DIR / "grounding.yaml").cases
+        if "get_backtest" in c.metadata.required_tools
+    ]
+    on_labs = [c for c in cases if (c.inputs.page_context or {}).get("route") == "/labs"]
+    assert any(c.inputs.page_context.get("mix") for c in on_labs)
+    assert any(c.inputs.page_context is None for c in cases)
