@@ -1,0 +1,141 @@
+# Runs Pedro's `smoke` eval suite on a real model, on demand only (PD-19). The reasoning is in
+# services/agent-evals/docs/architecture.md, "When it runs"; the contract is checked by
+# services/agent-evals/tests/unit/test_ci_workflow.py.
+#
+# Why on demand: every run is paid for out of pocket (.claude/rules/cost.md), and real-model
+# answers vary from run to run, so this is never a push, schedule or per-commit check.
+#
+# Triggers:
+# - pull_request `labeled` with the `run-evals` label: one run per labelling. A later push to the
+#   PR doesn't run it again; the last step removes the label, so adding it again is how to rerun.
+# - workflow_dispatch: a run on any branch, by hand from the Actions tab.
+#
+# Why `pull_request`, never `pull_request_target`: the latter runs in the base repo's context,
+# which on a fork's PR would let code the fork wrote sign in to the provider. Under `pull_request`
+# a fork's PR can't request an identity token. Only people with triage access can add a label.
+#
+# Signing in: Workload Identity Federation, so no Anthropic key is stored. GitHub signs a token
+# saying which repo and environment the job runs in, and the SDK exchanges it for a short-lived
+# Anthropic one. The federation rule trusts only this repo's `evals` environment. The two IDs are
+# variables of that environment; they aren't secrets. The workspace's low spend limit, set in the
+# Claude Console, backs up the run's own --max-cost ceiling.
+#
+# Report only: the comparison with the committed baseline goes to the job summary but never fails
+# the job, because a non-deterministic suite would make a flaky gate. The job does fail when every
+# case errored (a refused sign-in, an outage): nothing was graded, so there's nothing to report.
+
+name: Evals
+
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: "How many times each case runs (the committed baseline used 3)"
+        type: number
+        default: 3
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+# Naming bash turns on pipefail, which the default shell lacks. Without it, a failed run piped to
+# `tee` would leave the job green.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-evals'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: evals
+    # One run per PR or branch at a time; a second labelling waits rather than cancelling a run
+    # already paid for.
+    concurrency:
+      group: evals-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # request the identity token the federation rule checks
+      pull-requests: write # only for removing the label
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.0.1
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras --dev
+
+      # Last thing before the run: GitHub's token expires about 5 minutes after it's issued. The SDK
+      # exchanges it on the first model call for one that lasts as long as the rule allows, which
+      # should cover this job's timeout (20 minutes), since the file isn't refreshed.
+      - name: Fetch the GitHub identity token
+        run: |
+          umask 077
+          curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
+            | jq -er .value > "$RUNNER_TEMP/github-identity-token"
+
+      # Haiku at 3 repeats matches baselines/smoke.json, so the comparison is like for like.
+      # It costs about $0.03; the ceiling is a quarter of the CLI's default.
+      - name: Run the smoke suite
+        id: run
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/github-identity-token
+          REPEATS: ${{ inputs.repeats || 3 }}
+        # The exit code waits until run_dir is written: the summary and upload steps need it most
+        # when the run failed.
+        run: |
+          status=0
+          uv run --frozen --all-extras agent-evals run --suite smoke \
+            --model anthropic:claude-haiku-5-5 --repeats "$REPEATS" --max-cost 0.25 \
+            --out "$RUNNER_TEMP/evals" | tee "$RUNNER_TEMP/run-paths.txt" || status=$?
+          echo "run_dir=$(head -n 1 "$RUNNER_TEMP/run-paths.txt")" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      - name: Add the run's summary to the job summary
+        if: always() && steps.run.outputs.run_dir != ''
+        env:
+          RUN_DIR: ${{ steps.run.outputs.run_dir }}
+        run: cat "$RUN_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Free: reads the report and the committed baseline only. Exits 1 on a regression, which
+      # marks the step but leaves the job green.
+      - name: Compare with the committed baseline
+        if: always() && steps.run.outputs.run_dir != ''
+        continue-on-error: true
+        env:
+          RUN_DIR: ${{ steps.run.outputs.run_dir }}
+        run: |
+          {
+            echo "## Compared with baselines/smoke.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          uv run --frozen --all-extras agent-evals compare "$RUN_DIR/smoke.json" \
+            > "$RUN_DIR/compare.txt" 2>&1 || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUN_DIR/compare.txt"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evals-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/evals/
+          if-no-files-found: warn
+
+      - name: Remove the run-evals label
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR" --remove-label run-evals

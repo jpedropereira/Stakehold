@@ -43,7 +43,8 @@ possible improvements. It's a uv workspace containing five services plus two lib
   guard, reports, the `agent-evals` CLI with `run`, `calibrate`, `baseline` and `compare`, and a
   free fake-model smoke run) and Pedro's five suites (`smoke`, `grounding`, `refusals`,
   `injection`, `voice`) with their committed baselines, and a pairwise voice judge that compares
-  two runs (`calibrate-pairwise`, `pairwise`). How to run them is in
+  two runs (`calibrate-pairwise`, `pairwise`), and a CI workflow that runs `smoke` only on a
+  `run-evals` PR label or by hand (`.github/workflows/evals.yml`). How to run them is in
   [`services/agent-evals/README.md`](services/agent-evals/README.md). It's
   the root `evals` extra, so service images don't install it. See
   [`services/agent-evals/docs/architecture.md`](services/agent-evals/docs/architecture.md). Has its

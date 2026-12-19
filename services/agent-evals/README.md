@@ -148,6 +148,9 @@ Reports are gitignored; they're your local record.
 - **Errored:** the run couldn't finish for a reason that says nothing about Pedro, such as a
   provider outage, the cost cap, a model Pedro's spec doesn't allow, or a bug in the harness.
 
+If every case of a run errored, `run` still writes its reports but exits 1, because nothing was
+graded. A failed case doesn't change the exit code: that's a result.
+
 The report's pass rate is passed ÷ (passed + failed). Errored runs are left out, so an outage
 can't move it. `compare` counts them as not passing, though, so a run where cases errored can't
 pass for one where nothing changed.
@@ -180,6 +183,47 @@ wording. Don't loosen the case.
 The voice suite's `greeting_only` case also fails `numeric_grounding` if the grader detects a
 figure, even one sourced from the holdings preload. Its `tool_use` check forbids performance and
 risk calls. Review the reply for a brief greeting and an open offer to help.
+
+## Running in CI
+
+`.github/workflows/evals.yml` runs the `smoke` suite in GitHub Actions, never on its own:
+
+- **On a PR:** add the `run-evals` label. It runs once, on Haiku 5.5 at 3 repeats (about $0.03,
+  capped at $0.25), and removes the label when it ends. Pushing to the PR doesn't run it again;
+  add the label again for another run.
+- **By hand:** Actions → Evals → Run workflow, on any branch, with a number of repeats.
+
+The job summary shows `summary.md` and the comparison with `baselines/smoke.json`. The full
+reports are the run's artifact, `evals-smoke-<run id>`. A regression shows as a failed
+"Compare" step, but the job stays green: one run of a non-deterministic suite isn't a gate. Read
+the comparison yourself.
+
+A fork's PR can't sign in to Anthropic, so a labelled run there fails and costs nothing.
+
+One-time setup, by the repo owner:
+
+1. In the Claude Console, create a workspace for CI with a low monthly spend limit. Then go to
+   [Workload identity](https://platform.claude.com/keys/workload-identity) → Connect workload →
+   GitHub Actions, and create a rule for that workspace only. No API key is needed. Set:
+
+   - audience: `https://api.anthropic.com`
+   - subject: `repo:jpedropereira@84179710/Stakehold@1333573936:environment:evals`. This repo's
+     tokens carry GitHub's numeric ids, so the plain `repo:owner/name:…` form doesn't match.
+   - token lifetime: 1200 seconds, the job's timeout
+
+2. Create the `evals` environment and give it the rule's and the organization's ids, which aren't
+   secrets:
+
+   ```bash
+   gh api -X PUT repos/jpedropereira/Stakehold/environments/evals
+   gh variable set ANTHROPIC_FEDERATION_RULE_ID --env evals --body "fdrl_..."
+   gh variable set ANTHROPIC_ORGANIZATION_ID --env evals --body "<organization id>"
+   ```
+
+3. Create the label: `gh label create run-evals --description "Run the paid smoke eval suite"`.
+
+The job fails if every case errored. If the errors are 401s, the sign-in was refused. The Workload identity page's history tab
+usually gives the reason.
 
 ## Baselines and comparing runs
 

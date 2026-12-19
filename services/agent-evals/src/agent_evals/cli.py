@@ -5,7 +5,8 @@ judge against its labelled pairs, and compare the voice of two run reports with 
 A real-model run costs money (.claude/rules/cost.md): it's started by hand, refused when its
 estimate is over the ceiling, and stops starting cases once actual spend reaches it. The report
 paths go to stdout; progress and errors go to stderr (`shared.logging_config`). A setup error is
-one line on stderr and exit code 1, not a traceback.
+one line on stderr and exit code 1, not a traceback. So is a run where every case errored, after
+its report paths: nothing was graded, so it mustn't look like a run that worked.
 
 No `.env` is read. Ordinary runs use provider and OTLP settings from the environment.
 Phoenix mode uses a dedicated local settings file and saves a bundle for `publish`.
@@ -272,9 +273,18 @@ def _run(args: argparse.Namespace) -> int:
         if suite.json_path is not None:
             print(suite.json_path)
             print(suite.markdown_path)
+    code = 0
+    runs = sum(suite.summary.runs for suite in result.suites)
+    if runs and runs == sum(suite.summary.errored for suite in result.suites):
+        print(
+            "agent-evals run: every case errored, so nothing was graded; the reasons are in "
+            f"{result.summary_path.parent}",
+            file=sys.stderr,
+        )
+        code = 1
     if settings is not None:
-        return _publish_run(result.run_dir, settings)
-    return 0
+        return max(code, _publish_run(result.run_dir, settings))
+    return code
 
 
 def _publish_run(directory, settings=None) -> int:

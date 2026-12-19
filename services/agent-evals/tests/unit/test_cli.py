@@ -504,6 +504,62 @@ def test_run_refuses_a_judged_suite_whose_judge_is_uncalibrated(
     assert "agent-evals calibrate" in capsys.readouterr().err
 
 
+# --- a run where nothing could be graded ---
+
+
+def _finished_run(monkeypatch, spec, tmp_path, *suites):
+    """`run` up to its exit code, ending with suites of the given (passed, failed, errored)."""
+    from decimal import Decimal
+
+    from agent_evals import runner
+    from agent_evals.report import CaseSummary, SuiteSummary
+
+    argv = _run_reaching_the_suites(monkeypatch, spec, tmp_path)
+    ran = [
+        runner.SuiteRun(
+            SuiteSummary(
+                [CaseSummary("c", p + f + e, passed=p, failed=f, errored=e)], {}, Decimal(0)
+            ),
+            [],
+            None,
+            tmp_path / "s.json",
+            tmp_path / "s.md",
+        )
+        for p, f, e in suites
+    ]
+
+    async def run_suites(*_args, **_kwargs):
+        return runner.EvalRun(ran, tmp_path, tmp_path / "summary.md", Decimal(0), Decimal(0))
+
+    monkeypatch.setattr(runner, "run_suites", run_suites)
+    return argv
+
+
+def test_run_exits_1_when_every_case_errored_and_still_prints_its_reports(
+    capsys, monkeypatch, spec, tmp_path
+):
+    code = cli.main(_finished_run(monkeypatch, spec, tmp_path, (0, 0, 2), (0, 0, 1)))
+
+    out, err = capsys.readouterr()
+    assert code == 1
+    assert out.splitlines()[0] == str(tmp_path)
+    assert "every case errored" in err
+
+
+@pytest.mark.parametrize(
+    "suites",
+    [
+        pytest.param([(1, 0, 2)], id="one passed"),
+        pytest.param([(0, 1, 2)], id="one failed"),
+        pytest.param([(0, 0, 2), (1, 0, 0)], id="another suite was graded"),
+    ],
+)
+def test_run_exits_0_when_any_case_was_graded(capsys, monkeypatch, spec, tmp_path, suites):
+    assert cli.main(_finished_run(monkeypatch, spec, tmp_path, *suites)) == 0
+
+    assert "every case errored" not in capsys.readouterr().err
+
+
 # --- tracing: agent-evals loads no dotenv file, so it says at start where its spans go ---
 
 
