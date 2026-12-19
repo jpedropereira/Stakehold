@@ -573,7 +573,8 @@ Index: `(region, indicator_type)`, same rationale as `raw_macro_indicators`'s.
 series' entry in its source's registry (`FRED_SERIES`, `EUROSTAT_DATASETS`), not from its source:
 FRED serves both levels that need a YoY change (CPI, GDP) and rates that pass through (unemployment,
 yields). A series in `raw_macro_indicators` with no declared treatment gets no rates. The run
-warns about it and reports it in `series_without_rates`.
+warns about it and reports it in `series_without_rates`, which counts every raw series with no
+row stored, including one whose values were all out of range for the column.
 
 **Migration from the pre-MC-1 table: drop and recreate.** The new `NOT NULL indicator_code`
 can't be filled in for old rows, so `schema.sql` drops the table when it lacks that column and
@@ -590,7 +591,10 @@ participate in, so dropping and nulling carry the same practical meaning.
 table's 8.95M rows, this is a few hundred rows total (a handful of series × a handful of regions
 × decades of monthly/quarterly history), so a full rebuild needs no batching; it runs in one pass
 every time `calculate-macro-indicator-rates` is invoked, and a revised raw value always
-propagates.
+propagates. Unlike `market_returns`, which upserts, each run deletes every row and writes the new
+set in one transaction, so a row the rebuild no longer produces can't linger. Changing a series
+from `source_reported` to `yoy_pct_change`, for example, removes its first year rather than
+leaving it under the old `measure`. A failed run rolls back and keeps the previous rates.
 
 ## `tracked_tickers`
 

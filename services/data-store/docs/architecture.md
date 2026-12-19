@@ -878,7 +878,8 @@ is fatal, because it will fail identically on every retry.
 or whose ticker is newly followed, but a row removed from `raw_market_data` leaves an orphaned row
 behind in `market_returns` rather than being cleaned up. Not a normal occurrence today (rows aren't
 currently deleted from `raw_market_data`), but worth stating plainly rather than overselling "full
-rebuild" as a complete self-healing guarantee.
+rebuild" as a complete self-healing guarantee. `macro_indicator_rates` doesn't have this gap: it is
+small enough to delete and rewrite whole in one transaction.
 
 The post-split history refresh sits deliberately *outside* its group's `try`/`except`, as its own
 isolation boundary. A repair fetch failing is not the group failing: the group's own rows are

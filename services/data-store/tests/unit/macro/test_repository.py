@@ -5,6 +5,7 @@ import pytest
 from data_store.macro.repository import (
     _RATE_COLUMNS,
     _RAW_COLUMNS,
+    SavedRates,
     get_raw_indicators,
     save_macro_indicator_rates,
     save_raw_macro_indicators,
@@ -172,37 +173,63 @@ def test_get_raw_indicators_returns_every_row():
     assert result.iloc[0]["source"] == "fred"
 
 
-def test_save_macro_indicator_rates_creates_temp_table_copies_and_upserts():
+def make_rate_row(source, code, region, month, value):
+    return [
+        source,
+        code,
+        region,
+        "inflation",
+        "yoy_pct",
+        date(2024, month, 1),
+        "monthly",
+        value,
+        "source_reported",
+    ]
+
+
+def test_save_macro_indicator_rates_clears_the_table_then_copies_in_one_transaction():
+    conn = FakeConnection()
+    df = make_rate_df([make_rate_row("eurostat", "prc_hicp_manr", "EA", 1, 2.8)])
+
+    saved = save_macro_indicator_rates(conn, df)
+
+    assert saved == SavedRates(rows=1, series=1)
+    assert [sql for sql, _ in conn._cursor.executed] == ["DELETE FROM macro_indicator_rates"]
+    assert "COPY macro_indicator_rates" in conn._cursor.copy_calls[0]
+    assert conn.committed is True
+
+
+def test_save_macro_indicator_rates_does_not_count_a_series_whose_every_row_was_dropped():
     conn = FakeConnection()
     df = make_rate_df(
         [
-            [
-                "eurostat",
-                "prc_hicp_manr",
-                "EA",
-                "inflation",
-                "yoy_pct",
-                date(2024, 1, 1),
-                "monthly",
-                2.8,
-                "source_reported",
-            ]
+            make_rate_row("eurostat", "prc_hicp_manr", "EA", 1, 2.8),
+            make_rate_row("eurostat", "prc_hicp_manr", "EA", 2, 2.6),
+            make_rate_row("fred", "CPIAUCSL", "US", 1, 1e11),
+            # Only one of this series' rows is out of range, so the series is still stored.
+            make_rate_row("eurostat", "prc_hicp_manr", "DE", 1, 1e11),
+            make_rate_row("eurostat", "prc_hicp_manr", "DE", 2, 3.1),
         ]
     )
 
-    count = save_macro_indicator_rates(conn, df)
+    assert save_macro_indicator_rates(conn, df) == SavedRates(rows=3, series=2)
 
-    assert count == 1
-    create_sql = conn._cursor.executed[0][0]
-    assert "CREATE TEMP TABLE" in create_sql
-    upsert_sql = conn._cursor.executed[1][0]
-    assert "INSERT INTO macro_indicator_rates" in upsert_sql
-    assert "ON CONFLICT" in upsert_sql
-    assert "DO UPDATE" in upsert_sql
-    assert "calculated_at = now()" in upsert_sql
-    assert "ON CONFLICT (source, indicator_code, region, observation_date)" in upsert_sql
-    assert "measure = EXCLUDED.measure" in upsert_sql
-    assert conn.committed is True
+
+def test_save_macro_indicator_rates_rolls_back_when_the_copy_fails():
+    conn = FakeConnection()
+
+    def failing_copy(sql):
+        raise RuntimeError("copy failed")
+
+    conn._cursor.copy = failing_copy
+
+    with pytest.raises(RuntimeError):
+        save_macro_indicator_rates(
+            conn, make_rate_df([make_rate_row("eurostat", "prc_hicp_manr", "EA", 1, 2.8)])
+        )
+
+    assert conn.rolled_back is True
+    assert conn.committed is False
 
 
 def test_save_macro_indicator_rates_drops_a_row_whose_value_is_out_of_range(caplog):
@@ -232,44 +259,12 @@ def test_save_macro_indicator_rates_drops_a_row_whose_value_is_out_of_range(capl
     ]
     df = make_rate_df([good, bad])
 
-    count = save_macro_indicator_rates(conn, df)
+    saved = save_macro_indicator_rates(conn, df)
 
-    assert count == 1
+    assert saved.rows == 1
     assert len(conn._cursor.copy_rows) == 1
     assert any("rate_value" in r.message for r in caplog.records)
     assert any("CPIAUCSL" in r.message for r in caplog.records)
-
-
-def test_save_macro_indicator_rates_reports_what_the_database_wrote_not_the_frame_length():
-    conn = FakeConnection(rowcount=1)
-    df = make_rate_df(
-        [
-            [
-                "eurostat",
-                "prc_hicp_manr",
-                "EA",
-                "inflation",
-                "yoy_pct",
-                date(2024, 1, 1),
-                "monthly",
-                2.8,
-                "source_reported",
-            ],
-            [
-                "eurostat",
-                "prc_hicp_manr",
-                "EA",
-                "inflation",
-                "yoy_pct",
-                date(2024, 2, 1),
-                "monthly",
-                2.6,
-                "source_reported",
-            ],
-        ]
-    )
-
-    assert save_macro_indicator_rates(conn, df) == 1
 
 
 def test_save_macro_indicator_rates_copies_every_rate_column_in_order():

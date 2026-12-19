@@ -1168,25 +1168,25 @@ def calculate_macro_indicator_rates(conn) -> dict[str, int | str]:
     series_total = len(raw.drop_duplicates(series_key))
     logger.info(f"calculate-macro-indicator-rates: {series_total} series, {len(raw)} raw row(s).")
     rates = compute_indicator_rates(raw, build_series_treatments(MACRO_SERIES_REGISTRIES))
-    # A series with no rates was either skipped (no declared treatment, unknown frequency: the
-    # calculator has warned which) or is still shorter than its YoY lag. Either way the table is
-    # missing a series it should show, so the run says so rather than looking like a clean
-    # success.
-    without_rates = series_total - len(rates.drop_duplicates(series_key))
+    saved = save_macro_indicator_rates(conn, rates)
+    # Counted from what was stored, not what was computed, because the save can drop every row of
+    # a series. A series ends up with no rates if it was skipped or its values were out of range
+    # (both warned about already), or if it is still shorter than its YoY lag. In each case the
+    # table is missing a series it should show, so the run must not look like a clean success.
+    without_rates = series_total - saved.series
     if without_rates:
         logger.warning(
-            f"calculate-macro-indicator-rates: {without_rates} of {series_total} series "
-            "produced no rates: skipped (see the warnings above) or too short for a YoY "
-            "change yet."
+            f"calculate-macro-indicator-rates: {without_rates} of {series_total} series have no "
+            "rates stored: skipped or out of range (see the warnings above), or too short for a "
+            "YoY change yet."
         )
-    saved = save_macro_indicator_rates(conn, rates)
     logger.info(
-        f"calculate-macro-indicator-rates complete: {saved} row(s) across "
-        f"{series_total - without_rates} series."
+        f"calculate-macro-indicator-rates complete: {saved.rows} row(s) across "
+        f"{saved.series} series."
     )
     return build_run_result(
         units_total=len(raw),
-        rows_saved=saved,
+        rows_saved=saved.rows,
         failed=without_rates,
         series_total=series_total,
         series_without_rates=without_rates,

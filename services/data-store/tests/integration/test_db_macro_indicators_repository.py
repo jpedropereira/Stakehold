@@ -21,8 +21,17 @@ pytestmark = pytest.mark.integration
 SCHEMA_PATH = Path(__file__).parents[2] / "src" / "data_store" / "db" / "schema.sql"
 
 
-def _connect():
+_open_connections = []
+
+
+def _open():
     conn = psycopg.connect(os.environ["DATABASE_URL"])
+    _open_connections.append(conn)
+    return conn
+
+
+def _connect():
+    conn = _open()
     apply_schema(conn, SCHEMA_PATH)
     return conn
 
@@ -46,6 +55,10 @@ def clean_tables():
 
     _delete()
     yield
+    # A test that failed before closing its connection would hold its locks, and the migration
+    # test's DROP TABLE would then wait on them forever instead of the run reporting the failure.
+    while _open_connections:
+        _open_connections.pop().close()
     _delete()
 
 
@@ -143,7 +156,7 @@ def test_get_raw_indicators_returns_every_stored_row():
 
 def test_calculate_macro_indicator_rates_round_trip_against_a_live_database():
     # Full pipeline: land raw rows, read them back, compute rates, save them, read the result --
-    # exercises the real NUMERIC(18,8)/COPY/ON CONFLICT path the unit tests' fake cursor can't.
+    # exercises the real NUMERIC(18,8)/COPY path the unit tests' fake cursor can't.
     conn = _connect()
     rows = [
         ["eurostat", "TEST", "TEST", date(2024, 1, 1), "inflation", "monthly", 2.8, "Rate"],
@@ -156,7 +169,7 @@ def test_calculate_macro_indicator_rates_round_trip_against_a_live_database():
         raw[raw["indicator_code"] == "TEST"],
         {("eurostat", "TEST"): SeriesTreatment("yoy_pct", SOURCE_REPORTED)},
     )
-    count = save_macro_indicator_rates(conn, rates)
+    saved = save_macro_indicator_rates(conn, rates)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -166,13 +179,13 @@ def test_calculate_macro_indicator_rates_round_trip_against_a_live_database():
         )
         rate_value, calculation_method = cur.fetchone()
 
-    assert count == 2
+    assert saved.rows == 2
     assert float(rate_value) == 2.8
     assert calculation_method == "source_reported"
     conn.close()
 
 
-def test_save_macro_indicator_rates_upserts_and_bumps_calculated_at():
+def test_save_macro_indicator_rates_restates_a_row_and_bumps_calculated_at():
     conn = _connect()
     first = pd.DataFrame(
         [
@@ -237,7 +250,7 @@ def test_two_series_of_one_type_in_one_region_are_both_stored():
             ("fred", "TEST_CORE"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
         },
     )
-    count = save_macro_indicator_rates(conn, rates)
+    saved = save_macro_indicator_rates(conn, rates)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -247,7 +260,7 @@ def test_two_series_of_one_type_in_one_region_are_both_stored():
         )
         stored = cur.fetchall()
 
-    assert count == 2
+    assert saved.rows == 2
     assert [(code, measure) for code, measure, _ in stored] == [
         ("TEST", "yoy_pct"),
         ("TEST_CORE", "yoy_pct"),
@@ -269,7 +282,7 @@ def _rate_columns(conn):
 def test_applying_the_schema_rebuilds_a_rates_table_without_series_identity():
     # A database created before MC-1 has the old table, keyed by indicator_type. The schema
     # drops it and creates the new one; calculate-macro-indicator-rates then refills it.
-    conn = psycopg.connect(os.environ["DATABASE_URL"])
+    conn = _open()
     with conn.cursor() as cur:
         cur.execute("DROP TABLE IF EXISTS macro_indicator_rates")
         cur.execute("""
@@ -327,4 +340,49 @@ def test_applying_the_schema_again_keeps_rates_already_written():
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM macro_indicator_rates WHERE region = %s", ("TEST",))
         assert cur.fetchone() == (1,)
+    conn.close()
+
+
+def test_changing_a_series_calculation_method_leaves_no_rows_from_the_old_one():
+    # Passed through, the series has a rate for all 13 months. As a YoY change its first 12 have
+    # none, and they must not survive from the earlier run labelled with the old measure.
+    conn = _connect()
+    rows = [
+        ["fred", "TEST", "TEST", date(2023, m, 1), "inflation", "monthly", 100.0 + m, "Index"]
+        for m in range(1, 13)
+    ] + [["fred", "TEST", "TEST", date(2024, 1, 1), "inflation", "monthly", 110.0, "Index"]]
+    save_raw_macro_indicators(conn, make_raw_df(rows))
+    raw = get_raw_indicators(conn)
+    raw = raw[raw["region"] == "TEST"]
+
+    for treatment in (
+        SeriesTreatment("index", SOURCE_REPORTED),
+        SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+    ):
+        rates = compute_indicator_rates(raw, {("fred", "TEST"): treatment})
+        save_macro_indicator_rates(conn, rates)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT observation_date, measure, calculation_method FROM macro_indicator_rates "
+            "WHERE region = %s",
+            ("TEST",),
+        )
+        assert cur.fetchall() == [(date(2024, 1, 1), "yoy_pct", "yoy_pct_change")]
+    conn.close()
+
+
+def test_a_failed_save_keeps_the_rates_already_stored():
+    conn = _connect()
+    row = ["eurostat", "TEST", "TEST", "inflation", "yoy_pct", date(2024, 1, 1), "monthly", 2.8]
+    good = pd.DataFrame([[*row, "source_reported"]], columns=_RATE_COLUMNS)
+    save_macro_indicator_rates(conn, good)
+
+    # The same key twice breaks the primary key after the old rows have been deleted.
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        save_macro_indicator_rates(conn, pd.concat([good, good]))
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT rate_value FROM macro_indicator_rates WHERE region = %s", ("TEST",))
+        assert [float(value) for (value,) in cur.fetchall()] == [2.8]
     conn.close()
