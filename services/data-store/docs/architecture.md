@@ -27,9 +27,10 @@ Getting external financial data into Postgres, correctly and repeatably. Five th
 
 Two things are derived, not fetched: **`market_returns`** — split-adjusted price and
 price/dividend/simple/log returns, rebuilt from `raw_market_data` by `calculate-returns` — and
-**`macro_indicator_rates`** — comparable year-over-year inflation/growth percentages, rebuilt from
-`raw_macro_indicators` by `calculate-macro-indicator-rates` (FRED's raw levels need the YoY
-computed; Eurostat's chosen dimension slices already are one, and pass through unchanged). Both
+**`macro_indicator_rates`** — one series per raw macro series, each labelled with its
+measure (today every one is a year-over-year percentage), rebuilt from `raw_macro_indicators` by
+`calculate-macro-indicator-rates` (FRED's raw levels need the YoY computed; Eurostat's chosen
+dimension slices already are one, and pass through unchanged). Both
 still fit the service's remit because they involve no judgment about portfolios or holdings — it's
 arithmetic on data already landed here, kept in this service so each raw table's sharp edges (the
 split-restatement behaviour below for prices; the level-vs-rate distinction for macro data) are
@@ -65,7 +66,7 @@ flowchart TD
         FX["fx/<br/>yfinance_source · repository"]
         RET["returns/<br/>calculator · repository"]
         REG["regimes/<br/>loader · repository"]
-        MACRO["macro/<br/>fred_source · eurostat_source · repository · calculator"]
+        MACRO["macro/<br/>fred_source · eurostat_source · repository · series · calculator"]
         RF["risk_free/<br/>ecb_source · repository · splice"]
         TRK["tracked_tickers/<br/>yfinance_source (lookup) · repository"]
     end
@@ -230,13 +231,27 @@ a derived one: `base.py` (the `MacroIndicatorSource` Protocol, shared by both pr
 `fred_source.py` and `eurostat_source.py` (one `*_source.py` per provider, not one — the two
 talk to genuinely different APIs, a fixed-series pull vs. a dimension-filtered dataset query —
 and `repository.py` (raw upsert plus the read-back `get_raw_indicators` the calculator needs),
-plus `calculator.py` (pure YoY-normalization arithmetic, no I/O, mirroring `returns/calculator.py`
-exactly). Both `*_source.py` files retry through `provider_retry.py`, a foundation module. It
-began as `macro/retry.py`, scoped to this domain while both its callers lived here. It moved out
+plus `calculator.py` (pure per-series arithmetic, no I/O, mirroring `returns/calculator.py`
+exactly) and `series.py` (the treatment lookup the calculator takes). Both `*_source.py` files
+retry through `provider_retry.py`, a foundation module. It began as `macro/retry.py`, scoped to this domain while both its callers lived here. It moved out
 when `risk_free/` needed the same loop, for the same reason `yfinance_retry.py` left
 `market_data/`: one domain importing another's helper isn't a foundation to build on. Its
 classifier knows no provider's specific errors (unlike `yfinance_retry.py`'s), which is what
 lets a third provider share it.
+
+**How a macro series is treated is declared per series, not per source.** Each entry in
+`FRED_SERIES` and `EUROSTAT_DATASETS` names its `measure` (`yoy_pct`, `level_pct`, `index`) and
+its `calculation_method` (`source_reported` or `yoy_pct_change`). `pipeline.py` passes both
+registries to `series.build_series_treatments`, which validates them and returns a
+`(source, indicator_code) -> SeriesTreatment` lookup, and the calculator takes that lookup as an
+argument. The calculator used to decide by source (Eurostat passes through, FRED computes YoY).
+That stops holding once FRED serves rates such as unemployment or yields, which pass through
+like Eurostat's. Inferring the treatment from the category was rejected for the same reason:
+`labour` holds both unemployment (a rate) and payrolls (a level). The lookup is the extension
+point MC-4 replaces with a YAML series catalogue. `series.py` imports neither source, so the
+calculator stays free of provider dependencies. A raw series with no declared treatment is
+skipped with a warning and counted in the run's `series_without_rates`, which makes the run
+`partial` rather than `ok`.
 
 `fx/` follows the standard three-file shape exactly, and is the second implementation of it (after
 `market_data/`) rather than the first — deliberately kept as a *separate* domain rather than folded
@@ -869,7 +884,8 @@ is fatal, because it will fail identically on every retry.
 or whose ticker is newly followed, but a row removed from `raw_market_data` leaves an orphaned row
 behind in `market_returns` rather than being cleaned up. Not a normal occurrence today (rows aren't
 currently deleted from `raw_market_data`), but worth stating plainly rather than overselling "full
-rebuild" as a complete self-healing guarantee.
+rebuild" as a complete self-healing guarantee. `macro_indicator_rates` doesn't have this gap: it is
+small enough to delete and rewrite whole in one transaction.
 
 The post-split history refresh sits deliberately *outside* its group's `try`/`except`, as its own
 isolation boundary. A repair fetch failing is not the group failing: the group's own rows are

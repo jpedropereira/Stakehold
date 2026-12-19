@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
+from data_store.macro.repository import SavedRates
 from data_store.pipeline import calculate_macro_indicator_rates, ingest_macro_indicators
 
 FRED_API_KEY = "key"  # pragma: allowlist secret
@@ -202,10 +203,75 @@ def test_calculate_macro_indicator_rates_computes_and_saves():
 
     with (
         patch("data_store.pipeline.get_raw_indicators", return_value=raw),
-        patch("data_store.pipeline.save_macro_indicator_rates", return_value=1) as mock_save,
+        patch(
+            "data_store.pipeline.save_macro_indicator_rates", return_value=SavedRates(1, 1)
+        ) as mock_save,
     ):
         result = calculate_macro_indicator_rates(conn)
 
     assert result["status"] == "ok"
     assert result["rows_saved"] == 1
-    mock_save.assert_called_once()
+    assert result["series_without_rates"] == 0
+    saved = mock_save.call_args.args[1]
+    assert list(saved["indicator_code"]) == ["prc_hicp_manr"]
+    assert list(saved["measure"]) == ["yoy_pct"]
+
+
+RAW_COLUMNS = [
+    "source",
+    "indicator_code",
+    "region",
+    "observation_date",
+    "indicator_type",
+    "frequency",
+    "value",
+    "unit",
+]
+
+
+def test_calculate_macro_indicator_rates_reports_a_series_with_no_rates_as_failed(caplog):
+    # A series in raw_macro_indicators that no source declares a treatment for gets no rates.
+    # That is an anomaly to fix, so the run must not report itself as a clean success.
+    conn = MagicMock()
+    raw = pd.DataFrame(
+        [
+            ["eurostat", "prc_hicp_manr", "EA", "2024-01-01", "inflation", "monthly", 2.8, "u"],
+            ["fred", "NOTDECLARED", "US", "2024-01-01", "growth", "monthly", 1.0, "u"],
+        ],
+        columns=RAW_COLUMNS,
+    )
+
+    with (
+        patch("data_store.pipeline.get_raw_indicators", return_value=raw),
+        patch("data_store.pipeline.save_macro_indicator_rates", return_value=SavedRates(1, 1)),
+    ):
+        result = calculate_macro_indicator_rates(conn)
+
+    assert result["status"] == "partial"
+    assert result["series_without_rates"] == 1
+    assert result["series_total"] == 2
+    assert "1 of 2 series have no rates stored" in caplog.text
+
+
+def test_calculate_macro_indicator_rates_reports_a_series_dropped_while_saving_as_failed(caplog):
+    # Both series compute, but the repository stores only one (out-of-range values are dropped
+    # there), so the count has to come from what was saved, not from what was computed.
+    conn = MagicMock()
+    raw = pd.DataFrame(
+        [
+            ["eurostat", "prc_hicp_manr", "EA", "2024-01-01", "inflation", "monthly", 2.8, "u"],
+            ["eurostat", "prc_hicp_manr", "DE", "2024-01-01", "inflation", "monthly", 1e11, "u"],
+        ],
+        columns=RAW_COLUMNS,
+    )
+
+    with (
+        patch("data_store.pipeline.get_raw_indicators", return_value=raw),
+        patch("data_store.pipeline.save_macro_indicator_rates", return_value=SavedRates(1, 1)),
+    ):
+        result = calculate_macro_indicator_rates(conn)
+
+    assert result["status"] == "partial"
+    assert result["rows_saved"] == 1
+    assert result["series_without_rates"] == 1
+    assert "1 of 2 series have no rates stored" in caplog.text

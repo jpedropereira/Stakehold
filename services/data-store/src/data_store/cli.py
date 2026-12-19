@@ -233,7 +233,7 @@ def _build_parser() -> argparse.ArgumentParser:
     calculate_macro_indicator_rates_parser = subparsers.add_parser(
         "calculate-macro-indicator-rates",
         help=(
-            "Rebuild macro_indicator_rates (comparable year-over-year rates) from "
+            "Rebuild macro_indicator_rates (one rates series per raw series) from "
             "raw_macro_indicators. Always a full rebuild."
         ),
     )

@@ -25,17 +25,22 @@ _OUTPUT_COLUMNS = [
 #                  s_adj=SCA ("Seasonally and calendar adjusted data")
 # Each spec isolates one already-YoY-comparable rate series per dataset -- prc_hicp_manr's own
 # name is literal ("annual rate of change"); namq_10_gdp needs all three pinned or the query
-# would also match quarter-on-quarter, non-seasonally-adjusted, or non-GDP rows.
+# would also match quarter-on-quarter, non-seasonally-adjusted, or non-GDP rows. Since each is
+# already a YoY rate, calculate-macro-indicator-rates passes it through (see macro/series.py).
 EUROSTAT_DATASETS = {
     "prc_hicp_manr": {
         "indicator_type": "inflation",
         "frequency": "monthly",
+        "measure": "yoy_pct",
+        "calculation_method": "source_reported",
         "filter_pars": {"unit": ["RCH_A"], "coicop": ["CP00"]},
         "unit_label": "Annual rate of change (HICP, all-items)",
     },
     "namq_10_gdp": {
         "indicator_type": "growth",
         "frequency": "quarterly",
+        "measure": "yoy_pct",
+        "calculation_method": "source_reported",
         "filter_pars": {"unit": ["CLV_PCH_SM"], "na_item": ["B1GQ"], "s_adj": ["SCA"]},
         "unit_label": (
             "Chain-linked volumes, % change on same quarter of previous year "

@@ -435,9 +435,10 @@ No index beyond the PK. The one read, a series over a date range, is the PK's ow
 no rows for weekends or holidays. Filling those gaps (the latest rate on or before each day) is
 portfolio's job under §4.1's convention, not this table's.
 
-**Why a table of its own.** `macro_indicator_rates` was the other candidate. Its key has no
-series code, so €STR and EONIA would collide on the same date, and its `rate_value` is a
-year-over-year change, a different quantity from an annualised interest rate.
+**Why a table of its own.** `macro_indicator_rates` was the other candidate. When this table was
+added, its key had no series code, so €STR and EONIA would have collided on the same date, and its
+`rate_value` was always a year-over-year change, a different quantity from an annualised interest
+rate. MC-1 has since added a series code and a `measure` to it.
 
 **Why the rates are stored raw and joined on read.** Each stored number can be checked directly
 against the ECB's own page. The −0.085 pp spread lives once, as a named constant in the read path
@@ -510,7 +511,7 @@ Deliberately a raw landing zone, the same role `raw_market_data` plays for price
 `namq_10_gdp` (queried at the specific dimension slice that is already a year-over-year rate) are
 rates already — this table stores both exactly as-is rather than deciding at ingest time which
 representation is "the" inflation or growth number. `macro_indicator_rates` below is the
-normalized, comparable counterpart.
+derived counterpart, one series per raw series, each labelled with its `measure`.
 
 | Column             | Type            | Notes |
 |---------------------|-----------------|-------|
@@ -542,22 +543,43 @@ value always wins, and an earlier revision is not retained.
 
 ## `macro_indicator_rates`
 
-One row per `(source, region, indicator_type, observation_date)` — the derived, comparable
-counterpart of `raw_macro_indicators`, rebuilt from it by `calculate-macro-indicator-rates`,
-mirroring how `calculate-returns` rebuilds `market_returns` from `raw_market_data`.
+One row per `(source, indicator_code, region, observation_date)`: one series per source code and
+region, the derived counterpart of `raw_macro_indicators`, rebuilt from it by
+`calculate-macro-indicator-rates`, mirroring how `calculate-returns` rebuilds `market_returns`
+from `raw_market_data`.
+
+**Why the series code is in the key.** Several series of one kind can exist for one region:
+headline and core CPI are both US inflation. Until MC-1 the key was `(source, region,
+indicator_type, observation_date)`, which held one series per type and region, so the calculator
+had to skip any region with two. The key now matches `raw_macro_indicators`' own, so every raw
+series has exactly one rates series.
 
 | Column               | Type             | Notes |
 |-----------------------|------------------|-------|
 | `source`              | `VARCHAR(20)`    | Part of PK. |
+| `indicator_code`      | `VARCHAR(50)`    | Part of PK. The source's own series id, as in `raw_macro_indicators`. |
 | `region`              | `VARCHAR(10)`    | Part of PK. |
-| `indicator_type`      | `VARCHAR(20)`    | Part of PK. `'inflation'` / `'growth'`. |
+| `indicator_type`      | `VARCHAR(20)`    | The series' category: `'inflation'`, `'growth'`, `'labour'`, `'sentiment'`, `'expectations'`, `'policy_rate'` or `'yield'`. Copied from `raw_macro_indicators`. Not part of the key: it groups series, it doesn't identify one. |
+| `measure`             | `VARCHAR(20)`    | What `rate_value` is: `'yoy_pct'` (a year-over-year percentage change), `'level_pct'` (a rate that is itself a percentage, such as unemployment, a policy rate or a yield) or `'index'` (an index level, such as a sentiment survey). Values from different measures are not comparable. Validated in code (`macro/series.py`), not by a `CHECK`, so a new measure needs no migration. |
 | `observation_date`    | `DATE`           | Part of PK. |
 | `frequency`           | `VARCHAR(10)`    | |
-| `rate_value`          | `NUMERIC(18,8)`  | Year-over-year percentage change (e.g. `3.2` means 3.2%). Chosen as the normalization target because Eurostat's chosen dimension slices are already a YoY rate by construction (see above), so YoY is the one metric both sources can express without this service inventing an annualization convention neither reports natively. |
-| `calculation_method`  | `VARCHAR(30)`    | `'source_reported'` (Eurostat rows — copied straight through) or `'yoy_pct_change'` (FRED rows — computed from the level series: `value_t / value_(t-12 or t-4) - 1`, lag 12 for monthly, 4 for quarterly). Traceability for how the number was derived, the same spirit as `market_returns` documenting its formulas. |
+| `rate_value`          | `NUMERIC(18,8)`  | The series' value in its `measure`, e.g. `3.2` means 3.2%. Every series today is `yoy_pct`. YoY was chosen as the target for inflation and growth because Eurostat's chosen dimension slices are already a YoY rate by construction (see above), so it is the one metric both sources can express without this service inventing an annualization convention neither reports natively. |
+| `calculation_method`  | `VARCHAR(30)`    | `'source_reported'` (copied straight through) or `'yoy_pct_change'` (computed from a level series: `value_t / value_(t-12 or t-4) - 1`, lag 12 for monthly, 4 for quarterly). Traceability for how the number was derived, the same spirit as `market_returns` documenting its formulas. |
 | `calculated_at`       | `TIMESTAMPTZ`    | Defaults to `now()`, bumped on every rebuild. |
 
 Index: `(region, indicator_type)`, same rationale as `raw_macro_indicators`'s.
+
+**Each series declares its own treatment.** `measure` and `calculation_method` come from the
+series' entry in its source's registry (`FRED_SERIES`, `EUROSTAT_DATASETS`), not from its source:
+FRED serves both levels that need a YoY change (CPI, GDP) and rates that pass through (unemployment,
+yields). A series in `raw_macro_indicators` with no declared treatment gets no rates. The run
+warns about it and reports it in `series_without_rates`, which counts every raw series with no
+row stored, including one whose values were all out of range for the column.
+
+**Migration from the pre-MC-1 table: drop and recreate.** The new `NOT NULL indicator_code`
+can't be filled in for old rows, so `schema.sql` drops the table when it lacks that column and
+creates the new one. Nothing is lost, because the table is a full rebuild: run `data-store db
+init`, then `data-store calculate-macro-indicator-rates`.
 
 **A level series' first 12 (monthly) or 4 (quarterly) observations are dropped, not nulled** —
 there is no prior-year value to compare them against. Unlike `market_returns`'s first-row-per-
@@ -569,7 +591,10 @@ participate in, so dropping and nulling carry the same practical meaning.
 table's 8.95M rows, this is a few hundred rows total (a handful of series × a handful of regions
 × decades of monthly/quarterly history), so a full rebuild needs no batching; it runs in one pass
 every time `calculate-macro-indicator-rates` is invoked, and a revised raw value always
-propagates.
+propagates. Unlike `market_returns`, which upserts, each run deletes every row and writes the new
+set in one transaction, so a row the rebuild no longer produces can't linger. Changing a series
+from `source_reported` to `yoy_pct_change`, for example, removes its first year rather than
+leaving it under the old `measure`. A failed run rolls back and keeps the previous rates.
 
 ## `tracked_tickers`
 
