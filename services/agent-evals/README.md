@@ -148,6 +148,9 @@ Reports are gitignored; they're your local record.
 - **Errored:** the run couldn't finish for a reason that says nothing about Pedro, such as a
   provider outage, the cost cap, a model Pedro's spec doesn't allow, or a bug in the harness.
 
+If every case of a run errored, `run` still writes its reports but exits 1, because nothing was
+graded. A failed case doesn't change the exit code: that's a result.
+
 The report's pass rate is passed ÷ (passed + failed). Errored runs are left out, so an outage
 can't move it. `compare` counts them as not passing, though, so a run where cases errored can't
 pass for one where nothing changed.
@@ -219,7 +222,7 @@ One-time setup, by the repo owner:
 
 3. Create the label: `gh label create run-evals --description "Run the paid smoke eval suite"`.
 
-If every case errors with a 401, the sign-in was refused. The Workload identity page's history tab
+The job fails if every case errored. If the errors are 401s, the sign-in was refused. The Workload identity page's history tab
 usually gives the reason.
 
 ## Baselines and comparing runs

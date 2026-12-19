@@ -21,7 +21,8 @@
 # Claude Console, backs up the run's own --max-cost ceiling.
 #
 # Report only: the comparison with the committed baseline goes to the job summary but never fails
-# the job, because a non-deterministic suite would make a flaky gate.
+# the job, because a non-deterministic suite would make a flaky gate. The job does fail when every
+# case errored (a refused sign-in, an outage): nothing was graded, so there's nothing to report.
 
 name: Evals
 
@@ -88,11 +89,15 @@ jobs:
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/github-identity-token
           REPEATS: ${{ inputs.repeats || 3 }}
+        # The exit code waits until run_dir is written: the summary and upload steps need it most
+        # when the run failed.
         run: |
+          status=0
           uv run --frozen --all-extras agent-evals run --suite smoke \
             --model anthropic:claude-haiku-5-5 --repeats "$REPEATS" --max-cost 0.25 \
-            --out "$RUNNER_TEMP/evals" | tee "$RUNNER_TEMP/run-paths.txt"
+            --out "$RUNNER_TEMP/evals" | tee "$RUNNER_TEMP/run-paths.txt" || status=$?
           echo "run_dir=$(head -n 1 "$RUNNER_TEMP/run-paths.txt")" >> "$GITHUB_OUTPUT"
+          exit "$status"
 
       - name: Add the run's summary to the job summary
         if: always() && steps.run.outputs.run_dir != ''

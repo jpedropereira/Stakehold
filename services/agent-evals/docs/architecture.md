@@ -985,9 +985,13 @@ reports and the catalogue's pricing.
     under a `--max-cost` of $0.25 (about $0.03 is expected);
   - writes `summary.md` and the `compare` output to the job summary and uploads the run's
     directory as an artifact. A regression marks the compare step but leaves the job green:
-    it's a report, not a gate, for the reason above. `tests/unit/test_ci_workflow.py` holds the
-    workflow to these points. The full `core` suite is run by hand, never on a schedule (see "Cost: kept low
-  on purpose"). The fake-model harness
+    it's a report, not a gate, for the reason above;
+  - fails when every case errored, e.g. on a refused sign-in. `agent-evals run` exits 1 then, in
+    CI or locally, after writing its reports: nothing was graded, which mustn't look like a run
+    that worked. Some errored cases don't fail it, and neither do failed ones.
+
+  `tests/unit/test_ci_workflow.py` holds the workflow to these points. The full `core` suite is
+  run by hand, never on a schedule (see "Cost: kept low on purpose"). The fake-model harness
   smoke test (see "The tiers") is the exception: it's free and deterministic, and runs with the
   unit suite.
 - **Never in pre-commit**, apart from that free smoke test. Real-model evals aren't part of

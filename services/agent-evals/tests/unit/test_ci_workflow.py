@@ -5,8 +5,10 @@ its cost ceiling and how it signs in to the provider are contract, checked here 
 left to review. GitHub Actions has no local dry run, so this reads the workflow file itself.
 """
 
+import os
 import re
 import shlex
+import subprocess
 from decimal import Decimal
 from pathlib import Path
 
@@ -115,6 +117,35 @@ def test_the_identity_token_is_fetched_just_before_the_run(workflow):
 def test_a_failed_run_is_not_hidden_by_the_pipe_to_tee(workflow):
     # GitHub's default shell has no pipefail; naming bash explicitly turns it on.
     assert workflow["defaults"]["run"]["shell"] == "bash"
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_the_run_step_passes_on_the_exit_code_and_the_reports_directory(
+    workflow, tmp_path, exit_code
+):
+    # The later steps need the directory most when the run failed: its summary says why.
+    fake_uv = tmp_path / "uv"
+    fake_uv.write_text(
+        f"#!/bin/sh\necho /reports/run-1\necho /reports/summary.md\nexit {exit_code}\n"
+    )
+    fake_uv.chmod(0o755)
+    output = tmp_path / "output"
+
+    # `shell: bash` in a workflow means exactly these flags.
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run_step(workflow)["run"]],
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+            "REPEATS": "3",
+        },
+        capture_output=True,
+        timeout=30,
+    )
+
+    assert done.returncode == exit_code
+    assert output.read_text() == "run_dir=/reports/run-1\n"
 
 
 def test_a_regression_against_the_baseline_does_not_fail_the_job(workflow):
