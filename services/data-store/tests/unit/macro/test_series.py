@@ -1,9 +1,7 @@
+from pathlib import Path
+
 import pytest
-from data_store.macro.eurostat_source import (
-    EUROSTAT_DATASETS,
-    EurostatMacroIndicatorSource,
-)
-from data_store.macro.fred_source import FRED_SERIES, FredMacroIndicatorSource
+from data_store.config_loader import load_macro_series
 from data_store.macro.series import (
     SOURCE_REPORTED,
     YOY_PCT_CHANGE,
@@ -13,71 +11,23 @@ from data_store.macro.series import (
 )
 
 
-def test_builds_one_treatment_per_series_keyed_by_source_and_code():
-    registries = {
-        "fred": {
-            "CPIAUCSL": {"measure": "yoy_pct", "calculation_method": "yoy_pct_change"},
-            "UNRATE": {"measure": "level_pct", "calculation_method": "source_reported"},
-        },
-        "eurostat": {
-            "prc_hicp_manr": {"measure": "yoy_pct", "calculation_method": "source_reported"},
-        },
-    }
-
-    treatments = build_series_treatments(registries)
-
-    assert treatments == {
-        ("fred", "CPIAUCSL"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
-        ("fred", "UNRATE"): SeriesTreatment("level_pct", SOURCE_REPORTED),
-        ("eurostat", "prc_hicp_manr"): SeriesTreatment("yoy_pct", SOURCE_REPORTED),
-    }
-
-
-def test_an_unknown_measure_is_refused():
-    registries = {
-        "fred": {"X": {"measure": "yoy_percent", "calculation_method": "source_reported"}}
-    }
-
-    with pytest.raises(ValueError, match="yoy_percent"):
-        build_series_treatments(registries)
-
-
-def test_an_unknown_calculation_method_is_refused():
-    registries = {"fred": {"X": {"measure": "yoy_pct", "calculation_method": "mom_change"}}}
-
-    with pytest.raises(ValueError, match="mom_change"):
-        build_series_treatments(registries)
-
-
-def test_a_yoy_change_series_must_declare_a_yoy_measure():
-    # Computing a year-over-year change from a level always yields a YoY percentage, so a
-    # registry entry that says otherwise is a typo, not a choice.
-    registries = {"fred": {"X": {"measure": "index", "calculation_method": "yoy_pct_change"}}}
-
-    with pytest.raises(ValueError, match="X"):
-        build_series_treatments(registries)
-
-
-def test_a_series_missing_its_treatment_is_refused():
-    registries = {"fred": {"X": {"frequency": "monthly"}}}
-
-    with pytest.raises(ValueError, match="X"):
-        build_series_treatments(registries)
-
-
-def test_every_series_the_sources_fetch_today_has_a_treatment():
-    treatments = build_series_treatments(
-        {
-            FredMacroIndicatorSource.name: FRED_SERIES,
-            EurostatMacroIndicatorSource.name: EUROSTAT_DATASETS,
-        }
+def test_every_example_series_has_the_declared_treatment():
+    catalogue = load_macro_series(
+        Path(__file__).resolve().parents[3] / "config/macro_series.yaml.example"
     )
-
-    assert set(treatments) == {("fred", code) for code in FRED_SERIES} | {
-        ("eurostat", code) for code in EUROSTAT_DATASETS
+    treatments = build_series_treatments(catalogue)
+    expected = {
+        ("fred", "CPIAUCSL"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+        ("fred", "GDPC1"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+        ("fred", "CPILFESL"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+        ("fred", "PCEPILFE"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+        ("fred", "INDPRO"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+        ("fred", "UNRATE"): SeriesTreatment("level_pct", SOURCE_REPORTED),
+        ("fred", "PAYEMS"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
+        ("eurostat", "prc_hicp_manr"): SeriesTreatment("yoy_pct", SOURCE_REPORTED),
+        ("eurostat", "namq_10_gdp"): SeriesTreatment("yoy_pct", SOURCE_REPORTED),
     }
-    assert treatments[("fred", "CPIAUCSL")] == SeriesTreatment("yoy_pct", YOY_PCT_CHANGE)
-    assert treatments[("eurostat", "prc_hicp_manr")] == SeriesTreatment("yoy_pct", SOURCE_REPORTED)
+    assert treatments == expected
 
 
 @pytest.mark.parametrize("measure", ["yoy_pct", "level_pct"])

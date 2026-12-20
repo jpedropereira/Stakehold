@@ -28,9 +28,7 @@ _OUTPUT_COLUMNS = [
 # and indicator_type, so the code is what keeps them apart.
 _SERIES_KEY = ["source", "indicator_code", "region"]
 
-# Rows back to compare against for a YoY change, assuming a regular, gap-free series -- the same
-# assumption returns/calculator.py's shift(1) makes for adjacent trading days.
-_YOY_LAG = {"monthly": 12, "quarterly": 4}
+_YOY_FREQUENCIES = {"monthly", "quarterly"}
 
 
 def compute_indicator_rates(
@@ -41,10 +39,10 @@ def compute_indicator_rates(
     indicator_code) -> SeriesTreatment, from series.build_series_treatments.
 
     One output row per input row for which a rate is available. A source_reported series passes
-    through unchanged, whatever its measure. A yoy_pct_change series drops its first
-    `_YOY_LAG[frequency]` observations, since there is no prior-year value to compare the
-    earliest ones against. A series with no treatment, or a yoy_pct_change series of a frequency
-    with no known lag, is skipped with a warning.
+    through unchanged, whatever its measure. A yoy_pct_change series matches each observation to
+    the same calendar period a year earlier and omits rows without a prior-year value. A series
+    with no treatment, or a yoy_pct_change series with an unsupported frequency, is skipped with
+    a warning.
     """
     df = raw.sort_values([*_SERIES_KEY, "observation_date"]).reset_index(drop=True)
     # psycopg 3 returns decimal.Decimal for NUMERIC columns, which makes the pandas column
@@ -57,7 +55,7 @@ def compute_indicator_rates(
         if treatment is None:
             logger.warning(
                 "compute_indicator_rates: %s/%s (%s) has no declared treatment, skipping it. "
-                "Declare its measure and calculation_method in the source's series registry.",
+                "Declare its measure and calculation_method in the macro series catalogue.",
                 source,
                 code,
                 region,
@@ -68,8 +66,7 @@ def compute_indicator_rates(
             group["rate_value"] = group["value"]
         else:
             frequency = group["frequency"].iloc[0]
-            lag = _YOY_LAG.get(frequency)
-            if lag is None:
+            if frequency not in _YOY_FREQUENCIES:
                 logger.warning(
                     "compute_indicator_rates: %s/%s (%s) has unrecognized frequency %r, "
                     "skipping it.",
@@ -79,7 +76,10 @@ def compute_indicator_rates(
                     frequency,
                 )
                 continue
-            group["rate_value"] = (group["value"] / group["value"].shift(lag) - 1) * 100
+            dates = pd.to_datetime(group["observation_date"])
+            values_by_date = pd.Series(group["value"].to_numpy(), index=dates)
+            prior_year = (dates - pd.DateOffset(years=1)).map(values_by_date)
+            group["rate_value"] = (group["value"] / prior_year - 1) * 100
             group = group.dropna(subset=["rate_value"])
         group["measure"] = treatment.measure
         group["calculation_method"] = treatment.calculation_method

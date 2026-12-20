@@ -3,6 +3,7 @@ from datetime import date
 
 import eurostat
 import pandas as pd
+from data_store.macro.series import MacroSeriesConfig
 from data_store.provider_retry import with_retries
 
 logger = logging.getLogger(__name__)
@@ -17,47 +18,6 @@ _OUTPUT_COLUMNS = [
     "unit",
 ]
 
-# Verified against Eurostat's live SDMX API (2026-09-02) by querying each dataset with these
-# exact dimension codes and confirming both the label and the returned values -- not guessed:
-#   prc_hicp_manr: unit=RCH_A ("Annual rate of change"), coicop=CP00 ("All-items HICP")
-#   namq_10_gdp:   unit=CLV_PCH_SM ("Chain linked volumes, percentage change compared to same
-#                  period in previous year"), na_item=B1GQ ("GDP at market prices"),
-#                  s_adj=SCA ("Seasonally and calendar adjusted data")
-# Each spec isolates one already-YoY-comparable rate series per dataset -- prc_hicp_manr's own
-# name is literal ("annual rate of change"); namq_10_gdp needs all three pinned or the query
-# would also match quarter-on-quarter, non-seasonally-adjusted, or non-GDP rows. Since each is
-# already a YoY rate, calculate-macro-indicator-rates passes it through (see macro/series.py).
-EUROSTAT_DATASETS = {
-    "prc_hicp_manr": {
-        "indicator_type": "inflation",
-        "frequency": "monthly",
-        "measure": "yoy_pct",
-        "calculation_method": "source_reported",
-        "filter_pars": {"unit": ["RCH_A"], "coicop": ["CP00"]},
-        "unit_label": "Annual rate of change (HICP, all-items)",
-    },
-    "namq_10_gdp": {
-        "indicator_type": "growth",
-        "frequency": "quarterly",
-        "measure": "yoy_pct",
-        "calculation_method": "source_reported",
-        "filter_pars": {"unit": ["CLV_PCH_SM"], "na_item": ["B1GQ"], "s_adj": ["SCA"]},
-        "unit_label": (
-            "Chain-linked volumes, % change on same quarter of previous year "
-            "(seasonally and calendar adjusted)"
-        ),
-    },
-}
-
-# Our own region code -> Eurostat's own geo code. 'EA' is a stable alias we control; Eurostat's
-# euro-area aggregate code itself has changed as membership grew (EA19 -> EA20 ...), so this is
-# the one place that needs updating when it changes again, not every caller. Every other region
-# code is passed through as the literal Eurostat geo code, which does not always match the ISO2
-# code (Greece is 'EL', not 'GR') -- see config/macro_regions.yaml.example.
-_REGION_TO_GEO = {"EA": "EA20"}
-
-_DIMENSION_COLUMNS = {"freq", "unit", "coicop", "na_item", "s_adj", "geo"}
-
 
 class EurostatMacroIndicatorSource:
     name = "eurostat"
@@ -66,94 +26,88 @@ class EurostatMacroIndicatorSource:
         self.max_retries = max_retries
         self.backoff_base_seconds = backoff_base_seconds
 
-    def fetch(self, regions: list[str]) -> pd.DataFrame:
-        if not regions:
-            raise ValueError("No regions provided.")
-
-        geo_codes = [_REGION_TO_GEO.get(region, region) for region in regions]
-        region_by_geo = dict(zip(geo_codes, regions))
-
+    def fetch(self, series: list[MacroSeriesConfig]) -> pd.DataFrame:
         frames = []
-        for dataset_code, meta in EUROSTAT_DATASETS.items():
-            data = self._fetch_one(dataset_code, geo_codes, meta["filter_pars"])
-            if data is None or data.empty:
-                continue
-            frame = _reshape(data, dataset_code, meta, region_by_geo)
-            if not frame.empty:
-                frames.append(frame)
-
-        result = (
+        for spec in series:
+            data = self._fetch_one(spec)
+            if data is not None and not data.empty:
+                frame = _reshape(data, spec)
+                if not frame.empty:
+                    frames.append(frame)
+                    continue
+            logger.warning(
+                "eurostat: no observations for %s (%s); check catalogue filters.",
+                spec.indicator_code,
+                spec.region,
+            )
+        return (
             pd.concat(frames, ignore_index=True)
             if frames
             else pd.DataFrame(columns=_OUTPUT_COLUMNS)
         )
-        # A region requested but never present in any dataset's response (a config typo, e.g.
-        # the ISO2 code 'GR' instead of Eurostat's own 'EL' for Greece) would otherwise vanish
-        # from every future ingest with no sign anything was wrong -- the run still reports
-        # status: ok on the regions that did match.
-        missing_regions = set(regions) - set(result["region"])
-        if missing_regions:
-            logger.warning(
-                "eurostat: requested region(s) %s never appeared in any dataset response -- "
-                "check the geo code in config/macro_regions.yaml.",
-                ", ".join(sorted(missing_regions)),
-            )
-        return result
 
-    def _fetch_one(
-        self, dataset_code: str, geo_codes: list[str], filter_pars: dict
-    ) -> pd.DataFrame | None:
-        """One dataset's whole retry loop. A permanently-failing dataset is logged and omitted
-        from fetch()'s result, so one bad dataset can't cost the other."""
-        pars = dict(filter_pars, geo=geo_codes)
+    def _fetch_one(self, spec: MacroSeriesConfig) -> pd.DataFrame | None:
+        """Retry each configured dataset slice independently."""
         return with_retries(
-            lambda: eurostat.get_data_df(dataset_code, flags=False, filter_pars=pars),
-            description=dataset_code,
+            lambda: eurostat.get_data_df(spec.source_code, flags=False, filter_pars=spec.filters),
+            description=spec.source_code,
             log_prefix="eurostat",
             max_retries=self.max_retries,
             backoff_base_seconds=self.backoff_base_seconds,
         )
 
 
-def _reshape(
-    data: pd.DataFrame, dataset_code: str, meta: dict, region_by_geo: dict[str, str]
-) -> pd.DataFrame:
-    """The eurostat package returns one dimension column per requested non-geo dimension (named
-    after the dimension itself, e.g. 'unit', 'na_item') plus one geo/time column and one column
-    per time period. Confirmed against a live call: the geo column is actually named
-    'geo\\TIME_PERIOD' (Eurostat's raw TSV header packs the last dimension and "TIME_PERIOD"
-    into one field), not plain 'geo' -- so it's found by prefix rather than exact match. Every
-    other column not in the known dimension-name set is a time period."""
+def _reshape(data: pd.DataFrame, spec: MacroSeriesConfig) -> pd.DataFrame:
+    """Eurostat TSV data has dimension columns, geo/TIME_PERIOD, and dated columns."""
     geo_column = next((c for c in data.columns if c.startswith("geo")), None)
     if geo_column is None:
-        logger.warning("eurostat: %s response has no geo dimension column, skipping.", dataset_code)
+        logger.warning(
+            "eurostat: %s response has no geo dimension column, skipping.", spec.source_code
+        )
         return pd.DataFrame(columns=_OUTPUT_COLUMNS)
 
-    time_columns = [c for c in data.columns if c not in _DIMENSION_COLUMNS and c != geo_column]
-    long = data.melt(
-        id_vars=[geo_column], value_vars=time_columns, var_name="period", value_name="value"
-    )
-    long["region"] = long[geo_column].map(region_by_geo)
-    long = long.dropna(subset=["region", "value"])
+    # Match the configured slice defensively, including every selected dimension. A response
+    # matching multiple rows cannot safely be assigned one indicator identity.
+    for dimension, values in spec.filters.items():
+        column = geo_column if dimension == "geo" else dimension
+        if column not in data:
+            logger.warning("eurostat: %s response lacks dimension %s.", spec.source_code, dimension)
+            return pd.DataFrame(columns=_OUTPUT_COLUMNS)
+        data = data.loc[data[column].isin(values)]
+    if len(data) > 1:
+        logger.warning(
+            "eurostat: ambiguous slice for %s (%s), skipping.", spec.indicator_code, spec.region
+        )
+        return pd.DataFrame(columns=_OUTPUT_COLUMNS)
 
-    # One _parse_period call per distinct period label (not per row) so the "unrecognized
-    # period" warning still fires once per bad column, matching the row-by-row loop this
-    # replaces rather than once per row that column produced.
-    parsed_by_period = {period: _parse_period(str(period)) for period in long["period"].unique()}
-    for period, parsed in parsed_by_period.items():
+    dimensions = {*spec.filters, "freq", geo_column}
+    dates = {}
+    for column in data.columns:
+        if column in dimensions:
+            continue
+        parsed = _parse_period(str(column))
         if parsed is None:
             logger.warning(
                 "eurostat: %s has an unrecognized time period column %r, skipping it.",
-                dataset_code,
-                period,
+                spec.source_code,
+                column,
             )
-    long["observation_date"] = long["period"].map(parsed_by_period)
-    long = long.dropna(subset=["observation_date"])
-
-    long["indicator_code"] = dataset_code
-    long["indicator_type"] = meta["indicator_type"]
-    long["frequency"] = meta["frequency"]
-    long["unit"] = meta["unit_label"]
+            continue
+        dates[column] = parsed
+    long = data.melt(value_vars=list(dates), var_name="period", value_name="value")
+    long = long.dropna(subset=["value"])
+    long["observation_date"] = long["period"].map(dates)
+    # Different returned labels must never become duplicate dates for the configured identity.
+    if long["observation_date"].duplicated().any():
+        logger.warning(
+            "eurostat: ambiguous dates for %s (%s), skipping.", spec.indicator_code, spec.region
+        )
+        return pd.DataFrame(columns=_OUTPUT_COLUMNS)
+    long["indicator_code"] = spec.indicator_code
+    long["region"] = spec.region
+    long["indicator_type"] = spec.indicator_type
+    long["frequency"] = spec.frequency
+    long["unit"] = spec.unit
     long["value"] = long["value"].astype(float)
     return long[_OUTPUT_COLUMNS].reset_index(drop=True)
 

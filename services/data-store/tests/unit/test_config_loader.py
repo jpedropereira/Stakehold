@@ -1,13 +1,14 @@
 from pathlib import Path
 
 import pytest
+import yaml
 from data_store.config_loader import (
     ConfigError,
     FundConfig,
     TickerConfig,
     load_currencies,
     load_funds,
-    load_macro_regions,
+    load_macro_series,
     load_ticker_resolution,
     load_tracked_tickers,
 )
@@ -25,8 +26,8 @@ def write_currencies_yaml(tmp_path, content):
     return path
 
 
-def write_macro_regions_yaml(tmp_path, content):
-    path = tmp_path / "macro_regions.yaml"
+def write_macro_series_yaml(tmp_path, content):
+    path = tmp_path / "macro_series.yaml"
     path.write_text(content)
     return path
 
@@ -778,63 +779,158 @@ def test_rejects_currency_code_not_three_uppercase_letters(tmp_path, bad_code):
         load_currencies(path)
 
 
-# --- load_macro_regions --------------------------------------------------------------------------
+# --- Macro series catalogue ---------------------------------------------------------------------
 
 
-def test_missing_macro_regions_file_returns_empty_list(tmp_path):
-    # Optional, like load_tracked_tickers's *behaviour* (though that one splits the check into
-    # jobs.py) -- a setup that only wants FRED's US data never needs this file.
-    assert load_macro_regions(tmp_path / "does-not-exist.yaml") == []
-
-
-def test_empty_macro_regions_file_returns_empty_list(tmp_path):
-    path = write_macro_regions_yaml(tmp_path, "")
-
-    assert load_macro_regions(path) == []
-
-
-def test_loads_macro_regions_with_enabled_flags(tmp_path):
-    path = write_macro_regions_yaml(
-        tmp_path,
-        """
-        regions:
-          - code: EA
-            enabled: true
-          - code: DE
-            enabled: true
-          - code: FR
-            enabled: false
-        """,
+def macro_entry(**changes):
+    return (
+        dict(
+            source="fred",
+            source_code="CPILFESL",
+            indicator_code="CPILFESL",
+            region="US",
+            indicator_type="inflation",
+            frequency="monthly",
+            measure="yoy_pct",
+            calculation_method="yoy_pct_change",
+            unit="Index",
+        )
+        | changes
     )
 
-    regions = load_macro_regions(path)
 
-    assert [r.code for r in regions] == ["EA", "DE", "FR"]
-    assert regions[2].enabled is False
+def write_catalogue(tmp_path, entries):
+    return write_macro_series_yaml(tmp_path, yaml.safe_dump({"series": entries}))
 
 
-def test_rejects_duplicate_macro_region_codes(tmp_path):
-    path = write_macro_regions_yaml(
-        tmp_path,
-        """
-        regions:
-          - code: EA
-            enabled: true
-          - code: EA
-            enabled: true
-        """,
-    )
+def test_loads_macro_catalogue(tmp_path):
+    entries = [
+        macro_entry(),
+        macro_entry(
+            source="eurostat",
+            source_code="prc_hicp_manr",
+            indicator_code="core_hicp",
+            region="EA",
+            calculation_method="source_reported",
+            filters={"geo": ["EA20"], "unit": ["RCH_A"], "coicop": ["TOT_X_NRG_FOOD"]},
+        ),
+    ]
+    catalogue = load_macro_series(write_catalogue(tmp_path, entries))
+    assert [(s.source, s.indicator_code, s.region) for s in catalogue] == [
+        ("fred", "CPILFESL", "US"),
+        ("eurostat", "core_hicp", "EA"),
+    ]
+    assert catalogue[1].source_code == "prc_hicp_manr"
+    assert catalogue[1].filters["geo"] == ["EA20"]
 
+
+def test_missing_macro_catalogue(tmp_path):
+    with pytest.raises(ConfigError, match="not found"):
+        load_macro_series(tmp_path / "missing.yaml")
+
+
+@pytest.mark.parametrize(
+    "content", ["", "series: []", "series: [", "series: {}", "[]", "series: [null]"]
+)
+def test_invalid_macro_catalogue_structure(tmp_path, content):
+    with pytest.raises(ConfigError):
+        load_macro_series(write_macro_series_yaml(tmp_path, content))
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("source", "unknown"),
+        ("indicator_code", "x" * 51),
+        ("region", ""),
+        ("source_code", None),
+        ("indicator_type", "other"),
+        ("frequency", "daily"),
+        ("measure", "unknown"),
+        ("calculation_method", "unknown"),
+        ("measure", "level_pct"),
+        ("unit", "x" * 101),
+        ("filters", {"geo": ["US"]}),
+        ("typo", "value"),
+    ],
+)
+def test_invalid_macro_series_field(tmp_path, field, value):
+    with pytest.raises(ConfigError, match=field):
+        load_macro_series(write_catalogue(tmp_path, [macro_entry(**{field: value})]))
+
+
+@pytest.mark.parametrize("field", list(macro_entry()))
+def test_missing_macro_series_field(tmp_path, field):
+    entry = macro_entry()
+    del entry[field]
+    with pytest.raises(ConfigError, match=field):
+        load_macro_series(write_catalogue(tmp_path, [entry]))
+
+
+@pytest.mark.parametrize(
+    "filters", [{}, {"geo": "EA20"}, {"geo": ["EA20", "DE"]}, {"geo": ["EA20"], "unit": []}]
+)
+def test_invalid_eurostat_filters(tmp_path, filters):
+    with pytest.raises(ConfigError, match="filters"):
+        load_macro_series(
+            write_catalogue(tmp_path, [macro_entry(source="eurostat", filters=filters)])
+        )
+
+
+def test_duplicate_macro_series_identity(tmp_path):
     with pytest.raises(ConfigError, match="(?i)duplicate"):
-        load_macro_regions(path)
+        load_macro_series(write_catalogue(tmp_path, [macro_entry(), macro_entry()]))
 
 
-@pytest.mark.parametrize("missing_field", ["code", "enabled"])
-def test_rejects_macro_region_entry_missing_required_field(tmp_path, missing_field):
-    fields = {"code": "EA", "enabled": True}
-    del fields[missing_field]
-    entry_lines = "\n".join(f"            {k}: {_yaml_value(v)}" for k, v in fields.items())
-    path = write_macro_regions_yaml(tmp_path, f"regions:\n          - {entry_lines.strip()}\n")
+def test_same_dataset_slices_require_distinct_codes_in_the_same_region(tmp_path):
+    headline = macro_entry(
+        source="eurostat",
+        source_code="prc_hicp_manr",
+        indicator_code="prc_hicp_manr",
+        region="EA",
+        calculation_method="source_reported",
+        filters={"geo": ["EA20"], "unit": ["RCH_A"], "coicop": ["CP00"]},
+    )
+    core = headline | {"filters": dict(headline["filters"], coicop=["TOT_X_NRG_FOOD"])}
+    with pytest.raises(ConfigError, match="(?i)duplicate"):
+        load_macro_series(write_catalogue(tmp_path, [headline, core]))
 
-    with pytest.raises(ConfigError, match=missing_field):
-        load_macro_regions(path)
+    core["indicator_code"] = "core_hicp"
+    specs = load_macro_series(write_catalogue(tmp_path, [headline, core]))
+    assert [s.indicator_code for s in specs] == ["prc_hicp_manr", "core_hicp"]
+    assert {s.source_code for s in specs} == {"prc_hicp_manr"}
+
+
+def test_inconsistent_treatment_across_regions(tmp_path):
+    with pytest.raises(ConfigError, match="treatment"):
+        load_macro_series(
+            write_catalogue(
+                tmp_path,
+                [macro_entry(), macro_entry(region="CA", calculation_method="source_reported")],
+            )
+        )
+
+
+def test_macro_enabled_defaults_to_true_and_can_be_disabled(tmp_path):
+    entries = [macro_entry(), macro_entry(indicator_code="disabled", enabled=False)]
+    specs = load_macro_series(write_catalogue(tmp_path, entries))
+    assert [s.enabled for s in specs] == [True, False]
+
+
+@pytest.mark.parametrize("enabled", ["false", 0, None])
+def test_macro_enabled_must_be_boolean(tmp_path, enabled):
+    with pytest.raises(ConfigError, match="enabled"):
+        load_macro_series(write_catalogue(tmp_path, [macro_entry(enabled=enabled)]))
+
+
+@pytest.mark.parametrize("region,geo", [("DE", "EA20"), ("EA", "DE"), ("EA", "EA"), ("EL", "GR")])
+def test_eurostat_geo_must_match_region(tmp_path, region, geo):
+    entry = macro_entry(source="eurostat", region=region, filters={"geo": [geo]})
+    with pytest.raises(ConfigError, match="geo"):
+        load_macro_series(write_catalogue(tmp_path, [entry]))
+
+
+@pytest.mark.parametrize("region,geo", [("EA", "EA20"), ("DE", "DE"), ("EL", "EL")])
+def test_eurostat_geo_accepts_matching_regions(tmp_path, region, geo):
+    entry = macro_entry(source="eurostat", region=region, filters={"geo": [geo]})
+    assert load_macro_series(write_catalogue(tmp_path, [entry]))[0].region == region

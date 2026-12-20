@@ -98,7 +98,7 @@ class RegimeList(BaseModel):
 
 class MacroSeriesInfo(BaseModel):
     source: str
-    # The source's own series id. With source and region it identifies the series.
+    # The catalogue's indicator_code. With source and region it identifies the series.
     code: str
     region: str
     # "inflation", "growth", "labour"... Groups series, doesn't identify one.

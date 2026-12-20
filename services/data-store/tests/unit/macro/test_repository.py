@@ -6,6 +6,7 @@ from data_store.macro.repository import (
     _RATE_COLUMNS,
     _RAW_COLUMNS,
     SavedRates,
+    SavedRawIndicators,
     get_raw_indicators,
     save_macro_indicator_rates,
     save_raw_macro_indicators,
@@ -86,9 +87,9 @@ def test_save_raw_macro_indicators_creates_temp_table_copies_and_upserts():
         [["fred", "CPIAUCSL", "US", date(2024, 1, 1), "inflation", "monthly", 300.1, "Index"]]
     )
 
-    count = save_raw_macro_indicators(conn, df)
+    saved = save_raw_macro_indicators(conn, df)
 
-    assert count == 1
+    assert saved == SavedRawIndicators(1, {("fred", "CPIAUCSL", "US")})
     create_sql = conn._cursor.executed[0][0]
     assert "CREATE TEMP TABLE" in create_sql
     assert "COPY" in conn._cursor.copy_calls[0]
@@ -127,12 +128,12 @@ def test_save_raw_macro_indicators_drops_a_row_whose_value_is_out_of_range(caplo
     caplog.set_level("WARNING")
     conn = FakeConnection()
     good = ["fred", "CPIAUCSL", "US", date(2024, 1, 1), "inflation", "monthly", 300.1, "Index"]
-    bad = ["fred", "CPIAUCSL", "US", date(2024, 2, 1), "inflation", "monthly", 1e15, "Index"]
+    bad = ["fred", "CPILFESL", "US", date(2024, 2, 1), "inflation", "monthly", 1e15, "Index"]
     df = make_raw_df([good, bad])
 
-    count = save_raw_macro_indicators(conn, df)
+    saved = save_raw_macro_indicators(conn, df)
 
-    assert count == 1
+    assert saved == SavedRawIndicators(1, {("fred", "CPIAUCSL", "US")})
     assert len(conn._cursor.copy_rows) == 1
     assert any("value" in r.message for r in caplog.records)
 

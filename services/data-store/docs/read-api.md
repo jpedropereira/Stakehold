@@ -164,8 +164,9 @@ but `ingested_at`, ordered by `start_date, regime_id`.
 - **`unit` is the unit of the served value.** It's `percent` for `yoy_pct` and `level_pct`, and the
   source's own text for `index`. The stored unit describes the raw figure, so passing it through
   would label US inflation "Index 1982-1984=100".
-- **`region` is required**, because a Eurostat code covers many regions and isn't a series without
-  one. `source` is in the path for the same reason, so it has no default.
+- **`code` is the catalogue's stored `indicator_code`**. Multiple filtered series from one
+  Eurostat dataset use different codes. `region` is required because a code may cover several
+  regions, and `source` is required to identify its provider.
 - **An unknown series is a 404 and an empty range is a 200 with no points**, the stance above. The
   404 also covers a series that was ingested but has no rates yet, which the catalogue leaves out
   too. `first_date` and `last_date` cover the whole series, so a caller can ask for all of it.

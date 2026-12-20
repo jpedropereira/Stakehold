@@ -1,8 +1,25 @@
+from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 import pytest
+from data_store.config_loader import load_macro_series
 from data_store.macro.eurostat_source import EurostatMacroIndicatorSource, _parse_period
+
+
+def catalogue():
+    return [
+        s
+        for s in load_macro_series(
+            Path(__file__).resolve().parents[3] / "config/macro_series.yaml.example"
+        )
+        if s.source == "eurostat"
+    ]
+
+
+def region_series(region):
+    return [replace(s, region=region, filters=dict(s.filters, geo=[region])) for s in catalogue()]
 
 
 def hicp_frame(rows):
@@ -68,11 +85,8 @@ def test_name_is_eurostat():
     assert EurostatMacroIndicatorSource.name == "eurostat"
 
 
-def test_fetch_rejects_no_regions():
-    source = EurostatMacroIndicatorSource()
-
-    with pytest.raises(ValueError, match="No regions"):
-        source.fetch([])
+def test_fetch_empty_catalogue_returns_empty_frame():
+    assert EurostatMacroIndicatorSource().fetch([]).empty
 
 
 def test_fetch_reshapes_both_datasets_into_long_form_rows(monkeypatch):
@@ -84,7 +98,7 @@ def test_fetch_reshapes_both_datasets_into_long_form_rows(monkeypatch):
     )
     source = make_source(fake, monkeypatch)
 
-    result = source.fetch(["EA"])
+    result = source.fetch(catalogue())
 
     assert set(result["indicator_code"]) == {"prc_hicp_manr", "namq_10_gdp"}
     assert (result["region"] == "EA").all()  # mapped back from Eurostat's EA20 geo code
@@ -101,10 +115,9 @@ def test_fetch_maps_our_ea_alias_to_eurostats_ea20_geo_code(monkeypatch):
     fake = FakeEurostat(responses={"prc_hicp_manr": hicp_frame([]), "namq_10_gdp": gdp_frame([])})
     source = make_source(fake, monkeypatch)
 
-    source.fetch(["EA", "DE"])
+    source.fetch(catalogue() + region_series("DE"))
 
-    _, filter_pars = fake.calls[0]
-    assert filter_pars["geo"] == ["EA20", "DE"]
+    assert [filters["geo"] for _, filters in fake.calls] == [["EA20"], ["EA20"], ["DE"], ["DE"]]
 
 
 def test_fetch_skips_a_geo_row_not_in_the_requested_regions(monkeypatch):
@@ -118,7 +131,7 @@ def test_fetch_skips_a_geo_row_not_in_the_requested_regions(monkeypatch):
     )
     source = make_source(fake, monkeypatch)
 
-    result = source.fetch(["EA"])
+    result = source.fetch(catalogue())
 
     assert set(result["region"]) == {"EA"}
 
@@ -132,7 +145,7 @@ def test_fetch_drops_missing_values(monkeypatch):
     )
     source = make_source(fake, monkeypatch)
 
-    result = source.fetch(["EA"])
+    result = source.fetch(catalogue())
 
     assert list(result["observation_date"]) == [date(2024, 1, 1)]
 
@@ -143,7 +156,7 @@ def test_fetch_returns_empty_frame_when_the_api_returns_none(monkeypatch):
     fake = FakeEurostat(responses={"prc_hicp_manr": None, "namq_10_gdp": None})
     source = make_source(fake, monkeypatch)
 
-    result = source.fetch(["EA"])
+    result = source.fetch(catalogue())
 
     assert result.empty
 
@@ -156,7 +169,7 @@ def test_a_failing_dataset_does_not_cost_the_other_dataset(monkeypatch, caplog):
     )
     source = make_source(fake, monkeypatch)
 
-    result = source.fetch(["EA"])
+    result = source.fetch(catalogue())
 
     assert list(result["indicator_code"].unique()) == ["prc_hicp_manr"]
     assert "namq_10_gdp" in caplog.text
@@ -173,7 +186,7 @@ def test_transient_error_is_retried_then_succeeds(monkeypatch):
     )
     source = make_source(fake, monkeypatch, max_retries=3, backoff_base_seconds=0.0)
 
-    result = source.fetch(["EA"])
+    result = source.fetch(catalogue())
 
     assert sum(1 for code, _ in fake.calls if code == "prc_hicp_manr") == 2  # one retry
     assert "prc_hicp_manr" in set(result["indicator_code"])
@@ -192,7 +205,7 @@ def test_requested_region_missing_from_every_response_is_logged(monkeypatch, cap
     )
     source = make_source(fake, monkeypatch)
 
-    result = source.fetch(["EA", "GR"])
+    result = source.fetch(catalogue() + region_series("GR"))
 
     assert set(result["region"]) == {"EA"}
     assert "GR" in caplog.text
@@ -206,7 +219,7 @@ def test_missing_geo_column_is_skipped_with_a_warning(monkeypatch, caplog):
     )
     source = make_source(fake, monkeypatch)
 
-    result = source.fetch(["EA"])
+    result = source.fetch(catalogue())
 
     assert result.empty
     assert "geo" in caplog.text
@@ -228,3 +241,33 @@ def test_parse_period_handles_every_confirmed_format(label, expected):
 
 def test_parse_period_returns_none_for_garbage():
     assert _parse_period("not-a-period") is None
+
+
+def test_distinct_series_from_same_dataset_use_their_own_filters(monkeypatch):
+    headline = catalogue()[0]
+    core = replace(
+        headline,
+        indicator_code="core_hicp",
+        filters=dict(headline.filters, coicop=["TOT_X_NRG_FOOD"]),
+    )
+    data = hicp_frame([("EA20", {"2024-01": 2.8}), ("EA20", {"2024-01": 3.1})])
+    data.loc[1, "coicop"] = "TOT_X_NRG_FOOD"
+    fake = FakeEurostat(responses={headline.source_code: data})
+    result = make_source(fake, monkeypatch).fetch([headline, core])
+    assert dict(zip(result["indicator_code"], result["value"])) == {
+        "prc_hicp_manr": 2.8,
+        "core_hicp": 3.1,
+    }
+    assert [filters["coicop"] for _, filters in fake.calls] == [["CP00"], ["TOT_X_NRG_FOOD"]]
+
+
+def test_ambiguous_eurostat_slice_is_skipped_without_losing_other_series(monkeypatch, caplog):
+    fake = FakeEurostat(
+        responses={
+            "prc_hicp_manr": hicp_frame([("EA20", {"2024-01": 2.8}), ("EA20", {"2024-01": 3.1})]),
+            "namq_10_gdp": gdp_frame([("EA20", {"2024-Q1": 0.7})]),
+        }
+    )
+    result = make_source(fake, monkeypatch).fetch(catalogue())
+    assert result["indicator_code"].tolist() == ["namq_10_gdp"]
+    assert "ambiguous" in caplog.text.lower()

@@ -1,8 +1,24 @@
+from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
-import pytest
-from data_store.macro.fred_source import FRED_SERIES, FredMacroIndicatorSource
+from data_store.config_loader import load_macro_series
+from data_store.macro.fred_source import FredMacroIndicatorSource
+
+
+def catalogue():
+    return [
+        s
+        for s in load_macro_series(
+            Path(__file__).resolve().parents[3] / "config/macro_series.yaml.example"
+        )
+        if s.source == "fred"
+    ]
+
+
+def original_series():
+    return [s for s in catalogue() if s.indicator_code in {"CPIAUCSL", "GDPC1"}]
 
 
 class FakeFred:
@@ -34,11 +50,14 @@ def test_name_is_fred():
     assert FredMacroIndicatorSource.name == "fred"
 
 
-def test_fetch_rejects_non_us_regions():
-    source = make_source(FakeFred())
-
-    with pytest.raises(ValueError, match="US"):
-        source.fetch(["EA"])
+def test_fetch_uses_configured_code_and_region():
+    data = pd.Series([42.0], index=pd.to_datetime(["2024-01-01"]))
+    fake = FakeFred(series={"CUSTOM": data})
+    spec = replace(catalogue()[0], source_code="CUSTOM", indicator_code="alias", region="CA")
+    result = make_source(fake).fetch([spec])
+    assert fake.calls == ["CUSTOM"]
+    assert list(result["indicator_code"]) == ["alias"]
+    assert list(result["region"]) == ["CA"]
 
 
 def test_fetch_reshapes_both_series_into_long_form_rows():
@@ -46,7 +65,7 @@ def test_fetch_reshapes_both_series_into_long_form_rows():
     gdp = pd.Series([22000.0], index=pd.to_datetime(["2024-01-01"]))
     fake = FakeFred(series={"CPIAUCSL": cpi, "GDPC1": gdp})
 
-    result = make_source(fake).fetch(["US"])
+    result = make_source(fake).fetch(original_series())
 
     assert set(result["indicator_code"]) == {"CPIAUCSL", "GDPC1"}
     assert (result["region"] == "US").all()
@@ -65,12 +84,12 @@ def test_fetch_stamps_the_configured_unit_for_each_series():
     gdp = pd.Series([22000.0], index=pd.to_datetime(["2024-01-01"]))
     fake = FakeFred(series={"CPIAUCSL": cpi, "GDPC1": gdp})
 
-    result = make_source(fake).fetch(["US"])
+    result = make_source(fake).fetch(original_series())
 
     cpi_unit = result[result["indicator_code"] == "CPIAUCSL"]["unit"].iloc[0]
     gdp_unit = result[result["indicator_code"] == "GDPC1"]["unit"].iloc[0]
-    assert cpi_unit == FRED_SERIES["CPIAUCSL"]["unit"]
-    assert gdp_unit == FRED_SERIES["GDPC1"]["unit"]
+    assert cpi_unit == "Index 1982-1984=100, seasonally adjusted"
+    assert gdp_unit == "Billions of chained 2017 dollars, seasonally adjusted annual rate"
 
 
 def test_fetch_drops_nan_observations():
@@ -83,7 +102,7 @@ def test_fetch_drops_nan_observations():
     )
     fake = FakeFred(series={"CPIAUCSL": cpi, "GDPC1": pd.Series(dtype=float)})
 
-    result = make_source(fake).fetch(["US"])
+    result = make_source(fake).fetch(original_series())
 
     cpi_rows = result[result["indicator_code"] == "CPIAUCSL"]
     assert list(cpi_rows["observation_date"]) == [date(2024, 1, 1), date(2024, 3, 1)]
@@ -94,7 +113,7 @@ def test_fetch_returns_empty_frame_when_both_series_fail(caplog):
     caplog.set_level("WARNING")
     fake = FakeFred(errors={"CPIAUCSL": ValueError("No data exists"), "GDPC1": ValueError("boom")})
 
-    result = make_source(fake).fetch(["US"])
+    result = make_source(fake).fetch(original_series())
 
     assert result.empty
     assert list(result.columns) == [
@@ -113,7 +132,7 @@ def test_a_failing_series_does_not_cost_the_other_series(caplog):
     cpi = pd.Series([300.1], index=pd.to_datetime(["2024-01-01"]))
     fake = FakeFred(series={"CPIAUCSL": cpi}, errors={"GDPC1": ValueError("No data exists")})
 
-    result = make_source(fake).fetch(["US"])
+    result = make_source(fake).fetch(original_series())
 
     assert list(result["indicator_code"].unique()) == ["CPIAUCSL"]
     assert "GDPC1" in caplog.text
@@ -128,7 +147,7 @@ def test_transient_error_is_retried_then_succeeds():
     )
     source = make_source(fake, max_retries=3, backoff_base_seconds=0.0)
 
-    result = source.fetch(["US"])
+    result = source.fetch(original_series())
 
     assert fake.calls.count("CPIAUCSL") == 2  # one failure, one retry that succeeds
     assert "CPIAUCSL" in set(result["indicator_code"])
@@ -139,6 +158,24 @@ def test_non_transient_error_is_not_retried(caplog):
     fake = FakeFred(errors={"CPIAUCSL": ValueError("No data exists for series id: CPIAUCSL")})
     source = make_source(fake, max_retries=3, backoff_base_seconds=0.0)
 
-    source.fetch(["US"])
+    source.fetch(original_series())
 
     assert fake.calls.count("CPIAUCSL") == 1
+
+
+def test_fetches_all_seven_fred_series():
+    specs = catalogue()
+    data = pd.Series([42.0], index=pd.to_datetime(["2024-01-01"]))
+    fake = FakeFred(series={s.source_code: data for s in specs})
+    result = make_source(fake).fetch(specs)
+    assert set(result["indicator_code"]) == {
+        "CPIAUCSL",
+        "GDPC1",
+        "CPILFESL",
+        "PCEPILFE",
+        "INDPRO",
+        "UNRATE",
+        "PAYEMS",
+    }
+    assert dict(zip(result["indicator_code"], result["indicator_type"]))["UNRATE"] == "labour"
+    assert len(fake.calls) == 7

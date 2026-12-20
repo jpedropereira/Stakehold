@@ -39,6 +39,13 @@ _RATE_COLUMNS = [
 _RATE_NUMERIC_BOUNDS = {"rate_value": 10**10}
 
 
+class SavedRawIndicators(NamedTuple):
+    """Rows and distinct identities committed by a raw macro upsert."""
+
+    rows: int
+    series: set[tuple[str, str, str]]
+
+
 class SavedRates(NamedTuple):
     """What save_macro_indicator_rates actually stored, after dropping out-of-range rows."""
 
@@ -46,11 +53,12 @@ class SavedRates(NamedTuple):
     series: int  # distinct (source, indicator_code, region) with at least one stored row
 
 
-def save_raw_macro_indicators(conn, df: pd.DataFrame) -> int:
+def save_raw_macro_indicators(conn, df: pd.DataFrame) -> SavedRawIndicators:
     """Upsert into raw_macro_indicators via a temp staging table -- same shape as
     market_data.repository.save_raw_market_data: COPY doesn't support ON CONFLICT directly, and
     FRED/Eurostat both restate recent figures (flash -> revised estimates), so overwriting on
     rerun is the normal case."""
+    series = set()
     with transaction(conn), conn.cursor() as cur:
         cur.execute("""
             CREATE TEMP TABLE tmp_raw_macro_indicators (
@@ -78,6 +86,7 @@ def save_raw_macro_indicators(conn, df: pd.DataFrame) -> int:
                     )
                     continue
                 copy.write_row([row[column] for column in _RAW_COLUMNS])
+                series.add((row["source"], row["indicator_code"], row["region"]))
 
         cur.execute("""
             INSERT INTO raw_macro_indicators (source, indicator_code, region, observation_date,
@@ -92,7 +101,7 @@ def save_raw_macro_indicators(conn, df: pd.DataFrame) -> int:
                 unit = EXCLUDED.unit
             """)
         written = cur.rowcount
-    return written
+    return SavedRawIndicators(rows=written, series=series)
 
 
 def get_raw_indicators(conn) -> pd.DataFrame:
