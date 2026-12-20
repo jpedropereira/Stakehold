@@ -723,17 +723,26 @@ def test_import_transactions_propagates_invalid_transaction_from_a_bad_parse(
 # --- list_unmapped_instruments ---
 
 
-def test_list_unmapped_instruments_returns_only_unmapped_triples(repos, conn, monkeypatch):
+def test_list_unmapped_instruments_returns_each_accounts_unmapped_instruments(
+    repos, conn, monkeypatch
+):
     parser = FakeParser("acme", make_transactions=_txn_factory())
     monkeypatch.setattr(pipeline, "BROKER_PARSERS", {"acme": parser})
     user_id = uuid.uuid4()
     pipeline.add_account(conn, user_id=user_id, broker="acme", account_label="m")
     pipeline.import_transactions(conn, user_id=user_id, account_label="m", file_path=Path("f.csv"))
+    pipeline.add_account(conn, user_id=user_id, broker="acme", account_label="other")
+    pipeline.import_transactions(
+        conn, user_id=user_id, account_label="other", file_path=Path("f.csv")
+    )
     mappings = TickerMappings(isin={}, symbol={})
 
     unmapped = pipeline.list_unmapped_instruments(conn, user_id=user_id, mappings=mappings)
 
-    assert unmapped == [("ISIN", "IE00B4L5Y983", "acme")]
+    assert unmapped == [
+        ("ISIN", "IE00B4L5Y983", "acme", "m"),
+        ("ISIN", "IE00B4L5Y983", "acme", "other"),
+    ]
 
 
 def test_list_unmapped_instruments_excludes_mapped_ones(repos, conn, monkeypatch):

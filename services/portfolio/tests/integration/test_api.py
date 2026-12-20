@@ -464,6 +464,44 @@ def test_setting_a_mapping_rebuilds_every_affected_account_across_users(ticker_c
     assert ticker_client.get("/instruments/unmapped/all", headers=_headers()).json() == []
 
 
+def test_unmapped_instruments_are_distinct_per_account_and_isolated(ticker_client):
+    user_id, other_user = uuid.uuid4(), uuid.uuid4()
+    for owner, label in [(user_id, "main"), (user_id, "savings"), (other_user, "main")]:
+        response = ticker_client.post(
+            "/accounts",
+            json={"user_id": str(owner), "broker": "acme", "account_label": label},
+            headers=_headers(),
+        )
+        assert response.status_code == 201
+    for owner, label, ref, identifier in [
+        (user_id, "main", "ref-1", _UNMAPPED_ISIN),
+        (user_id, "main", "ref-2", _UNMAPPED_ISIN),
+        (user_id, "savings", "ref-1", _UNMAPPED_ISIN),
+        (user_id, "savings", "ref-2", "XX0000000001"),
+        (other_user, "main", "ref-1", "XX0000000002"),
+    ]:
+        response = _add_buy(
+            ticker_client, owner, ref=ref, identifier=identifier, account_label=label
+        )
+        assert response.status_code == 201
+
+    def unmapped(owner):
+        response = ticker_client.get(
+            "/instruments/unmapped", params={"user_id": str(owner)}, headers=_headers()
+        )
+        assert response.status_code == 200
+        return [(row["identifier"], row["account_label"], row["broker"]) for row in response.json()]
+
+    assert unmapped(user_id) == [
+        (_UNMAPPED_ISIN, "main", "acme"),
+        (_UNMAPPED_ISIN, "savings", "acme"),
+        ("XX0000000001", "savings", "acme"),
+    ]
+    assert unmapped(other_user) == [("XX0000000002", "main", "acme")]
+    assert _put_mapping(ticker_client).status_code == 200
+    assert unmapped(user_id) == [("XX0000000001", "savings", "acme")]
+
+
 def test_a_symbol_mapping_only_applies_at_its_own_broker(ticker_client):
     at_acme = _account_with_buy(ticker_client, broker="acme", kind="SYMBOL", identifier="IWDA")
     at_globex = _account_with_buy(ticker_client, broker="globex", kind="SYMBOL", identifier="IWDA")

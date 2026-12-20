@@ -644,8 +644,8 @@ def run_import_transactions(
 def run_list_unmapped_instruments(
     *, user_id: UUID, settings: Settings | None = None
 ) -> dict[str, int | str]:
-    """Every (kind, identifier, broker) this user's transactions reference that no saved ticker
-    mapping resolves. Saves nothing, so rows_saved is always 0 -- an
+    """Every (kind, identifier, broker, account_label) this user's transactions reference
+    that no saved ticker mapping resolves. Saves nothing, so rows_saved is always 0 -- an
     empty result is still reported as `nothing_to_do`, not `ok`, per the logging rule."""
     configure_logging()
     settings = settings or load_settings()
@@ -662,8 +662,8 @@ def run_list_unmapped_instruments(
         units_total=len(unmapped), rows_saved=0, failed=0, instruments_unmapped=len(unmapped)
     )
     result["unmapped_instruments"] = [
-        {"kind": kind, "identifier": identifier, "broker": broker}
-        for kind, identifier, broker in unmapped
+        {"kind": kind, "identifier": identifier, "broker": broker, "account_label": account_label}
+        for kind, identifier, broker, account_label in unmapped
     ]
     return result
 

@@ -107,7 +107,7 @@ def test_list_distinct_instruments_is_isolated_per_user(pg_connect):
         result_a = list_distinct_instruments(conn, user_a)
         result_b = list_distinct_instruments(conn, user_b)
 
-    assert result_a == [("ISIN", isin, "acme") for isin in _ISINS]
+    assert result_a == [("ISIN", isin, "acme", "a") for isin in _ISINS]
     assert result_b == []
 
 
@@ -119,4 +119,4 @@ def test_list_distinct_instruments_carries_the_owning_accounts_broker(pg_connect
     with pg_connect() as conn:
         result = list_distinct_instruments(conn, user_id)
 
-    assert all(broker == "acme" for _, _, broker in result)
+    assert all(broker == "acme" for _, _, broker, _ in result)

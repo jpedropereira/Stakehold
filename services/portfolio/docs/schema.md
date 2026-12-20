@@ -179,10 +179,10 @@ Indexes:
 - `(account_id, trade_datetime)` — per-account, time-ordered reads.
 - A **partial** index, `(instrument_identifier_kind, instrument_identifier) WHERE
   instrument_identifier IS NOT NULL` — this is what powers `list-unmapped-instruments`'s read
-  (`transactions/repository.py`'s `list_distinct_instruments`, task 6): find distinct `(kind,
-  identifier)` pairs here, joined to `accounts` for the owning `broker` (needed because SYMBOL
-  mappings are broker-scoped — see `architecture.md`'s TickerLink key-scoping note — and for the
-  `user_id` isolation scoping itself), then diff the resulting triples in application code through
+  (`transactions/repository.py`'s `list_distinct_instruments`, task 6): find distinct
+  `(kind, identifier, broker, account_label)` rows by joining to `accounts` (TA-5).
+  The broker scopes SYMBOL mappings, the account label identifies the account within the user,
+  and the join scopes the read by `user_id`. Diff the resulting rows in application code through
   the same `TickerMappings.resolve` a rebuild uses. Not a DB anti-join against `ticker_mappings`,
   even though one is now possible: going through `resolve` keeps "unmapped" meaning exactly what
   blocks a rebuild (a `TICKER` row, for one, is never unmapped), in one place. The same index

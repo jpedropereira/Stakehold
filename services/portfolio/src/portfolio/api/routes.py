@@ -39,6 +39,7 @@ from portfolio.api.models import (
     AccountRenameRequest,
     AccountRenameResponse,
     AccountResponse,
+    AccountUnmappedInstrumentResponse,
     AccountWriteResponse,
     BacktestRequest,
     BacktestResponse,
@@ -78,7 +79,6 @@ from portfolio.api.models import (
     TransactionUpdateRequest,
     TransactionUpdateResponse,
     UnmappedInstrumentAnyBrokerResponse,
-    UnmappedInstrumentResponse,
     WhatIfRequest,
     WhatIfResponse,
 )
@@ -248,7 +248,7 @@ def list_brokers() -> list[dict]:
     return result["brokers"]
 
 
-@router.get("/instruments/unmapped", response_model=list[UnmappedInstrumentResponse])
+@router.get("/instruments/unmapped", response_model=list[AccountUnmappedInstrumentResponse])
 def list_unmapped_instruments(
     user_id: UUID = Query(...), settings: Settings = Depends(get_settings)
 ) -> list[dict]:

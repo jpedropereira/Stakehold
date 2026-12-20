@@ -748,15 +748,23 @@ async def test_list_unmapped_instruments_is_scoped_to_the_user():
         captured["path"] = request.url.path
         captured["params"] = dict(request.url.params)
         return httpx.Response(
-            200, json=[{"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"}]
+            200,
+            json=[
+                {
+                    "kind": "ISIN",
+                    "identifier": "IE00B4L5Y983",
+                    "broker": "acme",
+                    "account_label": "main",
+                }
+            ],
         )
 
     unmapped = await _client(handler).list_unmapped_instruments(user_id=USER_ID)
 
     assert captured["path"] == "/instruments/unmapped"
     assert captured["params"] == {"user_id": USER_ID}
-    assert [(u.kind, u.identifier, u.broker) for u in unmapped] == [
-        ("ISIN", "IE00B4L5Y983", "acme")
+    assert [(u.kind, u.identifier, u.broker, u.account_label) for u in unmapped] == [
+        ("ISIN", "IE00B4L5Y983", "acme", "main")
     ]
 
 
@@ -764,6 +772,16 @@ async def test_list_unmapped_instruments_raises_unavailable_on_a_server_error():
     client = _client(lambda request: httpx.Response(500, text="boom"))
 
     with pytest.raises(PortfolioUnavailable):
+        await client.list_unmapped_instruments(user_id=USER_ID)
+
+
+async def test_list_unmapped_instruments_requires_account_attribution():
+    client = _client(
+        lambda request: httpx.Response(
+            200, json=[{"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"}]
+        )
+    )
+    with pytest.raises(PortfolioUnavailable, match="malformed"):
         await client.list_unmapped_instruments(user_id=USER_ID)
 
 

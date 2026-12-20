@@ -21,7 +21,7 @@ this file; references to sections that stayed in `architecture.md` name it.
 | Ticker mapping listing | `ticker-mapping list` | `GET /ticker-mappings` | on demand | `ticker_mappings` | — (read-only report) |
 | Ticker list | — (CLI has none) | `GET /instruments/tickers` | on demand | `data-store`'s `GET /tickers` (`datastore_client.list_tickers`), passed through so `web` only ever talks to `portfolio` | — (read-only report) |
 | Tracked tickers (ticker onboarding) | — (CLI has none) | `GET /instruments/tickers/{t}/lookup`, `POST /instruments/tracked-tickers`, `GET /instruments/tracked-tickers`, `PATCH /instruments/tracked-tickers/{t}` | on demand (web's Tickers pages) | passed through to `data-store`'s matching routes; `data-store` owns every rule (symbol, daily limit, provider), and `web` decides `enforce_limit` (false for an admin) | `data-store`'s `tracked_tickers` (via its API) |
-| List unmapped instruments | `list-unmapped-instruments --user <id>` | `GET /instruments/unmapped` | manual, on demand | `transactions` joined to `accounts` (scoped by `user_id`, and to pick up each instrument's owning broker), `ticker_mappings` | — (read-only report) |
+| List unmapped instruments | `list-unmapped-instruments --user <id>` | `GET /instruments/unmapped` | manual, on demand | `transactions` joined to `accounts` (scoped by `user_id`, with each instrument's owning broker and account label), `ticker_mappings` | — (read-only report) |
 | List unmapped instruments, every user | `list-unmapped-instruments --all` | `GET /instruments/unmapped/all` | on demand (the admin page) | `transactions` joined to `accounts`, unscoped; `ticker_mappings`. Returns identifiers only, never whose they are; an ISIN appears once, with no broker | — (read-only report) |
 | Manual transaction entry | `add-transaction --user <id> --account <label> --ref <key> --type <type> --datetime <iso8601> --amount <decimal> --currency <ISO4217> [--instrument <id> --instrument-kind ISIN\|SYMBOL\|TICKER] [--quantity <d>] [--price <d>] [--fx-rate <d>] [--fees <d>]` | `POST /transactions` | ad hoc | `accounts`, scoped by `user_id` | `transactions` (idempotent on `(account_id, broker_transaction_ref)`, keyed by the mandatory `--ref`) |
 | Broker file import | `import-transactions --user <id> --file <path> --account <label>` | `POST /transactions/import` (multipart) | manual, on demand | export file, `accounts` scoped by `user_id` | `transactions` (idempotent on `(account_id, broker_transaction_ref)`) |
@@ -226,13 +226,15 @@ the one place a write job catches a non-domain exception, deliberately never the
 ticker's rebuild (`positions_rebuild: partial`), but the transaction was still saved, and
 `status`/HTTP 201 must keep meaning exactly that.
 
+**`web` surfaces `positions_rebuild`/`returns_rebuild` (UI-7)** as a one-line outcome on its
+confirmation banners. The per-user `GET /instruments/unmapped` returns one row per account and
+unresolved identifier (TA-5), including `account_label` and `broker`. The per-user CLI prints
+kind, identifier, broker and account label as tab-separated columns, with a count of unresolved
+account-instrument pairs. Web uses the account label to show each account's own notice. The
+global admin report retains its identifier-only mapping scope.
+
 **Known limitations:**
 
-- **`web` surfaces `positions_rebuild`/`returns_rebuild` (UI-7)** as a one-line outcome on its
-  confirmation banners, and lists the account's unmapped instruments (from
-  `GET /instruments/unmapped`) on the holdings page. That list is per user and carries the broker
-  but not the account, so `web` can only filter it by broker. An exact per-account list would need
-  a new endpoint here; see `services/web/docs/architecture.md`.
 - **Accounts whose transactions predate this change** have no position snapshots until their next
   write or a manual `rebuild-positions`; nothing backfills them. (Returns do get backfilled, by
   the scheduled refresh below, for any account that has positions.)

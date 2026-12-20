@@ -668,15 +668,15 @@ def import_transactions(conn, *, user_id: UUID, account_label: str, file_path: P
 
 def list_unmapped_instruments(
     conn, *, user_id: UUID, mappings: TickerMappings
-) -> list[tuple[str, str, str]]:
-    """Every (kind, identifier, broker) this user's transactions reference that `mappings` can't
-    resolve to a canonical_ticker -- see docs/flows.md's "unmapped instrument blocks its
-    own rebuild, loudly" rule. Read-only; diffed through TickerMappings.resolve, the same check a
-    rebuild applies."""
+) -> list[tuple[str, str, str, str]]:
+    """Every (kind, identifier, broker, account_label) this user's transactions reference
+    that `mappings` can't resolve to a canonical_ticker -- see docs/flows.md's "unmapped
+    instrument blocks its own rebuild, loudly" rule. Read-only; uses TickerMappings.resolve,
+    the same check a rebuild applies."""
     instruments = transactions_repository.list_distinct_instruments(conn, user_id)
     return [
-        (kind, identifier, broker)
-        for kind, identifier, broker in instruments
+        (kind, identifier, broker, account_label)
+        for kind, identifier, broker, account_label in instruments
         if mappings.resolve(kind, identifier, broker=broker) is None
     ]
 
