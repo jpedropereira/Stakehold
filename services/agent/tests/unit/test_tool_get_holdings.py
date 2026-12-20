@@ -177,4 +177,4 @@ async def test_graders_get_the_whole_response(payloads, tool_ctx):
 async def test_the_token_comes_from_the_tool_context(payloads, tool_ctx):
     _, client = await run(payloads.holdings(), tool_ctx)
 
-    assert client.calls == [("/holdings", tool_ctx.token.get_secret_value(), {})]
+    assert client.calls == [("/holdings", tool_ctx.token.get_secret_value(), {}, None)]

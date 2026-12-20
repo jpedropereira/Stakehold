@@ -52,8 +52,8 @@ change.
   the user's own tickers in `.mono`.
 - `pedro_context.py` (PD-25) — pure: `page_context`, agent's page context for the page a message
   is sent from: its route, an allow-list of query parameters per route (the ones that page reads
-  to choose what it shows), its account filter, and Labs' edited mix, keeping only rows agent's
-  schema accepts (tickers uppercased, weights a finite float above 0). Anything not a path on
+  to choose what it shows), its account filter, and the edited mix Labs backtests, checked with
+  Labs' own `check_mix` against the tracked tickers its caller passes in. Anything not a path on
   this site, or a path longer than agent's 512 characters, sends no context.
 - `pedro_view.py` (PD-25) — pure: how a run ended (`Ending`), read from agent's record of a turn
   (`ending_from_turn`) or from the live stream's terminal event (`ending_from_event`), so a

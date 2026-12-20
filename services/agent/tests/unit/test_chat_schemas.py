@@ -76,6 +76,14 @@ def test_the_labs_mix_is_kept():
     assert page.as_context()["mix"] == {"VWCE.DE": 0.6, "AGGH": 0.4}
 
 
+def test_an_empty_labs_mix_is_kept_as_empty():
+    """Labs edited to no mix, or to one with errors and no earlier mix, shows no backtest: that
+    isn't the default view, which sends no mix at all."""
+    page = PageContext(route="/labs", mix={})
+
+    assert page.as_context()["mix"] == {}
+
+
 @pytest.mark.parametrize(
     "mix",
     [
@@ -134,3 +142,10 @@ def test_a_text_version_of_fifty_characters_is_accepted():
 def test_setting_consent_refuses_unknown_fields():
     with pytest.raises(ValidationError):
         SetConsent(policy="off", text_version="consent-v1", user_id="someone-else")
+
+
+@pytest.mark.parametrize("ticker", ["^GSPC", "EURUSD=X", "A" * 20])
+def test_a_mix_takes_every_symbol_data_store_can_track(ticker):
+    page = PageContext(route="/labs", mix={ticker: 100})
+
+    assert page.as_context()["mix"] == {ticker: 100.0}

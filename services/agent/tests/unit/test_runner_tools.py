@@ -151,6 +151,26 @@ async def test_a_failed_result_is_not_reused(harness, fake_tool):
     assert [e.status for e in h.of(ToolFinished)] == [ToolStatus.ERROR, ToolStatus.OK]
 
 
+async def test_a_partial_result_is_shown_but_not_reused(harness, fake_tool):
+    # The part that failed may load on a second call, as a failed tool may.
+    tool = fake_tool("get_risk", partial_times=1)
+    model = ScriptedChatModel(
+        [
+            tool_step(ToolCall("c1", "get_risk", {})),
+            tool_step(ToolCall("c2", "get_risk", {})),
+            tool_step(ToolCall("c3", "get_risk", {})),
+            answer("Done."),
+        ]
+    )
+    h = harness(model, tools=[tool])
+
+    await h.run()
+
+    # The second call is whole, so the third reuses it.
+    assert len(tool.calls) == 2
+    assert [e.status for e in h.of(ToolFinished)] == [ToolStatus.OK] * 3
+
+
 async def test_a_result_over_the_size_cap_is_replaced_by_a_failure(harness, fake_tool):
     tool = fake_tool("get_risk", content={"rows": ["x" * 100] * 200})
     h = harness(two_calls(ToolCall("c1", "get_risk", {})), tools=[tool])

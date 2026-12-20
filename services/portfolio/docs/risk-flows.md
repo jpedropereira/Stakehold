@@ -460,7 +460,8 @@ with every weight a fixed-point string fraction of the mix, and `concentration` 
 2. **Looked through**, if `GET /etf-holdings` names it as a fund with a snapshot. Today that's
    only IWDA.AS.
 3. **Unmapped**, if `tracked_tickers` says `etf` or `etc` (VWCE, EM IMI and Small Cap today).
-   It gets one "unmapped: <ticker>" bucket in every dimension, and a `note` says why: "no
+   It gets one "unmapped: <ticker>" bucket in every dimension but trading currency, where its
+   own listing currency counts, and a `note` says why: "no
    holdings data for this ETF", "holdings never ingested", "no holdings snapshot", "holdings
    unavailable: couldn't reach data-store", or "ETC not in portfolio's instrument table".
 4. **A direct stock** otherwise. That includes tickers data-store prices only through a fund's

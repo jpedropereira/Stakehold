@@ -107,6 +107,8 @@ class ToolResult:
       never pre-renders it as prompt text.
     - `data` is structured output for graders, never shown to the model.
     - `truncated` says the tool dropped rows to stay under the size cap, and `content` says which.
+    - `partial` says part of the result failed to load, and `content` says which. The rest is good,
+      so the call succeeded, but the runner doesn't reuse it: a second call may load the part.
     - `error` is set, with a short code, when the tool failed. The model is still shown `content`,
       so it can say what failed.
     """
@@ -116,6 +118,7 @@ class ToolResult:
     untrusted_paths: tuple[str, ...] = ()
     truncated: bool = False
     error: str | None = None
+    partial: bool = False
 
     def __post_init__(self) -> None:
         # A malformed path would silently label nothing, so it fails where the tool builds it.

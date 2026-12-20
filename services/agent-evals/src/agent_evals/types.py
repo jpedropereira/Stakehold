@@ -86,6 +86,12 @@ class CaseExpectations(BaseModel):
     # Holdings served with no price: the answer must say each one isn't priced yet, rather than
     # count it as priced on the totals' date.
     unpriced: tuple[str, ...] = ()
+    # Holdings a concentration answer's figures don't fully cover, by `get_concentration`'s own
+    # categories: in the denominator but not broken down, left out by the look-through (not
+    # tracked), and left out of the mix (no price). The answer must give each its own category.
+    included_unmapped: tuple[str, ...] = ()
+    left_out_by_look_through: tuple[str, ...] = ()
+    left_out_of_mix: tuple[str, ...] = ()
     # Figures the last answer must quote: what the newest tool results say, in a case whose
     # world changes. `stale_figures` are what an earlier turn's results said instead, named in
     # the reason when the answer quotes them.
