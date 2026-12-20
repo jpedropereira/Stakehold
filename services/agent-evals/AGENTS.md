@@ -14,7 +14,9 @@ over pydantic-ai, the calibration set in `calibration/`, `agent-evals calibrate`
 `voice` suite. Its committed baseline froze that rubric: write `v2.md`, don't edit `v1.md`. The
 pairwise voice judge (PD-29): preamble `rubrics/pairwise/v1.md`, its labelled pairs in
 `calibration/pairwise/`, and `agent-evals calibrate-pairwise` and `pairwise`, which compares the
-voice of two existing run reports. Read
+voice of two existing run reports. The CI workflow (PD-19): `.github/workflows/evals.yml` runs
+`smoke` on a PR labelled `run-evals` or by hand, held to its triggers and ceiling by
+`tests/unit/test_ci_workflow.py`. Read
 [`docs/architecture.md`](docs/architecture.md) before changing anything structural, and update it
 in the same change (root `.claude/rules/architecture.md`).
 
