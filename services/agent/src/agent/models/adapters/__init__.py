@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from agent.models.adapters import anthropic as _anthropic
+from agent.models.adapters import openai as _openai
 from agent.models.port import ChatModel
 from pydantic import BaseModel
 
@@ -30,6 +31,19 @@ def _build_anthropic(entry: "CatalogueEntry", client: Any = None, **kwargs: Any)
     )
 
 
+def _build_openai(entry: "CatalogueEntry", client: Any = None, **kwargs: Any) -> ChatModel:
+    if client is None:
+        client = _openai.AsyncOpenAI(max_retries=0)
+    return _openai.OpenAIChatModel(
+        model_name=entry.model_name,
+        capabilities=entry.capabilities,
+        options=entry.options,
+        default_max_output_tokens=entry.default_max_output_tokens,
+        client=client,
+        **kwargs,
+    )
+
+
 @dataclass(frozen=True)
 class Adapter:
     options: type[BaseModel]
@@ -38,6 +52,7 @@ class Adapter:
 
 ADAPTERS: Mapping[str, Adapter] = {
     "anthropic": Adapter(_anthropic.AnthropicOptions, _build_anthropic),
+    "openai": Adapter(_openai.OpenAIOptions, _build_openai),
 }
 
 ADAPTER_OPTIONS: Mapping[str, type[BaseModel]] = {

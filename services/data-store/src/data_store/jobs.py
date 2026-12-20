@@ -520,6 +520,12 @@ def run_update_tracked_ticker(
     return asdict(row)
 
 
+def get_currencies() -> list[str]:
+    configure_logging()
+    config = load_currencies(load_settings().currencies_path)
+    return [currency.code for currency in config.currencies if currency.enabled]
+
+
 def get_fx_series(*, base: str, quote: str, source: str, start: date, end: date) -> dict:
     """FX rate series for a currency pair, for the read API. Loads currencies.yaml the same way
     run_ingest_fx_rates does, since fx_rate_series needs the configured base currency to derive

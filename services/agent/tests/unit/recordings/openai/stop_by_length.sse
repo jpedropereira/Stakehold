@@ -1,0 +1,4 @@
+data: {"type": "response.output_text.delta", "item_id": "msg_synthetic_0", "output_index": 0, "content_index": 0, "delta": "Here is the answer.", "sequence_number": 0}
+
+data: {"type": "response.incomplete", "response": {"id": "resp_synthetic", "model": "gpt-test", "status": "incomplete", "output": [{"type": "message", "id": "msg_synthetic_0", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "Here is the answer.", "annotations": []}]}], "usage": {"input_tokens": 15, "input_tokens_details": {"cached_tokens": 10}, "output_tokens": 9, "output_tokens_details": {"reasoning_tokens": 4}, "total_tokens": 24}, "incomplete_details": {"reason": "max_output_tokens"}}, "sequence_number": 1}
+

@@ -17,6 +17,7 @@ No JWKS fetch at startup: the cache fetches on the first token, so agent can sta
 """
 
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -120,7 +121,7 @@ def create_app(
 
     catalogue = catalogue or load_catalogue(settings.model_catalogue)
     personas = {"pedro": pedro_spec()}
-    _check_models(personas, catalogue)
+    _check_models(personas, catalogue, check_credentials=model_factory is None)
 
     if token_verifier is None:
         token_verifier = DelegatedTokenVerifier(
@@ -197,15 +198,24 @@ def create_app(
     return app
 
 
-def _check_models(personas: dict[str, AgentSpec], catalogue: Catalogue) -> None:
+def _check_models(
+    personas: dict[str, AgentSpec], catalogue: Catalogue, *, check_credentials: bool
+) -> None:
     for spec in personas.values():
-        for model_id in spec.model_policy.models:
+        for model_id in spec.model_policy.models or (catalogue.default.id,):
             try:
-                catalogue.get(model_id)
+                entry = catalogue.get(model_id)
             except UnknownModel:
                 raise SettingsError(
                     f"persona {spec.name} names {model_id}, which the model catalogue lacks"
                 ) from None
+
+            if (
+                check_credentials
+                and entry.adapter == "openai"
+                and not os.getenv("OPENAI_API_KEY", "").strip()
+            ):
+                raise SettingsError(f"OPENAI_API_KEY is required for {entry.id}")
 
 
 class _ModelCache:

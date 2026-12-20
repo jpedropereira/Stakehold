@@ -268,6 +268,11 @@ def list_tickers(settings: Settings = Depends(get_settings)) -> list[str]:
     return jobs.get_tickers(settings=settings)
 
 
+@router.get("/instruments/currencies", response_model=list[str])
+def list_currencies(settings: Settings = Depends(get_settings)) -> list[str]:
+    return jobs.get_currencies(settings=settings)
+
+
 # --- tracked tickers ---
 #
 # Passed through to data-store, so web only ever talks to portfolio. Whether the requester is an

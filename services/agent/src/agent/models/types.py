@@ -63,11 +63,12 @@ class ToolResultBlock:
 
 @dataclass(frozen=True)
 class ReasoningBlock:
-    """The model's reasoning, opaque to everything but the adapter that produced it.
+    """The provider's opaque reasoning and associated output needed for replay.
 
     Anthropic's thinking blocks are signed and must be sent back unchanged on later requests, so
     the adapter streams one of these per block and replays its `payload` as is. An adapter drops a
-    block whose `provider` isn't its own. `payload` is JSON-able, so it can be persisted. It's
+    block whose `provider` isn't its own. OpenAI also uses this block to keep the original
+    output that accompanies its reasoning. `payload` is JSON-able, so it can be persisted. It's
     content: never logged, never put on a span or an `AgentEvent`.
     """
 

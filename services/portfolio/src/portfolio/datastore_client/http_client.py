@@ -2,6 +2,7 @@
 data-store/docs/read-api.md for the endpoint contract this depends on.
 """
 
+import re
 from dataclasses import fields, replace
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -324,6 +325,14 @@ class HttpDataStoreClient:
             return response.json()
         except ValueError as exc:
             raise DataStoreApiError(f"data-store returned a malformed response for {what}") from exc
+
+    def list_currencies(self) -> list[str]:
+        currencies = self._get_json("/currencies", what="currencies")
+        if not isinstance(currencies, list) or not all(
+            isinstance(code, str) and re.fullmatch(r"[A-Z]{3}", code) for code in currencies
+        ):
+            raise DataStoreApiError("data-store returned a malformed currency list")
+        return currencies
 
     def list_tickers(self) -> list[str]:
         try:

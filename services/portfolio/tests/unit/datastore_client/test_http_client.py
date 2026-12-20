@@ -1031,3 +1031,21 @@ def test_get_latest_etf_holdings_quotes_the_fund_key(client, monkeypatch):
     client.get_latest_etf_holdings("a/b")
 
     assert captured["url"] == "http://datastore:8000/etf-holdings/a%2Fb/latest"
+
+
+@pytest.mark.parametrize(
+    ("status_code", "body", "expected"),
+    [(200, ["JPY", "CAD"], ["JPY", "CAD"]), (200, ["jpy"], None), (503, {}, None)],
+)
+def test_list_currencies(client, monkeypatch, status_code, body, expected):
+    def fake_get(url, *, headers, timeout):
+        assert url == "http://datastore:8000/currencies"
+        assert headers["Authorization"].startswith("Bearer ")
+        return FakeResponse(status_code, body)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    if expected is None:
+        with pytest.raises(DataStoreApiError):
+            client.list_currencies()
+    else:
+        assert client.list_currencies() == expected

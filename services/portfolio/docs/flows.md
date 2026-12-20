@@ -414,6 +414,22 @@ account has a return row yet. A user with no accounts gets `{"holdings": [], "to
 not a 404. The rules, and why the summing happens here, are in `architecture.md`'s "Holdings
 across accounts are summed here, on read".
 
+### Contributions across accounts
+
+The CT-1 calculator takes one user’s canonical transactions and a UTC as-of date. It chooses
+the source for each account from rows through that date. Any deposit or withdrawal selects
+the cash ledger for that account. Otherwise the calculator estimates what the user put in
+as buy cash out minus sell cash in. Both sources use the stored, signed EUR amounts. The
+trade estimate can count purchases funded by reinvested dividends or reused sale proceeds
+as new money. Importing the cash ledger with `import-cashflow` switches that account to
+ledger-based totals.
+
+The calculator combines events across accounts and fills every UTC calendar month from the
+first nonzero event through the as-of month. Withdrawals and sales can reduce the monthly
+net and the average. A positive event counts toward the months-with-contributions figure
+and ends a gap even when that month nets to zero. The last contribution is the newest
+positive event.
+
 ### Portfolio return series
 
 The whole portfolio's returns over time, across every account a user holds.

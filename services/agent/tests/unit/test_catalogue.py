@@ -288,3 +288,9 @@ def test_an_integer_price_is_exact_and_accepted():
 def test_an_invalid_option_names_the_entry_it_belongs_to():
     with pytest.raises(CatalogueError, match=r"anthropic:m.*options.*effort"):
         parse_catalogue(_with(["models", 0, "options"], {"effort": "turbo"}))
+
+
+def test_openai_effort_requires_reasoning_capability():
+    entry = _entry("openai:test", adapter="openai", provider="openai", options={"effort": "low"})
+    with pytest.raises(CatalogueError, match=r"openai:test.*effort.*reasoning"):
+        parse_catalogue(_config(default=entry["id"], models=[entry]))

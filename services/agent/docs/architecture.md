@@ -116,7 +116,7 @@ flowchart LR
     AG -->|"OTLP spans<br/>(no content)"| PX
     PX --> APPDB
     AG -->|HTTPS| AN
-    AG -->|HTTPS| OA
+    AG -->|"Responses API, HTTPS"| OA
     AG -->|"OpenAI-compatible HTTP<br/>(base URL)"| LO
 ```
 
@@ -574,7 +574,7 @@ didn't consent to.
 
 The detail is in [`providers.md`](providers.md):
 - the port, its normalized types and the per-attempt usage contract;
-- reasoning blocks, and why history must stay append-only;
+- Anthropic Messages and stateless OpenAI Responses, with ordered reasoning replay;
 - how the `anthropic` adapter handles retries, refusals, unsent parameters and the output limit;
 - the model catalogue and its long-context price tier;
 - adding a provider (three steps), the conformance suite, and the rollout order;
@@ -615,8 +615,9 @@ operator makes for them.
   user's email, display name and `user_id` are not, because tools take identity from context and
   return portfolio content only. `web`'s consent screen says this in plain words.
 - **Model switches reuse the conversation.** The turn records its actual model and continues
-  replaying history under the existing context policy. Anthropic handles earlier reasoning
-  blocks that the newly selected Claude model cannot read.
+  replaying history under the existing context policy. Anthropic handles compatibility among
+  Claude models. OpenAI replays original Responses items and associated encrypted reasoning for
+  the same configured model. Both adapters omit reasoning from other providers.
 
 ## Personas
 
@@ -1457,7 +1458,7 @@ PD-27 adds `agent` to `scripts/stack.sh` and to the [smoke test](../../../docs/s
     `AGENT_POSTGRES_USER` / `AGENT_POSTGRES_PASSWORD` and `AGENT_CROSS_USER_POSTGRES_USER` /
     `AGENT_CROSS_USER_POSTGRES_PASSWORD`, pointed at `app-postgres:5432`.
   - The Phoenix API key in `OTEL_EXPORTER_OTLP_HEADERS` (built, PD-23), in `.env`: it's the
-    agent's own. Planned: other providers' API keys.
+    agent's own. Startup checks `OPENAI_API_KEY` when a persona can select an OpenAI entry.
   - Phoenix's own secrets (`PHOENIX_SQL_DATABASE_URL`, `PHOENIX_SECRET`,
     `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD`) are not the agent's and never go in its `.env`,
     which is the agent containers' `env_file` and is loaded by every host-run `agent` command.
@@ -1516,12 +1517,11 @@ PD-27 adds `agent` to `scripts/stack.sh` and to the [smoke test](../../../docs/s
   byte through the adapter's real SDK client over a mock HTTP transport, so the SDK's own parsing
   is part of what's tested. Every case also checks the usage contract (one final report per
   attempt, `Stop` before the final `ok` report, cumulative counts). The recordings and where each
-  came from are listed in `tests/unit/recordings/README.md`. Error responses, the refusal and the
-  cut-off streams are hand-built from Anthropic's documented shapes, because none can be triggered
-  on demand. The success cases are re-recorded by hand with
-  `scripts/record_anthropic_conformance.py`, which costs a few cents and saves a response only if
-  it has the shape its case expects. The formatting hooks skip the recordings folder: trimming an
-  SSE file's last newline drops its last event.
+  came from are listed in `tests/unit/recordings/README.md`. OpenAI fixtures are synthetic
+  Responses exchanges. Anthropic error, refusal, and cut-off streams are built from documented
+  shapes. Anthropic success cases can be captured with `scripts/record_anthropic_conformance.py`,
+  which costs a few cents. The formatting hooks skip the recordings folder because the blank
+  line at the end of an SSE stream delimits its last event.
 - **Integration tests** (built, PD-21, `tests/integration/`): `db init`, the constraints,
   row-level security through the `agent` role's own pooled connections, and the conversation,
   consent and usage services. They run against the disposable `app-postgres` test instance

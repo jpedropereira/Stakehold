@@ -69,6 +69,9 @@ class FakePortfolioClient:
     async def list_brokers(self):
         return [Broker(broker="acme", imports=("transactions",))]
 
+    async def list_currencies(self):
+        return ["JPY", "CAD"]
+
     async def list_tickers(self):
         return []
 

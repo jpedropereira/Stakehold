@@ -139,6 +139,9 @@ class FakePortfolioClient:
             raise self.list_brokers_error
         return self.list_brokers_result
 
+    async def list_currencies(self):
+        return ["JPY", "CAD"]
+
     async def list_tickers(self):
         self.list_tickers_calls += 1
         if self.list_tickers_error:
@@ -1982,11 +1985,16 @@ def test_import_error_rerender_keeps_the_account_header(client):
     assert "globex" in response.text
 
 
-def test_a_successful_write_does_not_fetch_the_account_header(client):
+def test_a_successful_write_does_not_fetch_form_context(client, monkeypatch):
     test_client, _, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
     token = _transactions_new_csrf_token(test_client, "main")
     fake_portfolio.list_accounts_calls = 0
+
+    async def unexpected_currency_lookup():
+        pytest.fail("A successful write should not fetch currency suggestions")
+
+    monkeypatch.setattr(fake_portfolio, "list_currencies", unexpected_currency_lookup)
     fake_portfolio.add_transaction_result = TransactionWriteResult(
         status="ok", rows_saved=1, transactions_saved=1
     )
@@ -2009,3 +2017,19 @@ def test_the_mappings_intro_is_one_sentence_and_the_form_says_what_saving_does(c
     intro, form_note = re.findall(r'<p class="entry-subtitle">(.*?)</p>', html, re.S)[:2]
     assert len([s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", intro) if s]) == 1, intro
     assert "rebuilds the positions" in form_note
+
+
+def test_add_error_page_loads_currency_suggestions(client):
+    test_client, _, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+    token = _transactions_new_csrf_token(test_client, "main")
+    data = _transaction_form_data(token)
+    data["trade_datetime"] = "invalid"
+
+    response = test_client.post("/transactions/new", data=data)
+
+    assert response.status_code == 400
+    assert re.findall(
+        r'<option value="([A-Z]{3})">',
+        response.text.split('<datalist id="currency-options">', 1)[1].split("</datalist>")[0],
+    ) == ["JPY", "CAD"]

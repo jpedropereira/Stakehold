@@ -98,13 +98,6 @@ _FIELD_REQUIRED_FOR: dict[str, tuple[str, ...]] = {
     "quantity": _TRADE_TYPES,
     "price": _TRADE_TYPES,
 }
-# The currency field's suggestions, EUR first as the default. A web-side constant because
-# nothing exposes data-store's own list (its config/currencies.yaml): neither data-store nor
-# portfolio has an endpoint for it, and this chunk adds none. Suggestions only -- the field
-# still takes any code, and portfolio accepts any ISO 4217 currency given an FX rate -- so a
-# deployment tracking a different set only gets a less useful list, never a blocked entry.
-_SUGGESTED_CURRENCIES = ("EUR", "USD", "GBP", "CHF", "PLN")
-
 # Matches portfolio's own cap (portfolio/api/routes.py's _MAX_UPLOAD_BYTES) -- read here, before
 # the bytes are ever forwarded, so an oversized upload doesn't sit fully buffered in web's memory
 # only to be rejected one hop later.
@@ -1031,6 +1024,14 @@ async def _load_tickers(portfolio_client: PortfolioClient) -> tuple[list[str], s
         return [], _TICKERS_UNAVAILABLE
 
 
+async def _load_currencies(portfolio_client: PortfolioClient) -> list[str]:
+    try:
+        return await portfolio_client.list_currencies()
+    except PortfolioClientError:
+        logger.exception("portfolio service unavailable listing currencies.")
+        return []
+
+
 # How many of the account's newest transactions sit beside the add form (UX-11): enough to see
 # what is already recorded, and the row just saved, without growing a second transactions page.
 _RECENT_TRANSACTIONS = 10
@@ -1107,7 +1108,9 @@ async def _transaction_new_context(
     saved: int | None = None,
     outcome: str = "",
 ) -> dict:
-    tickers, tickers_notice = await _load_tickers(portfolio_client)
+    (tickers, tickers_notice), currencies = await asyncio.gather(
+        _load_tickers(portfolio_client), _load_currencies(portfolio_client)
+    )
     return {
         "account_label": account_label,
         "transaction_types": _TRANSACTION_TYPES,
@@ -1122,7 +1125,7 @@ async def _transaction_new_context(
             "trade_datetime": _utcnow().strftime("%Y-%m-%dT%H:%M"),
             "native_currency": "EUR",
         },
-        "currencies": _SUGGESTED_CURRENCIES,
+        "currencies": currencies,
         "field_types": _FIELD_TYPES,
         "field_required_for": _FIELD_REQUIRED_FOR,
         "tickers": tickers,
@@ -1246,20 +1249,15 @@ async def transaction_new_submit(
     user: AuthUser = Depends(require_user),
     portfolio_client: PortfolioClient = Depends(get_portfolio_client),
 ):
-    form_context = {
-        "user": user,
-        **_account_page_context("add"),
-        **await _transaction_new_context(portfolio_client, account_label),
-    }
+    page_context = {"user": user, **_account_page_context("add")}
 
-    async def load_account_header() -> dict:
-        # Lazy, like accounts_submit's loader: only a full-page error re-render shows the header
-        # and the recent transactions beside the form.
-        header, recent = await asyncio.gather(
+    async def load_page_context() -> dict:
+        header, recent, form = await asyncio.gather(
             _account_header_context(portfolio_client, user.user_id, account_label),
             _recent_transactions_context(portfolio_client, user.user_id, account_label),
+            _transaction_new_context(portfolio_client, account_label),
         )
-        return {**header, **recent}
+        return {**header, **recent, **form}
 
     csrf_error = await _check_csrf(
         request,
@@ -1269,8 +1267,8 @@ async def transaction_new_submit(
         "transactions_new.html",
         "add_transaction",
         csrf_token,
-        extra_context_loader=load_account_header,
-        **form_context,
+        extra_context_loader=load_page_context,
+        **page_context,
     )
     if csrf_error is not None:
         return csrf_error
@@ -1292,8 +1290,8 @@ async def transaction_new_submit(
             "transactions_new.html",
             "Enter a valid date/time and numeric fields.",
             status.HTTP_400_BAD_REQUEST,
-            extra_context_loader=load_account_header,
-            **form_context,
+            extra_context_loader=load_page_context,
+            **page_context,
         )
 
     return await _submit_portfolio_form(
@@ -1325,8 +1323,8 @@ async def transaction_new_submit(
                 result,
             ),
         ),
-        extra_context_loader=load_account_header,
-        **form_context,
+        extra_context_loader=load_page_context,
+        **page_context,
     )
 
 

@@ -1,0 +1,2 @@
+data: {"type": "response.failed", "response": {"id": "resp_synthetic", "model": "gpt-test", "status": "failed", "output": [], "usage": {"input_tokens": 15, "input_tokens_details": {"cached_tokens": 10}, "output_tokens": 9, "output_tokens_details": {"reasoning_tokens": 4}, "total_tokens": 24}, "error": {"code": "server_error", "message": "Synthetic server failure"}}, "sequence_number": 0}
+

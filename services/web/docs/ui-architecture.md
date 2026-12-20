@@ -428,11 +428,9 @@ described here updates this file in the same change.
   because `portfolio` derives it and accepts a typed one only if it matches. The reference is
   prefilled with a fresh `manual-<uuid4>` per render. It's the idempotency key, so a
   double-submitted form saves once, and it stays editable for a known broker reference. The
-  date defaults to now (UTC) through a `_utcnow()` seam for tests. **Known limitation:** the
-  currency suggestions (`_SUGGESTED_CURRENCIES`) are a constant in `web`, because nothing
-  exposes `data-store`'s `currencies.yaml` and this chunk adds no endpoints. The field still
-  accepts any code, so drift only makes the suggestions less useful. The fix, an endpoint
-  listing supported currencies, is under Deferred in `tasks.md`.
+  date defaults to now (UTC) through a `_utcnow()` seam for tests. Currency suggestions on the add and edit forms come
+  from data-store's enabled currency codes through portfolio. If the lookup fails, the field
+  stays editable with an empty suggestions list.
 - **An edit is the add form, prefilled, on a page of its own (TA-1).** The fields live in
   `partials/_transaction_fields.html`, which both `transactions_new.html` and
   `transaction_edit.html` include, so the two forms can't drift and `transaction_form.js` works
