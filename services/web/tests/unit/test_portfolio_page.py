@@ -285,6 +285,64 @@ def test_nav_has_a_portfolio_link_marked_current(client):
     assert '<a href="/portfolio" aria-current="page">Portfolio</a>' in nav
 
 
+def test_site_nav_still_has_exactly_six_links(client):
+    """CT-4: Contributions goes under Portfolio as a tab, not as a seventh section."""
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    nav = re.search(r'<nav class="site-nav".*?</nav>', _page(test_client), re.S).group(0)
+
+    assert len(re.findall(r"<a ", nav)) == 6
+
+
+@pytest.mark.parametrize("accounts", ["some", "none"])
+def test_no_portfolio_subnav_while_holdings_is_its_only_tab(client, accounts):
+    """CT-4: a one-tab sub-nav says nothing, so it stays hidden until the Contributions page
+    (CT-5) adds its tab. Then it shows on every state but first run."""
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    if accounts == "none":
+        fake_portfolio.list_accounts_result = []
+
+    assert "portfolio-subnav" not in _page(test_client)
+
+
+@pytest.fixture
+def two_tabs(monkeypatch):
+    """Contributions' tab before CT-5 adds it, to show where the sub-nav goes. CT-5 drops this."""
+    from web.api import portfolio as portfolio_routes
+
+    monkeypatch.setattr(
+        portfolio_routes,
+        "_SUBPAGES",
+        (
+            ("holdings", "/portfolio", "Holdings"),
+            ("contributions", "/portfolio/contributions", "Contributions"),
+        ),
+    )
+
+
+def test_portfolio_subnav_heads_the_page_with_holdings_current(client, two_tabs):
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    html = _page(test_client)
+
+    nav = re.search(r'<nav class="portfolio-subnav"[^>]*>(.*?)</nav>', html, re.S)
+    assert nav, "no Portfolio sub-nav"
+    assert '<a href="/portfolio" aria-current="page">Holdings</a>' in nav.group(1)
+    assert '<a href="/portfolio/contributions">Contributions</a>' in nav.group(1)
+    assert html.index("portfolio-subnav") < html.index('<div class="split">')
+
+
+def test_no_portfolio_subnav_on_first_run(client, two_tabs):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_accounts_result = []
+
+    assert "portfolio-subnav" not in _page(test_client)
+
+
 def test_other_pages_link_to_portfolio_without_marking_it_current(client):
     test_client, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)

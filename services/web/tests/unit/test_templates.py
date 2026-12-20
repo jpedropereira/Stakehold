@@ -331,6 +331,21 @@ def test_account_row_wraps():
     ), ".account-row does not wrap"
 
 
+def test_portfolio_subnav_shares_the_subnav_styles():
+    """CT-4: the Portfolio sub-nav looks like the account and Risk ones: the same link style, the
+    same gold mark on the current tab, and a row that wraps rather than overflow at 360px."""
+    rules = [(sel, body) for sel, body in _RULE.findall(_css_without_comments())]
+
+    def styled(selector_part, declaration):
+        return any(selector_part in sel and re.search(declaration, body) for sel, body in rules)
+
+    assert styled(".portfolio-subnav a", r"border-bottom\s*:")
+    assert styled(".portfolio-subnav", r"flex-wrap\s*:\s*wrap")
+    assert any(
+        ".portfolio-subnav" in sel and 'aria-current="page"' in sel for sel, _ in rules
+    ), "the current Portfolio tab isn't marked"
+
+
 def test_site_header_wraps_at_phone_width():
     """The header holds the mark, six nav links and the account menu (UX-4), which is wider than
     a 360px phone. At phone width it must wrap, and the nav must take a row of its own, rather
