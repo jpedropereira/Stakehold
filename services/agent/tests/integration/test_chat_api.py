@@ -311,7 +311,7 @@ async def test_a_message_streams_the_run_and_records_it(
     assert got[3][1]["text"] == "You hold two funds."
 
     # The delegated token reached portfolio, as the user's own.
-    assert [(path, token) for path, token, _ in portfolio.calls] == [
+    assert [(path, token) for path, token, _, _ in portfolio.calls] == [
         ("/holdings", headers["Authorization"].removeprefix("Bearer "))
     ]
 

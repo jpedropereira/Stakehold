@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from portfolio.benchmark.base import DEFAULT_BENCHMARK
+from portfolio.contributions.base import ContributionSource
 from portfolio.holdings.mix import MAX_BACKTEST_ASSETS, MixExclusionReason
 from portfolio.labs.calculator import Period, Rebalance
 from portfolio.risk.windows import StandardWindow
@@ -136,6 +137,33 @@ class PortfolioReturnsResponse(BaseModel):
     series: list[PortfolioReturnPointResponse]
 
 
+class MonthlyContributionResponse(BaseModel):
+    month: date
+    net_eur: Decimal
+
+
+class ContributionEventResponse(BaseModel):
+    date: date
+    account_label: str
+    amount_eur: Decimal
+    source: ContributionSource
+
+
+class ContributionSummaryResponse(BaseModel):
+    total_net_eur: Decimal
+    average_per_month_eur: Decimal
+    months_with_contribution: int
+    longest_gap_months: int
+    last_contribution_date: date | None
+    last_contribution_amount_eur: Decimal | None
+
+
+class ContributionsResponse(BaseModel):
+    monthly: list[MonthlyContributionResponse]
+    events: list[ContributionEventResponse]
+    summary: ContributionSummaryResponse
+
+
 class TwrPointResponse(BaseModel):
     """One day of the portfolio's TWR of invested positions (RK-10). twr_return is a fraction,
     null on a gap; twr_growth is 1 at base_date and flat across a gap."""
@@ -244,6 +272,10 @@ class UnmappedInstrumentResponse(BaseModel):
     kind: str
     identifier: str
     broker: str
+
+
+class AccountUnmappedInstrumentResponse(UnmappedInstrumentResponse):
+    account_label: str
 
 
 class UnmappedInstrumentAnyBrokerResponse(BaseModel):

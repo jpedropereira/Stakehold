@@ -247,13 +247,14 @@ as a `run_failed` reason, the state names the reason.
   - Each is a submit button, `name="suggestion"`, in the composer's form. A click sends that
     question, with or without JS. The route uses `suggestion` when it's present, and `message`
     otherwise.
-  - They name only what the current toolset answers. Slice 1 has performance and ex-post risk;
-    concentration and backtests arrive with slice 2 (`architecture.md`, "The tools"). So until
-    slice 2, Labs suggests a question about the portfolio, not about the mix.
+  - They name only what Pedro's tools answer (agent's `tools-and-loop.md`, "The tools"). Until
+    slice 2 (PD-31) Labs suggested only a question about the portfolio. Now Pedro's backtest
+    reads the page's mix, or the holdings when Labs shows the default, so Labs asks about the mix
+    first.
   - Draft:
     - Overview and Portfolio: "How has my portfolio done?", "What are my largest holdings?"
     - Risk: "What does my volatility figure mean?", "How risky is my portfolio?"
-    - Labs: "How has my portfolio done?" (until slice 2)
+    - Labs: "How would this mix have done?", "How has my portfolio done?"
     - Elsewhere: Overview's.
 
 ### Consent needed
@@ -528,9 +529,15 @@ context (`architecture.md`, "Context assembly"):
 
 - **What's sent.**
   - The route: `/labs`, `/risk`, `/accounts/holdings`, ….
-  - Its parameters, from an allow-list per route in `web`, such as the Labs mix and period. Nothing
-    off the list is sent.
+  - Its parameters, from an allow-list per route in `web`, such as the Labs period and
+    rebalancing. Nothing off the list is sent.
   - The account filter, if the page has one.
+  - On Labs, the mix it backtests, so Pedro's backtest is the one on the page: the edit when it
+    passes Labs' checks, otherwise the mix the table kept showing (`last_*`), otherwise an empty
+    mix, since Labs then shows no backtest. The default view sends no mix: it's the holdings,
+    which Pedro reads himself. The edit's tickers are checked against the tracked list, as on
+    Labs. The message already fetches that list to render the answer, so it costs no extra
+    call. If it can't be loaded, any ticker passes, as on Labs.
 - **Where it comes from.**
   - In the panel: a hidden `page` field. The script sets it from `location` at send time, so a
     section swap that pushed a new URL (UX-10) is reflected.

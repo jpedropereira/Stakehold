@@ -662,8 +662,18 @@ def test_list_unmapped_instruments_prints_one_line_per_instrument_then_the_count
             "rows_saved": 0,
             "instruments_unmapped": 2,
             "unmapped_instruments": [
-                {"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"},
-                {"kind": "SYMBOL", "identifier": "IWDA", "broker": "globex"},
+                {
+                    "kind": "ISIN",
+                    "identifier": "IE00B4L5Y983",
+                    "broker": "acme",
+                    "account_label": "main",
+                },
+                {
+                    "kind": "SYMBOL",
+                    "identifier": "IWDA",
+                    "broker": "globex",
+                    "account_label": "savings",
+                },
             ],
         },
     )
@@ -672,7 +682,9 @@ def test_list_unmapped_instruments_prints_one_line_per_instrument_then_the_count
 
     out = capsys.readouterr().out
     assert out == (
-        "ISIN\tIE00B4L5Y983\tacme\n" "SYMBOL\tIWDA\tglobex\n" "2 instrument(s) unmapped\n"
+        "ISIN\tIE00B4L5Y983\tacme\tmain\n"
+        "SYMBOL\tIWDA\tglobex\tsavings\n"
+        "2 instrument(s) unmapped\n"
     )
 
 

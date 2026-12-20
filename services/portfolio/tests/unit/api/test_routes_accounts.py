@@ -149,7 +149,12 @@ def test_list_unmapped_instruments_returns_the_jobs_own_list(monkeypatch, client
             "rows_saved": 0,
             "instruments_unmapped": 1,
             "unmapped_instruments": [
-                {"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"}
+                {
+                    "kind": "ISIN",
+                    "identifier": "IE00B4L5Y983",
+                    "broker": "acme",
+                    "account_label": "main",
+                }
             ],
         },
     )
@@ -157,7 +162,9 @@ def test_list_unmapped_instruments_returns_the_jobs_own_list(monkeypatch, client
     response = client.get("/instruments/unmapped", params={"user_id": str(uuid.uuid4())})
 
     assert response.status_code == 200
-    assert response.json() == [{"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"}]
+    assert response.json() == [
+        {"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme", "account_label": "main"}
+    ]
 
 
 # --- DELETE /accounts ---

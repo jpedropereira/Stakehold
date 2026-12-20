@@ -198,7 +198,7 @@ class HoldingRow:
     """One open position joined to its ticker's latest return row. The figures from that row
     are None while the ticker has none yet: it is waiting for prices. (A missing ticker mapping
     never gets this far -- an unmapped instrument has no position at all; see
-    unmapped_for_broker.)"""
+    unmapped_for_account.)"""
 
     canonical_ticker: str
     quantity: Decimal
@@ -283,19 +283,16 @@ def build_portfolio_chart_payload(series: Sequence[PortfolioSeriesPoint]) -> lis
     ]
 
 
-def unmapped_for_broker(
-    unmapped: Sequence[UnmappedInstrument], broker: str | None
+def unmapped_for_account(
+    unmapped: Sequence[UnmappedInstrument], account_label: str | None
 ) -> list[UnmappedInstrument]:
-    """The user's unmapped instruments that could belong to an account at `broker`, sorted.
-
-    portfolio's per-user list says which broker each instrument came through, not which
-    account, so two accounts at the same broker each show both accounts' instruments -- a known
-    sharp edge (docs/architecture.md). An unknown broker (the account header degraded) shows
-    none rather than guessing.
-    """
-    if broker is None:
+    """The user's unmapped instruments belonging to this account, sorted."""
+    if account_label is None:
         return []
-    return sorted((u for u in unmapped if u.broker == broker), key=lambda u: (u.kind, u.identifier))
+    return sorted(
+        (u for u in unmapped if u.account_label == account_label),
+        key=lambda u: (u.kind, u.identifier),
+    )
 
 
 def unmapped_across_brokers(unmapped: Sequence[UnmappedInstrument]) -> list[UnmappedInstrument]:

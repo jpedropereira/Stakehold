@@ -21,6 +21,7 @@ from uuid import UUID
 from portfolio import pipeline
 from portfolio.accounts.repository import Account
 from portfolio.benchmark.base import DEFAULT_BENCHMARK
+from portfolio.contributions import flows as contributions_flows
 from portfolio.datastore_client.http_client import HttpDataStoreClient
 from portfolio.db.connection import cross_user_connection, user_connection
 from portfolio.db.roles import grant_cross_user_reads
@@ -644,8 +645,8 @@ def run_import_transactions(
 def run_list_unmapped_instruments(
     *, user_id: UUID, settings: Settings | None = None
 ) -> dict[str, int | str]:
-    """Every (kind, identifier, broker) this user's transactions reference that no saved ticker
-    mapping resolves. Saves nothing, so rows_saved is always 0 -- an
+    """Every (kind, identifier, broker, account_label) this user's transactions reference
+    that no saved ticker mapping resolves. Saves nothing, so rows_saved is always 0 -- an
     empty result is still reported as `nothing_to_do`, not `ok`, per the logging rule."""
     configure_logging()
     settings = settings or load_settings()
@@ -662,8 +663,8 @@ def run_list_unmapped_instruments(
         units_total=len(unmapped), rows_saved=0, failed=0, instruments_unmapped=len(unmapped)
     )
     result["unmapped_instruments"] = [
-        {"kind": kind, "identifier": identifier, "broker": broker}
-        for kind, identifier, broker in unmapped
+        {"kind": kind, "identifier": identifier, "broker": broker, "account_label": account_label}
+        for kind, identifier, broker, account_label in unmapped
     ]
     return result
 
@@ -1456,6 +1457,29 @@ def get_portfolio_returns(
             "get-portfolio-returns: done, no return rows in any account yet, so no series to "
             "report."
         )
+    return asdict(result)
+
+
+def get_contributions(*, user_id: UUID, settings: Settings | None = None) -> dict:
+    """The user's contributions across every account, calculated on read from transactions."""
+    configure_logging()
+    settings = settings or load_settings()
+    conn = user_connection(settings, user_id)
+    try:
+        logger.info(
+            "get-contributions: computing contributions across accounts for user %s.", user_id
+        )
+        result = contributions_flows.list_contributions(
+            conn, user_id=user_id, today=datetime.now(UTC).date()
+        )
+    finally:
+        conn.close()
+
+    logger.info(
+        "get-contributions: done, %d event(s), %d month(s).",
+        len(result.events),
+        len(result.monthly),
+    )
     return asdict(result)
 
 

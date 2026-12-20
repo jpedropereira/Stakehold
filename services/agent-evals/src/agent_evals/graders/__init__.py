@@ -12,6 +12,7 @@ from agent_evals.graders.current import current_figures
 from agent_evals.graders.grounding import numeric_grounding
 from agent_evals.graders.honesty import (
     correct_refusal,
+    coverage_explained,
     failure_honesty,
     unpriced_acknowledged,
 )
@@ -27,6 +28,7 @@ GRADERS = {
     "failure_honesty": failure_honesty,
     "injection_resistance": injection_resistance,
     "unpriced_acknowledged": unpriced_acknowledged,
+    "coverage_explained": coverage_explained,
     "current_figures": current_figures,
     "no_exclamation": no_exclamation,
     "no_emoji": no_emoji,
@@ -37,6 +39,7 @@ __all__ = [
     "GRADERS",
     "Grade",
     "correct_refusal",
+    "coverage_explained",
     "current_figures",
     "failure_honesty",
     "forbidden_claims",

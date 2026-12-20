@@ -7,7 +7,8 @@ read from data:
 - a plain integer under 100 ("3 holdings", "the last 12 months");
 - a year (1900 to 2100) and a date, "April 2022" included;
 - a true note on how to read a fraction ("fractions where 0.1 is 10%");
-- a number glued to a letter, like the window labels `1Y` and `10Y`.
+- a number glued to a letter, like the window labels `1Y` and `10Y`, and the backtest periods
+  `1M`, `3M` and `6M`. Any other number with an `M` is an amount in millions.
 
 A number followed by a time unit ("about 2.8 years", "365 days") is a duration: it's a figure
 with that `unit`, checked against the spans between the tools' dates (`date_spans`), not against
@@ -25,6 +26,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import combinations
 from typing import Any
 
+from agent.clients.portfolio import BACKTEST_PERIODS
 from agent.context.types import ToolOutcome
 from agent.preferences.language import ReplyLanguage
 from agent.tools.base import ToolStatus
@@ -126,6 +128,8 @@ def figures(text: str, language: ReplyLanguage = ReplyLanguage.ENGLISH) -> list[
         bare = not (match["pct"] or match["scale"] or money)
         if bare and end < len(text) and text[end].isalpha():
             continue  # a label such as 1Y
+        if match.group(0) in BACKTEST_PERIODS:
+            continue  # "1M", "3M" or "6M" alone; "42M shares" and "€1M" are amounts
         duration = _DURATION.match(text, end) if bare else None
         scale = (match["scale"] or "").strip().lower()
         figure = _figure(match["num"], match["sign"], scale, bool(match["pct"]), money, portuguese)

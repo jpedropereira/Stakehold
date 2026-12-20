@@ -63,7 +63,7 @@ INFO    agent.runtime: run_finished run=<id> outcome=answered steps=2 calls=2 to
 | Line | When | Fields |
 |---|---|---|
 | `run_started` | before the first tool or model call | run, conversation, user (an opaque UUID), persona, catalogue model id, page route (`none` without page context, `other` if it doesn't look like one of `web`'s paths), number of preloaded tools |
-| `tool_call` | each tool call finishes, preloaded ones included | step, tool name (`unknown` for a name the model invented), preloaded, status (`ok`, `error`, `refused`), latency, result size in characters, whether an earlier result was reused, and, when it didn't succeed, `error=<code>` (`tool_error`, `timeout`, `result_too_large`, a refusal reason, or the tool's own code) |
+| `tool_call` | each tool call finishes, preloaded ones included | step, tool name (`unknown` for a name the model invented), preloaded, status (`ok`, `error`, `refused`), latency, result size in characters, whether an earlier result was reused, and, when it didn't succeed, `error=<code>` (`tool_error`, `timeout`, `result_too_large`, a refusal reason, or the tool's own code). A call that succeeded with a section missing ends in `partial=true`, at WARNING |
 | `model_call` | each model call attempt finishes, retries included | step, attempt, catalogue model id, status (`ok`, `error`, `aborted`), the four token counts, cost, latency, stop reason |
 | `run_finished` | the run ends, whatever the outcome | outcome, steps, model calls, tool calls, the four token totals, cost, wall time |
 

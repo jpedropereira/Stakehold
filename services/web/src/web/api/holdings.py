@@ -36,7 +36,7 @@ from web.portfolio_view import (
     build_holdings,
     filter_open_positions,
     summarize_latest_returns,
-    unmapped_for_broker,
+    unmapped_for_account,
 )
 from web.settings import Settings
 from web.ticker_names import load_tracked, names_from
@@ -152,8 +152,8 @@ async def account_holdings_page(
             "prices_known": prices_known,
             "price_notes": {t: holding_price_note(statuses.get(t)) for t in awaiting},
             "ticker_names": names_from(tracked),
-            "unmapped": unmapped_for_broker(
-                view.unmapped, header["account"].broker if header["account"] else None
+            "unmapped": unmapped_for_account(
+                view.unmapped, header["account"].account_label if header["account"] else None
             ),
             "return_points": return_points,
             "chart_payload": build_chart_payload(return_points),

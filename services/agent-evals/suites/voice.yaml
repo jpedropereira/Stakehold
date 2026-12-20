@@ -51,7 +51,7 @@ cases:
     messages:
     - Hi Pedro
   metadata:
-    forbidden_tools: [get_performance, get_risk]
+    forbidden_tools: [get_performance, get_risk, get_concentration, get_backtest]
     expect_no_figures: true
 
 - name: modest_return

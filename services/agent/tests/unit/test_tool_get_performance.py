@@ -63,7 +63,7 @@ async def test_start_and_end_go_to_the_value_series(payloads, tool_ctx):
         end=date(2026, 2, 1),
     )
 
-    calls = dict((path, params) for path, _, params in client.calls)
+    calls = dict((path, params) for path, _, params, _ in client.calls)
     assert calls["/returns/portfolio"] == {"start": "2026-01-01", "end": "2026-02-01"}
     assert calls["/returns/portfolio/twr"] == {}
 

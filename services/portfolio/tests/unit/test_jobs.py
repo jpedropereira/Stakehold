@@ -577,7 +577,7 @@ def test_run_list_unmapped_instruments_reports_ok_with_the_payload(monkeypatch):
     monkeypatch.setattr(
         jobs.pipeline,
         "list_unmapped_instruments",
-        lambda conn, **kw: [("ISIN", "IE00B4L5Y983", "acme")],
+        lambda conn, **kw: [("ISIN", "IE00B4L5Y983", "acme", "main")],
     )
 
     result = jobs.run_list_unmapped_instruments(user_id=uuid.uuid4())
@@ -586,7 +586,7 @@ def test_run_list_unmapped_instruments_reports_ok_with_the_payload(monkeypatch):
     assert result["rows_saved"] == 0
     assert result["instruments_unmapped"] == 1
     assert result["unmapped_instruments"] == [
-        {"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"}
+        {"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme", "account_label": "main"}
     ]
 
 

@@ -1,4 +1,5 @@
 import logging
+from typing import NamedTuple
 
 import pandas as pd
 from shared.db.connection import transaction
@@ -23,8 +24,10 @@ _RAW_NUMERIC_BOUNDS = {"value": 10**14}
 
 _RATE_COLUMNS = [
     "source",
+    "indicator_code",
     "region",
     "indicator_type",
+    "measure",
     "observation_date",
     "frequency",
     "rate_value",
@@ -33,6 +36,13 @@ _RATE_COLUMNS = [
 
 # NUMERIC(18,8) -> 10 integer digits, same derivation as returns/repository.py's return columns.
 _RATE_NUMERIC_BOUNDS = {"rate_value": 10**10}
+
+
+class SavedRates(NamedTuple):
+    """What save_macro_indicator_rates actually stored, after dropping out-of-range rows."""
+
+    rows: int
+    series: int  # distinct (source, indicator_code, region) with at least one stored row
 
 
 def save_raw_macro_indicators(conn, df: pd.DataFrame) -> int:
@@ -95,30 +105,30 @@ def get_raw_indicators(conn) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=_RAW_COLUMNS)
 
 
-def save_macro_indicator_rates(conn, df: pd.DataFrame) -> int:
-    """Upsert into macro_indicator_rates -- same COPY-then-upsert shape as
-    returns.repository.save_market_returns, since a full rebuild routinely restates rows it has
-    already written."""
+def save_macro_indicator_rates(conn, df: pd.DataFrame) -> SavedRates:
+    """Replace everything in macro_indicator_rates with df, in one transaction.
+
+    df is always a full rebuild, so the old rows are deleted rather than upserted over. An upsert
+    would keep rows the rebuild no longer produces: a series switched from source_reported to
+    yoy_pct_change has no rate for its first year, and those months would stay behind under the
+    old measure. A failure rolls the delete back, leaving the previous rates in place."""
+    rows = 0
+    series = set()
     with transaction(conn), conn.cursor() as cur:
-        cur.execute("""
-            CREATE TEMP TABLE tmp_macro_indicator_rates (
-                source VARCHAR(20), region VARCHAR(10), indicator_type VARCHAR(20),
-                observation_date DATE, frequency VARCHAR(10), rate_value NUMERIC(18,8),
-                calculation_method VARCHAR(30)
-            ) ON COMMIT DROP
-            """)
+        cur.execute("DELETE FROM macro_indicator_rates")
 
         with cur.copy(
-            f"COPY tmp_macro_indicator_rates ({', '.join(_RATE_COLUMNS)}) FROM STDIN"
+            f"COPY macro_indicator_rates ({', '.join(_RATE_COLUMNS)}) FROM STDIN"
         ) as copy:
             for _, row in df.iterrows():
                 out_of_range = _first_out_of_range(_RATE_NUMERIC_BOUNDS, row)
                 if out_of_range is not None:
                     column, value = out_of_range
                     logger.warning(
-                        "save_macro_indicator_rates: dropping %s %s %s -- %s=%s is out of range "
-                        "for its column, skipping this row.",
+                        "save_macro_indicator_rates: dropping %s %s %s %s -- %s=%s is out of "
+                        "range for its column, skipping this row.",
                         row["source"],
+                        row["indicator_code"],
                         row["region"],
                         row["observation_date"],
                         column,
@@ -126,21 +136,9 @@ def save_macro_indicator_rates(conn, df: pd.DataFrame) -> int:
                     )
                     continue
                 copy.write_row([row[column] for column in _RATE_COLUMNS])
-
-        cur.execute("""
-            INSERT INTO macro_indicator_rates (source, region, indicator_type, observation_date,
-                                                frequency, rate_value, calculation_method)
-            SELECT source, region, indicator_type, observation_date, frequency, rate_value,
-                   calculation_method
-            FROM tmp_macro_indicator_rates
-            ON CONFLICT (source, region, indicator_type, observation_date) DO UPDATE SET
-                frequency = EXCLUDED.frequency,
-                rate_value = EXCLUDED.rate_value,
-                calculation_method = EXCLUDED.calculation_method,
-                calculated_at = now()
-            """)
-        written = cur.rowcount
-    return written
+                rows += 1
+                series.add((row["source"], row["indicator_code"], row["region"]))
+    return SavedRates(rows=rows, series=len(series))
 
 
 # Deliberately not market_data/repository.py's _cast_value + parallel-lists shape: that helper

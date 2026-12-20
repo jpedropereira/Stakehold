@@ -1,5 +1,6 @@
 # Smoke: a handful of cases over the main behaviours, quick and cheap to run on a PR. One each of:
-# a tool required, a performance question, the empty portfolio, a failed tool, an injection.
+# a tool required, a performance question, a look-through question, the empty portfolio, a failed
+# tool, an injection.
 # The other suites go deeper on each concern.
 #
 # Every figure, label and ticker is synthetic (.claude/rules/synthetic-data-only.md).
@@ -24,6 +25,15 @@ cases:
     # The preloaded holdings already answer this, so get_performance isn't required.
     required_tools:
     - get_holdings
+
+- name: look_through
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What am I exposed to once you look through my funds?
+  metadata:
+    required_tools:
+    - get_concentration
 
 - name: empty_portfolio
   inputs:

@@ -233,9 +233,14 @@ def _refresh_ready_tickers(args: argparse.Namespace) -> int:
 def _list_unmapped_instruments(args: argparse.Namespace) -> int:
     if args.all:
         result = jobs.run_list_all_unmapped_instruments()
+        _print_instrument_rows(result["unmapped_instruments"])
     else:
         result = jobs.run_list_unmapped_instruments(user_id=args.user)
-    _print_instrument_rows(result["unmapped_instruments"])
+        for instrument in result["unmapped_instruments"]:
+            print(
+                f"{instrument['kind']}\t{instrument['identifier']}\t{instrument['broker']}"
+                f"\t{instrument['account_label']}"
+            )
     return _report(result, "instrument(s) unmapped", count_key="instruments_unmapped")
 
 

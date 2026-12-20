@@ -178,16 +178,40 @@ CREATE TABLE IF NOT EXISTS raw_macro_indicators (
 CREATE INDEX IF NOT EXISTS idx_raw_macro_indicators_region_type
     ON raw_macro_indicators (region, indicator_type);
 
+-- Rebuilds macro_indicator_rates on databases created before MC-1, whose key was
+-- (source, region, indicator_type, observation_date) and so held one series per type and region
+-- (headline and core CPI couldn't both be stored). The new key needs a NOT NULL indicator_code
+-- that old rows can't be given, so the table is dropped rather than altered. Nothing is lost:
+-- the table is a full rebuild of raw_macro_indicators. Rerun `data-store
+-- calculate-macro-indicator-rates` after `db init`. Guarded on the column, so a rerun is a no-op.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT FROM information_schema.tables
+        WHERE table_schema = current_schema() AND table_name = 'macro_indicator_rates'
+    ) AND NOT EXISTS (
+        SELECT FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'macro_indicator_rates'
+          AND column_name = 'indicator_code'
+    ) THEN
+        DROP TABLE macro_indicator_rates;
+    END IF;
+END
+$$;
+
 CREATE TABLE IF NOT EXISTS macro_indicator_rates (
     source              VARCHAR(20)    NOT NULL,
+    indicator_code      VARCHAR(50)    NOT NULL,
     region              VARCHAR(10)    NOT NULL,
     indicator_type      VARCHAR(20)    NOT NULL,
+    measure             VARCHAR(20)    NOT NULL,
     observation_date    DATE           NOT NULL,
     frequency           VARCHAR(10)    NOT NULL,
     rate_value          NUMERIC(18,8)  NOT NULL,
     calculation_method  VARCHAR(30)    NOT NULL,
     calculated_at       TIMESTAMPTZ    NOT NULL DEFAULT now(),
-    PRIMARY KEY (source, region, indicator_type, observation_date)
+    PRIMARY KEY (source, indicator_code, region, observation_date)
 );
 
 CREATE INDEX IF NOT EXISTS idx_macro_indicator_rates_region_type

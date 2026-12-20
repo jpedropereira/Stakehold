@@ -1,4 +1,4 @@
-"""What every slice-1 read tool shares: registration, failures and the preload."""
+"""What every read tool shares: registration, failures and the preload."""
 
 import pytest
 from agent.clients.fake import FakePortfolioClient
@@ -16,15 +16,24 @@ from agent.tools.registry import ToolRegistry
 
 pytestmark = pytest.mark.anyio
 
-NAMES = ("get_holdings", "get_performance", "get_risk")
+NAMES = ("get_holdings", "get_performance", "get_risk", "get_concentration", "get_backtest")
 
 
 def tools_failing_with(error: Exception):
-    client = FakePortfolioClient(holdings=error, returns=error, twr=error, ex_post=error)
+    client = FakePortfolioClient(
+        holdings=error,
+        returns=error,
+        twr=error,
+        ex_post=error,
+        holdings_mix=error,
+        ex_ante=error,
+        look_through=error,
+        backtest=error,
+    )
     return {tool.name: tool for tool in portfolio_read_tools(client)}
 
 
-def test_the_slice_one_tools_are_read_tools():
+def test_the_portfolio_tools_are_read_tools():
     tools = portfolio_read_tools(FakePortfolioClient())
 
     assert tuple(t.name for t in tools) == NAMES

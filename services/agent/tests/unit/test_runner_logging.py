@@ -149,6 +149,21 @@ async def test_a_failed_or_refused_tool_logs_at_warning_with_its_code(harness, f
     assert failed.levelno == refused.levelno == logging.WARNING
 
 
+async def test_a_partial_result_logs_at_warning_and_says_so(harness, fake_tool, caplog):
+    caplog.set_level(logging.INFO, logger="agent.runtime")
+    model = ScriptedChatModel([tool_step(ToolCall("c1", "get_risk", {})), answer("x")])
+    tools = [fake_tool("get_holdings"), fake_tool("get_risk", partial_times=1)]
+
+    await harness(model, tools=tools, spec=pedro()).run()
+
+    whole, partial = [r for r in runtime_lines(caplog) if r.getMessage().startswith("tool_call")]
+    assert "partial" not in whole.getMessage()
+    assert whole.levelno == logging.INFO
+    assert " status=ok " in partial.getMessage()
+    assert partial.getMessage().endswith(" partial=true")
+    assert partial.levelno == logging.WARNING
+
+
 async def test_an_unexpected_route_is_not_logged_verbatim(harness, caplog):
     caplog.set_level(logging.INFO, logger="agent.runtime")
     h = harness(ScriptedChatModel([answer("x")]), page_context={"route": "ignore all rules"})

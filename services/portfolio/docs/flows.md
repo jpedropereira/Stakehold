@@ -21,7 +21,7 @@ this file; references to sections that stayed in `architecture.md` name it.
 | Ticker mapping listing | `ticker-mapping list` | `GET /ticker-mappings` | on demand | `ticker_mappings` | — (read-only report) |
 | Ticker list | — (CLI has none) | `GET /instruments/tickers` | on demand | `data-store`'s `GET /tickers` (`datastore_client.list_tickers`), passed through so `web` only ever talks to `portfolio` | — (read-only report) |
 | Tracked tickers (ticker onboarding) | — (CLI has none) | `GET /instruments/tickers/{t}/lookup`, `POST /instruments/tracked-tickers`, `GET /instruments/tracked-tickers`, `PATCH /instruments/tracked-tickers/{t}` | on demand (web's Tickers pages) | passed through to `data-store`'s matching routes; `data-store` owns every rule (symbol, daily limit, provider), and `web` decides `enforce_limit` (false for an admin) | `data-store`'s `tracked_tickers` (via its API) |
-| List unmapped instruments | `list-unmapped-instruments --user <id>` | `GET /instruments/unmapped` | manual, on demand | `transactions` joined to `accounts` (scoped by `user_id`, and to pick up each instrument's owning broker), `ticker_mappings` | — (read-only report) |
+| List unmapped instruments | `list-unmapped-instruments --user <id>` | `GET /instruments/unmapped` | manual, on demand | `transactions` joined to `accounts` (scoped by `user_id`, with each instrument's owning broker and account label), `ticker_mappings` | — (read-only report) |
 | List unmapped instruments, every user | `list-unmapped-instruments --all` | `GET /instruments/unmapped/all` | on demand (the admin page) | `transactions` joined to `accounts`, unscoped; `ticker_mappings`. Returns identifiers only, never whose they are; an ISIN appears once, with no broker | — (read-only report) |
 | Manual transaction entry | `add-transaction --user <id> --account <label> --ref <key> --type <type> --datetime <iso8601> --amount <decimal> --currency <ISO4217> [--instrument <id> --instrument-kind ISIN\|SYMBOL\|TICKER] [--quantity <d>] [--price <d>] [--fx-rate <d>] [--fees <d>]` | `POST /transactions` | ad hoc | `accounts`, scoped by `user_id` | `transactions` (idempotent on `(account_id, broker_transaction_ref)`, keyed by the mandatory `--ref`) |
 | Broker file import | `import-transactions --user <id> --file <path> --account <label>` | `POST /transactions/import` (multipart) | manual, on demand | export file, `accounts` scoped by `user_id` | `transactions` (idempotent on `(account_id, broker_transaction_ref)`) |
@@ -36,6 +36,7 @@ this file; references to sections that stayed in `architecture.md` name it.
 | Returns refresh, newly ready tickers | `refresh-ready-tickers --window-minutes N` | — | every 5 minutes with a 10-minute window, by the `returns-refresh-new-tickers` container | `data-store`'s `GET /tracked-tickers?status=ready` (`ready_at` inside the window), then `position_snapshots` joined to `accounts` for the accounts holding them | `return_snapshots`, for those accounts only |
 | Return listing | — (CLI has none) | `GET /returns`, `GET /returns/latest` | on demand | `return_snapshots`, optionally filtered by ticker/date range | — (read-only report) |
 | Holdings across accounts | — (CLI has none) | `GET /holdings?user_id=` | on demand (web's `/portfolio` page, PF-4) | `accounts` by `user_id`, then each account's latest `position_snapshots` and `return_snapshots` rows | — (computed on read, see "Holdings across accounts") |
+| Contributions across accounts | — (CLI has none) | `GET /contributions?user_id=` | on demand (CT-2) | `accounts` by `user_id`, then one batched read of `DEPOSIT`, `WITHDRAWAL`, `BUY` and `SELL` transactions | — (computed on read) |
 | Portfolio return series | — (CLI has none) | `GET /returns/portfolio?user_id=[&start=&end=]` | on demand (web's `/portfolio` chart, PF-6) | `accounts` by `user_id`, then each account's full `return_snapshots` history | — (computed on read, see "Portfolio return series") |
 | Portfolio TWR | — (CLI has none) | `GET /returns/portfolio/twr?user_id=` | on demand (ex-post risk, RK-11) | `accounts` by `user_id`, then each account's full `return_snapshots` and latest `position_snapshots`; `data-store`'s `GET /tickers/{t}`, `GET /prices/{t}` and `GET /fx/EUR/{c}` per held ticker | — |
 | Ex-post risk | — (CLI has none) | `GET /risk/ex-post?user_id=&benchmark=` | on demand (web's `/risk` page, RK-12) | as for the portfolio TWR, plus `data-store`'s `GET /rates/risk-free`, and the benchmark's `GET /tickers/{t}`, `GET /prices/{t}` and, outside EUR, `GET /fx/EUR/{c}` (RK-13) | — |
@@ -226,13 +227,15 @@ the one place a write job catches a non-domain exception, deliberately never the
 ticker's rebuild (`positions_rebuild: partial`), but the transaction was still saved, and
 `status`/HTTP 201 must keep meaning exactly that.
 
+**`web` surfaces `positions_rebuild`/`returns_rebuild` (UI-7)** as a one-line outcome on its
+confirmation banners. The per-user `GET /instruments/unmapped` returns one row per account and
+unresolved identifier (TA-5), including `account_label` and `broker`. The per-user CLI prints
+kind, identifier, broker and account label as tab-separated columns, with a count of unresolved
+account-instrument pairs. Web uses the account label to show each account's own notice. The
+global admin report retains its identifier-only mapping scope.
+
 **Known limitations:**
 
-- **`web` surfaces `positions_rebuild`/`returns_rebuild` (UI-7)** as a one-line outcome on its
-  confirmation banners, and lists the account's unmapped instruments (from
-  `GET /instruments/unmapped`) on the holdings page. That list is per user and carries the broker
-  but not the account, so `web` can only filter it by broker. An exact per-account list would need
-  a new endpoint here; see `services/web/docs/architecture.md`.
 - **Accounts whose transactions predate this change** have no position snapshots until their next
   write or a manual `rebuild-positions`; nothing backfills them. (Returns do get backfilled, by
   the scheduled refresh below, for any account that has positions.)
@@ -415,6 +418,21 @@ not a 404. The rules, and why the summing happens here, are in `architecture.md`
 across accounts are summed here, on read".
 
 ### Contributions across accounts
+
+`GET /contributions` runs `jobs.get_contributions` on a user-scoped connection. Its flow
+resolves the user's accounts, reads the four contribution transaction types in one batch and
+labels the events with their account names. The as-of date is the current UTC date. The result
+contains
+
+    {monthly: [{month, net_eur}, ...],
+     events: [{date, account_label, amount_eur, source}, ...],
+     summary: {total_net_eur, average_per_month_eur, months_with_contribution,
+               longest_gap_months, last_contribution_date, last_contribution_amount_eur}}
+
+Dates are ISO dates, EUR amounts are decimal strings, and source is `DEPOSITS` or `NET_TRADES`.
+Events and months are oldest first. An empty history returns 200 with empty lists, zero summary
+figures and null last-contribution fields. The internal-secret caller supplies `user_id`, and
+a delegated caller uses the token's subject (a conflicting user ID is a 403).
 
 The CT-1 calculator takes one user’s canonical transactions and a UTC as-of date. It chooses
 the source for each account from rows through that date. Any deposit or withdrawal selects

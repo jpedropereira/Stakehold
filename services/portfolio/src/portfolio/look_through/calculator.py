@@ -6,7 +6,8 @@ like Labs': they are shares of a mix, not statistical estimates.
 - A direct stock: its own constituent line if any looked-through fund holds it; otherwise only
   its listing currency (and "Equity") is known.
 - A commodity (an ETC, instruments.ETCS): "Commodity: <name>", in the commodity's currency.
-- An unmapped ETF: one "unmapped: <ticker>" bucket in every dimension.
+- An unmapped ETF: one "unmapped: <ticker>" bucket in every dimension but `trading_currency`,
+  where its own listing currency counts, as every held asset's does.
 
 Every bucket has a kind. Herfindahl and effective N are measured over the `known` buckets
 only, rescaled to their share, which is reported beside them (agreed for RK-22). Otherwise an

@@ -8,7 +8,7 @@ cli.py's --user.
 
 Two routers, one per credential (api/security.py). `router` takes web's internal secret only,
 and user_id is trusted as sent: the secret proves a legitimate internal caller, not a specific
-user. `delegated_read_router` holds the read routes Pedro's tools use, and also takes agent's
+user. `delegated_read_router` holds the read routes available to Pedro, and also takes agent's
 delegated token. There user_id comes from resolve_user_id, which takes it from the token's `sub`.
 A route moves to it only by a decision recorded in docs/architecture.md's "Inbound
 authentication"; test_delegated_tokens.py pins the set.
@@ -39,10 +39,12 @@ from portfolio.api.models import (
     AccountRenameRequest,
     AccountRenameResponse,
     AccountResponse,
+    AccountUnmappedInstrumentResponse,
     AccountWriteResponse,
     BacktestRequest,
     BacktestResponse,
     BrokerResponse,
+    ContributionsResponse,
     ExAnteRiskRequest,
     ExAnteRiskResponse,
     ExPostRiskResponse,
@@ -78,7 +80,6 @@ from portfolio.api.models import (
     TransactionUpdateRequest,
     TransactionUpdateResponse,
     UnmappedInstrumentAnyBrokerResponse,
-    UnmappedInstrumentResponse,
     WhatIfRequest,
     WhatIfResponse,
 )
@@ -248,7 +249,7 @@ def list_brokers() -> list[dict]:
     return result["brokers"]
 
 
-@router.get("/instruments/unmapped", response_model=list[UnmappedInstrumentResponse])
+@router.get("/instruments/unmapped", response_model=list[AccountUnmappedInstrumentResponse])
 def list_unmapped_instruments(
     user_id: UUID = Query(...), settings: Settings = Depends(get_settings)
 ) -> list[dict]:
@@ -620,6 +621,14 @@ def list_portfolio_returns(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     return jobs.get_portfolio_returns(user_id=user_id, start=start, end=end, settings=settings)
+
+
+@delegated_read_router.get("/contributions", response_model=ContributionsResponse)
+def get_contributions(
+    user_id: UUID = Depends(resolve_user_id),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return jobs.get_contributions(user_id=user_id, settings=settings)
 
 
 @delegated_read_router.get("/returns/portfolio/twr", response_model=PortfolioTwrResponse)

@@ -668,9 +668,9 @@ def test_unmapped_warning_covers_every_broker_once(client):
     _logged_in(test_client, fake_auth)
     fake_portfolio.holdings = Holdings(holdings=(_holding(),), totals=_totals())
     fake_portfolio.unmapped = [
-        UnmappedInstrument("SYMBOL", "SXR8", "globex"),
-        UnmappedInstrument("ISIN", "IE00B4L5Y983", None),
-        UnmappedInstrument("SYMBOL", "SXR8", "acme"),
+        UnmappedInstrument("SYMBOL", "SXR8", "acme", "main"),
+        UnmappedInstrument("ISIN", "IE00B4L5Y983", "acme", "main"),
+        UnmappedInstrument("SYMBOL", "SXR8", "acme", "savings"),
     ]
 
     html = _page(test_client)

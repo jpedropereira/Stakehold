@@ -4,8 +4,8 @@ Two callers, two credentials (docs/architecture.md's "Inbound authentication"):
 
 - **web** sends X-Internal-Secret, on every route. It decides `user_id` from a validated session,
   so the secret proves a legitimate internal caller and `user_id` is taken as sent.
-- **agent** sends `Authorization: Bearer <delegated token>` (PD-10), on the read routes Pedro's
-  tools use only (`routes.delegated_read_router`). The token's `sub` is the only source of
+- **agent** sends `Authorization: Bearer <delegated token>` (PD-10), on the read routes available to
+  Pedro (`routes.delegated_read_router`). The token's `sub` is the only source of
   `user_id` on that path: agent never holds the secret, so no model output can name another user.
 
 X-Internal-Secret matches auth's inbound convention (auth/api/deps.py) rather than data-store's

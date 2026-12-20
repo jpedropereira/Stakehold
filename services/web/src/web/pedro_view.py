@@ -115,12 +115,11 @@ def tool_failed_label(name: str) -> str:
     return _TOOL_LABELS.get(name, _UNKNOWN_TOOL)[1]
 
 
-# Fixed per-route questions, no model call. They name only what slice 1's tools answer
-# (performance and ex-post risk): until slice 2's backtest tool, Labs doesn't suggest asking
-# about the mix.
+# Fixed per-route questions, no model call. They name only what Pedro's tools answer. On Labs,
+# get_backtest reads the page's mix, or the holdings when the page shows the default (PD-31).
 _OVERVIEW = ("How has my portfolio done?", "What are my largest holdings?")
 _RISK = ("What does my volatility figure mean?", "How risky is my portfolio?")
-_LABS = ("How has my portfolio done?",)
+_LABS = ("How would this mix have done?", "How has my portfolio done?")
 
 
 def suggestions_for(route: str | None) -> tuple[str, ...]:
