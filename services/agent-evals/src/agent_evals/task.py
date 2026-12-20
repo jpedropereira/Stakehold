@@ -115,7 +115,7 @@ def make_task(
                 model_ref=model_ref,
                 registry=registry_for(world, inputs.now),
                 spec=spec,
-                assembler=assembler(),
+                assembler=assembler(model_ref),
                 recorder=recorder,
                 post_hooks=(hook,),
                 tracer=tracer,
@@ -125,7 +125,7 @@ def make_task(
         # A case whose world changes gets a runner over the new world's tools from that turn on.
         runners = {world: runner_for(world) for world in inputs.worlds}
         ctx = tool_context(inputs.page_context)
-        conversation = EvalConversation(assembler())
+        conversation = EvalConversation(assembler(model_ref))
         answers: list[str] = []
         events: list[ev.AgentEvent] = []
         for turn_number, message in enumerate(inputs.messages, start=1):

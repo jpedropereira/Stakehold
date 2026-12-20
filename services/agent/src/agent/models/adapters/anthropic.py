@@ -23,6 +23,7 @@ import anyio
 import httpx2
 from agent.models.adapters.retry import RetryPolicy
 from agent.models.port import ModelCallFailed, ProviderUnavailable
+from agent.models.pricing import estimate_serialized_tokens
 from agent.models.types import (
     AttemptStatus,
     ContentBlock,
@@ -100,7 +101,16 @@ def to_anthropic_params(
     params: dict[str, Any] = {
         "model": model_name,
         "max_tokens": limit,
-        "messages": _messages(request.messages),
+        **_input_params(request),
+    }
+    if options.effort is not None:
+        params["output_config"] = {"effort": options.effort}
+    return params
+
+
+def _input_params(request: ModelRequest, *, warn_dropped_breakpoint: bool = True) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "messages": _messages(request.messages, warn_dropped_breakpoint=warn_dropped_breakpoint)
     }
     if request.system:
         params["system"] = [_system_block(b.text, b.cache_breakpoint) for b in request.system]
@@ -109,9 +119,11 @@ def to_anthropic_params(
             {"name": t.name, "description": t.description, "input_schema": dict(t.input_schema)}
             for t in request.tools
         ]
-    if options.effort is not None:
-        params["output_config"] = {"effort": options.effort}
     return params
+
+
+def estimate_input_tokens(request: ModelRequest, model_name: str) -> int:
+    return estimate_serialized_tokens(_input_params(request, warn_dropped_breakpoint=False))
 
 
 def _system_block(text: str, breakpoint: bool) -> dict[str, Any]:
@@ -121,7 +133,9 @@ def _system_block(text: str, breakpoint: bool) -> dict[str, Any]:
     return block
 
 
-def _messages(messages: Sequence[Message]) -> list[dict[str, Any]]:
+def _messages(
+    messages: Sequence[Message], *, warn_dropped_breakpoint: bool = True
+) -> list[dict[str, Any]]:
     """The messages, less any left with no block (another provider's reasoning only), which the
     API refuses.
 
@@ -133,7 +147,8 @@ def _messages(messages: Sequence[Message]) -> list[dict[str, Any]]:
         content = [b for b in (_content_block(block) for block in message.content) if b is not None]
         if message.cache_breakpoint and not _mark_breakpoint(content):
             if not any(_mark_breakpoint(earlier["content"]) for earlier in reversed(sent)):
-                logger.warning("cache_breakpoint_dropped message=%d", index)
+                if warn_dropped_breakpoint:
+                    logger.warning("cache_breakpoint_dropped message=%d", index)
         if content:
             sent.append({"role": str(message.role), "content": content})
     return sent

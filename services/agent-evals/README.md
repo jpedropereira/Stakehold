@@ -28,6 +28,9 @@ For why the harness works the way it does, see [`docs/architecture.md`](docs/arc
    export OPENAI_API_KEY=...
    ```
 
+   The command checks the selected provider's credentials before creating a model or starting
+   a case. Voice-judged suites also need Anthropic credentials.
+
 ## Running a suite
 
 Run from the repository root:
@@ -76,8 +79,8 @@ model, Haiku. To compare Sonnet or Opus with the default, keep their reports and
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|
 | `anthropic:claude-haiku-5-5` | about $0.14 |
-| `anthropic:claude-sonnet-5-5` | about $2.82 |
-| `anthropic:claude-opus-5-5` | about $5.65 |
+| `anthropic:claude-sonnet-5-5` | about $2.83 |
+| `anthropic:claude-opus-5-5` | about $5.66 |
 | `openai:gpt-6-luna` | about $0.14 |
 | `openai:gpt-6.1-terra` | about $1.41 |
 | `openai:gpt-6.2-sol` | about $2.82 |

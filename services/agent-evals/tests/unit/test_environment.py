@@ -3,7 +3,8 @@ load history from it, and each user message keeps the page context and the prelo
 was sent with."""
 
 from agent.context.types import ToolOutcome
-from agent.models.types import Message, Role, TextBlock
+from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, load_catalogue
+from agent.models.types import Message, ReasoningBlock, Role, TextBlock
 from agent.tools.base import ToolResult, ToolStatus
 from agent_evals import environment
 from agent_evals.environment import EvalConversation, assembler
@@ -93,3 +94,30 @@ def test_each_turn_keeps_the_preloaded_results_it_showed_as_the_driver_stores_th
 
     assert shown[0] and not shown[1] and shown[2]
     assert last.history_preloads == {0: shown[0], 4: shown[2]}
+
+
+def test_eval_conversation_keeps_openai_history_that_fits_on_the_wire():
+    ref = load_catalogue(DEFAULT_CATALOGUE_PATH).get("openai:gpt-6-luna").model_ref
+    context = assembler(ref)
+    conversation = EvalConversation(context)
+    first = conversation.turn(run_id=1, message="Remember the answer.", page_context=None)
+    text = "Synthetic portfolio commentary. " * 1500
+    original = ReasoningBlock(
+        "openai",
+        {
+            "model": ref.model_name,
+            "item": {
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            },
+        },
+    )
+    conversation.end_turn(first, (Message(Role.ASSISTANT, (TextBlock(text), original)),))
+    followup = conversation.turn(run_id=2, message="What did you say?", page_context=None)
+    assert context.history_cut(followup) is None
+    assert followup.history[-1].content == (TextBlock(text), original)
+    following = conversation.turn(run_id=3, message="And again?", page_context=None)
+    assert following.history_first_seq == 0

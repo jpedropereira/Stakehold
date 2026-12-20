@@ -7,8 +7,10 @@ harness's cost ceiling, so the three can't disagree (docs/observability.md, "Cos
 
 import json
 import math
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from typing import Any
 
 from agent.models.types import ModelRequest, Usage
 
@@ -71,18 +73,27 @@ def cost_usd(usage: Usage, pricing: Pricing) -> Decimal:
     return per_million / _PER_MILLION * pricing.residency_multiplier
 
 
-def estimate_input_tokens(request: ModelRequest) -> int:
-    serialized = json.dumps(
-        [asdict(block) for block in request.system]
-        + [asdict(message) for message in request.messages]
-        + [asdict(tool) for tool in request.tools],
-        default=str,
-        ensure_ascii=False,
-    )
+def estimate_serialized_tokens(content: Any) -> int:
+    """Approximate tokens in serialized model input without tokenizing or contacting a provider."""
+    serialized = json.dumps(content, default=str, ensure_ascii=False)
     return math.ceil(len(serialized) / CHARS_PER_TOKEN)
 
 
-def estimate_request_cost(request: ModelRequest, pricing: Pricing) -> Decimal:
+def estimate_input_tokens(request: ModelRequest) -> int:
+    """Generic estimate for models without an adapter-specific serializer (e.g. scripted)."""
+    return estimate_serialized_tokens(
+        [asdict(block) for block in request.system]
+        + [asdict(message) for message in request.messages]
+        + [asdict(tool) for tool in request.tools]
+    )
+
+
+def estimate_request_cost(
+    request: ModelRequest,
+    pricing: Pricing,
+    *,
+    estimate_tokens: Callable[[ModelRequest], int] = estimate_input_tokens,
+) -> Decimal:
     """The estimated input cost at ordinary uncached rates. A long
     estimate is priced at the long-context rates, as `cost_usd` would price the call."""
-    return cost_usd(Usage(input_tokens=estimate_input_tokens(request)), pricing)
+    return cost_usd(Usage(input_tokens=estimate_tokens(request)), pricing)

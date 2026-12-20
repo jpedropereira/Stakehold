@@ -193,6 +193,18 @@ def _run(args: argparse.Namespace) -> int:
             print(f"agent-evals run: {exc}", file=sys.stderr)
             return 1
         capture = Capture(settings)
+    else:
+        if entry.adapter == "openai" and not os.getenv("OPENAI_API_KEY", "").strip():
+            print("agent-evals run: set OPENAI_API_KEY to run OpenAI models", file=sys.stderr)
+            return 1
+        if (entry.adapter == "anthropic" or judge is not None) and not any(
+            os.getenv(name, "").strip() for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+        ):
+            print(
+                "agent-evals run: set ANTHROPIC_API_KEY to run Anthropic models or the voice judge",
+                file=sys.stderr,
+            )
+            return 1
 
     async def evaluate():
         if settings is None:

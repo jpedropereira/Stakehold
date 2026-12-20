@@ -285,7 +285,10 @@ class PreparedTurn:
     def _runner(self) -> tuple[AgentRunner, LabelledContextAssembler]:
         model = self.chat.model_factory(self.entry)
         budget = min(HISTORY_BUDGET_TOKENS, model.capabilities.context_window // 4)
-        assembler = LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=budget)
+        assembler = LabelledContextAssembler(
+            AppendOnlyPolicy(self.entry.model_ref.estimate_input_tokens),
+            history_budget_tokens=budget,
+        )
         runner = AgentRunner(
             model=model,
             model_ref=self.entry.model_ref,

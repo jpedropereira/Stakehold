@@ -1093,3 +1093,57 @@ async def test_saved_openai_model_without_key_does_not_run(
     detail = (await client.get(f"/conversations/{conversation_id}", headers=headers)).json()
     assert detail["turns"][-1]["outcome"] == outcome
     assert models.built == []
+
+
+@pytest.mark.parametrize("next_model", ["openai:gpt-6-luna", "openai:gpt-6.1-terra", _HAIKU])
+async def test_openai_original_items_do_not_cause_a_premature_history_cut(
+    client,
+    headers,
+    model_write_headers,
+    write_headers,
+    models,
+    openai_enabled,
+    pg_connect,
+    next_model,
+):
+    model_id = "openai:gpt-6-luna"
+    await client.put(
+        "/consent",
+        headers=write_headers,
+        json={"policy": "cloud_allowed", "text_version": "consent-v2"},
+    )
+    await client.put(_PREFERENCE_PATH, headers=model_write_headers, json={"model_id": model_id})
+    conversation_id = await new_conversation(client, headers)
+    text = "Portfolio commentary. " * 2400
+    original = ReasoningBlock(
+        "openai",
+        {
+            "model": "gpt-6-luna",
+            "item": {
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            },
+        },
+    )
+    # The adapter's completed output item follows its normalized text.
+    scripted = answer(text)
+    models.run([scripted[0], original, *scripted[1:]])
+    assert (
+        events(await send(client, headers, conversation_id, "Keep this context."))[-1][0]
+        == "run_completed"
+    )
+    await client.put(_PREFERENCE_PATH, headers=model_write_headers, json={"model_id": next_model})
+    models.run(answer("Follow-up."))
+    assert (
+        events(await send(client, headers, conversation_id, "What did you say?"))[-1][0]
+        == "run_completed"
+    )
+    assert conversation_cut(pg_connect, conversation_id) == (None, None)
+    assert any(
+        block == TextBlock(text)
+        for message in models.last.requests[0].messages
+        for block in message.content
+    )

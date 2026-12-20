@@ -13,8 +13,10 @@ from agent.context.labelled import LabelledContextAssembler
 from agent.conversations.codec import CONTENT_VERSION, decode, encode
 from agent.conversations.transcript import step_messages
 from agent.models.adapters import build_chat_model
+from agent.models.adapters.openai import estimate_input_tokens as estimate_openai_tokens
 from agent.models.catalogue import load_catalogue
 from agent.models.port import ModelCallFailed, ProviderUnavailable
+from agent.models.pricing import estimate_serialized_tokens
 from agent.models.types import (
     AttemptStatus,
     Message,
@@ -270,6 +272,12 @@ async def test_ordered_parallel_calls_and_persisted_replay(exchanges):
         responses.append(sse(delta("Done"), terminal()))
         replay = replace(REQUEST, messages=(*REQUEST.messages, history, result))
         assert [event async for event in backend.stream(replay)]
+        wire = requests[-1]
+        # The estimate includes the actual input, including same-model reasoning and original
+        # tool-call items, once. The switched model sees only the reconstructed items.
+        assert estimate_openai_tokens(replay, backend.model_name) == estimate_serialized_tokens(
+            {key: wire[key] for key in ("input", "instructions", "tools")}
+        )
     continuation, stored, switched = (request["input"] for request in requests[1:])
     assert continuation == stored
     assert continuation[1:5] == [REASONING, first, second, message]

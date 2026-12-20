@@ -66,7 +66,7 @@ class CatalogueEntry:
 
     @property
     def model_ref(self) -> ModelRef:
-        return ModelRef(self.id, self.provider, self.model_name, self.pricing)
+        return ModelRef(self.id, self.provider, self.model_name, self.pricing, self.adapter)
 
 
 @dataclass(frozen=True)

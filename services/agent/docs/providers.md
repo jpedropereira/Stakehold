@@ -176,7 +176,11 @@ closes the client's pool on shutdown.
 
 An adapter registry maps adapter names to factories and to each adapter's options model, so a
 bad option fails when the catalogue loads, not mid-turn. A persona names catalogue ids, never
-adapter classes.
+adapter classes. The registry also exposes each adapter's input-token estimator, bound to the
+selected model through `ModelRef`. It measures the input fields built by the same serializer
+as the actual request (four characters per token), without constructing a provider client.
+The history window and input-cost estimates share this projection so stored replay copies
+and incompatible reasoning are counted only when sent.
 
 How it's built:
 - **One `pricing_version` for the whole file**, copied into every entry's `Pricing`. Any price

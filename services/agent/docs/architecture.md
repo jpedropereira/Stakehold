@@ -896,8 +896,10 @@ fit, nothing older is kept, so there's no gap the model can't see. A history tha
 first user text starts at it, so a request never opens on an orphan tool result. Leaving out that
 orphan prefix isn't a cut: it's left out the same way on every turn, so nothing kept loses its
 reasoning and nothing is stored, and it isn't counted when checking for overflow. Only a start
-past the first turn is a cut. Size is the runner's own token estimate, taken on the messages as
-they're replayed less their labels: each user message carries the preloaded results and the
+past the first turn is a cut. Size uses the runner's own token estimate over the selected adapter's serialized input. The
+adapter resolves replay payloads exactly as it does when sending, so OpenAI's original output
+items count once and another model's discarded reasoning contributes nothing. The estimate
+uses the messages as they're replayed less their labels: each user message carries the preloaded results and the
 `page_context` envelope it goes back with, since holdings copies and a large page context add up
 over a long conversation. Without
 the labels they're a little smaller than what's sent, and the budget leaves headroom for that. The budget is a constructor argument, which the driver derives from the model's context

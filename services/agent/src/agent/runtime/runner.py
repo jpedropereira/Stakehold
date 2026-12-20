@@ -327,7 +327,11 @@ class AgentRunner:
                     steps=tuple(steps),
                     tools=() if last else self._offered,
                 )
-                estimate = estimate_request_cost(request, self._model_ref.pricing)
+                estimate = estimate_request_cost(
+                    request,
+                    self._model_ref.pricing,
+                    estimate_tokens=self._model_ref.estimate_input_tokens,
+                )
                 if state.cost + estimate > self._policy.max_cost_usd:
                     terminal = self._budget_exceeded(state, ev.Budget.COST)
                     break
