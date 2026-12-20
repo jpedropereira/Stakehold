@@ -42,12 +42,16 @@ window.StakeholdChartTheme.mount((root) => {
   // is stretched down to match the other. HEADROOM keeps the tallest bar or peak off the edge.
   // The stretched bound is an odd number, so the bounds get no tick label of their own.
   const HEADROOM = 1.08;
-  const bounds = (values) => ({
-    lo: Math.min(0, ...values) * HEADROOM,
-    hi: Math.max(0, ...values) * HEADROOM,
-  });
+  // An axis whose values are all zero (deposits and withdrawals that cancel out) would span
+  // €0 to €0, and Chart.js draws nothing on a range of zero, so it gets a nominal €0 to €100.
+  const EMPTY_RANGE = 100;
+  const bounds = (values) => {
+    const lo = Math.min(0, ...values) * HEADROOM;
+    const hi = Math.max(0, ...values) * HEADROOM;
+    return lo === hi ? { lo: 0, hi: EMPTY_RANGE } : { lo, hi };
+  };
   const alignZero = (...axes) => {
-    const below = (a) => (a.hi === a.lo ? 0 : -a.lo / (a.hi - a.lo));
+    const below = (a) => -a.lo / (a.hi - a.lo);
     const f = Math.max(...axes.map(below));
     // Every value at or below zero on some axis: zero is the top of both, so they agree as is.
     if (f >= 1) return axes.map((a) => ({ min: a.lo, max: a.hi }));
