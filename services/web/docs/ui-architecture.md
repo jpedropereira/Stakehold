@@ -364,7 +364,10 @@ described here updates this file in the same change.
   while it has one tab, since a lone tab says nothing. So until the Contributions page (CT-5) adds
   its entry to `api/portfolio.py`'s `_SUBPAGES`, `/portfolio` looks as it did and no tab 404s, the
   mistake the Transactions link made (below). It sits above the as-of line and is left off the
-  first-run Welcome card, where neither tab has anything to show.
+  first-run Welcome card, where neither tab has anything to show. Unlike Risk's, which sit inside
+  its card, these tabs head full-width cards, as the account header does. So they take its width
+  and spacing: without `width: 100%`, `.page`'s centring put them mid-page, and with no gap their
+  underline touched the Holdings card.
 - **Site header (UX-4): six sections in the nav, the rest in an account menu.** The header
   had grown to seven nav links, the user's name, Log out and the three theme buttons on one
   row. The main nav now holds only the sections: Overview, Portfolio, Labs, Risk, Accounts and

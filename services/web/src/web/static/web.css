@@ -393,6 +393,16 @@ img.logo-on-dark {
   gap: var(--space-1) var(--space-5);
 }
 
+/* Portfolio's tabs head full-width cards, as the account header does, so they take its place
+   and spacing: the page's width, since .page centres anything narrower, and a gap and a rule
+   between the tabs' underline and the card below. Risk's sit inside its card and need neither. */
+.portfolio-subnav {
+  width: 100%;
+  margin-bottom: var(--space-5);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
 .account-switcher {
   display: flex;
   align-items: center;
