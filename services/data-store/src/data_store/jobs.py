@@ -25,7 +25,7 @@ from data_store.config_loader import (
     TickerConfig,
     load_currencies,
     load_funds,
-    load_macro_regions,
+    load_macro_series,
     load_ticker_resolution,
     load_tracked_tickers,
 )
@@ -306,39 +306,28 @@ def run_ingest_risk_free_rates(*, days: int = 7) -> dict[str, int | str]:
         conn.close()
 
 
-def run_ingest_macro_indicators(*, eu_regions: list[str] | None = None) -> dict[str, int | str]:
-    """Land raw inflation/GDP indicators from FRED (US) and Eurostat (EU) into
-    raw_macro_indicators. `eu_regions` defaults to the enabled entries in
-    config/macro_regions.yaml; pass it explicitly to override (e.g. from a caller that has
-    already resolved its own list)."""
+def run_ingest_macro_indicators() -> dict[str, int | str]:
+    """Land configured macro series in raw_macro_indicators."""
     configure_logging()
     settings = load_settings()
-    if not settings.fred_api_key:
+    series = load_macro_series(settings.macro_series_path)
+    if any(entry.source == "fred" for entry in series) and not settings.fred_api_key:
         raise SettingsError("FRED_API_KEY is not set")
-    regions = (
-        eu_regions
-        if eu_regions is not None
-        else _load_enabled_macro_regions(settings.macro_regions_path)
-    )
     conn = get_connection(settings.database_url)
     try:
-        return ingest_macro_indicators(conn, fred_api_key=settings.fred_api_key, eu_regions=regions)
+        return ingest_macro_indicators(conn, fred_api_key=settings.fred_api_key, series=series)
     finally:
         conn.close()
 
 
 def run_calculate_macro_indicator_rates() -> dict[str, int | str]:
-    """Rebuild macro_indicator_rates from whatever is currently in raw_macro_indicators.
-
-    Much simpler than the pricing flows, same reason as run_calculate_returns: no config, no
-    region resolution -- calculate_macro_indicator_rates reads only what raw_macro_indicators
-    already contains.
-    """
+    """Rebuild rates using the current catalogue's declared treatments."""
     configure_logging()
     settings = load_settings()
+    series = load_macro_series(settings.macro_series_path)
     conn = get_connection(settings.database_url)
     try:
-        return calculate_macro_indicator_rates(conn)
+        return calculate_macro_indicator_rates(conn, series=series)
     finally:
         conn.close()
 
@@ -644,7 +633,3 @@ def _load_config_tickers(path: Path) -> list[TickerConfig]:
     if not path.is_file():
         return []
     return load_tracked_tickers(path)
-
-
-def _load_enabled_macro_regions(path: Path) -> list[str]:
-    return [r.code for r in load_macro_regions(path) if r.enabled]

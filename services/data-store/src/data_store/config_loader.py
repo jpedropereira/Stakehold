@@ -3,13 +3,35 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from data_store.macro.series import MacroSeriesConfig, build_series_treatments
 
 _REQUIRED_FIELDS = ("key", "display_name", "provider", "url", "price_source", "enabled")
 _TICKER_REQUIRED_FIELDS = ("ticker", "display_name", "asset_type", "price_source", "enabled")
 _EXCHANGE_SUFFIX_REQUIRED_FIELDS = ("exchange", "suffix")
 _TICKER_OVERRIDE_REQUIRED_FIELDS = ("raw_ticker", "ticker")
 _CURRENCY_REQUIRED_FIELDS = ("code", "enabled")
-_MACRO_REGION_REQUIRED_FIELDS = ("code", "enabled")
+_MACRO_SERIES_FIELDS = {
+    "source": 20,
+    "source_code": None,
+    "indicator_code": 50,
+    "region": 10,
+    "indicator_type": 20,
+    "frequency": 10,
+    "measure": 20,
+    "calculation_method": 30,
+    "unit": 100,
+}
+_MACRO_SOURCES = {"fred", "eurostat"}
+_MACRO_CATEGORIES = {
+    "inflation",
+    "growth",
+    "labour",
+    "sentiment",
+    "expectations",
+    "policy_rate",
+    "yield",
+}
+_MACRO_FREQUENCIES = {"monthly", "quarterly"}
 # `fund` is a mutual fund: priced like an ETF, but yfinance reports it as its own type.
 VALID_ASSET_TYPES = {"equity", "etf", "commodity", "crypto", "etc", "fund"}
 _CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$")
@@ -66,12 +88,6 @@ class CurrencyConfig:
 class CurrenciesConfig:
     base_currency: str
     currencies: list[CurrencyConfig]
-
-
-@dataclass(frozen=True)
-class MacroRegionConfig:
-    code: str
-    enabled: bool
 
 
 def load_funds(path: Path) -> list[FundConfig]:
@@ -214,37 +230,69 @@ def load_currencies(path: Path) -> CurrenciesConfig:
     return CurrenciesConfig(base_currency=base_currency, currencies=currencies)
 
 
-def load_macro_regions(path: Path) -> list[MacroRegionConfig]:
-    """EU regions (the euro-area aggregate and/or individual countries) to pull Eurostat macro
-    indicators for, or [] when none are configured.
+def load_macro_series(path: Path) -> list[MacroSeriesConfig]:
+    """The catalogue is required by both macro jobs. Validate it before any fetch or write."""
+    try:
+        data = _read_yaml_mapping(path)
+    except (yaml.YAMLError, OSError) as exc:
+        raise ConfigError(f"Invalid macro series config {path}: {exc}") from exc
 
-    Optional, like load_tracked_tickers -- a setup that only wants FRED's US data never needs
-    this file, so "not created yet" and "created but empty" both mean no EU regions are tracked,
-    not a config error. FRED (US) data is unaffected either way.
-    """
-    if not path.is_file():
-        return []
+    entries = data.get("series") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise ConfigError(f"Config file must define a non-empty series list: {path}")
 
-    with path.open() as f:
-        data = yaml.safe_load(f) or {}
+    catalogue = []
+    seen = set()
+    for index, entry in enumerate(entries, start=1):
+        context = f"Macro series entry {index}"
+        if not isinstance(entry, dict):
+            raise ConfigError(f"{context}: expected a mapping")
+        unknown = set(entry) - set(_MACRO_SERIES_FIELDS) - {"filters"}
+        if unknown:
+            raise ConfigError(f"{context}: unknown fields {', '.join(map(str, unknown))}")
+        for name, limit in _MACRO_SERIES_FIELDS.items():
+            value = entry.get(name)
+            if not isinstance(value, str) or not value.strip() or value != value.strip():
+                raise ConfigError(f"{context}: {name} must be a non-empty string")
+            if limit is not None and len(value) > limit:
+                raise ConfigError(f"{context}: {name} exceeds {limit} characters")
 
-    entries = data.get("regions") or []
+        for name, valid in (
+            ("source", _MACRO_SOURCES),
+            ("indicator_type", _MACRO_CATEGORIES),
+            ("frequency", _MACRO_FREQUENCIES),
+        ):
+            if entry[name] not in valid:
+                raise ConfigError(f"{context}: invalid {name} {entry[name]!r}")
 
-    regions = []
-    seen_codes = set()
-    for entry in entries:
-        missing = [field for field in _MACRO_REGION_REQUIRED_FIELDS if field not in entry]
-        if missing:
-            raise ConfigError(f"Macro region entry missing required field(s): {', '.join(missing)}")
+        filters = entry.get("filters", {})
+        if not isinstance(filters, dict) or any(
+            not isinstance(key, str)
+            or not key.strip()
+            or not isinstance(values, list)
+            or len(values) != 1
+            or not isinstance(values[0], str)
+            or not values[0].strip()
+            for key, values in filters.items()
+        ):
+            raise ConfigError(f"{context}: filters must map dimensions to single-item string lists")
+        if entry["source"] == "fred" and filters:
+            raise ConfigError(f"{context}: FRED series do not support filters")
+        if entry["source"] == "eurostat" and "geo" not in filters:
+            raise ConfigError(f"{context}: Eurostat filters must specify geo")
 
-        code = entry["code"]
-        if code in seen_codes:
-            raise ConfigError(f"Duplicate macro region code: {code}")
-        seen_codes.add(code)
+        config = MacroSeriesConfig(**entry)
+        identity = (config.source, config.indicator_code, config.region)
+        if identity in seen:
+            raise ConfigError(f"{context}: duplicate macro series {identity}")
+        seen.add(identity)
+        catalogue.append(config)
 
-        regions.append(MacroRegionConfig(code=code, enabled=entry["enabled"]))
-
-    return regions
+    try:
+        build_series_treatments(catalogue)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    return catalogue
 
 
 def load_ticker_resolution(path: Path) -> TickerResolution:

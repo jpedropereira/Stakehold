@@ -23,7 +23,7 @@ def calculate_macro_indicator_rates() -> dict:
 with DAG(
     dag_id="macro_indicators",
     description=(
-        "Monthly refresh of US (FRED) and EU (Eurostat) inflation/GDP indicators: lands "
+        "Monthly refresh of configured macro indicators: lands "
         "raw_macro_indicators, then rebuilds macro_indicator_rates once the ingest's check "
         "succeeds. Monthly rather than daily -- CPI/HICP update monthly and GDP quarterly, "
         "nothing here changes day to day."

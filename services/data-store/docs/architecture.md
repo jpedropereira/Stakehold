@@ -18,7 +18,7 @@ Getting external financial data into Postgres, correctly and repeatably. Five th
   plus every enabled tracked ticker's currency, against its `base_currency`, landed in `fx_rates`. Kept separate from `raw_market_data`
   deliberately — an FX rate isn't a security's price and has no OHLC, dividends, or splits to
   carry.
-- **Macro indicators** — monthly/quarterly US inflation and GDP (FRED) and EU/euro-area
+- **Macro indicators** — monthly/quarterly US inflation, growth and labour (FRED) and EU/euro-area
   inflation and GDP growth (Eurostat), landed verbatim in `raw_macro_indicators`.
 - **Daily risk-free rates** — the ECB's euro overnight rates, €STR and the discontinued EONIA,
   landed verbatim in `risk_free_rates`. They're joined into one risk-free series on read
@@ -28,9 +28,8 @@ Getting external financial data into Postgres, correctly and repeatably. Five th
 Two things are derived, not fetched: **`market_returns`** — split-adjusted price and
 price/dividend/simple/log returns, rebuilt from `raw_market_data` by `calculate-returns` — and
 **`macro_indicator_rates`** — one series per raw macro series, each labelled with its
-measure (today every one is a year-over-year percentage), rebuilt from `raw_macro_indicators` by
-`calculate-macro-indicator-rates` (FRED's raw levels need the YoY computed; Eurostat's chosen
-dimension slices already are one, and pass through unchanged). Both
+measure, rebuilt from `raw_macro_indicators` by `calculate-macro-indicator-rates`. FRED's raw
+levels need a YoY calculation. Unemployment and Eurostat's selected rates pass through. Both
 still fit the service's remit because they involve no judgment about portfolios or holdings — it's
 arithmetic on data already landed here, kept in this service so each raw table's sharp edges (the
 split-restatement behaviour below for prices; the level-vs-rate distinction for macro data) are
@@ -66,13 +65,14 @@ flowchart TD
         FX["fx/<br/>yfinance_source · repository"]
         RET["returns/<br/>calculator · repository"]
         REG["regimes/<br/>loader · repository"]
-        MACRO["macro/<br/>fred_source · eurostat_source · repository · series · calculator"]
+        MACRO["macro/<br/>fred_source · eurostat_source · repository · calculator"]
         RF["risk_free/<br/>ecb_source · repository · splice"]
         TRK["tracked_tickers/<br/>yfinance_source (lookup) · repository"]
     end
 
     subgraph found["Foundation"]
         CONF["config_loader.py"]
+        MACROSPEC["macro/series.py<br/><i>catalogue types and treatment validation</i>"]
         SET["settings.py"]
         SCHEMA["db/schema.sql"]
         RESULT["run_result.py"]
@@ -97,6 +97,8 @@ flowchart TD
     JOBS --> READ
     JOBS --> ONB
     JOBS --> CONF
+    CONF --> MACROSPEC
+    MACRO --> MACROSPEC
     JOBS --> SET
     JOBS --> DB
     JOBS --> SCHEMA
@@ -234,26 +236,29 @@ talk to genuinely different APIs, a fixed-series pull vs. a dimension-filtered d
 and `repository.py` (raw upsert plus the read-back `get_raw_indicators` the calculator needs, and
 the rates reads behind `GET /macro/series`),
 plus `calculator.py` (pure per-series arithmetic, no I/O, mirroring `returns/calculator.py`
-exactly) and `series.py` (the treatment lookup the calculator takes). Both `*_source.py` files
+exactly) and `series.py` (shared catalogue types and treatment validation used by the loader and calculator). Both `*_source.py` files
 retry through `provider_retry.py`, a foundation module. It began as `macro/retry.py`, scoped to this domain while both its callers lived here. It moved out
 when `risk_free/` needed the same loop, for the same reason `yfinance_retry.py` left
 `market_data/`: one domain importing another's helper isn't a foundation to build on. Its
 classifier knows no provider's specific errors (unlike `yfinance_retry.py`'s), which is what
 lets a third provider share it.
 
-**How a macro series is treated is declared per series, not per source.** Each entry in
-`FRED_SERIES` and `EUROSTAT_DATASETS` names its `measure` (`yoy_pct`, `level_pct`, `index`) and
-its `calculation_method` (`source_reported` or `yoy_pct_change`). `pipeline.py` passes both
-registries to `series.build_series_treatments`, which validates them and returns a
-`(source, indicator_code) -> SeriesTreatment` lookup, and the calculator takes that lookup as an
-argument. The calculator used to decide by source (Eurostat passes through, FRED computes YoY).
-That stops holding once FRED serves rates such as unemployment or yields, which pass through
-like Eurostat's. Inferring the treatment from the category was rejected for the same reason:
-`labour` holds both unemployment (a rate) and payrolls (a level). The lookup is the extension
-point MC-4 replaces with a YAML series catalogue. `series.py` imports neither source, so the
-calculator stays free of provider dependencies. A raw series with no declared treatment is
-skipped with a warning and counted in the run's `series_without_rates`, which makes the run
-`partial` rather than `ok`.
+**The YAML catalogue declares each macro series and its treatment.**
+`config_loader.load_macro_series` validates the catalogue before either macro job opens a
+database connection. Entries select the provider, source code, stored indicator code, region,
+category, frequency, raw unit, filters and calculation treatment. The stored indicator code
+can differ from the provider's dataset code, allowing multiple filtered series from one
+Eurostat dataset to coexist under the existing database key.
+
+Both jobs load the same catalogue. Ingestion passes the entries to the appropriate source.
+Calculation uses `series.build_series_treatments` to produce the
+`(source, indicator_code) -> SeriesTreatment` lookup. The catalogue requires consistent
+treatments across regions with the same source and indicator code, so historically ingested
+regions continue to calculate as long as their code is declared. `series.py` imports no
+provider at runtime. Treatment is explicit because labour contains both unemployment
+(a reported percentage) and payrolls (a level requiring a YoY percentage change).
+A raw series with no declared treatment is skipped with a warning and counted in
+`series_without_rates`, which marks the run partial.
 
 `fx/` follows the standard three-file shape exactly, and is the second implementation of it (after
 `market_data/`) rather than the first — deliberately kept as a *separate* domain rather than folded
@@ -271,7 +276,7 @@ the risk measures' risk-free rate), plus `splice.py`, the pure read-side rule th
 `read_flows.py` because the cutoff and the spread define the risk-free series. They aren't
 choices about orchestrating an HTTP read, and a pure function can be tested without faking a
 repository. It's a domain of its own rather than a third `macro/` provider,
-because the two don't fit the same interface. `MacroIndicatorSource.fetch` takes regions and
+because the two don't fit the same interface. `MacroIndicatorSource.fetch` takes series configurations and
 returns monthly or quarterly indicators. A risk-free series has no region, and it's fetched by
 date range like `fx/`. Some details:
 
@@ -310,12 +315,12 @@ per-currency `price_source` field — there was nothing to choose between yet) �
 and `backfill_fx_rates` both look it up under the literal `"yfinance"` key. Revisit that the day a
 second FX source actually exists.
 
-`MACRO_INDICATOR_SOURCES` is shaped differently from the other three registries: it isn't a
-*choice* between interchangeable providers for the same data — `fred` and `eurostat` cover
-disjoint regions (US vs. EU), so both are constructed unconditionally rather than one being
-looked up by a config-selected key. Whether each is actually *called*, though, depends on
-`eu_regions`: `ingest_macro_indicators` skips Eurostat's `fetch()` (and says so in its log) when
-`config/macro_regions.yaml` is absent or empty — see the `macro_regions.yaml` note below.
+`MACRO_INDICATOR_SOURCES` maps catalogue source names to provider implementations.
+The pipeline groups entries by source and constructs only providers with configured entries.
+Each provider fetches its own declared series and stamps the configured metadata on the returned
+observations. Eurostat applies the configured dimension filters and skips ambiguous slices with
+a warning, protecting the raw table's unique observation key. Provider-specific retries and
+source-level fetch/save isolation keep failures from discarding other sources' successful data.
 
 `RISK_FREE_RATE_SOURCES` is like `FX_RATE_SOURCES`: one entry, looked up under the literal
 `"ecb"` key, with no config choosing it. Which series to fetch is the source's own `series`, not
@@ -351,8 +356,8 @@ Ten live in `pipeline.py`. Two, the tracked-ticker sync and ticker onboarding, l
 | FX rates ingest | `ingest-fx-rates` | daily, in parallel with market data, regimes and risk-free ingest | `config/currencies.yaml` + `tracked_tickers` currencies | `fx_rates` |
 | FX rates backfill | `backfill-fx-rates` | manual | `fx_rates` | `fx_rates` |
 | Risk-free rates ingest | `ingest-risk-free-rates` | daily, in parallel with market data, regimes and FX ingest | ECB Data Portal + `risk_free_rates` (latest date per series) | `risk_free_rates` |
-| Macro indicators ingest | `ingest-macro-indicators` | monthly, own DAG | FRED + Eurostat + `config/macro_regions.yaml` | `raw_macro_indicators` |
-| Macro indicator rates | `calculate-macro-indicator-rates` | monthly, immediately after macro ingest succeeds (same run) | `raw_macro_indicators` | `macro_indicator_rates` |
+| Macro indicators ingest | `ingest-macro-indicators` | monthly, own DAG | FRED + Eurostat + `config/macro_series.yaml` | `raw_macro_indicators` |
+| Macro indicator rates | `calculate-macro-indicator-rates` | monthly, immediately after macro ingest succeeds (same run) | `raw_macro_indicators` + `config/macro_series.yaml` | `macro_indicator_rates` |
 | Tracked-ticker sync | `sync-tracked-tickers` | at the start of every market data ingest, backfill and onboarding run; also runnable on its own | `config/tracked_tickers.yaml` | `tracked_tickers` |
 | Ticker onboarding | `process-ticker-requests` | every 5 minutes, own DAG (`ticker_onboarding`) | `tracked_tickers` (due `pending` rows) | `raw_market_data`, `fx_rates`, `market_returns`, `tracked_tickers` |
 
@@ -666,7 +671,7 @@ exception. Its endpoints, and the design choices peculiar to them, are in
 
 ## Configuration
 
-Four files, split by whether they're personal or reference data:
+Configuration files include personal choices and shared reference data:
 
 | File | Committed? | Why |
 |---|---|---|
@@ -674,9 +679,9 @@ Four files, split by whether they're personal or reference data:
 | `config/tracked_tickers.yaml` | no — gitignored | Same, and optional. The platform's default tracked tickers, synced into the `tracked_tickers` table rather than read directly |
 | `config/currencies.yaml` | no — gitignored | Someone's own base/tracked currencies |
 | `config/yfinance_exchange_suffixes.yaml` | **yes** | Generic reference data, useful to everyone |
-| `config/macro_regions.yaml` | no — gitignored | Someone's own choice of EU regions, and optional |
+| `config/macro_series.yaml` | no — gitignored | Required catalogue for macro jobs; controls provider, series and region selection and calculation treatment |
 
-`.example` templates are committed for the first three. Paths are environment-overridable via
+`.example` templates are committed for each of the gitignored YAML files. Paths are environment-overridable via
 `settings.py`, which is also where `DATABASE_URL` comes from — no credential is ever read from a
 config file or hardcoded.
 
@@ -725,17 +730,16 @@ via `POST /tracked-tickers`. It's a behavioural setting rather than a credential
 environment like the rest because it's per deployment. `load_settings` refuses a value that isn't
 a non-negative integer, rather than letting the API fall back to some default.
 
-**`FRED_API_KEY`** follows the identical pattern: `Settings.fred_api_key: str | None`, optional at
-the `Settings` level (only `ingest-macro-indicators` needs it), but `run_ingest_macro_indicators`
-raises `SettingsError` at its own point of use if it's unset — the same "fail loudly at the one
-call site that needs it, not at every caller" shape as `INTERNAL_API_SECRET`.
+**`FRED_API_KEY`** is optional in `Settings`. `run_ingest_macro_indicators` raises
+`SettingsError` when the catalogue includes FRED series and the key is missing.
 
-**`config/macro_regions.yaml` is optional, unlike `config/currencies.yaml`.** `load_macro_regions`
-itself returns `[]` for a missing or empty file, rather than splitting that check into `jobs.py`
-the way `tracked_tickers.yaml` does — a deliberately simpler version of the same "not configured
-yet" tolerance, since there was no second caller here that needed the file-existence check
-separated out. FRED's US data ingests regardless; only the Eurostat half of a run is skipped
-(and says so in its log) when this file is absent.
+**`config/macro_series.yaml`** is required by macro ingestion and rate calculation, with an
+example containing seven US and two euro-area series. Both jobs fail with `ConfigError` for a
+missing, empty or invalid catalogue. `DATA_STORE_MACRO_SERIES_PATH` overrides its service-relative
+default. The catalogue replaces the former `macro_regions.yaml` configuration, including its
+region choices. See the [README](../README.md#loading-macro-indicators-inflation-growth-and-labour)
+for setup and migration. Existing raw data stays available, and an operator should keep the
+same stored indicator codes when migrating.
 
 ## Deployment
 

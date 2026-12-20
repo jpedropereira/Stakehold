@@ -1,16 +1,7 @@
-"""How each macro series becomes rows in macro_indicator_rates: which measure it is, and whether
-its raw value passes through or a year-over-year change is computed from it.
+"""The catalogue declares how each raw series becomes rates."""
 
-The treatment belongs to the series, not to its source. FRED serves both raw levels (CPI, GDP)
-that need a YoY change and rates (unemployment, yields) that are already the figure to show, so
-"FRED means compute, Eurostat means pass through" stops holding as soon as a source serves both.
-Each source's registry (FRED_SERIES, EUROSTAT_DATASETS) declares both fields per series. This
-module only validates them and indexes them by (source, indicator_code); it imports neither
-source, so calculator.py stays free of provider dependencies.
-"""
-
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 # What rate_value means for the series.
 YOY_PCT = "yoy_pct"  # year-over-year percentage change, e.g. 3.2 means 3.2%
@@ -28,6 +19,20 @@ PERCENT = "percent"
 
 
 @dataclass(frozen=True)
+class MacroSeriesConfig:
+    source: str
+    source_code: str
+    indicator_code: str
+    region: str
+    indicator_type: str
+    frequency: str
+    measure: str
+    calculation_method: str
+    unit: str
+    filters: dict[str, list[str]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class SeriesTreatment:
     measure: str
     calculation_method: str
@@ -40,29 +45,24 @@ def served_unit(measure: str, source_unit: str) -> str:
 
 
 def build_series_treatments(
-    registries: Mapping[str, Mapping[str, Mapping]],
+    catalogue: Iterable[MacroSeriesConfig],
 ) -> dict[tuple[str, str], SeriesTreatment]:
-    """registries: source name -> {indicator_code -> registry entry}. Raises ValueError on an
-    entry with a missing or unknown measure or calculation_method, so a typo in a registry stops
-    the run instead of silently dropping or mislabelling a series."""
+    """Validate treatments and retain the same treatment across regions sharing a series code."""
     treatments = {}
-    for source, series in registries.items():
-        for code, entry in series.items():
-            measure = entry.get("measure")
-            method = entry.get("calculation_method")
-            if measure not in MEASURES:
-                raise ValueError(
-                    f"{source}/{code}: measure {measure!r} is not one of {sorted(MEASURES)}."
-                )
-            if method not in CALCULATION_METHODS:
-                raise ValueError(
-                    f"{source}/{code}: calculation_method {method!r} is not one of "
-                    f"{sorted(CALCULATION_METHODS)}."
-                )
-            if method == YOY_PCT_CHANGE and measure != YOY_PCT:
-                raise ValueError(
-                    f"{source}/{code}: a {YOY_PCT_CHANGE} series always produces {YOY_PCT}, "
-                    f"not {measure!r}."
-                )
-            treatments[(source, code)] = SeriesTreatment(measure, method)
+    for entry in catalogue:
+        key = (entry.source, entry.indicator_code)
+        measure = entry.measure
+        method = entry.calculation_method
+        if measure not in MEASURES:
+            raise ValueError(f"{key}: measure {measure!r} is not one of {sorted(MEASURES)}.")
+        if method not in CALCULATION_METHODS:
+            raise ValueError(
+                f"{key}: calculation_method {method!r} is not one of {sorted(CALCULATION_METHODS)}."
+            )
+        if method == YOY_PCT_CHANGE and measure != YOY_PCT:
+            raise ValueError(f"{key}: measure must be {YOY_PCT} for {YOY_PCT_CHANGE}.")
+        treatment = SeriesTreatment(measure, method)
+        if key in treatments and treatments[key] != treatment:
+            raise ValueError(f"{key}: inconsistent treatment across regions.")
+        treatments[key] = treatment
     return treatments

@@ -1,10 +1,12 @@
 import os
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import psycopg
 import pytest
+from data_store.config_loader import load_macro_series
 from data_store.macro.calculator import compute_indicator_rates
 from data_store.macro.repository import (
     _RATE_COLUMNS,
@@ -14,6 +16,7 @@ from data_store.macro.repository import (
     save_raw_macro_indicators,
 )
 from data_store.macro.series import SOURCE_REPORTED, YOY_PCT_CHANGE, SeriesTreatment
+from data_store.pipeline import calculate_macro_indicator_rates, ingest_macro_indicators
 from shared.db.connection import apply_schema
 
 pytestmark = pytest.mark.integration
@@ -386,3 +389,106 @@ def test_a_failed_save_keeps_the_rates_already_stored():
         cur.execute("SELECT rate_value FROM macro_indicator_rates WHERE region = %s", ("TEST",))
         assert [float(value) for (value,) in cur.fetchall()] == [2.8]
     conn.close()
+
+
+@pytest.mark.parametrize("include_core_hicp", [False, True])
+def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hicp):
+    catalogue = load_macro_series(
+        Path(__file__).resolve().parents[2] / "config/macro_series.yaml.example"
+    )
+
+    if include_core_hicp:
+        headline = next(s for s in catalogue if s.indicator_code == "prc_hicp_manr")
+        catalogue.append(
+            replace(
+                headline,
+                indicator_code="core_hicp",
+                filters=dict(headline.filters, coicop=["TOT_X_NRG_FOOD"]),
+            )
+        )
+
+    class FakeFred:
+        def __init__(self, *, api_key):
+            pass
+
+        def get_series(self, code):
+            if code == "GDPC1":
+                dates = pd.date_range("2023-01-01", periods=5, freq="QS")
+                return pd.Series([100.0] * 4 + [110.0], index=dates)
+            dates = pd.date_range("2023-01-01", periods=13, freq="MS")
+            return (
+                pd.Series([100.0] * 12 + [110.0], index=dates)
+                if code != "UNRATE"
+                else pd.Series([4.2] * 13, index=dates)
+            )
+
+    def fake_eurostat(code, *, flags, filter_pars):
+        metadata = {key: values[0] for key, values in filter_pars.items() if key != "geo"}
+        period = "2024-Q1" if code == "namq_10_gdp" else "2024-01"
+        value = 3.1 if filter_pars.get("coicop") == ["TOT_X_NRG_FOOD"] else 2.5
+        return pd.DataFrame(
+            [{**metadata, "geo\\TIME_PERIOD": filter_pars["geo"][0], period: value}]
+        )
+
+    monkeypatch.setattr("data_store.macro.fred_source.Fred", FakeFred)
+    monkeypatch.setattr("data_store.macro.eurostat_source.eurostat.get_data_df", fake_eurostat)
+    conn = _connect()
+    # The disposable database fixture also has tests that rebuild the entire rates table.
+    # Remove just these catalogue identities on exit so subsequent tests see their own data.
+    try:
+        for _ in range(2):
+            ingest = ingest_macro_indicators(conn, fred_api_key="test-key", series=catalogue)
+            assert ingest["status"] == "ok"
+            assert ingest["rows_saved"] == 85 + int(include_core_hicp)
+            calculated = calculate_macro_indicator_rates(conn, series=catalogue)
+            assert calculated["status"] == "ok"
+            assert calculated["series_total"] == len(catalogue)
+            assert calculated["rows_saved"] == 21 + int(include_core_hicp)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT source, indicator_code, region, measure, rate_value "
+                    "FROM macro_indicator_rates WHERE observation_date = %s",
+                    (date(2024, 1, 1),),
+                )
+                rows = {
+                    (source, code, region): (measure, float(value))
+                    for source, code, region, measure, value in cur.fetchall()
+                }
+            assert set(rows) == {(s.source, s.indicator_code, s.region) for s in catalogue}
+            for spec in catalogue:
+                measure, value = rows[(spec.source, spec.indicator_code, spec.region)]
+                assert measure == spec.measure
+                expected = (
+                    4.2
+                    if spec.indicator_code == "UNRATE"
+                    else (2.5 if spec.source == "eurostat" else 10.0)
+                )
+                if spec.indicator_code == "core_hicp":
+                    expected = 3.1
+                assert value == pytest.approx(expected)
+            if include_core_hicp:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT indicator_code, value FROM raw_macro_indicators "
+                        "WHERE source = %s AND region = %s AND observation_date = %s "
+                        "AND indicator_code IN (%s, %s)",
+                        ("eurostat", "EA", date(2024, 1, 1), "prc_hicp_manr", "core_hicp"),
+                    )
+                    raw_rows = {code: float(value) for code, value in cur.fetchall()}
+                assert raw_rows == {"prc_hicp_manr": 2.5, "core_hicp": 3.1}
+    finally:
+        with conn.cursor() as cur:
+            for spec in catalogue:
+                identity = (spec.source, spec.indicator_code, spec.region)
+                cur.execute(
+                    "DELETE FROM macro_indicator_rates "
+                    "WHERE source = %s AND indicator_code = %s AND region = %s",
+                    identity,
+                )
+                cur.execute(
+                    "DELETE FROM raw_macro_indicators "
+                    "WHERE source = %s AND indicator_code = %s AND region = %s",
+                    identity,
+                )
+        conn.commit()
+        conn.close()

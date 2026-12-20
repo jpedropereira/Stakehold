@@ -504,8 +504,8 @@ after editing the CSV, without waiting for the next scheduled run.
 
 ## `raw_macro_indicators`
 
-One row per `(source, indicator_code, region, observation_date)` — US inflation/GDP from FRED and
-EU/euro-area inflation/GDP-growth from Eurostat, landed exactly as each source returned it.
+One row per `(source, indicator_code, region, observation_date)` — US inflation, growth and labour from FRED and
+EU/euro-area inflation and GDP growth from Eurostat, landed exactly as each source returned it.
 Deliberately a raw landing zone, the same role `raw_market_data` plays for prices: FRED's
 `CPIAUCSL`/`GDPC1` are index/level series, not rates, while Eurostat's `prc_hicp_manr`/
 `namq_10_gdp` (queried at the specific dimension slice that is already a year-over-year rate) are
@@ -516,19 +516,18 @@ derived counterpart, one series per raw series, each labelled with its `measure`
 | Column             | Type            | Notes |
 |---------------------|-----------------|-------|
 | `source`            | `VARCHAR(20)`   | Part of PK. `'fred'` / `'eurostat'`. |
-| `indicator_code`    | `VARCHAR(50)`   | Part of PK. The source's own series/dataset id: `CPIAUCSL`, `GDPC1`, `prc_hicp_manr`, `namq_10_gdp`. |
-| `region`            | `VARCHAR(10)`   | Part of PK. `'US'` (FRED, always), `'EA'` (our own alias for Eurostat's euro-area aggregate geo code, currently `EA20`), or a country's Eurostat geo code (`'DE'`, `'FR'`, ... — not always the ISO2 code; Greece is `'EL'`). |
+| `indicator_code`    | `VARCHAR(50)`   | Part of PK. Stable series identifier declared in the catalogue, e.g. `CPIAUCSL`, `GDPC1`, `prc_hicp_manr`. Distinct filtered slices of a dataset use distinct identifiers. |
+| `region`            | `VARCHAR(10)`   | Part of PK. `'US'` (the configured FRED region), `'EA'` (our own alias for Eurostat's euro-area aggregate geo code, currently `EA20`), or a country's Eurostat geo code (`'DE'`, `'FR'`, ... — not always the ISO2 code; Greece is `'EL'`). |
 | `observation_date`  | `DATE`          | Part of PK. Period-start convention (month start / quarter start) for both sources. |
-| `indicator_type`    | `VARCHAR(20)`   | Not part of PK — descriptive, like `raw_market_data.asset_type`. `'inflation'` / `'growth'`. Names the *concept* the series feeds, not the shape of this row's `value` — `GDPC1` is tagged `'growth'` even though the stored value is a level, not a rate; `unit` is what tells a reader that. |
+| `indicator_type`    | `VARCHAR(20)`   | Not part of PK — descriptive, like `raw_market_data.asset_type`. Categories include `'inflation'`, `'growth'`, `'labour'`, `'sentiment'`, `'expectations'`, `'policy_rate'` and `'yield'`. Names the *concept* the series feeds, not the shape of this row's `value` — `GDPC1` is tagged `'growth'` even though the stored value is a level, not a rate; `unit` is what tells a reader that. |
 | `frequency`         | `VARCHAR(10)`   | `'monthly'` / `'quarterly'`. |
 | `value`             | `NUMERIC(20,6)` | The source's value, verbatim. Never compare two rows' `value` without checking `unit` first — they are not automatically on the same scale. |
-| `unit`              | `VARCHAR(100)`  | The source's own description of what `value` is, e.g. `'Index 1982-1984=100, not seasonally adjusted'` (FRED CPI), `'Annual rate of change (HICP, all-items)'` (Eurostat HICP). |
+| `unit`              | `VARCHAR(100)`  | The source's own description of what `value` is, e.g. `'Index 1982-1984=100, seasonally adjusted'` (FRED CPI), `'Annual rate of change (HICP, all-items)'` (Eurostat HICP). |
 | `ingested_at`       | `TIMESTAMPTZ`   | Defaults to `now()`. |
 
 Index: `(region, indicator_type)` for cross-cutting queries like "every inflation series for DE".
 
-**The exact Eurostat dimension codes are pinned in `macro/eurostat_source.py`
-(`EUROSTAT_DATASETS`), verified against Eurostat's live SDMX API rather than guessed**: HICP uses
+**The Eurostat dimension codes in the catalogue were verified against its live SDMX API.** HICP uses
 `unit=RCH_A` ("Annual rate of change") and `coicop=CP00` ("All-items HICP"); GDP uses
 `unit=CLV_PCH_SM` ("Chain linked volumes, percentage change compared to same period in previous
 year"), `na_item=B1GQ` ("GDP at market prices"), and `s_adj=SCA` ("Seasonally and calendar
@@ -543,7 +542,7 @@ value always wins, and an earlier revision is not retained.
 
 ## `macro_indicator_rates`
 
-One row per `(source, indicator_code, region, observation_date)`: one series per source code and
+One row per `(source, indicator_code, region, observation_date)`: one series per stored indicator code and
 region, the derived counterpart of `raw_macro_indicators`, rebuilt from it by
 `calculate-macro-indicator-rates`, mirroring how `calculate-returns` rebuilds `market_returns`
 from `raw_market_data`.
@@ -557,22 +556,22 @@ series has exactly one rates series.
 | Column               | Type             | Notes |
 |-----------------------|------------------|-------|
 | `source`              | `VARCHAR(20)`    | Part of PK. |
-| `indicator_code`      | `VARCHAR(50)`    | Part of PK. The source's own series id, as in `raw_macro_indicators`. |
+| `indicator_code`      | `VARCHAR(50)`    | Part of PK. The declared series identifier, as in `raw_macro_indicators`. |
 | `region`              | `VARCHAR(10)`    | Part of PK. |
 | `indicator_type`      | `VARCHAR(20)`    | The series' category: `'inflation'`, `'growth'`, `'labour'`, `'sentiment'`, `'expectations'`, `'policy_rate'` or `'yield'`. Copied from `raw_macro_indicators`. Not part of the key: it groups series, it doesn't identify one. |
 | `measure`             | `VARCHAR(20)`    | What `rate_value` is: `'yoy_pct'` (a year-over-year percentage change), `'level_pct'` (a rate that is itself a percentage, such as unemployment, a policy rate or a yield) or `'index'` (an index level, such as a sentiment survey). Values from different measures are not comparable. Validated in code (`macro/series.py`), not by a `CHECK`, so a new measure needs no migration. |
 | `observation_date`    | `DATE`           | Part of PK. |
 | `frequency`           | `VARCHAR(10)`    | |
-| `rate_value`          | `NUMERIC(18,8)`  | The series' value in its `measure`, e.g. `3.2` means 3.2%. Every series today is `yoy_pct`. YoY was chosen as the target for inflation and growth because Eurostat's chosen dimension slices are already a YoY rate by construction (see above), so it is the one metric both sources can express without this service inventing an annualization convention neither reports natively. |
-| `calculation_method`  | `VARCHAR(30)`    | `'source_reported'` (copied straight through) or `'yoy_pct_change'` (computed from a level series: `value_t / value_(t-12 or t-4) - 1`, lag 12 for monthly, 4 for quarterly). Traceability for how the number was derived, the same spirit as `market_returns` documenting its formulas. |
+| `rate_value`          | `NUMERIC(18,8)`  | The series' value in its `measure`, e.g. `3.2` means 3.2%. Unemployment uses `level_pct`; the other example series use `yoy_pct`. YoY was chosen as the target for inflation and growth because Eurostat's chosen dimension slices are already a YoY rate by construction (see above), so it is the one metric both sources can express without this service inventing an annualization convention neither reports natively. |
+| `calculation_method`  | `VARCHAR(30)`    | `'source_reported'` (copied straight through) or `'yoy_pct_change'` (computed from a level series: `(value_t / value_prior_year - 1) * 100`, matching the same calendar month or quarter in the prior year). Traceability for how the number was derived, the same spirit as `market_returns` documenting its formulas. |
 | `calculated_at`       | `TIMESTAMPTZ`    | Defaults to `now()`, bumped on every rebuild. |
 
 Index: `(region, indicator_type)`, same rationale as `raw_macro_indicators`'s.
 
 **Each series declares its own treatment.** `measure` and `calculation_method` come from the
-series' entry in its source's registry (`FRED_SERIES`, `EUROSTAT_DATASETS`), not from its source:
-FRED serves both levels that need a YoY change (CPI, GDP) and rates that pass through (unemployment,
-yields). A series in `raw_macro_indicators` with no declared treatment gets no rates. The run
+series' entry in `config/macro_series.yaml`, keyed by source and indicator code.
+FRED serves both levels that need a YoY change (CPI, PCE, GDP, industrial production and payrolls)
+and rates that pass through (unemployment). A series in `raw_macro_indicators` with no declared treatment gets no rates. The run
 warns about it and reports it in `series_without_rates`, which counts every raw series with no
 row stored, including one whose values were all out of range for the column.
 
@@ -581,8 +580,9 @@ can't be filled in for old rows, so `schema.sql` drops the table when it lacks t
 creates the new one. Nothing is lost, because the table is a full rebuild: run `data-store db
 init`, then `data-store calculate-macro-indicator-rates`.
 
-**A level series' first 12 (monthly) or 4 (quarterly) observations are dropped, not nulled** —
-there is no prior-year value to compare them against. Unlike `market_returns`'s first-row-per-
+**A level series omits observations without a matching prior-year period.** This includes the
+first year of observations and periods whose prior-year value is missing. Comparing calendar
+periods keeps gaps in provider history from shifting the YoY calculation. Unlike `market_returns`'s first-row-per-
 ticker `NULL`, this table simply omits those rows: there is no `simple_return ==
 price_return + dividend_return`-style cross-column invariant here that a `NULL` row needs to
 participate in, so dropping and nulling carry the same practical meaning.

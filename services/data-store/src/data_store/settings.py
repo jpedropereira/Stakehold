@@ -30,7 +30,7 @@ class Settings:
     exchange_suffixes_path: Path
     regimes_csv_path: Path
     currencies_path: Path
-    macro_regions_path: Path
+    macro_series_path: Path
     # Optional: every CLI/Airflow caller has no need of it, so making it required here would
     # break them. The read API checks it is set at its own startup instead -- see
     # data_store.api.app.
@@ -63,8 +63,8 @@ def load_settings() -> Settings:
     currencies_path = _resolve(
         os.environ.get("DATA_STORE_CURRENCIES_PATH", "config/currencies.yaml")
     )
-    macro_regions_path = _resolve(
-        os.environ.get("DATA_STORE_MACRO_REGIONS_PATH", "config/macro_regions.yaml")
+    macro_series_path = _resolve(
+        os.environ.get("DATA_STORE_MACRO_SERIES_PATH", "config/macro_series.yaml")
     )
 
     raw_limit = os.environ.get("DATA_STORE_TICKER_REQUESTS_PER_DAY", "10")
@@ -80,7 +80,7 @@ def load_settings() -> Settings:
         exchange_suffixes_path=exchange_suffixes_path,
         regimes_csv_path=regimes_csv_path,
         currencies_path=currencies_path,
-        macro_regions_path=macro_regions_path,
+        macro_series_path=macro_series_path,
         internal_api_secret=os.environ.get("INTERNAL_API_SECRET") or None,
         fred_api_key=os.environ.get("FRED_API_KEY") or None,
         ticker_requests_per_day=int(raw_limit),

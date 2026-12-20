@@ -352,43 +352,42 @@ Each `ingest-regimes` run replaces the entire `regimes` table from the CSV file 
 upsert. Because the source is hand-curated and changes infrequently, there is no scheduled Airflow
 DAG; run it manually after editing the CSV.
 
-### Loading macro indicators (inflation, GDP growth)
+### Loading macro indicators (inflation, growth and labour)
 
-`ingest-macro-indicators` fetches US inflation (FRED `CPIAUCSL`) and real GDP (FRED `GDPC1`) plus,
-if configured, EU/euro-area HICP inflation and GDP growth from Eurostat, and lands them verbatim
-into `raw_macro_indicators`. `calculate-macro-indicator-rates` then rebuilds
-`macro_indicator_rates` (one series per raw series, today all year-over-year percentages) from
-whatever is currently stored:
+Both macro jobs require `config/macro_series.yaml` (gitignored). Copy the example and edit the
+series you want to track. Override the location with `DATA_STORE_MACRO_SERIES_PATH`.
 
 ```bash
+cp services/data-store/config/macro_series.yaml.example services/data-store/config/macro_series.yaml
 uv run data-store ingest-macro-indicators
 uv run data-store calculate-macro-indicator-rates
 ```
 
-Requires `FRED_API_KEY` (see `.env.example`) — get a free key at
-<https://fred.stlouisfed.org/docs/api/api_key.html>. `ingest-macro-indicators` raises loudly at
-startup if it's unset, the same way the read API refuses to start without
-`INTERNAL_API_SECRET`.
+The example includes US headline and core CPI, core PCE, real GDP, industrial production,
+unemployment and payrolls from FRED, plus euro-area HICP and GDP growth from Eurostat.
+Ingestion requires `FRED_API_KEY` when FRED entries are present (see `.env.example` and
+<https://fred.stlouisfed.org/docs/api/api_key.html>). Calculation uses the catalogue and stored
+raw observations, so it needs no provider credentials.
 
-EU/euro-area data is **optional** — `config/macro_regions.yaml` (gitignored, copy from
-`macro_regions.yaml.example`) lists which regions to pull from Eurostat: `EA` for the euro-area
-aggregate, or Eurostat's own geo code for a country (not always the ISO2 code — Greece is `EL`,
-not `GR`). Without this file, `ingest-macro-indicators` still lands FRED's US data; it just skips
-Eurostat and says so in its log.
+Each entry specifies a provider (`source`), its `source_code`, the stable `indicator_code` used
+in the database, `region`, `indicator_type`, `frequency`, `unit`, `measure` and
+`calculation_method`. Eurostat entries also specify `filters` with a single value for each
+dimension, including `geo`. A separate indicator code allows multiple measures from one dataset
+to coexist. Monthly and quarterly frequencies are supported.
 
-```bash
-cp services/data-store/config/macro_regions.yaml.example services/data-store/config/macro_regions.yaml
-```
+**Migrating from `macro_regions.yaml`.** Copy the new example before upgrading macro jobs. For
+each additional enabled Eurostat region in the old file, duplicate the two Eurostat entries and
+change their `region` and `filters.geo`. For example, set both to `DE` for Germany, or `EL` for
+Greece. The euro-area aggregate uses our stable region code `EA` with provider geo code `EA20`.
+Remove Eurostat entries if you want US-only ingestion. Existing raw series retain their history;
+calculation continues to include stored regions sharing a declared source and indicator code.
 
-`raw_macro_indicators` stores each source's value exactly as returned — an index level for FRED,
-an already-computed rate for Eurostat — with a `unit` column documenting what it is; it is not
-safe to compare two rows' `value` directly without checking `unit` first.
-`macro_indicator_rates` is the derived table: one series per `(source, indicator_code, region)`,
-with a `measure` column saying what each value is. Today every series is a year-over-year
-percentage change, computed from FRED's levels or copied straight through from Eurostat, as each
-series' registry entry declares. See `docs/schema.md` for the full rationale. Both loading strategies are upsert
-(`raw_macro_indicators`) or full-rebuild (`macro_indicator_rates`); rerunning either command is
-always safe.
+`raw_macro_indicators` stores the provider observations verbatim with a unit describing each
+value. `macro_indicator_rates` stores one derived series per
+`(source, indicator_code, region)`. Price indices, output and payroll levels become YoY
+percentages, while unemployment and Eurostat's already-reported rates pass through.
+See [schema](docs/schema.md) for calculation details. Raw upserts and transactional rate rebuilds
+make both commands safe to rerun.
 
 ### Holdings ingest and market data ingest are independent
 

@@ -236,3 +236,37 @@ def test_decimal_valued_columns_are_handled_without_error():
 
     assert isinstance(result.iloc[0]["rate_value"], float)
     assert result.iloc[0]["rate_value"] == pytest.approx(2.8)
+
+
+@pytest.mark.parametrize(
+    "code, frequency, prior_date, gap_date, current_date, current_date_without_prior",
+    [
+        ("CPILFESL", "monthly", "2023-01-01", "2023-02-01", "2024-01-01", "2024-02-01"),
+        ("GDPC1", "quarterly", "2023-01-01", "2023-04-01", "2024-01-01", "2024-04-01"),
+    ],
+)
+def test_yoy_matches_calendar_periods_even_when_observations_are_missing(
+    code, frequency, prior_date, gap_date, current_date, current_date_without_prior
+):
+    dates = pd.date_range(
+        prior_date, current_date_without_prior, freq="MS" if frequency == "monthly" else "QS"
+    )
+    rows = [
+        [
+            "fred",
+            code,
+            "US",
+            day.strftime("%Y-%m-%d"),
+            "growth",
+            frequency,
+            110.0 if day.strftime("%Y-%m-%d") == current_date else 100.0,
+            "index",
+        ]
+        for day in dates
+        if day.strftime("%Y-%m-%d") != gap_date
+    ]
+
+    result = compute_indicator_rates(make_raw(rows), TREATMENTS)
+
+    assert result["observation_date"].tolist() == [current_date]
+    assert result["rate_value"].tolist() == pytest.approx([10.0])

@@ -1,0 +1,104 @@
+# Copy to macro_series.yaml and edit the series/regions to ingest.
+# indicator_code is the stable database identifier; source_code is the provider's id.
+# Eurostat filters pin one value per dimension, including geo (EA is our alias for EA20).
+# FRED returns raw levels, except for already-reported rates such as unemployment.
+series:
+  - source: fred
+    source_code: CPIAUCSL
+    indicator_code: CPIAUCSL
+    region: US
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Index 1982-1984=100, seasonally adjusted"
+
+  - source: fred
+    source_code: GDPC1
+    indicator_code: GDPC1
+    region: US
+    indicator_type: growth
+    frequency: quarterly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Billions of chained 2017 dollars, seasonally adjusted annual rate"
+
+  - source: fred
+    source_code: CPILFESL
+    indicator_code: CPILFESL
+    region: US
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Index 1982-1984=100, seasonally adjusted"
+
+  - source: fred
+    source_code: PCEPILFE
+    indicator_code: PCEPILFE
+    region: US
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Index 2017=100, seasonally adjusted"
+
+  - source: fred
+    source_code: INDPRO
+    indicator_code: INDPRO
+    region: US
+    indicator_type: growth
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Index 2022=100, seasonally adjusted"
+
+  - source: fred
+    source_code: UNRATE
+    indicator_code: UNRATE
+    region: US
+    indicator_type: labour
+    frequency: monthly
+    measure: level_pct
+    calculation_method: source_reported
+    unit: "Percent, seasonally adjusted"
+
+  - source: fred
+    source_code: PAYEMS
+    indicator_code: PAYEMS
+    region: US
+    indicator_type: labour
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Thousands of persons, seasonally adjusted"
+
+  # The selected dimension slices already supply year-over-year percentages.
+  - source: eurostat
+    source_code: prc_hicp_manr
+    indicator_code: prc_hicp_manr
+    region: EA
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Annual rate of change (HICP, all-items)"
+    filters:
+      geo: [EA20]
+      unit: [RCH_A]
+      coicop: [CP00]
+
+  - source: eurostat
+    source_code: namq_10_gdp
+    indicator_code: namq_10_gdp
+    region: EA
+    indicator_type: growth
+    frequency: quarterly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Chain-linked volumes, % change on same quarter of previous year (seasonally and calendar adjusted)"
+    filters:
+      geo: [EA20]
+      unit: [CLV_PCH_SM]
+      na_item: [B1GQ]
+      s_adj: [SCA]

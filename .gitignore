@@ -71,8 +71,8 @@ services/data-store/config/regimes.csv
 # own choices, can never be committed by accident.
 services/portfolio/configs/ticker_mappings.yaml
 
-# Macro region config (services/data-store) — see README.md for why and the
-# macro_regions.yaml.example template
+# Macro series catalogue and retired region config (services/data-store).
+services/data-store/config/macro_series.yaml
 services/data-store/config/macro_regions.yaml
 
 # Claude Code

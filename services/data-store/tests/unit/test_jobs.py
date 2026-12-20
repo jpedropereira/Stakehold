@@ -2,16 +2,16 @@
 
 These were cli.py's tests before the job layer existed. They live here now because what they
 actually exercise -- settings, fund selection, tracked tickers, ticker resolution, date windows,
-the ticker filter, per-fund failure isolation -- is the job's behaviour, reachable without going
-through argparse. test_cli.py keeps only what is genuinely about the command line.
+the ticker filter and per-fund failure isolation. test_cli.py covers the command line.
 """
 
 import logging
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import pytest
-from data_store import jobs
+from data_store import config_loader, jobs
 from data_store.config_loader import (
     CurrenciesConfig,
     CurrencyConfig,
@@ -33,7 +33,7 @@ def fake_settings(tmp_path):
         exchange_suffixes_path=tmp_path / "yfinance_exchange_suffixes.yaml",
         regimes_csv_path=tmp_path / "regimes.csv",
         currencies_path=tmp_path / "currencies.yaml",
-        macro_regions_path=tmp_path / "macro_regions.yaml",
+        macro_series_path=Path(__file__).resolve().parents[2] / "config/macro_series.yaml.example",
     )
 
 
@@ -1303,71 +1303,55 @@ def test_ingest_macro_indicators_raises_when_fred_api_key_is_unset(monkeypatch, 
         jobs.run_ingest_macro_indicators()
 
 
-def test_ingest_macro_indicators_loads_enabled_regions_from_config(
-    monkeypatch, fake_settings, tmp_path
-):
+def test_ingest_macro_indicators_loads_catalogue(monkeypatch, fake_settings):
     settings = replace(fake_settings, fred_api_key="test-key")
     calls = []
-    regions_path = tmp_path / "macro_regions.yaml"
-    regions_path.write_text(
-        "regions:\n  - code: EA\n    enabled: true\n  - code: DE\n    enabled: false\n"
-    )
-    settings = replace(settings, macro_regions_path=regions_path)
-
     monkeypatch.setattr(jobs, "load_settings", lambda: settings)
     monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
     monkeypatch.setattr(
         jobs,
         "ingest_macro_indicators",
-        lambda conn, fred_api_key, eu_regions: calls.append((fred_api_key, eu_regions))
-        or flow_result(2),
+        lambda conn, fred_api_key, series: calls.append((fred_api_key, series)) or flow_result(2),
     )
-
     jobs.run_ingest_macro_indicators()
+    assert calls == [("test-key", config_loader.load_macro_series(settings.macro_series_path))]
 
-    assert calls == [("test-key", ["EA"])]  # DE excluded -- not enabled
 
-
-def test_ingest_macro_indicators_eu_regions_override_bypasses_config_file(
-    monkeypatch, fake_settings
-):
-    settings = replace(fake_settings, fred_api_key="test-key")
-    calls = []
-
-    def fail(*args, **kwargs):
-        raise AssertionError("should not read config when eu_regions is passed explicitly")
-
-    monkeypatch.setattr(jobs, "load_settings", lambda: settings)
+def test_eurostat_only_ingest_needs_no_fred_key(monkeypatch, fake_settings):
+    specs = [
+        s
+        for s in config_loader.load_macro_series(fake_settings.macro_series_path)
+        if s.source == "eurostat"
+    ]
+    monkeypatch.setattr(jobs, "load_settings", lambda: replace(fake_settings, fred_api_key=None))
+    monkeypatch.setattr(jobs, "load_macro_series", lambda path: specs)
     monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
-    monkeypatch.setattr(jobs, "load_macro_regions", fail)
+    calls = []
     monkeypatch.setattr(
         jobs,
         "ingest_macro_indicators",
-        lambda conn, fred_api_key, eu_regions: calls.append(eu_regions) or flow_result(1),
+        lambda conn, fred_api_key, series: calls.append((fred_api_key, series)) or flow_result(2),
     )
-
-    jobs.run_ingest_macro_indicators(eu_regions=["FR"])
-
-    assert calls == [["FR"]]
-
-
-def test_ingest_macro_indicators_missing_config_file_means_no_eu_regions(
-    monkeypatch, fake_settings
-):
-    settings = replace(fake_settings, fred_api_key="test-key")  # macro_regions_path doesn't exist
-    calls = []
-
-    monkeypatch.setattr(jobs, "load_settings", lambda: settings)
-    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
-    monkeypatch.setattr(
-        jobs,
-        "ingest_macro_indicators",
-        lambda conn, fred_api_key, eu_regions: calls.append(eu_regions) or flow_result(),
-    )
-
     jobs.run_ingest_macro_indicators()
+    assert calls == [(None, specs)]
 
-    assert calls == [[]]
+
+@pytest.mark.parametrize(
+    "job", [jobs.run_ingest_macro_indicators, jobs.run_calculate_macro_indicator_rates]
+)
+def test_macro_jobs_validate_before_connecting(monkeypatch, fake_settings, tmp_path, job):
+    monkeypatch.setattr(
+        jobs,
+        "load_settings",
+        lambda: replace(fake_settings, macro_series_path=tmp_path / "missing.yaml"),
+    )
+
+    def fail(url):
+        pytest.fail("opened database before validating catalogue")
+
+    monkeypatch.setattr(jobs, "get_connection", fail)
+    with pytest.raises(config_loader.ConfigError):
+        job()
 
 
 def test_ingest_macro_indicators_closes_the_connection(monkeypatch, fake_settings):
@@ -1379,7 +1363,7 @@ def test_ingest_macro_indicators_closes_the_connection(monkeypatch, fake_setting
     monkeypatch.setattr(
         jobs,
         "ingest_macro_indicators",
-        lambda conn, fred_api_key, eu_regions: flow_result(1),
+        lambda conn, fred_api_key, series: flow_result(1),
     )
 
     jobs.run_ingest_macro_indicators()
@@ -1401,13 +1385,13 @@ def test_calculate_macro_indicator_rates_calls_the_flow_and_closes_the_connectio
     monkeypatch.setattr(
         jobs,
         "calculate_macro_indicator_rates",
-        lambda conn: calls.append(conn) or flow_result(4),
+        lambda conn, series: calls.append(series) or flow_result(4),
     )
 
     result = jobs.run_calculate_macro_indicator_rates()
 
     assert result["rows_saved"] == 4
-    assert len(calls) == 1
+    assert calls == [config_loader.load_macro_series(fake_settings.macro_series_path)]
     assert closed == [True]
 
 
