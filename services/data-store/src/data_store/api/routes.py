@@ -14,6 +14,8 @@ from data_store.api.models import (
     EtfHoldings,
     EtfHoldingsFundList,
     FxSeries,
+    MacroSeries,
+    MacroSeriesList,
     PriceSeries,
     RegimeList,
     RiskFreeSeries,
@@ -31,6 +33,7 @@ from data_store.config_loader import ConfigError
 from data_store.read_flows import (
     CurrencyNotTracked,
     FundNotConfigured,
+    MacroSeriesNotFound,
     NoHoldingsSnapshot,
     TickerNotFound,
 )
@@ -111,6 +114,29 @@ def get_regimes(start: date = Query(...), end: date = Query(...)) -> dict:
     _validate_range(start, end)
     logger.info("regimes: %s..%s", start, end)
     return jobs.get_regimes(start=start, end=end)
+
+
+@router.get("/macro/series", response_model=MacroSeriesList)
+def list_macro_series() -> dict:
+    logger.info("macro: series list")
+    return jobs.get_macro_series_list()
+
+
+@router.get("/macro/series/{source}/{code}", response_model=MacroSeries)
+def get_macro_series(
+    # Lengths are macro_indicator_rates' column widths.
+    source: str = Path(min_length=1, max_length=20),
+    code: str = Path(min_length=1, max_length=50),
+    region: str = Query(min_length=1, max_length=10),
+    start: date = Query(...),
+    end: date = Query(...),
+) -> dict:
+    _validate_range(start, end)
+    logger.info("macro: %s/%s region=%s %s..%s", source, code, region, start, end)
+    try:
+        return jobs.get_macro_series(source=source, code=code, region=region, start=start, end=end)
+    except MacroSeriesNotFound as e:
+        raise HTTPException(404, f"macro series not found: {e}")
 
 
 @router.get("/etf-holdings", response_model=EtfHoldingsFundList)

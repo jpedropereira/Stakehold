@@ -9,6 +9,10 @@ from data_store.api.app import create_app
 from data_store.config_loader import CurrenciesConfig, CurrencyConfig
 from data_store.fx.repository import get_dates_with_rate, get_rate_series, save_fx_rates
 from data_store.holdings.repository import get_listing_currencies, save_holdings
+from data_store.macro.repository import (
+    save_macro_indicator_rates,
+    save_raw_macro_indicators,
+)
 from data_store.market_data.repository import save_raw_market_data
 from data_store.read_flows import fx_rate_series
 from data_store.regimes.loader import RegimeConfig
@@ -30,6 +34,7 @@ SCHEMA_PATH = Path(__file__).parents[2] / "src" / "data_store" / "db" / "schema.
 TICKER = "TEST_READAPI"
 FUND = "test_fund_readapi"
 RF_SOURCE = "test_readapi"
+MACRO_SOURCE = "test_readapi"
 AUTH = {"Authorization": "Bearer integration-test-secret"}
 
 HOLDINGS_COLUMNS = [
@@ -114,6 +119,8 @@ def clean_tables():
             cur.execute("DELETE FROM etf_holdings WHERE fund_key = %s", (FUND,))
             cur.execute("DELETE FROM tracked_tickers WHERE ticker LIKE 'TEST%%'")
             cur.execute("DELETE FROM risk_free_rates WHERE source = %s", (RF_SOURCE,))
+            cur.execute("DELETE FROM macro_indicator_rates WHERE source = %s", (MACRO_SOURCE,))
+            cur.execute("DELETE FROM raw_macro_indicators WHERE source = %s", (MACRO_SOURCE,))
         conn.commit()
         conn.close()
 
@@ -450,6 +457,98 @@ def test_regimes_endpoint_serves_overlapping_rows_end_to_end(regimes_api):
             }
         ],
     }
+
+
+@pytest.fixture
+def macro_api(api_client):
+    """Four series that differ in only one part of the key or label each: two inflation series in
+    one region, one code in two regions, and an index. Saving rates replaces the whole
+    (test-database) table."""
+    # (code, region, category, measure, source unit, values from January 2024 on)
+    series = [
+        ("TEST_CPI", "US", "inflation", "yoy_pct", "Index 1982-1984=100", [3.1, 3.2, 3.3]),
+        ("TEST_CORE", "US", "inflation", "yoy_pct", "Index 1982-1984=100", [2.5]),
+        ("TEST_CPI", "EA", "inflation", "yoy_pct", "Annual rate of change", [2.0]),
+        ("TEST_ESI", "EA", "sentiment", "index", "Index 2010=100", [98.5]),
+    ]
+    keys = ["source", "indicator_code", "region", "observation_date"]
+    raw, rates = [], []
+    for code, region, category, measure, unit, values in series:
+        for month, value in enumerate(values, start=1):
+            key = [MACRO_SOURCE, code, region, date(2024, month, 1)]
+            raw.append([*key, category, "monthly", 300.0 + month, unit])
+            rates.append([*key, category, measure, "monthly", value, "source_reported"])
+
+    conn = _connect()
+    save_raw_macro_indicators(
+        conn,
+        pd.DataFrame(raw, columns=[*keys, "indicator_type", "frequency", "value", "unit"]),
+    )
+    save_macro_indicator_rates(
+        conn,
+        pd.DataFrame(
+            rates,
+            columns=[
+                *keys,
+                "indicator_type",
+                "measure",
+                "frequency",
+                "rate_value",
+                "calculation_method",
+            ],
+        ),
+    )
+    conn.close()
+    return api_client
+
+
+def test_macro_catalogue_lists_each_series_once_with_its_coverage_and_served_unit(macro_api):
+    response = macro_api.get("/macro/series", headers=AUTH)
+
+    assert response.status_code == 200
+    series = response.json()["series"]
+    assert [
+        (s["code"], s["region"], s["first_date"], s["last_date"], s["unit"]) for s in series
+    ] == [
+        ("TEST_CORE", "US", "2024-01-01", "2024-01-01", "percent"),
+        ("TEST_CPI", "EA", "2024-01-01", "2024-01-01", "percent"),
+        ("TEST_CPI", "US", "2024-01-01", "2024-03-01", "percent"),
+        ("TEST_ESI", "EA", "2024-01-01", "2024-01-01", "Index 2010=100"),
+    ]
+
+
+def test_macro_series_serves_only_its_own_points_with_both_range_ends_inclusive(macro_api):
+    response = macro_api.get(
+        f"/macro/series/{MACRO_SOURCE}/TEST_CPI?region=US&start=2024-02-01&end=2024-03-01",
+        headers=AUTH,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "source": MACRO_SOURCE,
+        "code": "TEST_CPI",
+        "region": "US",
+        "category": "inflation",
+        "measure": "yoy_pct",
+        "frequency": "monthly",
+        "unit": "percent",
+        "first_date": "2024-01-01",
+        "last_date": "2024-03-01",
+        "points": [
+            {"date": "2024-02-01", "value": "3.20000000"},
+            {"date": "2024-03-01", "value": "3.30000000"},
+        ],
+    }
+
+
+def test_macro_series_tells_an_empty_range_from_a_region_the_code_does_not_cover(macro_api):
+    path = f"/macro/series/{MACRO_SOURCE}/TEST_CORE?start=2020-01-01&end=2020-12-31"
+
+    empty = macro_api.get(f"{path}&region=US", headers=AUTH)
+    unknown = macro_api.get(f"{path}&region=EA", headers=AUTH)
+
+    assert (empty.status_code, empty.json()["points"]) == (200, [])
+    assert unknown.status_code == 404
 
 
 def test_tickers_endpoint_reports_exists_false_for_an_unknown_ticker(api_client):

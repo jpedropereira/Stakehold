@@ -22,6 +22,8 @@ call beyond one quick lookup.
 | `GET /fx/{base}/{quote}` | `fx_rates` | See below — the endpoint derives pairs `fx_rates` never stores directly. |
 | `GET /rates/risk-free` | `risk_free_rates` | The risk measures' `rf_eur` (spec §4.1), spliced from €STR and EONIA on read. See below. |
 | `GET /regimes` | `regimes` | Every regime overlapping `[start, end]`, with the table's `total_regimes`. Built for the risk regime view (RK-28). See below. |
+| `GET /macro/series` | `macro_indicator_rates` + `raw_macro_indicators.unit` | Every macro series with stored rates: its identity (`source`, `code`, `region`), `category`, `measure`, `frequency`, `unit`, and first and last observation dates. See below. |
+| `GET /macro/series/{source}/{code}` | the same | One series' observations in `[start, end]` for a required `region`, with the same description. 404 for a series with no stored rates. See below. |
 | `GET /etf-holdings` | `config/etfs.yaml` + `etf_holdings` | Every configured fund, enabled or not, with its tradeable `ticker` and `latest_as_of_date` (null if never scraped). How a caller gets from a ticker it holds (`IWDA.AS`) to a `fund_key`. See below. |
 | `GET /etf-holdings/{fund_key}/latest` | `etf_holdings` | Every line of the fund's newest snapshot, heaviest first, each with the yfinance ticker ingest prices it as. 404 for a fund not in `etfs.yaml`, and for one with no snapshot. See below. |
 | `GET /tickers` | `raw_market_data` | Every ingested ticker for `source`, sorted and unpaginated (~1.3k tickers, ~10 KB). Built for `portfolio`'s manual-entry picker, which needs the whole set at once. Uses the same "ingested universe" definition as `GET /tickers/{ticker}`'s `exists` (`returns/repository.py`'s `list_tickers` sits next to `ticker_exists`), so a ticker in the list always reports `exists: true`. The query is a recursive-CTE loose index scan over the primary key: Postgres 17 has no skip scan, and a plain `SELECT DISTINCT` would read all ~9M rows to find the ~1.3k tickers. Measured at ~25 ms on the dev database. |
@@ -153,6 +155,24 @@ but `ingested_at`, ordered by `start_date, regime_id`.
   An empty range has a non-zero total. `ingest-regimes` loads nothing when
   `config/regimes.csv` is missing (it's gitignored), so the flow logs a zero total as a
   warning.
+
+**Macro series are served as derived, one identity per series** (built for MC-2).
+
+- **Only `macro_indicator_rates` is served.** Each series has one shape, and `measure` says whether
+  its values are a rate or a level, so a caller never has to turn CPI into inflation itself. The
+  raw levels (the CPI index, GDP in dollars) stay internal until a caller needs them.
+- **`unit` is the unit of the served value.** It's `percent` for `yoy_pct` and `level_pct`, and the
+  source's own text for `index`. The stored unit describes the raw figure, so passing it through
+  would label US inflation "Index 1982-1984=100".
+- **`region` is required**, because a Eurostat code covers many regions and isn't a series without
+  one. `source` is in the path for the same reason, so it has no default.
+- **An unknown series is a 404 and an empty range is a 200 with no points**, the stance above. The
+  404 also covers a series that was ingested but has no rates yet, which the catalogue leaves out
+  too. `first_date` and `last_date` cover the whole series, so a caller can ask for all of it.
+- **An empty catalogue is a 200**, logged as a warning: the request named nothing that could be a
+  typo.
+- **`date` is the start of the period observed**, not when the figure was published. No revision
+  history is kept, so these aren't the figures known at the time.
 
 **ETF holdings serve a fund's look-through** (spec §8, built for RK-22). A fund is linked to the
 ticker it trades under by `etfs.yaml`'s optional `ticker`. Nothing else connects

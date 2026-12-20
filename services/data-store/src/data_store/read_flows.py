@@ -4,7 +4,7 @@ A sibling of `pipeline.py`, not an addition to it: `pipeline.py` is already clos
 context-management file-size guidance and is entirely about write flows, while FX cross-rate
 derivation is a read-side decision with no write-flow analogue. Like `pipeline.py`, this module
 never touches SQL directly -- reads go through the domain repositories (`returns`, `fx`,
-`holdings`, `tracked_tickers`, `risk_free`, `regimes`), imported as modules (not
+`holdings`, `tracked_tickers`, `risk_free`, `regimes`, `macro`), imported as modules (not
 `from ... import fn`) so a test can monkeypatch the whole repository namespace the way `jobs.py`'s
 tests already do for `pipeline` functions.
 """
@@ -17,6 +17,8 @@ from data_store.config_loader import CurrenciesConfig, FundConfig, TickerResolut
 from data_store.currency_units import major_currency
 from data_store.fx import repository as fx_repository
 from data_store.holdings import repository as holdings_repository
+from data_store.macro import repository as macro_repository
+from data_store.macro.series import served_unit
 from data_store.regimes import repository as regimes_repository
 from data_store.returns import repository as returns_repository
 from data_store.risk_free import repository as risk_free_repository
@@ -59,6 +61,11 @@ class FundNotConfigured(Exception):
 
 class NoHoldingsSnapshot(Exception):
     """The fund is configured, but no holdings snapshot of it has been stored."""
+
+
+class MacroSeriesNotFound(Exception):
+    """No rates are stored for this (source, code, region) at all, as opposed to a known series
+    with no observations in the requested range."""
 
 
 def price_series(conn, ticker: str, source: str, start: date, end: date) -> dict:
@@ -301,6 +308,70 @@ def regimes_overlapping(conn, start: date, end: date) -> dict:
         "total_regimes": total,
         "regimes": [dict(zip(_REGIME_FIELDS, row)) for row in rows],
     }
+
+
+def _macro_series_info(row: tuple) -> dict:
+    source, code, region, category, measure, frequency, source_unit, first_date, last_date = row
+    return {
+        "source": source,
+        "code": code,
+        "region": region,
+        "category": category,
+        "measure": measure,
+        "frequency": frequency,
+        "unit": served_unit(measure, source_unit),
+        "first_date": first_date,
+        "last_date": last_date,
+    }
+
+
+def macro_series_list(conn) -> dict:
+    """Every macro series with stored rates, described but without its observations."""
+    series = [_macro_series_info(row) for row in macro_repository.list_rate_series(conn)]
+    if series:
+        logger.info("macro: %d series with rates stored.", len(series))
+    else:
+        logger.warning(
+            "macro: no rates stored -- has calculate-macro-indicator-rates run after "
+            "ingest-macro-indicators?"
+        )
+    return {"series": series}
+
+
+def macro_series(conn, source: str, code: str, region: str, start: date, end: date) -> dict:
+    """One series' description and its observations in [start, end]. first_date and last_date
+    cover the whole series, so a caller can tell an empty range from where coverage begins.
+
+    Raises MacroSeriesNotFound when no rates are stored for the series."""
+    name = f"{source}/{code}/{region}"
+    row = macro_repository.get_rate_series_info(conn, source, code, region)
+    if row is None:
+        logger.warning(
+            "macro: no rates stored for %s -- a typo, or calculate-macro-indicator-rates hasn't "
+            "run since it was ingested.",
+            name,
+        )
+        raise MacroSeriesNotFound(name)
+
+    info = _macro_series_info(row)
+    points = [
+        {"date": observation_date, "value": value}
+        for observation_date, value in macro_repository.get_rate_observations(
+            conn, source, code, region, start, end
+        )
+    ]
+    if points:
+        logger.info("macro: %s: %d point(s) %s..%s.", name, len(points), start, end)
+    else:
+        logger.info(
+            "macro: %s: no observations in range %s..%s (stored: %s..%s).",
+            name,
+            start,
+            end,
+            info["first_date"],
+            info["last_date"],
+        )
+    return {**info, "points": points}
 
 
 _CONSTITUENT_FIELDS = (

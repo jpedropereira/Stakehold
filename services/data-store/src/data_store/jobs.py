@@ -45,6 +45,8 @@ from data_store.read_flows import (
     etf_holdings_funds,
     fx_rate_series,
     latest_etf_holdings,
+    macro_series,
+    macro_series_list,
     price_series,
     regimes_overlapping,
     risk_free_series,
@@ -403,6 +405,29 @@ def get_regimes(*, start: date, end: date) -> dict:
     conn = get_connection(settings.database_url)
     try:
         return regimes_overlapping(conn, start, end)
+    finally:
+        conn.close()
+
+
+def get_macro_series_list() -> dict:
+    """Every macro series with stored rates, for the read API. An empty table is an empty list."""
+    configure_logging()
+    settings = load_settings()
+    conn = get_connection(settings.database_url)
+    try:
+        return macro_series_list(conn)
+    finally:
+        conn.close()
+
+
+def get_macro_series(*, source: str, code: str, region: str, start: date, end: date) -> dict:
+    """One macro series for the read API. Raises MacroSeriesNotFound for a series with no stored
+    rates; an empty range is a payload with no points."""
+    configure_logging()
+    settings = load_settings()
+    conn = get_connection(settings.database_url)
+    try:
+        return macro_series(conn, source, code, region, start, end)
     finally:
         conn.close()
 

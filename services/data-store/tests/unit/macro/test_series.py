@@ -9,6 +9,7 @@ from data_store.macro.series import (
     YOY_PCT_CHANGE,
     SeriesTreatment,
     build_series_treatments,
+    served_unit,
 )
 
 
@@ -77,3 +78,12 @@ def test_every_series_the_sources_fetch_today_has_a_treatment():
     }
     assert treatments[("fred", "CPIAUCSL")] == SeriesTreatment("yoy_pct", YOY_PCT_CHANGE)
     assert treatments[("eurostat", "prc_hicp_manr")] == SeriesTreatment("yoy_pct", SOURCE_REPORTED)
+
+
+@pytest.mark.parametrize("measure", ["yoy_pct", "level_pct"])
+def test_a_percentage_measure_is_served_in_percent_whatever_the_raw_unit(measure):
+    assert served_unit(measure, "Index 1982-1984=100, not seasonally adjusted") == "percent"
+
+
+def test_an_index_is_served_in_the_sources_own_unit():
+    assert served_unit("index", "Index 2010=100") == "Index 2010=100"

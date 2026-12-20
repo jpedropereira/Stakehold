@@ -1,4 +1,5 @@
 import logging
+from datetime import date
 from typing import NamedTuple
 
 import pandas as pd
@@ -139,6 +140,66 @@ def save_macro_indicator_rates(conn, df: pd.DataFrame) -> SavedRates:
                 rows += 1
                 series.add((row["source"], row["indicator_code"], row["region"]))
     return SavedRates(rows=rows, series=len(series))
+
+
+# One row per series in macro_indicator_rates. The labels and the unit come from the newest
+# observation, so a label a source has since changed can't split a series in two. The unit is only
+# in the raw table. Raw rows are never deleted and both tables share a key, so the join drops
+# nothing.
+_RATE_SERIES_SELECT = """
+    SELECT s.source, s.indicator_code, s.region, r.indicator_type, r.measure, r.frequency,
+           raw.unit, s.first_date, s.last_date
+    FROM (
+        SELECT source, indicator_code, region,
+               MIN(observation_date) AS first_date, MAX(observation_date) AS last_date
+        FROM macro_indicator_rates
+        GROUP BY source, indicator_code, region
+    ) s
+    JOIN macro_indicator_rates r
+      ON (r.source, r.indicator_code, r.region, r.observation_date)
+       = (s.source, s.indicator_code, s.region, s.last_date)
+    JOIN raw_macro_indicators raw
+      ON (raw.source, raw.indicator_code, raw.region, raw.observation_date)
+       = (s.source, s.indicator_code, s.region, s.last_date)
+"""
+
+
+def list_rate_series(conn) -> list[tuple]:
+    """Every series with stored rates: source, indicator_code, region, indicator_type, measure,
+    frequency, the source's unit for the raw value, first and last observation dates."""
+    with conn.cursor() as cur:
+        cur.execute(f"{_RATE_SERIES_SELECT} ORDER BY s.source, s.indicator_code, s.region")
+        return cur.fetchall()
+
+
+def get_rate_series_info(conn, source: str, indicator_code: str, region: str) -> tuple | None:
+    """One series' row, in list_rate_series' column order, or None if it has no stored rates."""
+    with conn.cursor() as cur:
+        cur.execute(
+            f"{_RATE_SERIES_SELECT} "
+            "WHERE s.source = %s AND s.indicator_code = %s AND s.region = %s",
+            (source, indicator_code, region),
+        )
+        return cur.fetchone()
+
+
+def get_rate_observations(
+    conn, source: str, indicator_code: str, region: str, start: date, end: date
+) -> list[tuple]:
+    """(observation_date, rate_value) of one series in [start, end], both ends inclusive, oldest
+    first."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT observation_date, rate_value
+            FROM macro_indicator_rates
+            WHERE source = %s AND indicator_code = %s AND region = %s
+              AND observation_date BETWEEN %s AND %s
+            ORDER BY observation_date
+            """,
+            (source, indicator_code, region, start, end),
+        )
+        return cur.fetchall()
 
 
 # Deliberately not market_data/repository.py's _cast_value + parallel-lists shape: that helper
