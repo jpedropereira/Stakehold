@@ -202,14 +202,27 @@ A fork's PR can't sign in to Anthropic, so a labelled run there fails and costs 
 
 One-time setup, by the repo owner:
 
-1. In the Claude Console, create a workspace for CI with a low monthly spend limit. Then go to
-   [Workload identity](https://platform.claude.com/keys/workload-identity) → Connect workload →
-   GitHub Actions, and create a rule for that workspace only. No API key is needed. Set:
+1. In the Claude Console, [create a workspace](https://platform.claude.com/settings/workspaces/new)
+   for CI and give it a low monthly limit on the
+   [Spend limits](https://platform.claude.com/spending/spend-limits) page. Then go to
+   [Workload identity](https://platform.claude.com/keys/workload-identity) → **Connect workload**.
+   No API key is needed. In the wizard:
 
-   - audience: `https://api.anthropic.com`
-   - subject: `repo:jpedropereira@84179710/Stakehold@1333573936:environment:evals`. This repo's
-     tokens carry GitHub's numeric ids, so the plain `repo:owner/name:…` form doesn't match.
-   - token lifetime: 1200 seconds, the job's timeout
+   - **Issuer:** pick GitHub Actions and keep the issuer URL it fills in.
+   - **Federation rule:** enter the GitHub owner, the repository and the owner's numeric id, and
+     set **Allowed events** to any event, because "Only push" would refuse every eval run. Then,
+     under **Advanced match options**, set **Subject pattern** to exactly this, with no `*`:
+
+     ```
+     repo:jpedropereira@84179710/Stakehold@1333573936:environment:evals
+     ```
+
+     This is what limits the rule to the `evals` environment. This repo's tokens carry GitHub's
+     numeric ids, so the plain `repo:owner/name:…` form doesn't match. Remove any `event_name` or
+     `ref` claim. Enable the rule in the CI workspace only, and keep the default audience, scope
+     and token lifetime.
+   - **Target:** create a service account for CI.
+   - **Test:** click Done. Its sample workflow isn't needed, and this rule would refuse it.
 
 2. Create the `evals` environment and give it the rule's and the organization's ids, which aren't
    secrets:
@@ -222,8 +235,11 @@ One-time setup, by the repo owner:
 
 3. Create the label: `gh label create run-evals --description "Run the paid smoke eval suite"`.
 
-The job fails if every case errored. If the errors are 401s, the sign-in was refused. The Workload identity page's history tab
-usually gives the reason.
+The job fails if every case errored. If the errors are 401s, the sign-in was refused. The
+Workload identity page's **Authentication events** tab usually gives the reason.
+
+One sign-in lasts about 10 minutes and the job doesn't renew it, so keep a manual run under about
+8 minutes. Three repeats take under 2, so that's roughly 12 repeats.
 
 ## Baselines and comparing runs
 

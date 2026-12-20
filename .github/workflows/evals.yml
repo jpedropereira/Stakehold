@@ -71,8 +71,9 @@ jobs:
         run: uv sync --frozen --all-extras --dev
 
       # Last thing before the run: GitHub's token expires about 5 minutes after it's issued. The SDK
-      # exchanges it on the first model call for one that lasts as long as the rule allows, which
-      # should cover this job's timeout (20 minutes), since the file isn't refreshed.
+      # exchanges it on the first model call for an Anthropic one, which is capped at twice the time
+      # left on GitHub's, so about 10 minutes. Neither is renewed here: 3 repeats take under 2
+      # minutes, and only a manual run with many more repeats could outlast it.
       - name: Fetch the GitHub identity token
         run: |
           umask 077
