@@ -1,7 +1,6 @@
 """The Portfolio sub-nav (CT-4, partials/_portfolio_subnav.html): Holdings and Contributions as
 tabs under Portfolio, so Contributions needs no seventh link in the site nav. The route marks
-the current tab; a sub-nav of one tab renders nothing, so /portfolio is unchanged until the
-Contributions page (CT-5) adds its tab."""
+the current tab; a sub-nav of one tab renders nothing."""
 
 import re
 from pathlib import Path

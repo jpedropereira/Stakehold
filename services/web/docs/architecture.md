@@ -296,6 +296,14 @@ out of that one. All four count as part of this document under `.claude/rules/ar
   PF-6 adds a fourth concurrent call, `GET /returns/portfolio` (PF-5). It alone feeds the chart,
   so a failure shows a notice in the chart card and nothing else. The chart's island is portfolio's series as served
   (`build_portfolio_chart_payload`), never web's own aggregation, which groups by ticker alone.
+- **`GET /portfolio/contributions` takes portfolio's figures as served (CT-5).** One call,
+  portfolio's `GET /contributions` (CT-2), which combines the accounts, picks each account's
+  source and computes the summary. `web` recomputes none of it, so Pedro and the page can't
+  disagree. `contributions_view.py` only counts the months covered (the length of `monthly`),
+  reverses the list to newest first, and collects the accounts estimated from net trades from
+  the events' `source`, which portfolio sets per account. The page needs no `GET /accounts`.
+  A user with no accounts gets the same "No contributions yet" as one with accounts but no
+  contributions, which says nothing false. A failed call is a banner, never the empty state.
 - **The overview's totals (UI-11) sum each account's own summary.** `GET /` fetches the
   account list, then one `GET /returns/latest` per account, concurrently. Each account is reduced
   with `summarize_latest_returns`, and `portfolio_view.summarize_accounts` adds those summaries

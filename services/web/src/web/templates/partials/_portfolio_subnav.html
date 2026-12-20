@@ -1,7 +1,7 @@
 {# The Portfolio sub-nav (CT-4): Holdings and Contributions as tabs under Portfolio, so the site
    nav keeps its six sections. Expects portfolio_nav, (key, href, label) per tab (api/
-   portfolio.py), and portfolio_nav_active, the current key. One tab says nothing, so until the
-   Contributions page (CT-5) adds its tab it renders nothing. #}
+   portfolio.py), and portfolio_nav_active, the current key. One tab says nothing, so a
+   sub-nav of one renders nothing. #}
 {% if portfolio_nav | length > 1 %}
 <nav class="portfolio-subnav" aria-label="Portfolio">
   {% for key, href, label in portfolio_nav %}

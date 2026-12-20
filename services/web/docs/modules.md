@@ -149,6 +149,10 @@ change.
   and what isn't read can't break. RK-29 added `rank_candidates` (`POST /risk/what-if/ranking`)
   and `CandidateRanking`: each ranked row must carry exactly `RANKING_ROW_KEYS`, reusing the
   what-if's row parser.
+- `contributions_view.py` (CT-5) — pure. `build_contributions_view` turns portfolio's
+  `Contributions` into the page's `ContributionsView`: the tiles (`ContributionTiles`, with
+  `gap_label`'s wording), the rows newest first with `SOURCE_LABELS`, and the accounts
+  estimated from net trades. See "Key decisions" in [`architecture.md`](architecture.md).
 - `rebuild_outcome.py` (UI-7) — pure. Turns the two rebuild statuses into the confirmation
   banner's one sentence; see "Key decisions".
 - `portfolio_view.py` (task 12) — pure, I/O-free reshaping of what `routes.py` fetches for
@@ -174,6 +178,9 @@ change.
 - `api/portfolio.py` — `GET /portfolio`: the combined page across accounts (PF-4) and the 308
   from the old per-account URL (PF-2), in one handler (see "Key decisions"). Also owns Portfolio's
   sub-nav tabs (CT-4): `portfolio_nav_context` builds what `partials/_portfolio_subnav.html` reads.
+- `api/contributions.py` (CT-5) — `GET /portfolio/contributions`, the Contributions tab, on its
+  own router for the same file-size reason as `api/overview.py`. One `get_contributions` call,
+  rendered through `routes._render` into `portfolio_contributions.html`.
 - `api/labs.py` (LB-6) — `GET /labs`, the Labs backtest page, on its own router for the
   same file-size reason as `api/overview.py`. Fetches holdings, then the backtest for the
   `?period=` the chart shows (LB-8), each failing on its own. LB-7 added the edited mix: the

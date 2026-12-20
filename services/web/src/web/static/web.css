@@ -929,7 +929,7 @@ img.logo-on-dark {
 }
 
 /* Figures line up on their decimal side. Two classes, to outrank the left-aligned cell rule. */
-:is(.holdings-table, .transactions-table) .num {
+:is(.holdings-table, .transactions-table, .contributions-table) .num {
   text-align: right;
   white-space: nowrap;
 }
@@ -1083,6 +1083,14 @@ img.logo-on-dark {
 }
 
 /* ---- account summary (UI-6) ---- */
+
+/* The Contributions page's note naming the accounts estimated from net trades (CT-5): a
+   caveat on the figures, read before the list, so muted and not a banner. */
+.contributions-note {
+  margin: 0 0 var(--space-4);
+  font: var(--text-caption);
+  color: var(--text-muted);
+}
 
 .as-of {
   width: 100%;

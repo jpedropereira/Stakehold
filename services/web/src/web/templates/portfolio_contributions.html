@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "partials/_banner.html" import banner %}
+{% block title %}Contributions — Stakehold{% endblock %}
+{# Every amount is neutral: a deposit isn't a gain and a withdrawal isn't a loss, so nothing
+   here uses delta() or the gain/loss classes. Signed figures say their direction in text. #}
+{% block content %}
+{% include "partials/_portfolio_subnav.html" %}
+{% if error %}
+<section class="card card-wide">
+  <h1>Contributions</h1>
+  {% call banner("error") %}<strong>Couldn't load your contributions.</strong> {{ error }}{% endcall %}
+</section>
+{% elif view.empty %}
+<section class="card card-wide">
+  <h1>Contributions</h1>
+  <p class="entry-empty">No contributions yet — deposits into your accounts, or for an account
+    with only trades its buys less its sells, appear here.</p>
+</section>
+{% else %}
+{% set tiles = view.tiles %}
+<section class="summary-tiles" aria-label="Contributions">
+  <div class="tile">
+    <p class="tile-label">Total contributed</p>
+    <p class="tile-value"><span class="mono">{{ tiles.total_net_eur | money }}</span></p>
+  </div>
+  <div class="tile">
+    <p class="tile-label">Average per month</p>
+    <p class="tile-value"><span class="mono">{{ tiles.average_per_month_eur | money }}</span></p>
+  </div>
+  <div class="tile">
+    <p class="tile-label">Months with a contribution</p>
+    <p class="tile-value"><span class="mono">{{ tiles.months_with_contribution }} of {{ tiles.months_total }}</span></p>
+  </div>
+  <div class="tile">
+    <p class="tile-label">Longest gap</p>
+    <p class="tile-value"><span class="mono">{{ tiles.longest_gap }}</span></p>
+  </div>
+  <div class="tile">
+    <p class="tile-label">Last contribution</p>
+    {% if tiles.last_date %}
+    <p class="tile-value"><span class="mono">{{ tiles.last_date | date }}</span> <span class="mono">{{ tiles.last_amount_eur | money }}</span></p>
+    {% else %}
+    <p class="tile-value"><span class="mono">None yet</span></p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card card-wide">
+  <h1>Contributions</h1>
+  {% if view.fallback_accounts %}
+  <p class="contributions-note">Estimated from net trades for {{ view.fallback_accounts | join(", ") }}: buys less sells, which can count reinvested dividends as new money. Import the account's cash ledger for exact figures.</p>
+  {% endif %}
+  {# Stacks at phone width like the holdings table (web.css, .stack-table), with the same
+     explicit roles and data-labels. #}
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Contributions">
+  <table class="positions-table contributions-table stack-table" role="table">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th role="columnheader">Date</th>
+        <th role="columnheader">Account</th>
+        <th class="num" role="columnheader">Amount</th>
+        <th role="columnheader">Source</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      {% for row in view.rows %}
+      <tr role="row">
+        <td role="cell" data-label="Date"><span class="mono date">{{ row.date | date }}</span></td>
+        <td role="cell" data-label="Account">{{ row.account_label }}</td>
+        <td class="num" role="cell" data-label="Amount"><span class="mono">{{ row.amount_eur | signed_money }}</span></td>
+        <td role="cell" data-label="Source"><span class="badge">{{ row.source_label }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
