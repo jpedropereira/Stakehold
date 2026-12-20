@@ -31,6 +31,7 @@ USER_ROUTES = [
     ("/holdings", "get_holdings"),
     ("/holdings/mix", "get_holdings_mix"),
     ("/returns/portfolio", "get_portfolio_returns"),
+    ("/contributions", "get_contributions"),
     ("/returns/portfolio/twr", "get_portfolio_twr"),
     ("/risk/ex-post", "get_ex_post_risk"),
 ]
@@ -269,6 +270,7 @@ def test_the_routes_that_accept_a_token_are_exactly_pedros_reads():
         ("GET", "/holdings"),
         ("GET", "/holdings/mix"),
         ("GET", "/returns/portfolio"),
+        ("GET", "/contributions"),
         ("GET", "/returns/portfolio/twr"),
         ("GET", "/risk/ex-post"),
         ("POST", "/risk/ex-ante"),

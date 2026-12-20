@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from portfolio.benchmark.base import DEFAULT_BENCHMARK
+from portfolio.contributions.base import ContributionSource
 from portfolio.holdings.mix import MAX_BACKTEST_ASSETS, MixExclusionReason
 from portfolio.labs.calculator import Period, Rebalance
 from portfolio.risk.windows import StandardWindow
@@ -134,6 +135,33 @@ class PortfolioReturnPointResponse(BaseModel):
 class PortfolioReturnsResponse(BaseModel):
     # Cropped to start/end.
     series: list[PortfolioReturnPointResponse]
+
+
+class MonthlyContributionResponse(BaseModel):
+    month: date
+    net_eur: Decimal
+
+
+class ContributionEventResponse(BaseModel):
+    date: date
+    account_label: str
+    amount_eur: Decimal
+    source: ContributionSource
+
+
+class ContributionSummaryResponse(BaseModel):
+    total_net_eur: Decimal
+    average_per_month_eur: Decimal
+    months_with_contribution: int
+    longest_gap_months: int
+    last_contribution_date: date | None
+    last_contribution_amount_eur: Decimal | None
+
+
+class ContributionsResponse(BaseModel):
+    monthly: list[MonthlyContributionResponse]
+    events: list[ContributionEventResponse]
+    summary: ContributionSummaryResponse
 
 
 class TwrPointResponse(BaseModel):
