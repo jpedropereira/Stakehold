@@ -80,6 +80,8 @@ PAGES = [
     Page(
         "portfolio-market-value", "/portfolio", "admin", click="[data-chart-view=market_value_eur]"
     ),
+    # CT-5/CT-6: tiles, the monthly chart (a withdrawal month below zero) and the list.
+    Page("contributions", "/portfolio/contributions", "admin"),
     Page("accounts", "/accounts", "admin"),
     Page("accounts-delete-dialog", "/accounts", "admin", click="a[data-confirm]"),
     Page("accounts-delete", "/accounts/delete?account=main", "admin"),

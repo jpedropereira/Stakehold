@@ -304,6 +304,8 @@ out of that one. All four count as part of this document under `.claude/rules/ar
   the events' `source`, which portfolio sets per account. The page needs no `GET /accounts`.
   A user with no accounts gets the same "No contributions yet" as one with accounts but no
   contributions, which says nothing false. A failed call is a banner, never the empty state.
+  The monthly chart (CT-6) draws from the same response's `monthly`. Web's one sum is the running
+  total, a display of figures portfolio already sent, so it needs no other call.
 - **The overview's totals (UI-11) sum each account's own summary.** `GET /` fetches the
   account list, then one `GET /returns/latest` per account, concurrently. Each account is reduced
   with `summarize_latest_returns`, and `portfolio_view.summarize_accounts` adds those summaries

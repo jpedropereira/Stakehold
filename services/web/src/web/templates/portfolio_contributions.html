@@ -45,6 +45,21 @@
   </div>
 </section>
 
+{# CT-6: each month's net as bars and the running total as a line on a second axis, drawn by
+   static/contributions_chart.js from the data island. Ink only, as every amount here. The key
+   is in words above the chart, so it doesn't rest on telling two tints apart. #}
+<section class="card card-wide">
+  <h1>Contributions by month</h1>
+  <p class="chart-note">Bars: net contributed each month (left axis). Line: running total (right axis).</p>
+  <div class="chart-frame">
+    <canvas id="contributions-chart" role="img" aria-label="Net contributions per month, with the running total"></canvas>
+  </div>
+  <script id="contributions-chart-data" type="application/json">{{ view.chart | tojson }}</script>
+  <script src="{{ asset_url('/static/vendor/chart.min.js') }}" defer></script>
+  <script src="{{ asset_url('/static/chart_theme.js') }}" defer></script>
+  <script src="{{ asset_url('/static/contributions_chart.js') }}" defer></script>
+</section>
+
 <section class="card card-wide">
   <h1>Contributions</h1>
   {% if view.fallback_accounts %}
