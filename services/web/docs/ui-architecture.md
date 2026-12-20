@@ -361,9 +361,9 @@ described here updates this file in the same change.
   (`holdings` / `contributions`) marks the current one, and `.portfolio-subnav` takes the same
   styles. Contributions is a tab under Portfolio, not a seventh section, because the site nav is
   laid out and tested for six links on one row at 360px (below). The sub-nav renders nothing
-  while it has one tab, since a lone tab says nothing. So until the Contributions page (CT-5) adds
-  its entry to `api/portfolio.py`'s `_SUBPAGES`, `/portfolio` looks as it did and no tab 404s, the
-  mistake the Transactions link made (below). It sits above the as-of line and is left off the
+  while it has one tab, since a lone tab says nothing. CT-4 shipped it that way, so no tab
+  pointed at a page that didn't exist yet (the mistake the Transactions link made, below).
+  CT-5 added Contributions' entry to `api/portfolio.py`'s `_SUBPAGES` with its page. It sits above the as-of line and is left off the
   first-run Welcome card, where neither tab has anything to show. Unlike Risk's, which sit inside
   its card, these tabs head full-width cards, as the account header does. So they take its width
   and spacing: without `width: 100%`, `.page`'s centring put them mid-page, and with no gap their
@@ -388,6 +388,19 @@ described here updates this file in the same change.
     gutters, so opening it neither makes the header taller nor pushes a phone-width page
     sideways. At phone width the mark and the name share the first row and the six sections
     fill the second, spread with `space-between` to fit one line at 360px.
+- **The Contributions page (CT-5) shows every amount in neutral ink.** A deposit isn't a gain
+  and a withdrawal isn't a loss, and `--gain`/`--loss` mean exactly those (the charter's
+  palette). So the list's signed amounts use `signed_money` in plain mono, never `delta()`,
+  and the source is the transactions log's neutral `.badge`. A unit test checks the page has
+  no gain or loss class. The list is newest first, like the transactions log, because the
+  question it answers is "what did I put in lately". The chart (CT-6) shows the whole history.
+  Every contribution is listed with no paging: there are a few a month at most, against a
+  trade log's many. The tiles are portfolio's summary. "Months with a contribution" is shown as
+  N of M months covered, since N alone doesn't say how regular that is. When an account has
+  no cash ledger, its figures are buys less sells, which can count reinvested dividends as new
+  money. A muted one-line note above the list names those accounts and says the cash ledger
+  fixes it. It isn't a banner, because nothing failed. Without accounts the page shows the
+  sub-nav and "No contributions yet", not the first-run card, which `/portfolio` already shows.
 - **`/portfolio`'s per-account breakdown is a row of its own under each holding, opened from
   the ticker (PF-4).** One cell spans the table and holds a small table of the accounts. A row of
   its own, rather than a `<details>` in the ticker cell, gives the accounts the table's full

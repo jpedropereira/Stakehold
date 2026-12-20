@@ -59,10 +59,12 @@ _INCOMPLETE = "Can't reach the portfolio service right now — this page may be 
 # Under its card's own heading, so it serves both the holdings card and the chart card.
 _UNAVAILABLE = "Can't reach the portfolio service right now, so they can't be shown."
 
-# Portfolio's sub-nav tabs (CT-4), (key, path, label). Contributions joins with its page (CT-5):
-# ("contributions", "/portfolio/contributions", "Contributions"). Until then there's one tab,
-# and partials/_portfolio_subnav.html renders nothing for one.
-_SUBPAGES = (("holdings", "/portfolio", "Holdings"),)
+# Portfolio's sub-nav tabs (CT-4), (key, path, label). Contributions' page is api/
+# contributions.py (CT-5).
+_SUBPAGES = (
+    ("holdings", "/portfolio", "Holdings"),
+    ("contributions", "/portfolio/contributions", "Contributions"),
+)
 
 
 def portfolio_nav_context(active: str) -> dict:
