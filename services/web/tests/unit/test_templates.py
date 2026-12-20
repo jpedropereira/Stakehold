@@ -346,6 +346,19 @@ def test_portfolio_subnav_shares_the_subnav_styles():
     ), "the current Portfolio tab isn't marked"
 
 
+def test_portfolio_subnav_spans_the_page_and_clears_the_card_below():
+    """Regression: .page centres its children, so the Portfolio sub-nav sat in the middle of the
+    page, lined up with nothing, and its tabs' underline touched the Holdings card. Like the
+    account header, which also heads full-width cards with tabs, it takes the page's width, so
+    the tabs start at the cards' left edge, and keeps a gap and a rule between it and them."""
+    css = _css_without_comments()
+    body = "".join(b for sel, b in _RULE.findall(css) if sel.strip() == ".portfolio-subnav")
+
+    assert re.search(r"(?<![-\w])width\s*:\s*100%", body), "the sub-nav doesn't span the page"
+    assert re.search(r"margin-bottom\s*:\s*var\(--space-\d\)", body), "no gap above the card"
+    assert re.search(r"border-bottom\s*:", body), "no rule between the tabs and the card"
+
+
 def test_site_header_wraps_at_phone_width():
     """The header holds the mark, six nav links and the account menu (UX-4), which is wider than
     a 360px phone. At phone width it must wrap, and the nav must take a row of its own, rather
