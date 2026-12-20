@@ -172,7 +172,8 @@ change.
   renders through `routes._render` and shares `routes.py`'s account-page header helpers with the
   transactions and import pages.
 - `api/portfolio.py` — `GET /portfolio`: the combined page across accounts (PF-4) and the 308
-  from the old per-account URL (PF-2), in one handler (see "Key decisions").
+  from the old per-account URL (PF-2), in one handler (see "Key decisions"). Also owns Portfolio's
+  sub-nav tabs (CT-4): `portfolio_nav_context` builds what `partials/_portfolio_subnav.html` reads.
 - `api/labs.py` (LB-6) — `GET /labs`, the Labs backtest page, on its own router for the
   same file-size reason as `api/overview.py`. Fetches holdings, then the backtest for the
   `?period=` the chart shows (LB-8), each failing on its own. LB-7 added the edited mix: the
@@ -328,6 +329,7 @@ change.
   top nav and the theme toggle, plus one per page; `partials/_form_errors.html` for the htmx swap
   target; `partials/_banner.html`, the message macro, and `partials/_logo.html`, the two-logo
   pair (UI-12); `partials/_account_header.html`, included by every account-scoped page;
+  `partials/_portfolio_subnav.html` (CT-4), Portfolio's Holdings and Contributions tabs;
   `partials/_delta.html`, the gain/loss-colored figure macro shared by home and portfolio;
   `partials/_ticker.html` (UX-1), a ticker with its full name in a tooltip;
   `partials/_fold.html` (UX-7), the `<details>` that folds secondary detail;

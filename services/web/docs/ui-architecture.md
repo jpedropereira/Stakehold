@@ -356,6 +356,15 @@ described here updates this file in the same change.
   re-render pays for that call, never a successful write. The Risk sub-pages (UX-6) share
   `partials/_risk_header.html` the same way: `risk_nav_active` marks the current sub-page, and
   `.risk-subnav` takes the account sub-nav's styles. See [`risk-ui.md`](risk-ui.md).
+  Portfolio's sub-pages (CT-4) get the same treatment: `partials/_portfolio_subnav.html` lists
+  Holdings (`/portfolio`) and Contributions (`/portfolio/contributions`), `portfolio_nav_active`
+  (`holdings` / `contributions`) marks the current one, and `.portfolio-subnav` takes the same
+  styles. Contributions is a tab under Portfolio, not a seventh section, because the site nav is
+  laid out and tested for six links on one row at 360px (below). The sub-nav renders nothing
+  while it has one tab, since a lone tab says nothing. So until the Contributions page (CT-5) adds
+  its entry to `api/portfolio.py`'s `_SUBPAGES`, `/portfolio` looks as it did and no tab 404s, the
+  mistake the Transactions link made (below). It sits above the as-of line and is left off the
+  first-run Welcome card, where neither tab has anything to show.
 - **Site header (UX-4): six sections in the nav, the rest in an account menu.** The header
   had grown to seven nav links, the user's name, Log out and the three theme buttons on one
   row. The main nav now holds only the sections: Overview, Portfolio, Labs, Risk, Accounts and
