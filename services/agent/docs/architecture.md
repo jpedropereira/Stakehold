@@ -810,7 +810,7 @@ owner:
 
 | Field | Source | Decision |
 |---|---|---|
-| issuer (`names.top[].issuer`) | provider holdings file, normalised by `portfolio` | allowlist, and labelled |
+| issuer (`names.top[].issuer`) | provider holdings file, normalised by `portfolio`; or a held ticker, for a stock no fund holds | allowlist, and labelled. An issuer equal to one of its own `sources` skips the allowlist: it's the user's ticker, and data-store tracks symbols with `=` and `^` (`GC=F`). Allowing those characters in all provider text would loosen the rule for text nobody here wrote |
 | location (`names.top[].location`) | provider holdings file | allowlist, and labelled |
 | bucket labels (`dimensions[].buckets[].label`) | provider holdings file, or `portfolio`'s own (`hedged: X`, `unmapped: X`, `Commodity: X`) | allowlist, and labelled |
 | `note` | `portfolio`, five fixed sentences | a code (way 1): `LookThroughNoteCode` |

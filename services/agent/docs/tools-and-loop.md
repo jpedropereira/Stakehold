@@ -302,8 +302,10 @@ traces.
   repeating the call spends budget for nothing. The repeat still counts as a tool call.
   "The same arguments" means the same once parsed by the input model, so `{}` and an explicit
   default match. **Only a successful result is reused.** A failure (a timeout, `portfolio`
-  down) may not happen again, and the tool budget already bounds retries. Identical calls in the
-  same step run once.
+  down) may not happen again, and the tool budget already bounds retries. A partial result
+  (`ToolResult.partial`: one section of `get_risk` failed, the other loaded) isn't reused either,
+  for the same reason. It's a success to the model, so without the flag a retry would get the
+  stored error back. Identical calls in the same step run once.
 - **Stop conditions.**
   - The model ends with no tool calls: `run_completed`.
   - A budget trips: `budget_exceeded`, naming the budget.

@@ -91,6 +91,7 @@ class FakeTool:
         kind: ToolKind = ToolKind.READ,
         on_run=None,
         untrusted_paths: tuple[str, ...] = (),
+        partial_times: int = 0,
     ) -> None:
         self.name = name
         self.description = f"The {name} tool."
@@ -103,6 +104,7 @@ class FakeTool:
         self.error = error
         self.on_run = on_run
         self.untrusted_paths = untrusted_paths
+        self.partial_times = partial_times
         self.calls: list[tuple[ToolContext, BaseModel]] = []
 
     async def run(self, ctx: ToolContext, args: BaseModel) -> ToolResult:
@@ -118,7 +120,11 @@ class FakeTool:
             raise self.raises
         if self.error is not None:
             return ToolResult.failure(self.error, "The tool failed.")
-        return ToolResult(content=self.content, untrusted_paths=self.untrusted_paths)
+        partial = self.partial_times > 0
+        self.partial_times -= partial
+        return ToolResult(
+            content=self.content, untrusted_paths=self.untrusted_paths, partial=partial
+        )
 
 
 class RecordingAssembler:

@@ -176,7 +176,7 @@ class GetRisk:
             "holdings_mix": None if mix is None else mix.model_dump(mode="json"),
             "ex_ante": None if ante is None else ante.model_dump(mode="json"),
         }
-        return ToolResult(content=content, data=data, truncated=truncated)
+        return ToolResult(content=content, data=data, truncated=truncated, partial=bool(errors))
 
 
 def _ex_ante(

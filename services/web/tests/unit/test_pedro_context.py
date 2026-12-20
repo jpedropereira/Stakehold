@@ -111,6 +111,7 @@ _LAST = "&last_ticker=IWDA.AS&last_weight=75&last_ticker=VWRL.AS&last_weight=25"
         "ticker=VWRL.AS&weight=",
         "ticker=&weight=5&ticker=VWRL.AS&weight=25",
         "ticker=VWRL.AS&weight=nan",
+        "ticker=VWRL.AS&weight=snan",
         "ticker=VWRL.AS&weight=1e400",
         "ticker=VWRL.AS&weight=1e-400",
         "ticker=vwrl.as&weight=60&ticker=VWRL.AS&weight=40",

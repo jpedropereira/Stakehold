@@ -33,6 +33,7 @@ async def test_each_standard_window_has_its_figures(payloads, tool_ctx):
     result, _ = await run(payloads.ex_post(), tool_ctx, payloads)
 
     assert result.ok
+    assert not result.partial
     windows = result.content["ex_post"]["windows"]
     assert [w["label"] for w in windows] == ["1Y", "3Y", "5Y", "10Y", "Max"]
     three_years = windows[1]
@@ -273,6 +274,7 @@ async def test_ex_post_failing_keeps_ex_ante_and_says_which_section_failed(paylo
     result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
 
     assert result.ok
+    assert result.partial
     assert result.content["ex_post"] == UNAVAILABLE
     assert result.content["ex_ante"]["measured"] is True
     assert result.data["ex_post"] is None
@@ -288,6 +290,7 @@ async def test_ex_ante_failing_keeps_ex_post_and_says_which_section_failed(
     result = await GetRisk(client).run(tool_ctx, GetRisk.input_model())
 
     assert result.ok
+    assert result.partial
     assert result.content["ex_ante"] == UNAVAILABLE
     assert len(result.content["ex_post"]["windows"]) == 5
     assert result.data["ex_ante"] is None

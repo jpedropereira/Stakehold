@@ -154,6 +154,9 @@ def parse_weight(text: str) -> Decimal | None:
         value = Decimal(text)
     except InvalidOperation:
         return None
+    # Before float(), which raises on a signalling NaN ("snan").
+    if not value.is_finite():
+        return None
     return value if 0 < float(value) < math.inf else None
 
 

@@ -203,7 +203,7 @@ def test_a_duplicate_is_marked_on_every_repeat_but_the_first():
     assert checked.rows[2].errors == ("Already in the mix above.",)
 
 
-@pytest.mark.parametrize("weight", ["0", "-5", "abc", "inf", "nan", "NaN", "1_0x"])
+@pytest.mark.parametrize("weight", ["0", "-5", "abc", "inf", "nan", "NaN", "snan", "1_0x"])
 def test_a_weight_that_isnt_a_positive_number_is_marked(weight):
     checked = check_mix(
         _rows(

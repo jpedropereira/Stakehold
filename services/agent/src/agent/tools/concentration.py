@@ -18,6 +18,7 @@ from agent.clients.portfolio import (
     LookThroughConcentration,
     LookThroughDimension,
     LookThroughExposures,
+    LookThroughName,
     PortfolioClient,
     PortfolioError,
 )
@@ -116,7 +117,7 @@ class GetConcentration:
         dimensions = [_dimension(key, d) for key, d in exposures.dimensions.items()]
         names = [
             {
-                "issuer": allowlisted(n.issuer, field=ISSUER_PATH),
+                "issuer": _issuer(n),
                 "location": (
                     None if n.location is None else allowlisted(n.location, field=LOCATION_PATH)
                 ),
@@ -214,6 +215,12 @@ def _dimension(key: str, d: LookThroughDimension) -> dict[str, Any]:
         ),
         "concentration": _concentration(d.concentration),
     }
+
+
+def _issuer(n: LookThroughName) -> str:
+    """A stock no fund holds is named by its own ticker, which may hold `=` or `^` (GC=F). That
+    text is the user's held ticker, already sent in `sources`, so it skips the allowlist."""
+    return n.issuer if n.issuer in n.sources else allowlisted(n.issuer, field=ISSUER_PATH)
 
 
 def _bucket(b: LookThroughBucket) -> dict[str, Any]:

@@ -244,6 +244,24 @@ async def test_provider_text_outside_the_allowlist_is_replaced_before_pedro_sees
     assert result.data["look_through"]["exposures"]["names"]["top"][0]["issuer"] == planted
 
 
+async def test_a_held_ticker_named_as_its_own_issuer_is_kept(payloads, tool_ctx, caplog):
+    """portfolio names a stock no fund holds by its own ticker, and data-store tracks symbols
+    with `=` and `^`. That's the user's holding, not provider text."""
+    look = payloads.look_through(
+        names=[
+            payloads.name("GC=F", location=None, sources=["GC=F"]),
+            payloads.name("SI=F", location=None, sources=["GC=F"]),
+        ]
+    )
+
+    result, _ = await run(payloads, tool_ctx, look_through=look)
+
+    # Only the name's own source is exempt: the same characters elsewhere are still removed.
+    assert [n["issuer"] for n in result.content["names"]["top"]] == ["GC=F", REMOVED_TEXT]
+    assert caplog.text.count("provider_text_removed") == 1
+    assert "names.top[].issuer" in result.untrusted_paths
+
+
 async def test_an_empty_mix_is_not_sent_and_the_result_says_why(payloads, tool_ctx):
     mix = payloads.holdings_mix(assets=[], excluded=[("ZZFUND", "unpriced")])
 

@@ -694,15 +694,16 @@ class AgentRunner:
         if p.refusal is None and p.invocation is not None:
             for hook in self._post_hooks:
                 outcome = await hook.after_tool(p.invocation, outcome)
-        if status is ToolStatus.OK and not reused and p.key is not None:
+        if status is ToolStatus.OK and not result.partial and not reused and p.key is not None:
             state.reuse[p.key] = result
 
         finished = p.job.finished if p.job is not None and p.job.finished else self._clock()
         error = outcome.result.error
+        partial = outcome.result.partial
         logger.log(
-            logging.INFO if outcome.status is ToolStatus.OK else logging.WARNING,
+            logging.INFO if outcome.status is ToolStatus.OK and not partial else logging.WARNING,
             "tool_call run=%s step=%d tool=%s preloaded=%s status=%s ms=%d result_chars=%d "
-            "reused=%s%s",
+            "reused=%s%s%s",
             state.run_id,
             p.step,
             p.display,
@@ -712,6 +713,7 @@ class AgentRunner:
             len(serialized(outcome.result.content)),
             _flag(reused),
             f" error={error}" if error else "",
+            " partial=true" if partial else "",
         )
         if outcome.status is not ToolStatus.OK:
             p.span.set_status(Status(StatusCode.ERROR))
