@@ -21,6 +21,7 @@ from uuid import UUID
 from portfolio import pipeline
 from portfolio.accounts.repository import Account
 from portfolio.benchmark.base import DEFAULT_BENCHMARK
+from portfolio.contributions import flows as contributions_flows
 from portfolio.datastore_client.http_client import HttpDataStoreClient
 from portfolio.db.connection import cross_user_connection, user_connection
 from portfolio.db.roles import grant_cross_user_reads
@@ -1456,6 +1457,29 @@ def get_portfolio_returns(
             "get-portfolio-returns: done, no return rows in any account yet, so no series to "
             "report."
         )
+    return asdict(result)
+
+
+def get_contributions(*, user_id: UUID, settings: Settings | None = None) -> dict:
+    """The user's contributions across every account, calculated on read from transactions."""
+    configure_logging()
+    settings = settings or load_settings()
+    conn = user_connection(settings, user_id)
+    try:
+        logger.info(
+            "get-contributions: computing contributions across accounts for user %s.", user_id
+        )
+        result = contributions_flows.list_contributions(
+            conn, user_id=user_id, today=datetime.now(UTC).date()
+        )
+    finally:
+        conn.close()
+
+    logger.info(
+        "get-contributions: done, %d event(s), %d month(s).",
+        len(result.events),
+        len(result.monthly),
+    )
     return asdict(result)
 
 

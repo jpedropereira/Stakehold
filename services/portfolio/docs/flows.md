@@ -36,6 +36,7 @@ this file; references to sections that stayed in `architecture.md` name it.
 | Returns refresh, newly ready tickers | `refresh-ready-tickers --window-minutes N` | — | every 5 minutes with a 10-minute window, by the `returns-refresh-new-tickers` container | `data-store`'s `GET /tracked-tickers?status=ready` (`ready_at` inside the window), then `position_snapshots` joined to `accounts` for the accounts holding them | `return_snapshots`, for those accounts only |
 | Return listing | — (CLI has none) | `GET /returns`, `GET /returns/latest` | on demand | `return_snapshots`, optionally filtered by ticker/date range | — (read-only report) |
 | Holdings across accounts | — (CLI has none) | `GET /holdings?user_id=` | on demand (web's `/portfolio` page, PF-4) | `accounts` by `user_id`, then each account's latest `position_snapshots` and `return_snapshots` rows | — (computed on read, see "Holdings across accounts") |
+| Contributions across accounts | — (CLI has none) | `GET /contributions?user_id=` | on demand (CT-2) | `accounts` by `user_id`, then one batched read of `DEPOSIT`, `WITHDRAWAL`, `BUY` and `SELL` transactions | — (computed on read) |
 | Portfolio return series | — (CLI has none) | `GET /returns/portfolio?user_id=[&start=&end=]` | on demand (web's `/portfolio` chart, PF-6) | `accounts` by `user_id`, then each account's full `return_snapshots` history | — (computed on read, see "Portfolio return series") |
 | Portfolio TWR | — (CLI has none) | `GET /returns/portfolio/twr?user_id=` | on demand (ex-post risk, RK-11) | `accounts` by `user_id`, then each account's full `return_snapshots` and latest `position_snapshots`; `data-store`'s `GET /tickers/{t}`, `GET /prices/{t}` and `GET /fx/EUR/{c}` per held ticker | — |
 | Ex-post risk | — (CLI has none) | `GET /risk/ex-post?user_id=&benchmark=` | on demand (web's `/risk` page, RK-12) | as for the portfolio TWR, plus `data-store`'s `GET /rates/risk-free`, and the benchmark's `GET /tickers/{t}`, `GET /prices/{t}` and, outside EUR, `GET /fx/EUR/{c}` (RK-13) | — |
@@ -417,6 +418,21 @@ not a 404. The rules, and why the summing happens here, are in `architecture.md`
 across accounts are summed here, on read".
 
 ### Contributions across accounts
+
+`GET /contributions` runs `jobs.get_contributions` on a user-scoped connection. Its flow
+resolves the user's accounts, reads the four contribution transaction types in one batch and
+labels the events with their account names. The as-of date is the current UTC date. The result
+contains
+
+    {monthly: [{month, net_eur}, ...],
+     events: [{date, account_label, amount_eur, source}, ...],
+     summary: {total_net_eur, average_per_month_eur, months_with_contribution,
+               longest_gap_months, last_contribution_date, last_contribution_amount_eur}}
+
+Dates are ISO dates, EUR amounts are decimal strings, and source is `DEPOSITS` or `NET_TRADES`.
+Events and months are oldest first. An empty history returns 200 with empty lists, zero summary
+figures and null last-contribution fields. The internal-secret caller supplies `user_id`, and
+a delegated caller uses the token's subject (a conflicting user ID is a 403).
 
 The CT-1 calculator takes one user’s canonical transactions and a UTC as-of date. It chooses
 the source for each account from rows through that date. Any deposit or withdrawal selects

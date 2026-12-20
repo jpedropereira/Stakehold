@@ -80,6 +80,7 @@ flowchart TD
         JOBS["jobs.py · risk_jobs.py · saved_lab_jobs.py<br/><i>runnable units: config + connection + one flow</i>"]
         PIPE["pipeline.py<br/><i>the flows; broker-parser/cashflow-parser (entry-point discovered)<br/>and datastore-client registries</i>"]
         HFLOW["holdings/flows.py<br/><i>reads that span a user's accounts (PF-1, PF-5)</i>"]
+        CFLOW["contributions/flows.py<br/><i>contributions across accounts (CT-2)</i>"]
         LFLOW["labs/flows.py<br/><i>backtest fetches, concurrent (LB-4);<br/>risk-free fetch (RK-8)</i>"]
         TFLOW["twr/flows.py<br/><i>portfolio TWR: rows + data-store fetch (RK-10)</i>"]
         RFLOW["risk/flows.py<br/><i>ex-post risk: TWR + risk-free fetch (RK-11);<br/>ex-ante risk of a mix (RK-17);<br/>rolling windows on both (RK-24);<br/>regime view on both (RK-28);<br/>candidate what-if (RK-19) and ranking (RK-29)</i>"]
@@ -122,6 +123,10 @@ flowchart TD
     API --> JOBS
     JOBS --> PIPE
     JOBS --> HFLOW
+    JOBS --> CFLOW
+    CFLOW --> ACC
+    CFLOW --> TXN
+    CFLOW --> CONTRIB
     JOBS --> LFLOW
     LFLOW --> LABS
     LABS --> EURR
@@ -462,6 +467,12 @@ offset paging are in [`flows.md`](flows.md)'s HTTP API limitations.
 
 ### Contributions on read
 
+CT-2 serves the calculator through `GET /contributions`. The job opens a user-scoped
+connection with row-level security, and `contributions/flows.py` resolves every owned account
+and reads its relevant transactions in one batch. Portfolio combines their complete histories
+so web and a future Pedro tool can receive the same totals. Account labels come from the owned
+accounts, and the calculation requires no data-store calls or persisted contribution figures.
+
 The contributions calculator uses the stored EUR amounts from canonical transactions. It
 chooses the source separately for each account so a ledger and the trades it funded cannot
 both count toward contributions. Trade-only accounts use net trades as an estimate, which
@@ -569,7 +580,7 @@ imports, the HTTP error-mapping contract, and what portfolio reads from data-sto
 | Caller | Credential | Routes | Where `user_id` comes from |
 |---|---|---|---|
 | `web` | `X-Internal-Secret` (`PORTFOLIO_INTERNAL_SECRET`) | all | the request, as sent: `web` decides it from a validated session |
-| `agent` | `Authorization: Bearer <delegated token>` | Pedro's reads only (`routes.delegated_read_router`) | the token's `sub`, only |
+| `agent` | `Authorization: Bearer <delegated token>` | delegated reads (`routes.delegated_read_router`) | the token's `sub`, only |
 
 `agent` must not hold the internal secret: it runs model output, and with the secret any path by
 which that output reached a `user_id` would read another user's data
@@ -577,10 +588,12 @@ which that output reached a `user_id` would read another user's data
 The token is minted per chat request by `auth` for one user, and portfolio checks it offline
 with `shared.delegated_token` against `auth`'s JWKS, with `audience="portfolio"`.
 
-**Eight routes accept delegated reads.** The user-scoped reads are `GET /holdings`,
-`GET /holdings/mix`, `GET /returns/portfolio`, `GET /returns/portfolio/twr`, and
-`GET /risk/ex-post`. The simulation routes `POST /risk/ex-ante`, `POST /risk/look-through`,
-and `POST /labs/backtest` take a caller-supplied mix and use the token to authenticate the caller.
+**Nine routes accept delegated reads.** The user-scoped reads are `GET /holdings`,
+`GET /holdings/mix`, `GET /returns/portfolio`, `GET /returns/portfolio/twr`,
+`GET /contributions` (CT-2), and `GET /risk/ex-post`. Contributions accept delegated reads
+in preparation for a future Pedro tool, with the same user scope as the other portfolio reads.
+The simulation routes `POST /risk/ex-ante`, `POST /risk/look-through`, and `POST /labs/backtest`
+take a caller-supplied mix and use the token to authenticate the caller.
 Every other route, writes included, stays on the secret-only `router`, because agent has no write path
 into portfolio at any stage. The set is a router rather than a per-route flag so it's one list
 `test_delegated_tokens.py` pins: widening it shows up as a test change.
