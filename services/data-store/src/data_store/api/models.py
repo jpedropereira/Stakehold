@@ -96,6 +96,37 @@ class RegimeList(BaseModel):
     regimes: list[Regime]
 
 
+class MacroSeriesInfo(BaseModel):
+    source: str
+    # The source's own series id. With source and region it identifies the series.
+    code: str
+    region: str
+    # "inflation", "growth", "labour"... Groups series, doesn't identify one.
+    category: str
+    # What each value is: "yoy_pct", "level_pct" or "index". See macro/series.py.
+    measure: str
+    frequency: str
+    # The unit of the served values, not of the raw figure they may be derived from.
+    unit: str
+    # The whole series' coverage, whatever range was requested.
+    first_date: date
+    last_date: date
+
+
+class MacroSeriesList(BaseModel):
+    series: list[MacroSeriesInfo]
+
+
+class MacroPoint(BaseModel):
+    # Start of the period observed (month or quarter), not the publication date.
+    date: date
+    value: Decimal
+
+
+class MacroSeries(MacroSeriesInfo):
+    points: list[MacroPoint]
+
+
 class EtfHoldingsFund(BaseModel):
     fund_key: str
     display_name: str

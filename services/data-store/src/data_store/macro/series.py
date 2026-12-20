@@ -24,10 +24,19 @@ YOY_PCT_CHANGE = "yoy_pct_change"
 CALCULATION_METHODS = frozenset({SOURCE_REPORTED, YOY_PCT_CHANGE})
 
 
+PERCENT = "percent"
+
+
 @dataclass(frozen=True)
 class SeriesTreatment:
     measure: str
     calculation_method: str
+
+
+def served_unit(measure: str, source_unit: str) -> str:
+    """The unit of a series' rate_value. source_unit describes the raw value, which only an index
+    keeps: US CPI is stored raw as "Index 1982-1984=100", but its rate is a percentage."""
+    return source_unit if measure == INDEX else PERCENT
 
 
 def build_series_treatments(

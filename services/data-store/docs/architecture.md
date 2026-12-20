@@ -114,6 +114,7 @@ flowchart TD
     READ --> TRK
     READ --> REG
     READ --> RF
+    READ --> MACRO
     READ --> RESOLVE
     READ --> UNITS
     ONB --> TRK
@@ -230,7 +231,8 @@ no base Protocol.
 a derived one: `base.py` (the `MacroIndicatorSource` Protocol, shared by both providers),
 `fred_source.py` and `eurostat_source.py` (one `*_source.py` per provider, not one — the two
 talk to genuinely different APIs, a fixed-series pull vs. a dimension-filtered dataset query —
-and `repository.py` (raw upsert plus the read-back `get_raw_indicators` the calculator needs),
+and `repository.py` (raw upsert plus the read-back `get_raw_indicators` the calculator needs, and
+the rates reads behind `GET /macro/series`),
 plus `calculator.py` (pure per-series arithmetic, no I/O, mirroring `returns/calculator.py`
 exactly) and `series.py` (the treatment lookup the calculator takes). Both `*_source.py` files
 retry through `provider_retry.py`, a foundation module. It began as `macro/retry.py`, scoped to this domain while both its callers lived here. It moved out
