@@ -41,7 +41,9 @@ class LongContextTier:
 
 @dataclass(frozen=True)
 class Pricing:
-    """USD per million tokens, as the catalogue states them, with the version each row records."""
+    """USD per million tokens, with the version each row records. The cache-write slots
+    use provider-specific short and long retention rates (5m/1h for Anthropic, 30m/12h for OpenAI).
+    """
 
     pricing_version: str
     input: Decimal
@@ -58,12 +60,12 @@ def cost_usd(usage: Usage, pricing: Pricing) -> Decimal:
     rates: Pricing | LongContextTier = pricing
     if tier is not None and usage.total_input_tokens > tier.above_input_tokens:
         rates = tier
-    cache_write_5m_tokens = usage.cache_write_tokens - usage.cache_write_1h_tokens
+    short_cache_writes = usage.cache_write_tokens - usage.cache_write_1h_tokens
     per_million = (
         usage.input_tokens * rates.input
         + usage.output_tokens * rates.output
         + usage.cache_read_tokens * rates.cache_read
-        + cache_write_5m_tokens * rates.cache_write_5m
+        + short_cache_writes * rates.cache_write_5m
         + usage.cache_write_1h_tokens * rates.cache_write_1h
     )
     return per_million / _PER_MILLION * pricing.residency_multiplier
@@ -81,6 +83,6 @@ def estimate_input_tokens(request: ModelRequest) -> int:
 
 
 def estimate_request_cost(request: ModelRequest, pricing: Pricing) -> Decimal:
-    """The input's cost if none of it were cached: an upper bound for the input side. A long
+    """The estimated input cost at ordinary uncached rates. A long
     estimate is priced at the long-context rates, as `cost_usd` would price the call."""
     return cost_usd(Usage(input_tokens=estimate_input_tokens(request)), pricing)

@@ -355,19 +355,23 @@ def test_openai_catalogue_entry_uses_the_app_cache_and_closes_on_shutdown(
     assert model.client.is_closed()
 
 
-def test_openai_persona_requires_credentials_at_startup(env, monkeypatch):
-    from dataclasses import replace
+@pytest.mark.parametrize("key", [None, "", "  "])
+def test_openai_models_are_unavailable_without_credentials(env, monkeypatch, key):
+    if key is None:
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_API_KEY", key)
+    app = create_app(load_settings(), pool=FakePool())
+    assert app.state.chat.unavailable_models == frozenset(
+        {
+            "openai:gpt-6-luna",
+            "openai:gpt-6.1-terra",
+            "openai:gpt-6.2-sol",
+        }
+    )
 
-    from agent.api import app as app_module
-    from agent.models.catalogue import load_catalogue
 
-    settings = load_settings()
-    catalogue = load_catalogue(settings.model_catalogue)
-    entry = replace(catalogue.default, id="openai:test", adapter="openai", provider="openai")
-    catalogue = replace(catalogue, entries={**catalogue.entries, entry.id: entry})
-    spec = app_module.pedro_spec()
-    spec = replace(spec, model_policy=replace(spec.model_policy, models=(entry.id,)))
-    monkeypatch.setattr(app_module, "pedro_spec", lambda: spec)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    with pytest.raises(SettingsError, match="OPENAI_API_KEY.*openai:test"):
-        create_app(settings, pool=FakePool(), catalogue=catalogue)
+def test_openai_models_are_available_with_credentials(env, monkeypatch, fake_provider_key):
+    monkeypatch.setenv("OPENAI_API_KEY", fake_provider_key)
+    app = create_app(load_settings(), pool=FakePool())
+    assert not app.state.chat.unavailable_models

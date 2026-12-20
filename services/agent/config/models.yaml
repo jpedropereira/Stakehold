@@ -2,13 +2,14 @@
 # See docs/architecture.md, "Provider abstraction". Loaded by agent.models.catalogue.
 #
 # Prices are USD per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing
-# as read on 2026-11-30. Any price change bumps pricing_version: every model_calls row snapshots it,
+# as read on 2026-11-30, and https://developers.openai.com/api/docs/pricing
+# as read on 2026-12-19. Any price change bumps pricing_version: every model_calls row snapshots it,
 # so past cost is never recomputed from new prices (.claude/rules/consumption.md).
 #
 # default_max_output_tokens caps a call that sets no output limit, at the loop's per-turn output
 # budget (LoopPolicy.max_output_tokens), so one call can't spend far past the turn's cost budget.
 
-pricing_version: anthropic-2026-11-30
+pricing_version: "2026-12-19"
 default: anthropic:claude-haiku-5-5
 
 models:
@@ -67,4 +68,76 @@ models:
       cache_read: "0.20"
       cache_write_5m: "5"
       cache_write_1h: "8"
+    default_max_output_tokens: 8000
+
+  # The legacy cache-write field names are short/long retention price slots.
+  # OpenAI bills 30-minute and 12-hour writes, respectively.
+  - id: openai:gpt-6-luna
+    adapter: openai
+    provider: openai
+    model_name: gpt-6-luna
+    residency: cloud
+    capabilities: &gpt_6
+      tool_calling: true
+      parallel_tool_calls: true
+      streaming: true
+      context_window: 1050000
+      max_output_tokens: 128000
+      prompt_caching: true
+      reasoning: true
+    pricing:
+      input: "0.10"
+      output: "0.50"
+      cache_read: "0.01"
+      cache_write_5m: "0.125"
+      cache_write_1h: "0.25"
+      long_context:
+        above_input_tokens: 272000
+        input: "0.20"
+        output: "0.75"
+        cache_read: "0.02"
+        cache_write_5m: "0.25"
+        cache_write_1h: "0.50"
+    default_max_output_tokens: 8000
+
+  - id: openai:gpt-6.1-terra
+    adapter: openai
+    provider: openai
+    model_name: gpt-6.1-terra
+    residency: cloud
+    capabilities: *gpt_6
+    pricing:
+      input: "1"
+      output: "5"
+      cache_read: "0.05"
+      cache_write_5m: "1.25"
+      cache_write_1h: "2.50"
+      long_context:
+        above_input_tokens: 272000
+        input: "2"
+        output: "7.50"
+        cache_read: "0.10"
+        cache_write_5m: "2.50"
+        cache_write_1h: "5"
+    default_max_output_tokens: 8000
+
+  - id: openai:gpt-6.2-sol
+    adapter: openai
+    provider: openai
+    model_name: gpt-6.2-sol
+    residency: cloud
+    capabilities: *gpt_6
+    pricing:
+      input: "2"
+      output: "10"
+      cache_read: "0.10"
+      cache_write_5m: "2.50"
+      cache_write_1h: "5"
+      long_context:
+        above_input_tokens: 272000
+        input: "4"
+        output: "15"
+        cache_read: "0.20"
+        cache_write_5m: "5"
+        cache_write_1h: "10"
     default_max_output_tokens: 8000

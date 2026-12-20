@@ -161,6 +161,7 @@ class OpenAIChatModel:
             "model": self.model_name,
             "input": list(_input_items(request, self.model_name)),
             "store": False,
+            "service_tier": "default",
             "max_output_tokens": min(
                 request.sampling.max_output_tokens or self._output_limit,
                 self.capabilities.max_output_tokens,
@@ -283,10 +284,17 @@ class _Attempt:
         usage = response.usage
         if usage is None:
             return False
-        cached = usage.input_tokens_details.cached_tokens
+        details = usage.input_tokens_details
+        cached = details.cached_tokens
+        # Earlier Responses models and recordings may lack cache-write usage.
+        writes = getattr(details, "cache_write_tokens", 0) or 0
+        write_details = getattr(details, "cache_write_tokens_details", None)
+        long_writes = 0 if write_details is None else write_details.ttl_12h_tokens
         self.usage = Usage(
-            input_tokens=usage.input_tokens - cached,
+            input_tokens=usage.input_tokens - cached - writes,
             cache_read_tokens=cached,
+            cache_write_tokens=writes,
+            cache_write_1h_tokens=long_writes,
             output_tokens=usage.output_tokens,
         )
         return True

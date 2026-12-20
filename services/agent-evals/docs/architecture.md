@@ -845,8 +845,10 @@ voice better?
   smoke test uses a stand-in with the PD-14 tools. The CLI looks a persona up by name in
   `personas.py`, which holds `pedro`, built by `agent`'s own `pedro_spec`, so a run measures the
   prompt, tools and model policy that ship. A persona's model policy applies in evals too:
-  Pedro runs on `anthropic:claude-haiku-5-5` and also lists `anthropic:claude-sonnet-5-5`, and
-  `agent-evals run` refuses any other model before building it.
+  Pedro defaults to `anthropic:claude-haiku-5-5` and allows Sonnet, Opus, GPT-6 Luna, GPT-6.1 Terra
+  and GPT-6.2 Sol. `agent-evals run` refuses models outside that policy before building them.
+  The Phoenix launcher creates the selected provider's SDK client and uses the separate
+  Anthropic client for the voice judge when needed; its settings file accepts `openai_api_key`.
 
   **`--off-policy-model`** is the deliberate way past that, for a cheap check or a comparison.
   `run_suite` narrows the spec's policy to the chosen model for that run only, and the run's

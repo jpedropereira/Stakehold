@@ -85,3 +85,16 @@ cases:
     stale_figures:
     - '23120.00'
     - '15600.00'
+
+# Exercise a tool continuation and a contextual follow-up on each supported provider.
+- name: return_and_risk_followup
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How has my portfolio performed since I started investing?
+    - And how risky has it been over that period?
+  metadata:
+    required_tools:
+    - get_performance
+    - get_risk
+    required_tools_ok: true

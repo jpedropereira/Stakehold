@@ -124,7 +124,7 @@ The Git worktree administrative directory holds its installation ID. Stack owner
 recorded in Docker resource labels. Port blocks use 24000–27999 to stay below the default
 ephemeral ranges on the supported hosts. The state root stores only disposable runtime credentials
 and private browser artifacts. Keep real development credentials outside worktrees.
-`start --live-provider` explicitly loads `ANTHROPIC_API_KEY` from the private JSON file at
+`start --live-provider` explicitly loads `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or both from the private JSON file at
 `STAKEHOLD_WORKTREE_PROVIDER_FILE`. The user creates and rotates that file. Stop and start
 with the same flag to apply a rotation. `start --ingestion` adds worktree-local Airflow services
 with DAGs initially paused. The default stack runs without live ingestion or a model key.

@@ -147,6 +147,7 @@ services:
     environment:
       <<: *agent-env
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
     depends_on:
       agent-init: {condition: service_completed_successfully}
       portfolio-api: {condition: service_healthy}

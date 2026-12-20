@@ -267,7 +267,9 @@ as a `run_failed` reason, the state names the reason.
   - The screen, not the panel, says exactly what leaves the deployment
     (`architecture.md`, "Consent and model routing").
 - **On a turn.** A `consent_required` or `no_permitted_model` event renders the same block in the
-  log. Consent can change between loading the panel and sending.
+  log. Consent can change between loading the panel and sending. A `provider_consent_required`
+  event asks the user to confirm the new consent text for OpenAI; `model_unavailable` links to
+  the model picker. Both render the same way on reload.
 - **The on-load check** (PD-26) reads `agent`'s `GET /consent` with the panel's own token. With
   `off`, the block takes the place of the composer, the suggestions, the greeting and New chat;
   earlier messages stay. If the last message already ends in the block, it isn't shown twice. If

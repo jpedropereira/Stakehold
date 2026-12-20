@@ -9,6 +9,8 @@ import pytest
 from web.agent_client.base import (
     BudgetExceeded,
     ConsentRequired,
+    ModelUnavailable,
+    ProviderConsentRequired,
     RunCompleted,
     RunFailed,
     RunStarted,
@@ -307,3 +309,22 @@ def test_encode_normalises_carriage_returns():
 
 def test_encode_an_empty_fragment_still_sends_one_data_line():
     assert encode("status", "") == "event: status\ndata: \n\n"
+
+
+@pytest.mark.parametrize(
+    ("event", "kind", "announcement"),
+    [
+        (ModelUnavailable(), "model_unavailable", "Your chosen model is unavailable."),
+        (
+            ProviderConsentRequired(),
+            "provider_consent_required",
+            "Confirm AI processing for OpenAI.",
+        ),
+    ],
+)
+async def test_model_refusals_end_and_announce(event, kind, announcement):
+    assert await _run(_events(event)) == [
+        ("status", "S[]"),
+        ("done", f"D[|{kind}|whole]"),
+        ("announce", announcement),
+    ]

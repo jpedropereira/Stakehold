@@ -64,7 +64,10 @@ def test_phoenix_preflight_refuses_invalid_key_before_model(monkeypatch, capsys)
     assert "private-model-key" not in error
 
 
-def test_run_saves_redacted_bundle_when_trace_upload_fails(monkeypatch, tmp_path, capsys, caplog):
+@pytest.mark.parametrize("provider", ["anthropic", "openai"])
+def test_run_saves_redacted_bundle_when_trace_upload_fails(
+    monkeypatch, tmp_path, capsys, caplog, provider
+):
     import base64
 
     import httpx
@@ -74,20 +77,27 @@ def test_run_saves_redacted_bundle_when_trace_upload_fails(monkeypatch, tmp_path
         ExportTraceServiceRequest,
     )
 
-    settings = Settings("http://phoenix.test", "mock-px-private-value", "mock-model-private-value")
+    settings = Settings(
+        "http://phoenix.test",
+        "mock-px-private-value",
+        "mock-model-private-value" if provider == "anthropic" else None,
+        "mock-openai-private-value" if provider == "openai" else None,
+    )
+    model_key = settings.anthropic_key or settings.openai_key
     monkeypatch.setattr(Settings, "load", lambda **kwargs: settings)
     factories = []
 
     def make_model(_entry, *, client):
-        assert client.api_key == settings.anthropic_key
+        assert client.api_key == model_key
+        assert _entry.adapter == provider
         factories.append(client)
-        return ScriptedChatModel([answer(f"Echo {settings.anthropic_key}.")] * 20)
+        return ScriptedChatModel([answer(f"Echo {model_key}.")] * 20)
 
     monkeypatch.setattr("agent.models.adapters.build_chat_model", make_model)
 
     def serve(request):
         assert request.headers["authorization"] == "Bearer mock-px-private-value"
-        assert settings.anthropic_key.encode() not in request.content
+        assert model_key.encode() not in request.content
         if request.url.path == "/v1/datasets":
             return httpx.Response(200, json={"data": []})
         if request.url.path == "/v1/datasets/upload":
@@ -118,7 +128,10 @@ def test_run_saves_redacted_bundle_when_trace_upload_fails(monkeypatch, tmp_path
         "phoenix_client",
         lambda settings: client(settings, transport=httpx.MockTransport(serve)),
     )
-    assert main(["run", "--phoenix", "--out", str(tmp_path)]) == 1
+    args = ["run", "--phoenix", "--out", str(tmp_path)]
+    if provider == "openai":
+        args += ["--model", "openai:gpt-6-luna"]
+    assert main(args) == 1
     (run_dir,) = tmp_path.iterdir()
     assert (run_dir / "summary.md").exists()
     bundle = json.loads((run_dir / phoenix.BUNDLE).read_text())
@@ -131,7 +144,24 @@ def test_run_saves_redacted_bundle_when_trace_upload_fails(monkeypatch, tmp_path
     assert len(factories) == 1
     captured = capsys.readouterr()
     assert "agent-evals publish" in captured.err
-    for secret in (settings.phoenix_key, settings.anthropic_key):
+    for secret in (settings.phoenix_key, model_key):
         assert secret not in captured.err + captured.out + caplog.text
         assert secret.encode() not in payload.SerializeToString()
         assert all(secret not in path.read_text() for path in run_dir.iterdir())
+
+
+def test_openai_phoenix_settings_require_only_selected_provider_and_judge(tmp_path):
+    path = tmp_path / "evals.json"
+    path.write_text(
+        json.dumps(
+            {
+                "phoenix_api_key": "fake-phoenix",  # pragma: allowlist secret
+                "openai_api_key": "fake-openai",  # pragma: allowlist secret
+            }
+        )
+    )
+    settings = Settings.load(path, running=True, provider="openai")
+    assert settings.openai_key == "fake-openai"
+    assert settings.anthropic_key is None
+    with pytest.raises(PhoenixError, match="anthropic_api_key"):
+        Settings.load(path, running=True, provider="openai", anthropic_judge=True)

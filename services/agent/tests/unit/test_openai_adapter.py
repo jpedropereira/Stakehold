@@ -195,6 +195,7 @@ async def test_plain_answer_and_request(exchanges):
     ]
     sent = requests[0]
     assert sent["stream"] is True and sent["store"] is False
+    assert sent["service_tier"] == "default"
     assert "previous_response_id" not in sent
     assert sent["include"] == ["reasoning.encrypted_content"]
     assert sent["instructions"] == "Read only.\n\nUse labelled data."
@@ -612,3 +613,15 @@ async def test_unanswered_replayed_call_and_unwrapped_error_are_marked(exchanges
     ]
     assert results[0].startswith("Tool call failed.\n")
     assert results[1] == "Tool call failed.\nNo figures available."
+
+
+async def test_cache_write_usage_is_counted_once(exchanges):
+    build, _, responses, _ = exchanges
+    completed = terminal()
+    details = completed["response"]["usage"]["input_tokens_details"]
+    details.update(
+        cache_write_tokens=4, cache_write_tokens_details={"ttl_30m_tokens": 3, "ttl_12h_tokens": 1}
+    )
+    responses.append(sse(delta("Answer."), completed))
+    events = [event async for event in build().stream(REQUEST)]
+    assert events[-1] == UsageReport(1, AttemptStatus.OK, Usage(1, 9, 10, 4, 1))

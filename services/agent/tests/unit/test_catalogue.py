@@ -14,11 +14,15 @@ from agent.models.catalogue import (
     load_catalogue,
     parse_catalogue,
 )
-from agent.models.pricing import LongContextTier, Pricing
+from agent.models.pricing import LongContextTier, Pricing, cost_usd
+from agent.models.types import Usage
 
 SONNET = "anthropic:claude-sonnet-5-5"
 HAIKU = "anthropic:claude-haiku-5-5"
 OPUS = "anthropic:claude-opus-5-5"
+LUNA = "openai:gpt-6-luna"
+TERRA = "openai:gpt-6.1-terra"
+SOL = "openai:gpt-6.2-sol"
 
 
 @pytest.fixture(scope="module")
@@ -26,8 +30,8 @@ def shipped():
     return load_catalogue(DEFAULT_CATALOGUE_PATH)
 
 
-def test_the_shipped_catalogue_lists_the_three_anthropic_models(shipped):
-    assert set(shipped.ids) == {SONNET, HAIKU, OPUS}
+def test_the_shipped_catalogue_lists_the_six_models(shipped):
+    assert set(shipped.ids) == {SONNET, HAIKU, OPUS, LUNA, TERRA, SOL}
 
 
 def test_the_default_model_is_haiku(shipped):
@@ -294,3 +298,47 @@ def test_openai_effort_requires_reasoning_capability():
     entry = _entry("openai:test", adapter="openai", provider="openai", options={"effort": "low"})
     with pytest.raises(CatalogueError, match=r"openai:test.*effort.*reasoning"):
         parse_catalogue(_config(default=entry["id"], models=[entry]))
+
+
+@pytest.mark.parametrize(
+    ("model_id", "short", "long"),
+    [
+        (LUNA, ("0.10", "0.50", "0.01", "0.125", "0.25"), ("0.20", "0.75", "0.02", "0.25", "0.50")),
+        (TERRA, ("1", "5", "0.05", "1.25", "2.50"), ("2", "7.50", "0.10", "2.50", "5")),
+        (SOL, ("2", "10", "0.10", "2.50", "5"), ("4", "15", "0.20", "5", "10")),
+    ],
+)
+def test_openai_models_have_verified_standard_rates_and_capabilities(
+    shipped, model_id, short, long
+):
+    entry = shipped.get(model_id)
+    assert entry.adapter == entry.provider == "openai"
+    assert entry.model_name == model_id.removeprefix("openai:")
+    assert entry.residency == Residency.CLOUD
+    assert entry.capabilities.context_window == 1_050_000
+    assert entry.capabilities.max_output_tokens == 128_000
+    assert entry.capabilities.tool_calling and entry.capabilities.parallel_tool_calls
+    assert (
+        entry.capabilities.streaming
+        and entry.capabilities.reasoning
+        and entry.capabilities.prompt_caching
+    )
+    assert entry.default_max_output_tokens == 8000
+    assert entry.pricing.pricing_version == "2026-12-19"
+    assert (
+        entry.pricing.input,
+        entry.pricing.output,
+        entry.pricing.cache_read,
+        entry.pricing.cache_write_5m,
+        entry.pricing.cache_write_1h,
+    ) == tuple(map(Decimal, short))
+    assert entry.pricing.long_context == LongContextTier(272000, *map(Decimal, long))
+
+
+def test_openai_long_context_includes_cached_input_and_prices_the_whole_call(shipped):
+    pricing = shipped.get(SOL).pricing
+    # 272,000 total input: 2k ordinary + 250k read + 10k short + 10k long writes.
+    short = Usage(2000, 1000, 250000, 20000, 10000)
+    long = Usage(2001, 1000, 250000, 20000, 10000)
+    assert cost_usd(short, pricing) == Decimal("0.114")
+    assert cost_usd(long, pricing) == Decimal("0.223004")

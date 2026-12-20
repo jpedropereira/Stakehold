@@ -11,7 +11,9 @@ import pytest
 from web.agent_client.base import (
     BudgetExceeded,
     ConsentRequired,
+    ModelUnavailable,
     NoPermittedModel,
+    ProviderConsentRequired,
     RunCompleted,
     RunFailed,
     RunStarted,
@@ -282,6 +284,8 @@ async def test_stream_parses_every_event_agent_sends():
         (_frame("run_failed", reason="provider_unavailable"), RunFailed("provider_unavailable")),
         (_frame("consent_required"), ConsentRequired()),
         (_frame("no_permitted_model", policy="local_only"), NoPermittedModel("local_only")),
+        (_frame("model_unavailable"), ModelUnavailable()),
+        (_frame("provider_consent_required"), ProviderConsentRequired()),
         (_frame("run_completed", usage={}, cost_usd="0"), RunCompleted(incomplete=False)),
     ],
 )

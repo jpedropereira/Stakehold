@@ -19,8 +19,9 @@ Every row has these, NOT NULL, with 0 when the provider lacks the concept:
 - `cache_read_tokens`;
 - `cache_write_tokens`.
 
-A fifth, `cache_write_1h_tokens`, is the part of `cache_write_tokens` written with the 1-hour TTL,
-since it's priced differently from a 5-minute write. It's a subset, not a fifth kind, so SUMs over
+A fifth, `cache_write_1h_tokens`, is the part of `cache_write_tokens` written with the longer retention,
+1 hour for Anthropic and 12 hours for OpenAI, since it is priced differently from the short retention
+(5 minutes or 30 minutes respectively). It's a subset, not a fifth kind, so SUMs over
 the four stay right.
 
 They are `agent`'s own provider-neutral fields, filled by the adapter from the `usage` event on the

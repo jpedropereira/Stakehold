@@ -27,6 +27,10 @@
   <p class="pedro-note">Pedro reached his limit for one answer. A narrower question can go further.</p>
   {%- elif ending.kind == "running" %}
   <p class="pedro-note">Pedro is still answering this in another tab. Reload to see the rest.</p>
+  {%- elif ending.kind == "model_unavailable" %}
+  {% call banner("warning") %}<strong>Your chosen model is unavailable.</strong> <a href="{{ consent_url }}#pedro-model">Choose another model in settings</a>.{% endcall %}
+  {%- elif ending.kind == "provider_consent_required" %}
+  {% call banner("warning") %}<strong>Confirm AI processing for OpenAI.</strong> <a href="{{ consent_url }}">Review and save your consent in settings</a>.{% endcall %}
   {%- elif ending.kind == "provider" %}
   {% call banner("error") %}<strong>The AI model provider isn't answering.</strong> Pedro couldn't finish this answer. Send it again, or ask something else.{% endcall %}
   {%- elif ending.kind == "failed" %}

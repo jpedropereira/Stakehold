@@ -70,6 +70,7 @@ class FakeAgentClient:
         self.saved: list[tuple] = []
         self.preferred_model_id = None
         self.model_saved: list[tuple] = []
+        self.model_options = MODEL_OPTIONS
         self.model_read_error = None
         self.model_write_error = None
         self.language = "en"
@@ -102,7 +103,7 @@ class FakeAgentClient:
     async def get_model_preference(self, *, token):
         if self.model_read_error:
             raise self.model_read_error
-        return ModelPreferenceState(self.preferred_model_id, HAIKU, MODEL_OPTIONS)
+        return ModelPreferenceState(self.preferred_model_id, HAIKU, self.model_options)
 
     async def set_model_preference(self, *, token, model_id):
         self.model_saved.append((token, model_id))
@@ -111,7 +112,7 @@ class FakeAgentClient:
         self.preferred_model_id = model_id
         if self.model_write_error:
             raise self.model_write_error
-        return ModelPreferenceState(model_id, HAIKU, MODEL_OPTIONS)
+        return ModelPreferenceState(model_id, HAIKU, self.model_options)
 
 
 def _settings(**overrides) -> Settings:
@@ -482,10 +483,10 @@ def test_the_consent_text_is_pinned_to_its_version():
     text = (_TEMPLATES / "partials" / "_consent_text.html").read_bytes()
 
     assert (settings_page.CONSENT_TEXT_VERSION, hashlib.sha256(text).hexdigest()) == (
-        "consent-v1",
+        "consent-v2",
         # A content hash, not a secret.
         # pragma: allowlist nextline secret
-        "57eef10e3705a32010e08e3f738f894ed167eb661b10095bbce47828e6867a8c",
+        "8ce2fed4b7d8c59e22e135bbc1d8c5e3c0fc05134e6e82a4b139de6fc2a45979",
     )
 
 
@@ -580,3 +581,27 @@ def test_language_save_recovers_a_lost_response(client, fake_agent):
     )
     assert response.status_code == 303
     assert fake_agent.language == "pt"
+
+
+def test_openai_models_are_named_and_legacy_consent_is_explained(client, fake_agent):
+    fake_agent.model_options += (
+        ModelOption("openai:gpt-6-luna", Decimal("0.10"), Decimal("0.50")),
+        ModelOption("openai:gpt-6.1-terra", Decimal("1"), Decimal("5")),
+        ModelOption("openai:gpt-6.2-sol", Decimal("2"), Decimal("10")),
+    )
+    fake_agent.preferred_model_id = "openai:gpt-6.1-terra"
+    fake_agent.state = ConsentState(
+        "cloud_allowed", "consent-v1", datetime(2026, 12, 1, tzinfo=UTC)
+    )
+    html = client.get("/settings/pedro").text
+    assert "GPT-6 Luna" in html and "GPT-6.1 Terra" in html and "GPT-6.2 Sol" in html
+    assert "OpenAI" in html and "Confirm AI processing" in html
+    assert 'value="openai:gpt-6.1-terra" checked' in html
+
+
+def test_saved_unavailable_model_is_explained_and_can_be_reset(client, fake_agent):
+    fake_agent.preferred_model_id = "openai:gpt-6.2-sol"
+    html = client.get("/settings/pedro").text
+    assert "GPT-6.2 Sol is unavailable" in _text(html)
+    assert 'value="openai:gpt-6.2-sol"' not in html
+    assert _save_model(client, "default").status_code == 303

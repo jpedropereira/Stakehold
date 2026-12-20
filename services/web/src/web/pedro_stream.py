@@ -62,6 +62,10 @@ def announcement(ending: Ending) -> str:
     answer itself, which the user then reads in the log."""
     if ending.kind == "consent":
         return "Pedro is off."
+    if ending.kind == "model_unavailable":
+        return "Your chosen model is unavailable."
+    if ending.kind == "provider_consent_required":
+        return "Confirm AI processing for OpenAI."
     if ending.kind == "provider":
         return "The AI model provider isn't answering."
     if ending.kind == "failed":

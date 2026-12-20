@@ -36,13 +36,16 @@ _MODEL_NAMES = {
     "anthropic:claude-haiku-5-5": "Haiku 5.5",
     "anthropic:claude-sonnet-5-5": "Sonnet 5.5",
     "anthropic:claude-opus-5-5": "Opus 5.5",
+    "openai:gpt-6-luna": "GPT-6 Luna",
+    "openai:gpt-6.1-terra": "GPT-6.1 Terra",
+    "openai:gpt-6.2-sol": "GPT-6.2 Sol",
 }
 
 # The version of templates/partials/_consent_text.html, stored by agent with each choice
 # (consent_changes.text_version). The form posts it back, so a choice made on a page opened before
 # the text changed is refused rather than recorded under words the user never saw. Bump it
 # whenever that text changes; a test pins the two.
-CONSENT_TEXT_VERSION = "consent-v1"
+CONSENT_TEXT_VERSION = "consent-v2"
 
 # What this page offers. agent also accepts `local_only`, which waits for a local model.
 OFFERED = ("off", "cloud_allowed")

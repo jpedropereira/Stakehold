@@ -623,3 +623,21 @@ def test_the_committed_voice_suite_runs_end_to_end_with_a_fake_judge(
     voice = {n: g for n, g in result.summary.graders.items() if n.startswith("voice_")}
     assert len(voice) == 5
     assert all(g.applicable == g.passed == len(dataset.cases) for g in voice.values())
+
+
+@pytest.mark.parametrize(
+    "model_id", ["openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol"]
+)
+def test_openai_models_are_on_pedros_eval_policy(spec, tmp_path, model_id):
+    from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, load_catalogue
+
+    entry = load_catalogue(DEFAULT_CATALOGUE_PATH).get(model_id)
+    report = run(
+        suite(("a", "Hi")),
+        spec,
+        entry.model_ref,
+        lambda _inputs: ScriptedChatModel([answer("Hello.")]),
+        tmp_path,
+    )
+    assert not report.metadata.off_policy_model
+    assert report.summary.errored == 0

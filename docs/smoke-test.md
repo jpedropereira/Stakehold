@@ -87,9 +87,10 @@ values across the two sides:
 - `AGENT_POSTGRES_USER` must be `agent` and `AGENT_CROSS_USER_POSTGRES_USER` must be
   `agent_cross_user`: `agent db init` refuses any other name
   ([`agent`'s schema](../services/agent/docs/schema.md)).
-- `ANTHROPIC_API_KEY` must hold a real key for Pedro to answer. Without it the stack still comes up
-  and every page works, but each question ends with "The AI model provider isn't answering". Each
-  question asked with it costs money.
+- `ANTHROPIC_API_KEY` enables calls to Pedro's Claude models, including his default Haiku.
+  `OPENAI_API_KEY` is optional and enables the Luna, Terra and Sol choices in Settings. Without
+  either key the stack still comes up and every page works. Questions sent to a configured
+  provider cost money.
 
 `web` needs no agent URL in its `.env`: the overlay sets `WEB_AGENT_API_URL`. If
 `WEB_AGENT_INTERNAL_SECRET` is left unset, `web` runs with Pedro unavailable.

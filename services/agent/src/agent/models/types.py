@@ -142,7 +142,8 @@ class Usage:
 
     `input_tokens` is *uncached* input, as Anthropic counts it, because each of the four counts
     has its own price. `cache_write_1h_tokens` is the part of `cache_write_tokens` written with the
-    1-hour TTL: a subset, not a fifth kind (docs/observability.md, "Token accounting").
+    longer retention (Anthropic 1 hour, OpenAI 12 hours): a subset, not a fifth kind
+    (docs/observability.md, "Token accounting").
     """
 
     input_tokens: int = 0

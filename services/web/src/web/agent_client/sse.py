@@ -17,7 +17,9 @@ from web.agent_client.base import (
     AgentEvent,
     BudgetExceeded,
     ConsentRequired,
+    ModelUnavailable,
     NoPermittedModel,
+    ProviderConsentRequired,
     RunCompleted,
     RunFailed,
     RunStarted,
@@ -76,6 +78,8 @@ _PARSERS = {
     "run_failed": lambda b: RunFailed(reason=_field(b, "reason", str)),
     "consent_required": lambda b: ConsentRequired(),
     "no_permitted_model": lambda b: NoPermittedModel(policy=_field(b, "policy", str)),
+    "model_unavailable": lambda b: ModelUnavailable(),
+    "provider_consent_required": lambda b: ProviderConsentRequired(),
 }
 
 

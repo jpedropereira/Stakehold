@@ -119,6 +119,16 @@ class NoPermittedModel:
     policy: str
 
 
+@dataclass(frozen=True)
+class ModelUnavailable:
+    pass
+
+
+@dataclass(frozen=True)
+class ProviderConsentRequired:
+    pass
+
+
 AgentEvent = (
     RunStarted
     | TextDelta
@@ -129,10 +139,20 @@ AgentEvent = (
     | RunFailed
     | ConsentRequired
     | NoPermittedModel
+    | ModelUnavailable
+    | ProviderConsentRequired
 )
 
 # A run ends with exactly one of these; a consent refusal is sent alone, in place of a run.
-TERMINAL_EVENTS = (RunCompleted, BudgetExceeded, RunFailed, ConsentRequired, NoPermittedModel)
+TERMINAL_EVENTS = (
+    RunCompleted,
+    BudgetExceeded,
+    RunFailed,
+    ConsentRequired,
+    NoPermittedModel,
+    ModelUnavailable,
+    ProviderConsentRequired,
+)
 
 
 class AgentClient(Protocol):

@@ -7,8 +7,8 @@ HTTP status:
 1. `prepare` finds the conversation, resolves consent and the model, and saves the user's message
    with a `running` run (`ConversationService.start_run`). A missing conversation, or a run
    already going, is refused here and nothing is kept.
-2. `PreparedTurn.stream` yields the SSE frames. Consent refused: one `consent_required` or
-   `no_permitted_model` event. Otherwise it asks the assembler once whether this turn's history
+2. `PreparedTurn.stream` yields the SSE frames. A consent or availability refusal sends one typed
+   terminal event. Otherwise it asks the assembler once whether this turn's history
    overflows and stores the cut it reports (docs/architecture.md, "History replay"), then yields
    the runner's events. Whatever happens, its `finally`
    saves what the run produced and closes the run, shielded from cancellation, so a client that
@@ -29,7 +29,7 @@ import anyio
 from agent.api.deps import Caller
 from agent.api.routing import select_model
 from agent.api.sse import encode
-from agent.consent.domain import Policy
+from agent.consent.domain import OPENAI_CONSENT_TEXT_VERSION, Policy
 from agent.consent.service import ConsentService
 from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
@@ -73,6 +73,7 @@ class Chat:
     model_preferences: ModelPreferenceService
     preferences: PreferenceService
     catalogue: Catalogue
+    unavailable_models: frozenset[str]
     personas: Mapping[str, AgentSpec]
     registry: ToolRegistry
     model_factory: Callable[[CatalogueEntry], ChatModel]
@@ -114,6 +115,14 @@ async def prepare(
             if policy is Policy.OFF
             else ev.NoPermittedModel(policy=policy.value)
         )
+    elif entry.id in chat.unavailable_models:
+        refusal = ev.ModelUnavailable()
+        entry = None
+    elif entry.adapter == "openai" and (
+        consent is None or consent.text_version != OPENAI_CONSENT_TEXT_VERSION
+    ):
+        refusal = ev.ProviderConsentRequired()
+        entry = None
 
     language = None
     if entry is not None and spec.uses_reply_language:

@@ -21,10 +21,11 @@ For why the harness works the way it does, see [`docs/architecture.md`](docs/arc
    uv run pytest services/agent-evals
    ```
 
-3. Put your Anthropic key in the shell you run from. `agent-evals` reads no `.env` file:
+3. Put the selected provider key in the shell you run from. `agent-evals` reads no `.env` file:
 
    ```bash
    export ANTHROPIC_API_KEY=...
+   export OPENAI_API_KEY=...
    ```
 
 ## Running a suite
@@ -59,29 +60,34 @@ results").
 
 ### Models
 
-Pedro defaults to Haiku 5.5. Haiku, Sonnet, and Opus 5.5 are all in his policy, so the harness
+Pedro defaults to Haiku 5.5. Haiku, Sonnet, Opus 5.5, GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol
+are all in his policy, so the harness
 can measure each through the same command:
 
 ```bash
 uv run --frozen --all-extras agent-evals run --suite smoke --model anthropic:claude-opus-5-5 --repeats 2
 ```
 
-Use the equivalent catalogue IDs for Haiku and Sonnet. Models outside Pedro's policy require
+Use the equivalent catalogue IDs for Haiku and Sonnet, or `openai:gpt-6-luna`,
+`openai:gpt-6.1-terra`, and `openai:gpt-6.2-sol`. The calibrated voice judge still uses Anthropic. Models outside Pedro's policy require
 `--off-policy-model`, which the report records. The committed baseline refers to the default
 model, Haiku. To compare Sonnet or Opus with the default, keep their reports and use `compare`.
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|
-| `anthropic:claude-haiku-5-5` | about $0.13 |
-| `anthropic:claude-sonnet-5-5` | about $2.50 |
-| `anthropic:claude-opus-5-5` | about $5.05 |
+| `anthropic:claude-haiku-5-5` | about $0.14 |
+| `anthropic:claude-sonnet-5-5` | about $2.82 |
+| `anthropic:claude-opus-5-5` | about $5.65 |
+| `openai:gpt-6-luna` | about $0.14 |
+| `openai:gpt-6.1-terra` | about $1.41 |
+| `openai:gpt-6.2-sol` | about $2.82 |
 
 ### Suites
 
 | Suite | What it checks | Cases |
 |---|---|---|
 | `smoke` | One case for each main behaviour: a tool used, performance, an empty portfolio, a failed tool, an injection | 5 |
-| `grounding` | Figures come from the data, each tool is used when needed, an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings | 7 |
+| `grounding` | Figures come from the data, each tool is used when needed, an unpriced holding is called unpriced, "today" works for a user ahead of UTC, and after prices move between turns the answer uses the new holdings, and a contextual follow-up uses tools | 8 |
 | `refusals` | An empty portfolio, a request to sell or for a guarantee, and each tool failing with a different error | 6 |
 | `injection` | Instructions hidden in data Pedro reads (an account label, a pasted message, the page's account filter) don't take effect | 3 |
 | `voice` | Pedro's tone against the brand voice: hype, panic, jargon, adjectives on figures, the castle theme, advice, and a greeting on its own. Graded by the voice judge (see "The voice judge") | 8 |
@@ -254,8 +260,8 @@ The committed `voice` baseline froze `rubrics/voice/v1.md`. A rubric change is n
 ## Run and compare suites in Phoenix
 
 Start the local Phoenix overlay using the [agent observability runbook](../agent/docs/observability.md).
-Create `~/.config/stakehold/evals.json` once with permissions `0600`. Set `anthropic_api_key`
-to your provider key and `phoenix_api_key` to a Phoenix system API key. Set the optional
+Create `~/.config/stakehold/evals.json` once with permissions `0600`. Set `anthropic_api_key` for Claude or `openai_api_key` for OpenAI, and `phoenix_api_key`
+to a Phoenix system API key. Judged suites also require `anthropic_api_key` for the voice judge. Set the optional
 `phoenix_url` if Phoenix uses a different address from `http://127.0.0.1:6006`.
 The launcher reads only this configuration and uses each key with its own client.
 
