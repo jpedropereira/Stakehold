@@ -3,10 +3,8 @@ from decimal import Decimal
 
 import pytest
 from data_store import jobs
-from data_store.api.routes import router
+from data_store.api.app import create_app
 from data_store.read_flows import MacroSeriesNotFound
-from data_store.settings import Settings, load_settings
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 SERIES_PATH = "/macro/series/fred/CPIAUCSL"
@@ -112,19 +110,12 @@ def test_a_missing_or_invalid_parameter_is_422(client, query):
 
 @pytest.mark.parametrize("path", ["/macro/series", f"{SERIES_PATH}?{RANGE}"])
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}])
-def test_a_missing_or_wrong_secret_is_401(path, headers):
-    # Not the shared `client`, which bypasses the secret check.
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[load_settings] = lambda: Settings(
-        database_url="postgresql://user:pass@localhost/db",  # pragma: allowlist secret
-        config_path=None,
-        tracked_tickers_path=None,
-        exchange_suffixes_path=None,
-        regimes_csv_path=None,
-        currencies_path=None,
-        macro_regions_path=None,
-        internal_api_secret="s3cret",  # pragma: allowlist secret
+def test_a_missing_or_wrong_secret_is_401(monkeypatch, path, headers):
+    # The real app, not the shared `client`, which bypasses the secret check.
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql://user:pass@localhost/db",  # pragma: allowlist secret
     )
+    monkeypatch.setenv("INTERNAL_API_SECRET", "s3cret")
 
-    assert TestClient(app).get(path, headers=headers).status_code == 401
+    assert TestClient(create_app()).get(path, headers=headers).status_code == 401
