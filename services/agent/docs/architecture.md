@@ -316,9 +316,8 @@ would be testing something other than what ships.
     - `budget_exceeded`: which budget, and the usage and cost so far;
     - `run_failed`: a typed reason, `provider_unavailable` or `error:<type>`.
 
-  Two more terminal events never come from the runner: the driver sends `consent_required` or
-  `no_permitted_model` alone, in place of a run, when the user's consent permits no model (see
-  "Consent and model routing").
+  The driver sends `consent_required`, `no_permitted_model`, `provider_consent_required` or
+  `model_unavailable` alone when a turn cannot start (see "Consent and model routing").
 
   `budget_exceeded` is its own event, not a flag on `run_completed`, so that no driver can mistake
   a capped turn for a normal answer by forgetting to check a field. If the driver closes the event
@@ -482,7 +481,7 @@ every other user's rows, so another user's conversation is a 404, the same as a 
 | `GET /consent` | The user's AI-processing consent in force: `policy`, `text_version`, `set_at`. A user who never chose reads as `{"policy": "off", "text_version": null, "set_at": null}`. Built in PD-26. |
 | `PUT /consent` | Records a choice and returns it. Body: `policy` (`off`, `local_only`, `cloud_allowed`) and `text_version`, the version of the consent text `web` showed, 1 to 50 characters; 422 otherwise. It appends a row to the log; nothing is updated. Needs a `consent:write` token, the one route that does; every other route refuses that token with a 401. Built in PD-26. |
 | `GET /pedro/model-preference` | The caller's `preferred_model_id` (null if unset), `default_model_id`, and `options` in policy order. Each option has its catalogue `id` and standard `input_usd_per_million` and `output_usd_per_million` as decimal strings. Uses the read scope. |
-| `PUT /pedro/model-preference` | Accepts `{"model_id": "<catalogue id>"}` or `{"model_id": null}` to reset. Returns the same shape as GET. Rejects a model outside Pedro's policy with 422. Requires `model_preference:write`. |
+| `PUT /pedro/model-preference` | Accepts `{"model_id": "<catalogue id>"}` or `{"model_id": null}` to reset. Returns the same shape as GET. Rejects a model outside Pedro's policy or unavailable on this deployment with 422. Requires `model_preference:write`. |
 | `GET /health` | The schema check (PD-20, PD-21). Open. |
 
 **A turn has two phases, so every refusal before the stream is an ordinary status**
@@ -499,7 +498,7 @@ cancellation, whatever happened:
 | `budget_exceeded` | completed, `budget_exceeded:<which>` | the steps, plus any text streamed after the last one, marked incomplete |
 | `run_failed` | failed, its reason | the finished steps, plus any partial text, marked incomplete. A run that fails before the runner exists (the model can't be built) still sends `run_started` first, so every run has one shape for `web` |
 | the client went away | failed, `aborted` | the same |
-| `consent_required`, `no_permitted_model` | completed, that outcome | nothing: no model, adapter or prompt hash on the run |
+| `consent_required`, `no_permitted_model`, `provider_consent_required`, `model_unavailable` | completed, that outcome | nothing: no model, adapter or prompt hash on the run |
 
 A failed run leaves the user's message and its failed run visible in `GET /conversations/{id}`,
 and the next message runs normally. If saving fails at the end, it's logged
@@ -607,8 +606,14 @@ operator makes for them.
 - **`api/` resolves model choice.** It combines the persona policy, catalogue, consent and
   preference. Each persistence service owns its own user-scoped transaction. Pedro's preference
   can be set while consent is off and takes effect on the next eligible turn. A retired or
-  ineligible saved model falls back within the permitted list. A provider failure follows the
-  usual failed-run path.
+  consent-ineligible saved model falls back within the permitted list. `OPENAI_API_KEY` controls
+  OpenAI availability at startup and the same availability set filters the preference API. A
+  saved OpenAI choice without a key yields `model_unavailable`, so the user can reset or choose
+  another model. A provider failure follows the usual failed-run path.
+- **Provider-specific consent (PD-43).** The original consent text names Anthropic. A selected
+  OpenAI model requires `cloud_allowed` under `consent-v2`, which discloses both providers.
+  Legacy consent remains valid for Anthropic. A missing confirmation yields
+  `provider_consent_required` before any model or portfolio call; web links to settings.
 - **What leaves the deployment under `cloud_allowed`:** the system prompt, the conversation, the
   page context, and every tool result. The tool results include the figures from the user's
   positions, returns, risk and backtests. Account labels and ticker symbols are in there too. The
@@ -653,7 +658,7 @@ and the hash can't come from different files:
 
 - he preloads `get_holdings` and is offered `get_performance` and `get_risk`;
 - he uses the PD-4 loop defaults;
-- he offers Haiku 5.5, Sonnet 5.5, and Opus 5.5 in that order. Haiku remains the default.
+- he offers Haiku 5.5, Sonnet 5.5, Opus 5.5, GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol in that order. Haiku remains the default.
   Sampling uses its existing defaults, with output capped by the catalogue entry.
 
 The driver resolves consent and the saved preference. The spec supplies the ordered model list.
@@ -940,8 +945,10 @@ fit, nothing older is kept, so there's no gap the model can't see. A history tha
 first user text starts at it, so a request never opens on an orphan tool result. Leaving out that
 orphan prefix isn't a cut: it's left out the same way on every turn, so nothing kept loses its
 reasoning and nothing is stored, and it isn't counted when checking for overflow. Only a start
-past the first turn is a cut. Size is the runner's own token estimate, taken on the messages as
-they're replayed less their labels: each user message carries the preloaded results and the
+past the first turn is a cut. Size uses the runner's own token estimate over the selected adapter's serialized input. The
+adapter resolves replay payloads exactly as it does when sending, so OpenAI's original output
+items count once and another model's discarded reasoning contributes nothing. The estimate
+uses the messages as they're replayed less their labels: each user message carries the preloaded results and the
 `page_context` envelope it goes back with, since holdings copies and a large page context add up
 over a long conversation. Without
 the labels they're a little smaller than what's sent, and the budget leaves headroom for that. The budget is a constructor argument, which the driver derives from the model's context
@@ -1147,7 +1154,7 @@ under row-level security, as in `portfolio`.
 - **Model call:** one per call to a `ChatModel`, retries included, child of a run, written as
   each attempt finishes rather than at the end of the run. It records the
   four token counts (`input`, `output` including thinking, `cache_read`, `cache_write`, each 0 when
-  the provider lacks the concept), the 1-hour-TTL part of `cache_write`, the cost snapshotted from the catalogue's pricing when the call
+  the provider lacks the concept), the longer-retention part of `cache_write` (Anthropic 1-hour or OpenAI 12-hour), the cost snapshotted from the catalogue's pricing when the call
   finished (plus the pricing version used), a status (`ok`, `error`, `aborted`) and its latency.
   Failed and aborted calls are recorded with whatever usage the provider reported, since they can
   still bill. *Why per call, not per run:* a per-run total can't show which step spent the tokens
@@ -1458,7 +1465,10 @@ PD-27 adds `agent` to `scripts/stack.sh` and to the [smoke test](../../../docs/s
     `AGENT_POSTGRES_USER` / `AGENT_POSTGRES_PASSWORD` and `AGENT_CROSS_USER_POSTGRES_USER` /
     `AGENT_CROSS_USER_POSTGRES_PASSWORD`, pointed at `app-postgres:5432`.
   - The Phoenix API key in `OTEL_EXPORTER_OTLP_HEADERS` (built, PD-23), in `.env`: it's the
-    agent's own. Startup checks `OPENAI_API_KEY` when a persona can select an OpenAI entry.
+    agent's own.
+  - Built (PD-43): optional `OPENAI_API_KEY`, read by the SDK. It enables the OpenAI picker
+    options and is inherited from the agent container environment or the host process. The
+    worktree live-provider file may supply either or both provider keys.
   - Phoenix's own secrets (`PHOENIX_SQL_DATABASE_URL`, `PHOENIX_SECRET`,
     `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD`) are not the agent's and never go in its `.env`,
     which is the agent containers' `env_file` and is loaded by every host-run `agent` command.

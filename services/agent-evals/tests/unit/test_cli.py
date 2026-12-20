@@ -572,6 +572,7 @@ def _run_reaching_the_suites(monkeypatch, spec, tmp_path):
 
     monkeypatch.setattr(personas, "PERSONAS", {"pedro": lambda: spec})
     monkeypatch.setattr(adapters, "build_chat_model", lambda _entry: object())
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-test-key")
 
     async def run_suites(*_args, **_kwargs):
         return SimpleNamespace(run_dir=None, summary_path=None, suites=())
@@ -859,3 +860,38 @@ def test_pairwise_refuses_a_comparison_over_the_ceiling(capsys, monkeypatch, tmp
     assert "ceiling" in capsys.readouterr().err
     assert calls == []
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    "model,key_name",
+    [("openai:gpt-6-luna", "OPENAI_API_KEY"), ("anthropic:claude-haiku-5-5", "ANTHROPIC_API_KEY")],
+)
+@pytest.mark.parametrize("key", [None, "", "  "])
+def test_run_refuses_missing_selected_provider_key_before_building_model(
+    monkeypatch, capsys, tmp_path, model, key_name, key
+):
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    if key is None:
+        monkeypatch.delenv(key_name, raising=False)
+    else:
+        monkeypatch.setenv(key_name, key)
+
+    def no_model(*args, **kwargs):
+        pytest.fail("A model must not be built without the selected provider key")
+
+    monkeypatch.setattr("agent.models.adapters.build_chat_model", no_model)
+    assert cli.main(["run", "--suite", "smoke", "--model", model, "--out", str(tmp_path)]) == 1
+    error = capsys.readouterr().err
+    assert error.startswith("agent-evals run:")
+    assert key_name in error and "Traceback" not in error
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_openai_run_only_requires_its_own_key(capsys, monkeypatch, spec, tmp_path):
+    argv = _run_reaching_the_suites(monkeypatch, spec, tmp_path)
+    argv[-1] = "openai:gpt-6-luna"
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-test-key")
+    assert cli.main(argv) == 0
+    assert "tracing off" in capsys.readouterr().err

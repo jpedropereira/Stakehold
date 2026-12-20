@@ -358,7 +358,8 @@ A pydantic-evals `Case` per scenario. Its `inputs` hold:
     (between half the budget and the whole of it), not one re-cut from the whole conversation
     every turn, which would be a sliding window half the budget wide.
 
-  The task and the cost estimate both use it. The estimate stores each answer as a placeholder of
+  The task and the cost estimate both use it, binding the assembler and input-cost estimate to
+  the selected catalogue adapter's serializer. The estimate stores each answer as a placeholder of
   one call's expected output (`PLACEHOLDER_ANSWER` in `cost.py`), since it can't know the real
   one or which tools the run will call, so its history grows and cuts about as a run's does.
   Multi-turn cases are in the free smoke run (`test_smoke_run.py`): `follow_up`, whose second
@@ -879,7 +880,8 @@ voice better?
 - **Cost guard (ours).** A hard cost ceiling per invocation, **$1 by default**, raised for one
   run with `--max-cost`. Sized for a `smoke` run on one model (see "Cost: kept low on purpose"):
   all five suites at 3 repeats are estimated at $0.17 on Haiku, and over the cap on Sonnet. It's checked twice:
-  - **Before starting,** `estimate_cost` prices each turn of each case from the catalogue. It
+  - **Before starting,** the CLI checks the provider credentials, then `estimate_cost` prices each
+    turn of each case from the catalogue. It
     assembles the first request as the run would send it: the system prompt, the world's
     preloaded holdings, the tool specs, the history (earlier answers as placeholders of 800
     tokens each) and the message. That's priced as uncached input, times 3 expected model
@@ -903,8 +905,10 @@ voice better?
   smoke test uses a stand-in with the PD-14 tools. The CLI looks a persona up by name in
   `personas.py`, which holds `pedro`, built by `agent`'s own `pedro_spec`, so a run measures the
   prompt, tools and model policy that ship. A persona's model policy applies in evals too:
-  Pedro runs on `anthropic:claude-haiku-5-5` and also lists `anthropic:claude-sonnet-5-5`, and
-  `agent-evals run` refuses any other model before building it.
+  Pedro defaults to `anthropic:claude-haiku-5-5` and allows Sonnet, Opus, GPT-6 Luna, GPT-6.1 Terra
+  and GPT-6.2 Sol. `agent-evals run` refuses models outside that policy before building them.
+  The Phoenix launcher creates the selected provider's SDK client and uses the separate
+  Anthropic client for the voice judge when needed; its settings file accepts `openai_api_key`.
 
   **`--off-policy-model`** is the deliberate way past that, for a cheap check or a comparison.
   `run_suite` narrows the spec's policy to the chosen model for that run only, and the run's

@@ -8,10 +8,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 router = APIRouter(prefix="/pedro/model-preference")
 
 
+def _models(chat: Chat) -> tuple[str, ...]:
+    return chat.personas["pedro"].model_policy.models or (chat.catalogue.default.id,)
+
+
 def _options(chat: Chat) -> list[ModelOptionOut]:
-    models = chat.personas["pedro"].model_policy.models or (chat.catalogue.default.id,)
+    models = _models(chat)
     options = []
     for model_id in models:
+        if model_id in chat.unavailable_models:
+            continue
         pricing = chat.catalogue.get(model_id).pricing
         options.append(
             ModelOptionOut(
@@ -31,7 +37,7 @@ async def get_preference(
     options = _options(chat)
     return ModelPreferenceOut(
         preferred_model_id=await chat.model_preferences.current(caller.user_id),
-        default_model_id=options[0].id,
+        default_model_id=_models(chat)[0],
         options=options,
     )
 
@@ -48,5 +54,5 @@ async def set_preference(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="unsupported_model")
     await chat.model_preferences.save(caller.user_id, body.model_id)
     return ModelPreferenceOut(
-        preferred_model_id=body.model_id, default_model_id=options[0].id, options=options
+        preferred_model_id=body.model_id, default_model_id=_models(chat)[0], options=options
     )

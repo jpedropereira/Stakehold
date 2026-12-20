@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from agent.models.adapters import anthropic as _anthropic
 from agent.models.adapters import openai as _openai
 from agent.models.port import ChatModel
+from agent.models.types import ModelRequest
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
@@ -48,11 +49,14 @@ def _build_openai(entry: "CatalogueEntry", client: Any = None, **kwargs: Any) ->
 class Adapter:
     options: type[BaseModel]
     build: Callable[..., ChatModel]
+    estimate_input_tokens: Callable[[ModelRequest, str], int]
 
 
 ADAPTERS: Mapping[str, Adapter] = {
-    "anthropic": Adapter(_anthropic.AnthropicOptions, _build_anthropic),
-    "openai": Adapter(_openai.OpenAIOptions, _build_openai),
+    "anthropic": Adapter(
+        _anthropic.AnthropicOptions, _build_anthropic, _anthropic.estimate_input_tokens
+    ),
+    "openai": Adapter(_openai.OpenAIOptions, _build_openai, _openai.estimate_input_tokens),
 }
 
 ADAPTER_OPTIONS: Mapping[str, type[BaseModel]] = {

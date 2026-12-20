@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from agent.context.history import AppendOnlyPolicy
 from agent.context.labelled import LabelledContextAssembler
 from agent.context.types import StoredPreload, ToolOutcome, TurnInput
+from agent.models.binding import ModelRef
 from agent.models.types import Message, Role, TextBlock
 from agent.preferences.language import ReplyLanguage
 from agent.tools.base import ToolContext
@@ -37,8 +38,13 @@ def registry_for(world_id: str, now: datetime | None = None) -> ToolRegistry:
     return ToolRegistry(portfolio_read_tools(load_world(world_id).client(), now=clock))
 
 
-def assembler() -> LabelledContextAssembler:
-    return LabelledContextAssembler(AppendOnlyPolicy(), history_budget_tokens=HISTORY_BUDGET_TOKENS)
+def assembler(model_ref: ModelRef | None = None) -> LabelledContextAssembler:
+    policy = (
+        AppendOnlyPolicy()
+        if model_ref is None
+        else AppendOnlyPolicy(model_ref.estimate_input_tokens)
+    )
+    return LabelledContextAssembler(policy, history_budget_tokens=HISTORY_BUDGET_TOKENS)
 
 
 class EvalConversation:

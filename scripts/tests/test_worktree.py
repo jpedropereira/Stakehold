@@ -352,3 +352,34 @@ def test_plain_start_stops_running_ingestion_services(support, monkeypatch):
     stop = next(args for args in calls if "stop" in args)
     assert stop == ("--profile", "ingestion", "stop", "airflow-scheduler")
     assert calls.index(stop) < next(index for index, args in enumerate(calls) if "up" in args)
+
+
+@pytest.mark.parametrize(
+    "providers",
+    [
+        {"ANTHROPIC_API_KEY": "fake-anthropic"},  # pragma: allowlist secret
+        {"OPENAI_API_KEY": "fake-openai"},  # pragma: allowlist secret
+        {
+            "ANTHROPIC_API_KEY": "fake-anthropic",  # pragma: allowlist secret
+            "OPENAI_API_KEY": "fake-openai",  # pragma: allowlist secret
+        },
+    ],
+)
+def test_worktree_live_provider_accepts_either_or_both(support, monkeypatch, tmp_path, providers):
+    import json
+
+    runtime = object.__new__(support["runtime"].Runtime)
+    runtime.root = tmp_path / "checkout"
+    runtime.port = 24000
+    runtime.identity = "example"
+    runtime.dev = "example-dev"
+    runtime.integration = "example-test"
+    monkeypatch.setattr(runtime, "credentials", lambda: {})
+    provider_file = tmp_path / "provider.json"
+    provider_file.write_text(json.dumps(providers))
+    provider_file.chmod(0o600)
+    monkeypatch.setenv("STAKEHOLD_WORKTREE_PROVIDER_FILE", str(provider_file))
+    _, env = runtime.compose(live=True)
+    assert {key: env[key] for key in providers} == providers
+    _, env = runtime.compose()
+    assert not set(providers) & env.keys()

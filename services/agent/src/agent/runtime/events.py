@@ -112,6 +112,20 @@ class NoPermittedModel:
     policy: str
 
 
+@dataclass(frozen=True)
+class ModelUnavailable:
+    """The selected model is unavailable on this deployment."""
+
+    type: ClassVar[str] = "model_unavailable"
+
+
+@dataclass(frozen=True)
+class ProviderConsentRequired:
+    """The user must confirm the expanded provider consent before the selected model can run."""
+
+    type: ClassVar[str] = "provider_consent_required"
+
+
 AgentEvent = (
     RunStarted
     | TextDelta
@@ -123,6 +137,16 @@ AgentEvent = (
     | RunFailed
     | ConsentRequired
     | NoPermittedModel
+    | ModelUnavailable
+    | ProviderConsentRequired
 )
 
-TERMINAL_EVENTS = (RunCompleted, BudgetExceeded, RunFailed, ConsentRequired, NoPermittedModel)
+TERMINAL_EVENTS = (
+    RunCompleted,
+    BudgetExceeded,
+    RunFailed,
+    ConsentRequired,
+    NoPermittedModel,
+    ModelUnavailable,
+    ProviderConsentRequired,
+)

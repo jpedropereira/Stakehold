@@ -13,8 +13,10 @@ from agent.context.labelled import LabelledContextAssembler
 from agent.conversations.codec import CONTENT_VERSION, decode, encode
 from agent.conversations.transcript import step_messages
 from agent.models.adapters import build_chat_model
+from agent.models.adapters.openai import estimate_input_tokens as estimate_openai_tokens
 from agent.models.catalogue import load_catalogue
 from agent.models.port import ModelCallFailed, ProviderUnavailable
+from agent.models.pricing import estimate_serialized_tokens
 from agent.models.types import (
     AttemptStatus,
     Message,
@@ -195,6 +197,7 @@ async def test_plain_answer_and_request(exchanges):
     ]
     sent = requests[0]
     assert sent["stream"] is True and sent["store"] is False
+    assert sent["service_tier"] == "default"
     assert "previous_response_id" not in sent
     assert sent["include"] == ["reasoning.encrypted_content"]
     assert sent["instructions"] == "Read only.\n\nUse labelled data."
@@ -269,6 +272,12 @@ async def test_ordered_parallel_calls_and_persisted_replay(exchanges):
         responses.append(sse(delta("Done"), terminal()))
         replay = replace(REQUEST, messages=(*REQUEST.messages, history, result))
         assert [event async for event in backend.stream(replay)]
+        wire = requests[-1]
+        # The estimate includes the actual input, including same-model reasoning and original
+        # tool-call items, once. The switched model sees only the reconstructed items.
+        assert estimate_openai_tokens(replay, backend.model_name) == estimate_serialized_tokens(
+            {key: wire[key] for key in ("input", "instructions", "tools")}
+        )
     continuation, stored, switched = (request["input"] for request in requests[1:])
     assert continuation == stored
     assert continuation[1:5] == [REASONING, first, second, message]
@@ -612,3 +621,15 @@ async def test_unanswered_replayed_call_and_unwrapped_error_are_marked(exchanges
     ]
     assert results[0].startswith("Tool call failed.\n")
     assert results[1] == "Tool call failed.\nNo figures available."
+
+
+async def test_cache_write_usage_is_counted_once(exchanges):
+    build, _, responses, _ = exchanges
+    completed = terminal()
+    details = completed["response"]["usage"]["input_tokens_details"]
+    details.update(
+        cache_write_tokens=4, cache_write_tokens_details={"ttl_30m_tokens": 3, "ttl_12h_tokens": 1}
+    )
+    responses.append(sse(delta("Answer."), completed))
+    events = [event async for event in build().stream(REQUEST)]
+    assert events[-1] == UsageReport(1, AttemptStatus.OK, Usage(1, 9, 10, 4, 1))

@@ -61,6 +61,9 @@ def test_pedro_runs_on_haiku_first_and_allows_sonnet_with_the_default_sampling()
         "anthropic:claude-haiku-5-5",
         "anthropic:claude-sonnet-5-5",
         "anthropic:claude-opus-5-5",
+        "openai:gpt-6-luna",
+        "openai:gpt-6.1-terra",
+        "openai:gpt-6.2-sol",
     )
     assert policy.sampling == Sampling()
 

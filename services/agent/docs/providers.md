@@ -33,7 +33,7 @@ are spent. They carry a code and an HTTP status, never the provider's message. A
 **Built (PD-13):** the `anthropic` adapter (`models/adapters/anthropic.py`), the adapter registry
 (`models/adapters/__init__.py`), the catalogue file and its loader (`config/models.yaml`,
 `models/catalogue.py`), and the conformance suite. **Built (PD-42):** the `openai` Responses
-adapter and its synthetic conformance fixtures. PD-43 supplies Pedro's selectable OpenAI models and pricing.
+adapter and its synthetic conformance fixtures. **Built (PD-43):** GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol with Standard pricing.
 The local-runtime adapter is still planned.
 
 **Reasoning blocks (PD-13).** Claude Sonnet 5.5, Haiku 5.5 and Opus 5.5 all think adaptively,
@@ -135,11 +135,11 @@ sends to the context window.
   the runner's cost estimate before a call covers input only.
 
 **OpenAI Responses (PD-42).** The registered `openai` adapter uses the official async SDK and
-the app's lazy model cache. Startup requires `OPENAI_API_KEY` when a persona can select an OpenAI
-entry. The adapter reads the key from the process environment when it builds a client. The app
+the app's lazy model cache. `OPENAI_API_KEY` enables the OpenAI options at startup. The adapter
+reads the key from the process environment when it builds a client. The app
 closes the client's pool on shutdown.
 
-- Requests use `store=false` and send the ordered input on every call. Instructions go in
+- Requests use `store=false` and `service_tier=default` (Standard pricing), and send the ordered input on every call. Instructions go in
   `instructions`. User text and tool results retain the assembler's labels. Calls and results
   share a `call_id`. Function schemas are sent with `strict=false` so tool input stays under the
   existing runner validation. Output caps follow the catalogue and request. The optional
@@ -159,9 +159,9 @@ closes the client's pool on shutdown.
   or a refusal ends the step without executing pending calls.
 - The adapter reports each attempt and owns retries with the same backoff policy as Anthropic.
   A valid `retry-after-ms` takes precedence over `Retry-After`. It closes every stream, including
-  when a turn is cancelled. It subtracts cached input from total
-  input and records it as cache reads. Output already includes reasoning tokens. Responses usage
-  has no cache-write count. An abort keeps the latest reported counts, or zero when none arrived.
+  when a turn is cancelled. It subtracts cache reads and writes from total input. Output already
+  includes reasoning tokens. Responses usage reports 30-minute and 12-hour cache writes, which
+  occupy the existing short and long retention accounting slots. An abort keeps the latest reported counts, or zero when none arrived.
   A typed failure exposes a sanitized code and optional HTTP status.
 
 **Model catalogue.** This is a config file, not code (`config/models.yaml`, loaded by
@@ -176,7 +176,11 @@ closes the client's pool on shutdown.
 
 An adapter registry maps adapter names to factories and to each adapter's options model, so a
 bad option fails when the catalogue loads, not mid-turn. A persona names catalogue ids, never
-adapter classes.
+adapter classes. The registry also exposes each adapter's input-token estimator, bound to the
+selected model through `ModelRef`. It measures the input fields built by the same serializer
+as the actual request (four characters per token), without constructing a provider client.
+The history window and input-cost estimates share this projection so stored replay copies
+and incompatible reasoning are counted only when sent.
 
 How it's built:
 - **One `pricing_version` for the whole file**, copied into every entry's `Pricing`. Any price
@@ -194,10 +198,13 @@ as the default is, not the working directory), and refuses to start if a persona
 - **Long-context tier.** Claude Haiku 5.5 charges more for a prompt over 100,000 tokens, counting
   cached input, and the higher rates then cover the whole call. `Pricing.long_context` holds the
   threshold and those rates, and `cost_usd` picks the tier from the call's total input. Sonnet
-  5.5 and Opus 5.5 have no tier.
+  5.5 and Opus 5.5 have no tier. The GPT-6 entries have a tier above 272,000 total input
+  tokens, at twice the input and cache rates and 1.5 times the output rate.
 
-v1 ships Claude Haiku 5.5 (the default), Sonnet 5.5 and Opus 5.5, priced from Anthropic's pricing
-page as read on 2026-11-30 (`pricing_version: anthropic-2026-11-30`).
+The catalogue ships Claude Haiku 5.5 (the default), Sonnet 5.5 and Opus 5.5, priced from
+[Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) on 2026-11-30, and GPT-6
+Luna, GPT-6.1 Terra and GPT-6.2 Sol, priced from [OpenAI](https://developers.openai.com/api/docs/pricing)
+on 2026-12-19 (`pricing_version: 2026-12-19`). All six cap output at 8,000 tokens.
 
 **Adding a provider is three steps, by design:**
 

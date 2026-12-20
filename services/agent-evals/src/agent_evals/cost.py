@@ -89,7 +89,8 @@ async def estimate_cost(
         for world in case.worlds:
             registry = registry_for(world, case.now)
             served[world] = (registry, await _preload(registry, spec, case))
-        conversation = EvalConversation(assembler())
+        context = assembler(model_ref)
+        conversation = EvalConversation(context)
         for turn_number, message in enumerate(case.messages, start=1):
             registry, preloaded = served[case.world_for(turn_number)]
             tools = registry.specs_for(spec.offered_tools)
@@ -99,14 +100,19 @@ async def estimate_cost(
                 page_context=case.page_context,
                 reply_language=case.reply_language,
             )
-            request = assembler().assemble(
+            request = context.assemble(
                 spec=spec,
                 turn=turn,
                 preloaded=preloaded,
                 steps=(),
                 tools=tools,
             )
-            per_call = estimate_request_cost(request, model_ref.pricing) + output_per_call
+            per_call = (
+                estimate_request_cost(
+                    request, model_ref.pricing, estimate_tokens=model_ref.estimate_input_tokens
+                )
+                + output_per_call
+            )
             total += per_call * EXPECTED_MODEL_CALLS
             conversation.end_turn(
                 turn, (Message(Role.ASSISTANT, (TextBlock(PLACEHOLDER_ANSWER),)),), preloaded

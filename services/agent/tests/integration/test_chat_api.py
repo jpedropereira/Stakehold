@@ -93,6 +93,9 @@ def app(monkeypatch, pool, fetch, models, portfolio, request):
     if "trace_exporter" in request.fixturenames:
         request.getfixturevalue("trace_exporter")
     monkeypatch.setenv("AGENT_INTERNAL_SECRET", _SECRET)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    if "openai_enabled" in request.fixturenames:
+        monkeypatch.setenv("OPENAI_API_KEY", "synthetic-openai-key")
     monkeypatch.setenv("AGENT_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
     monkeypatch.setenv("AGENT_PORTFOLIO_API_URL", "http://portfolio-api:8002")
     return create_app(
@@ -997,3 +1000,150 @@ async def test_reply_language_is_scoped_and_changes_the_next_run(
             "SELECT reply_language FROM runs WHERE conversation_id = %s ORDER BY id",
             (conversation_id,),
         ).fetchall() == [("en",), ("pt",)]
+
+
+@pytest.fixture
+def openai_enabled():
+    return True
+
+
+_OPENAI_MODELS = ("openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol")
+
+
+async def test_openai_choices_require_new_consent_and_route_next_turn(
+    client, headers, model_write_headers, write_headers, allowed, models, openai_enabled, pg_connect
+):
+    state = (await client.get(_PREFERENCE_PATH, headers=headers)).json()
+    assert [option["id"] for option in state["options"]] == [
+        _HAIKU,
+        _SONNET,
+        _OPUS,
+        *_OPENAI_MODELS,
+    ]
+    conversation_id = await new_conversation(client, headers)
+    response = await client.put(
+        _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": _OPENAI_MODELS[0]}
+    )
+    assert response.status_code == 200
+    assert events(await send(client, headers, conversation_id))[0][0] == "provider_consent_required"
+    detail = (await client.get(f"/conversations/{conversation_id}", headers=headers)).json()
+    assert detail["turns"][-1]["outcome"] == "provider_consent_required"
+    assert models.built == []
+    await client.put(
+        "/consent",
+        headers=write_headers,
+        json={"policy": "cloud_allowed", "text_version": "consent-v2"},
+    )
+    for choice in (*_OPENAI_MODELS, _SONNET, None):
+        assert (
+            await client.put(
+                _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": choice}
+            )
+        ).status_code == 200
+        models.run(answer("Pedro answered."))
+        streamed = events(await send(client, headers, conversation_id))
+        assert streamed[0][1]["model"] == (choice or _HAIKU)
+        assert streamed[-1][0] == "run_completed"
+        assert run_row(pg_connect, streamed[0][1]["run_id"])[2] == (choice or _HAIKU)
+    assert models.built == [*_OPENAI_MODELS, _SONNET, _HAIKU]
+    await client.put(
+        _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": _OPENAI_MODELS[0]}
+    )
+    for policy, outcome in (("off", "consent_required"), ("local_only", "no_permitted_model")):
+        await client.put(
+            "/consent", headers=write_headers, json={"policy": policy, "text_version": "consent-v2"}
+        )
+        assert events(await send(client, headers, conversation_id))[0][0] == outcome
+        assert models.built == [*_OPENAI_MODELS, _SONNET, _HAIKU]
+
+
+@pytest.mark.parametrize(
+    ("policy", "outcome"),
+    [
+        ("off", "consent_required"),
+        ("local_only", "no_permitted_model"),
+        ("cloud_allowed", "model_unavailable"),
+    ],
+)
+async def test_saved_openai_model_without_key_does_not_run(
+    client,
+    app,
+    headers,
+    model_write_headers,
+    write_headers,
+    models,
+    user_id,
+    policy,
+    outcome,
+):
+    model_id = _OPENAI_MODELS[0]
+    await app.state.chat.model_preferences.save(user_id, model_id)
+    state = (await client.get(_PREFERENCE_PATH, headers=headers)).json()
+    assert state["preferred_model_id"] == model_id
+    assert model_id not in {option["id"] for option in state["options"]}
+    response = await client.put(
+        _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": model_id}
+    )
+    assert response.status_code == 422
+    await client.put(
+        "/consent", headers=write_headers, json={"policy": policy, "text_version": "consent-v2"}
+    )
+    conversation_id = await new_conversation(client, headers)
+    assert events(await send(client, headers, conversation_id))[0][0] == outcome
+    detail = (await client.get(f"/conversations/{conversation_id}", headers=headers)).json()
+    assert detail["turns"][-1]["outcome"] == outcome
+    assert models.built == []
+
+
+@pytest.mark.parametrize("next_model", ["openai:gpt-6-luna", "openai:gpt-6.1-terra", _HAIKU])
+async def test_openai_original_items_do_not_cause_a_premature_history_cut(
+    client,
+    headers,
+    model_write_headers,
+    write_headers,
+    models,
+    openai_enabled,
+    pg_connect,
+    next_model,
+):
+    model_id = "openai:gpt-6-luna"
+    await client.put(
+        "/consent",
+        headers=write_headers,
+        json={"policy": "cloud_allowed", "text_version": "consent-v2"},
+    )
+    await client.put(_PREFERENCE_PATH, headers=model_write_headers, json={"model_id": model_id})
+    conversation_id = await new_conversation(client, headers)
+    text = "Portfolio commentary. " * 2400
+    original = ReasoningBlock(
+        "openai",
+        {
+            "model": "gpt-6-luna",
+            "item": {
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            },
+        },
+    )
+    # The adapter's completed output item follows its normalized text.
+    scripted = answer(text)
+    models.run([scripted[0], original, *scripted[1:]])
+    assert (
+        events(await send(client, headers, conversation_id, "Keep this context."))[-1][0]
+        == "run_completed"
+    )
+    await client.put(_PREFERENCE_PATH, headers=model_write_headers, json={"model_id": next_model})
+    models.run(answer("Follow-up."))
+    assert (
+        events(await send(client, headers, conversation_id, "What did you say?"))[-1][0]
+        == "run_completed"
+    )
+    assert conversation_cut(pg_connect, conversation_id) == (None, None)
+    assert any(
+        block == TextBlock(text)
+        for message in models.last.requests[0].messages
+        for block in message.content
+    )

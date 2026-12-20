@@ -13,6 +13,11 @@
       {% set current = model_preference.preferred_model_id %}
       {% set options = model_preference.options %}
       {% set default = model_preference.default_model_id %}
+      {% if current and current not in (options | map(attribute="id") | list) %}
+        {% call banner("warning") %}<strong>{{ model_names.get(current, current) }} is unavailable.</strong> Choose another model or use the default.{% endcall %}
+      {% elif current and current.startswith("openai:") and consent and consent.policy == "cloud_allowed" and consent.text_version != text_version %}
+        {% call banner("warning") %}<strong>Confirm AI processing for OpenAI.</strong> Read the AI processing setting and save Allowed before Pedro uses this model.{% endcall %}
+      {% endif %}
       <fieldset aria-describedby="pedro-model-rates">
         <legend>Choose Pedro’s model</legend>
         <p id="pedro-model-rates" class="field-hint">Standard rates in USD per million tokens.</p>

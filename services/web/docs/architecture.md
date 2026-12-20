@@ -438,7 +438,12 @@ token. `POST /settings/pedro/model` validates CSRF and requests a `model_prefere
 to save or reset the choice through `PUT /pedro/model-preference`. Each setting has its own
 form and feedback. The page shows standard input and output rates from agent's catalogue, and
 a user can choose a model while AI processing is off. A lost save response is confirmed by
-reading the preference back when possible.
+reading the preference back when possible. PD-43 adds the three OpenAI model labels and shows
+only options agent reports. A saved unavailable choice remains visible as an explanation with a
+reset option. The consent-v2 text discloses both Anthropic and OpenAI; a user with earlier
+Anthropic consent can confirm the expanded consent on the same form before using OpenAI.
+The chat panel renders `model_unavailable` and `provider_consent_required` from the stream
+and saved run outcome with links back to settings.
 
 ## Deployment
 

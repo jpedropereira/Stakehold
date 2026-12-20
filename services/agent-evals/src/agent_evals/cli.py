@@ -21,7 +21,7 @@ import json
 import os
 import shlex
 import sys
-from contextlib import nullcontext
+from contextlib import AsyncExitStack, nullcontext
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -185,32 +185,64 @@ def _run(args: argparse.Namespace) -> int:
     capture = None
     if args.phoenix:
         try:
-            settings = Settings.load(running=True)
+            settings = Settings.load(
+                running=True, provider=entry.adapter, anthropic_judge=judge is not None
+            )
             with phoenix_client(settings) as client:
                 Publisher(settings, client).check()
         except PhoenixError as exc:
             print(f"agent-evals run: {exc}", file=sys.stderr)
             return 1
         capture = Capture(settings)
+    else:
+        if entry.adapter == "openai" and not os.getenv("OPENAI_API_KEY", "").strip():
+            print("agent-evals run: set OPENAI_API_KEY to run OpenAI models", file=sys.stderr)
+            return 1
+        if (entry.adapter == "anthropic" or judge is not None) and not any(
+            os.getenv(name, "").strip() for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+        ):
+            print(
+                "agent-evals run: set ANTHROPIC_API_KEY to run Anthropic models or the voice judge",
+                file=sys.stderr,
+            )
+            return 1
 
     async def evaluate():
         if settings is None:
             return await run(build_chat_model(entry), judge)
 
         from anthropic import AsyncAnthropic
+        from openai import AsyncOpenAI
         from pydantic_ai.models.anthropic import AnthropicModel
         from pydantic_ai.providers.anthropic import AnthropicProvider
 
-        async with AsyncAnthropic(
-            api_key=settings.anthropic_key, base_url="https://api.anthropic.com", max_retries=0
-        ) as client:
+        async with AsyncExitStack() as stack:
+            anthropic_client = None
+            if entry.adapter == "anthropic" or judge is not None:
+                anthropic_client = await stack.enter_async_context(
+                    AsyncAnthropic(
+                        api_key=settings.anthropic_key,
+                        base_url="https://api.anthropic.com",
+                        max_retries=0,
+                    )
+                )
+            if entry.adapter == "openai":
+                client = await stack.enter_async_context(
+                    AsyncOpenAI(
+                        api_key=settings.openai_key,
+                        base_url="https://api.openai.com/v1",
+                        max_retries=0,
+                    )
+                )
+            else:
+                client = anthropic_client
             configured_judge = judge
             if judge is not None:
                 configured_judge = replace(
                     judge,
                     model=AnthropicModel(
                         judge.model_ref.model_name,
-                        provider=AnthropicProvider(anthropic_client=client),
+                        provider=AnthropicProvider(anthropic_client=anthropic_client),
                     ),
                 )
             return await run(build_chat_model(entry, client=client), configured_judge)

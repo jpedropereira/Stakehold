@@ -69,7 +69,8 @@ cost, and let the user start it. How a person runs them and reads the reports is
 read reports only and are free to run.
 
 Pedro defaults to `anthropic:claude-haiku-5-5`. His model policy also lists Sonnet 5.5
-and Opus 5.5. `run` refuses models outside the policy unless given `--off-policy-model`.
+and Opus 5.5, plus GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol. `run` refuses models outside
+the policy unless given `--off-policy-model`.
 Keep the committed baselines on Haiku, and use the Sonnet and Opus reports for comparisons. A suite's cases are held to `tests/unit/test_suites.py`: each read
 tool needs a case that requires it and one where it fails, and the injection suite one case per
 untrusted source the harness can reach. A new tool or data source extends those, per `agent`'s

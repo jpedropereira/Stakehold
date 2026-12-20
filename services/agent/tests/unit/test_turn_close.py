@@ -12,6 +12,7 @@ import pytest
 from agent.api import turns
 from agent.api.turns import PreparedTurn
 from agent.conversations.domain import RunStatus
+from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, load_catalogue
 from agent.runtime import events as ev
 from agent.tools.base import ToolContext
 from pydantic import SecretStr
@@ -68,7 +69,7 @@ def make_turn(conversations, *, refusal=None) -> PreparedTurn:
         run_id=7,
         conversation_id=CONVERSATION,
         spec=SimpleNamespace(name="pedro"),
-        entry=SimpleNamespace(id="m", model_ref=None),
+        entry=load_catalogue(DEFAULT_CATALOGUE_PATH).default,
         refusal=refusal,
         ctx=ToolContext(user_id=USER, token=SecretStr("t"), page_context=None),
         text="How am I doing?",

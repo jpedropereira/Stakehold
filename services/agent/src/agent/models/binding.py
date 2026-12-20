@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 
-from agent.models.pricing import Pricing
+from agent.models.adapters import ADAPTERS
+from agent.models.pricing import Pricing, estimate_input_tokens
+from agent.models.types import ModelRequest
 
 
 @dataclass(frozen=True)
@@ -14,3 +16,10 @@ class ModelRef:
     provider: str
     model_name: str
     pricing: Pricing
+    adapter: str | None = None
+
+    def estimate_input_tokens(self, request: ModelRequest) -> int:
+        """Estimate the selected adapter's input, even when no provider client exists."""
+        if self.adapter is None:
+            return estimate_input_tokens(request)
+        return ADAPTERS[self.adapter].estimate_input_tokens(request, self.model_name)

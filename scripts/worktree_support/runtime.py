@@ -156,12 +156,17 @@ class Runtime:
                     raise WorktreeError("Provider file must be absolute and outside the worktree")
                 values = json.loads(private_read(path))
                 if (
-                    set(values) != {"ANTHROPIC_API_KEY"}
-                    or not isinstance(values["ANTHROPIC_API_KEY"], str)
-                    or not values["ANTHROPIC_API_KEY"].strip()
+                    not isinstance(values, dict)
+                    or not values
+                    or not set(values) <= {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"}
+                    or any(
+                        not isinstance(value, str) or not value.strip() for value in values.values()
+                    )
                 ):
-                    raise WorktreeError("Provider source must contain only ANTHROPIC_API_KEY")
-                env["ANTHROPIC_API_KEY"] = values["ANTHROPIC_API_KEY"]
+                    raise WorktreeError(
+                        "Provider source must contain ANTHROPIC_API_KEY, OPENAI_API_KEY, or both"
+                    )
+                env.update(values)
         return [
             "docker",
             "compose",

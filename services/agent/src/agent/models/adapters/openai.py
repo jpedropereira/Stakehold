@@ -15,6 +15,7 @@ import anyio
 import httpx2
 from agent.models.adapters.retry import RetryPolicy
 from agent.models.port import ModelCallFailed, ProviderUnavailable
+from agent.models.pricing import estimate_serialized_tokens
 from agent.models.types import (
     AttemptStatus,
     ModelCapabilities,
@@ -127,6 +128,28 @@ def _matches_output(block: TextBlock | ToolCallBlock, item: Mapping[str, Any]) -
     )
 
 
+def _input_params(request: ModelRequest, model_name: str) -> dict[str, Any]:
+    params: dict[str, Any] = {"input": list(_input_items(request, model_name))}
+    if request.system:
+        params["instructions"] = "\n\n".join(block.text for block in request.system)
+    if request.tools:
+        params["tools"] = [
+            {
+                "type": "function",
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": dict(tool.input_schema),
+                "strict": False,
+            }
+            for tool in request.tools
+        ]
+    return params
+
+
+def estimate_input_tokens(request: ModelRequest, model_name: str) -> int:
+    return estimate_serialized_tokens(_input_params(request, model_name))
+
+
 class OpenAIChatModel:
     def __init__(
         self,
@@ -159,30 +182,19 @@ class OpenAIChatModel:
     def _params(self, request: ModelRequest) -> dict[str, Any]:
         params: dict[str, Any] = {
             "model": self.model_name,
-            "input": list(_input_items(request, self.model_name)),
+            **_input_params(request, self.model_name),
             "store": False,
+            "service_tier": "default",
             "max_output_tokens": min(
                 request.sampling.max_output_tokens or self._output_limit,
                 self.capabilities.max_output_tokens,
             ),
         }
-        if request.system:
-            params["instructions"] = "\n\n".join(block.text for block in request.system)
         if self.capabilities.reasoning:
             params["include"] = ["reasoning.encrypted_content"]
             if self._options.effort is not None:
                 params["reasoning"] = {"effort": self._options.effort}
         if request.tools:
-            params["tools"] = [
-                {
-                    "type": "function",
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": dict(tool.input_schema),
-                    "strict": False,
-                }
-                for tool in request.tools
-            ]
             params["parallel_tool_calls"] = self.capabilities.parallel_tool_calls
         return params
 
@@ -283,10 +295,17 @@ class _Attempt:
         usage = response.usage
         if usage is None:
             return False
-        cached = usage.input_tokens_details.cached_tokens
+        details = usage.input_tokens_details
+        cached = details.cached_tokens
+        # Earlier Responses models and recordings may lack cache-write usage.
+        writes = getattr(details, "cache_write_tokens", 0) or 0
+        write_details = getattr(details, "cache_write_tokens_details", None)
+        long_writes = 0 if write_details is None else write_details.ttl_12h_tokens
         self.usage = Usage(
-            input_tokens=usage.input_tokens - cached,
+            input_tokens=usage.input_tokens - cached - writes,
             cache_read_tokens=cached,
+            cache_write_tokens=writes,
+            cache_write_1h_tokens=long_writes,
             output_tokens=usage.output_tokens,
         )
         return True

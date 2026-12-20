@@ -13,13 +13,24 @@ from web.agent_client.base import (
     AgentEvent,
     BudgetExceeded,
     ConsentRequired,
+    ModelUnavailable,
     NoPermittedModel,
+    ProviderConsentRequired,
     RunCompleted,
     RunFailed,
     Turn,
 )
 
-EndingKind = Literal["answered", "budget", "consent", "provider", "failed", "running"]
+EndingKind = Literal[
+    "answered",
+    "budget",
+    "consent",
+    "provider",
+    "failed",
+    "running",
+    "model_unavailable",
+    "provider_consent_required",
+]
 
 
 @dataclass(frozen=True)
@@ -42,6 +53,8 @@ def ending_from_turn(turn: Turn) -> Ending:
         # The message was saved but no run was recorded for it: agent failed before it began.
         return Ending("failed")
     outcome = turn.outcome or ""
+    if outcome in ("model_unavailable", "provider_consent_required"):
+        return Ending(outcome)
     if outcome in _CONSENT_OUTCOMES:
         return Ending("consent")
     if outcome.startswith("budget_exceeded"):
@@ -68,6 +81,10 @@ def ending_from_event(event: AgentEvent, *, has_text: bool = True) -> Ending:
         case RunFailed(reason=reason):
             kind = "provider" if reason == _PROVIDER_UNAVAILABLE else "failed"
             return Ending(kind, incomplete=has_text)
+        case ModelUnavailable():
+            return Ending("model_unavailable")
+        case ProviderConsentRequired():
+            return Ending("provider_consent_required")
         case ConsentRequired() | NoPermittedModel():
             return Ending("consent")
     raise ValueError(f"not a terminal event: {event!r}")

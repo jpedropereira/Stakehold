@@ -7,7 +7,7 @@ Summarising what a cut drops is an open question; it's a Protocol so a summarisi
 replace this one without touching the assembler.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from agent.models.pricing import estimate_input_tokens
@@ -44,21 +44,30 @@ class AppendOnlyPolicy:
     orphan tool result. Leaving out that orphan prefix isn't a cut (`first_turn`).
     """
 
+    def __init__(
+        self, estimate_tokens: Callable[[ModelRequest], int] = estimate_input_tokens
+    ) -> None:
+        self._estimate_tokens = estimate_tokens
+
+    def _estimate(self, messages: tuple[Message, ...]) -> int:
+        # The assembler includes replayed page context and preloads, with room for labels.
+        return self._estimate_tokens(ModelRequest(system=(), messages=messages))
+
     def select(self, history: Sequence[Message], budget_tokens: int) -> int:
         first = first_turn(history)
         # Measured from the first turn: an orphan prefix is never replayed, so it can't overflow.
-        if _estimate(tuple(history[first:])) <= budget_tokens:
+        if self._estimate(tuple(history[first:])) <= budget_tokens:
             return first
         turns = _turns(history)
         start = len(history)
         used = 0
         for turn_start, turn in reversed(turns):
-            size = _estimate(turn)
+            size = self._estimate(turn)
             if used + size > budget_tokens // 2:
                 break
             start = turn_start
             used += size
-        if start == len(history) and turns and _estimate(turns[-1][1]) <= budget_tokens:
+        if start == len(history) and turns and self._estimate(turns[-1][1]) <= budget_tokens:
             # The newest turn alone is over half the budget (a large tool result) but fits the
             # whole: it's kept, since it's the turn the next question most likely follows on.
             # The next turn appended will likely overflow and cut again.
@@ -80,10 +89,3 @@ def _turns(history: Sequence[Message]) -> list[tuple[int, tuple[Message, ...]]]:
         elif turns:
             turns[-1][1].append(message)
     return [(start, tuple(turn)) for start, turn in turns]
-
-
-def _estimate(messages: tuple[Message, ...]) -> int:
-    # The same estimate the runner budgets with. The assembler passes the messages with each
-    # replayed page context in place, but otherwise raw: a little under their labelled size, and
-    # the budget should leave headroom for that.
-    return estimate_input_tokens(ModelRequest(system=(), messages=messages))

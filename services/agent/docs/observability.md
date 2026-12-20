@@ -68,7 +68,7 @@ INFO    agent.runtime: run_finished run=<id> outcome=answered steps=2 calls=2 to
 | `run_finished` | the run ends, whatever the outcome | outcome, steps, model calls, tool calls, the four token totals, cost, wall time |
 
 `outcome` is one of `answered`, `budget_exceeded:<steps|input_tokens|output_tokens|wall_clock|cost>`,
-`consent_required`, `no_permitted_model`, `provider_unavailable`, `aborted` (the client went
+`consent_required`, `no_permitted_model`, `provider_consent_required`, `model_unavailable`, `provider_unavailable`, `aborted` (the client went
 away) or `error:<type>`. A run that stopped on a budget or a consent refusal says so in this
 field as plainly as one that answered. That's the rule's "nothing to do vs something went wrong"
 distinction applied to a turn.
@@ -112,7 +112,7 @@ content and is usually enough to find the bug. There is still no traceback.
 
 **A turn refused for consent** never reaches the runner, so the API logs its `run_finished` line
 itself, at `warning`: `run_finished run=<id> outcome=consent_required steps=0 calls=0 tools=0`
-(or `no_permitted_model`).
+(or `no_permitted_model`, `provider_consent_required`, `model_unavailable`).
 
 **Tests** assert these lines with `caplog`, the way the root rule asks progress output to be
 tested: the start line, one line per call, and a summary whose outcome matches the run.
@@ -382,7 +382,7 @@ lacks the concept:
 | `output_tokens` | output, thinking included | `output_tokens` |
 | `cache_read_tokens` | input read from the prompt cache | `cache_read_input_tokens` |
 | `cache_write_tokens` | input written to the prompt cache, all TTLs | `cache_creation_input_tokens` |
-| `cache_write_1h_tokens` | the part of `cache_write_tokens` written with the 1-hour TTL | `cache_creation.ephemeral_1h_input_tokens` |
+| `cache_write_1h_tokens` | the longer-retention subset of `cache_write_tokens` (Anthropic 1-hour, OpenAI 12-hour) | `cache_creation.ephemeral_1h_input_tokens` |
 
 Anthropic documents `total input = cache_read_input_tokens + cache_creation_input_tokens +
 input_tokens`, and `cache_creation_input_tokens` as the sum of the `cache_creation` object's 5-minute
@@ -394,6 +394,12 @@ once a persona uses the 1-hour TTL. `cache_write_1h_tokens` is a *subset* of `ca
 not a sibling, so the four counts keep their meaning, every SUM over them stays right, and a
 provider with no TTL tiers just writes 0. The 5-minute part is `cache_write_tokens -
 cache_write_1h_tokens`.
+
+OpenAI Responses reports `input_tokens_details.cached_tokens`, `cache_write_tokens`, and the
+`cache_write_tokens_details.ttl_12h_tokens` subset. Its ordinary input is total input minus reads
+and writes. The existing price slots `cache_write_5m` and `cache_write_1h` hold OpenAI
+30-minute and 12-hour rates respectively, and the persisted model ID identifies the provider.
+The schema and the historical Anthropic rows retain their original meaning.
 
 **Thinking tokens are output.** Anthropic: "the tokens Claude spends reasoning are billed as
 output tokens, even when the thinking text isn't returned to you". With summarized thinking the
@@ -454,6 +460,8 @@ cost_usd = ( input_tokens                              × input_price
   Pricing isn't always one rate per token type. As of the pricing page read for this document:
   - Claude Haiku 5.5 charges more when the prompt is over 100,000 tokens, so its entry needs a
     prompt-length tier;
+  - GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol have a tier above 272,000 input tokens,
+    including cache reads and writes;
   - `inference_geo: "us"` applies a 1.1× multiplier to every token category; v1 sends no
     `inference_geo` (the default, global), so the multiplier is 1;
   - fast mode and the Batch API change prices too; v1 uses neither.

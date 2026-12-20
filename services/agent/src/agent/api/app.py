@@ -121,7 +121,12 @@ def create_app(
 
     catalogue = catalogue or load_catalogue(settings.model_catalogue)
     personas = {"pedro": pedro_spec()}
-    _check_models(personas, catalogue, check_credentials=model_factory is None)
+    _check_models(personas, catalogue)
+    unavailable_models = frozenset(
+        entry.id
+        for entry in catalogue.entries.values()
+        if entry.adapter == "openai" and not os.getenv("OPENAI_API_KEY", "").strip()
+    )
 
     if token_verifier is None:
         token_verifier = DelegatedTokenVerifier(
@@ -165,6 +170,7 @@ def create_app(
         model_preferences=ModelPreferenceService(pool),
         preferences=PreferenceService(pool),
         catalogue=catalogue,
+        unavailable_models=unavailable_models,
         personas=personas,
         registry=ToolRegistry(portfolio_read_tools(portfolio_client)),
         model_factory=model_factory,
@@ -198,24 +204,15 @@ def create_app(
     return app
 
 
-def _check_models(
-    personas: dict[str, AgentSpec], catalogue: Catalogue, *, check_credentials: bool
-) -> None:
+def _check_models(personas: dict[str, AgentSpec], catalogue: Catalogue) -> None:
     for spec in personas.values():
         for model_id in spec.model_policy.models or (catalogue.default.id,):
             try:
-                entry = catalogue.get(model_id)
+                catalogue.get(model_id)
             except UnknownModel:
                 raise SettingsError(
                     f"persona {spec.name} names {model_id}, which the model catalogue lacks"
                 ) from None
-
-            if (
-                check_credentials
-                and entry.adapter == "openai"
-                and not os.getenv("OPENAI_API_KEY", "").strip()
-            ):
-                raise SettingsError(f"OPENAI_API_KEY is required for {entry.id}")
 
 
 class _ModelCache:

@@ -6,7 +6,9 @@ import pytest
 from web.agent_client.base import (
     BudgetExceeded,
     ConsentRequired,
+    ModelUnavailable,
     NoPermittedModel,
+    ProviderConsentRequired,
     RunCompleted,
     RunFailed,
     Turn,
@@ -148,3 +150,16 @@ def test_labs_suggests_asking_about_the_mix_first():
 @pytest.mark.parametrize("route", ["/accounts", "/glossary", "/tickers/new", None])
 def test_other_pages_get_overviews_suggestions(route):
     assert suggestions_for(route) == suggestions_for("/")
+
+
+@pytest.mark.parametrize(
+    ("event", "outcome"),
+    [
+        (ModelUnavailable(), "model_unavailable"),
+        (ProviderConsentRequired(), "provider_consent_required"),
+    ],
+)
+def test_model_refusals_have_the_same_live_and_persisted_ending(event, outcome):
+    expected = Ending(outcome)
+    assert ending_from_event(event, has_text=False) == expected
+    assert ending_from_turn(_turn("completed", outcome)) == expected

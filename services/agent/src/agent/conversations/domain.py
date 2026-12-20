@@ -19,7 +19,7 @@ OUTCOME_MAX = 64  # runs.outcome VARCHAR(64)
 # content.
 _OUTCOME = re.compile(
     r"answered|consent_required|no_permitted_model|provider_unavailable|aborted|interrupted"
-    r"|budget_exceeded:[a-z_]+|error:[A-Za-z0-9_.]+"
+    r"|model_unavailable|provider_consent_required|budget_exceeded:[a-z_]+|error:[A-Za-z0-9_.]+"
 )
 
 
@@ -38,7 +38,10 @@ def validate_outcome(outcome: str) -> str:
 
 # A run that ended as designed is `completed`, whatever the outcome says about how: a consent
 # refusal or a tripped budget included (docs/schema.md, runs.status). Anything else is `failed`.
-_COMPLETED_OUTCOME = re.compile(r"answered|consent_required|no_permitted_model|budget_exceeded:.+")
+_COMPLETED_OUTCOME = re.compile(
+    r"answered|consent_required|no_permitted_model|model_unavailable"
+    r"|provider_consent_required|budget_exceeded:.+"
+)
 
 
 def validate_finish(status: "RunStatus", outcome: str) -> None:

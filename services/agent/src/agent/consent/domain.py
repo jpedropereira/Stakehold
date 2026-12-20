@@ -5,6 +5,8 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
+OPENAI_CONSENT_TEXT_VERSION = "consent-v2"
+
 TEXT_VERSION_MAX = 50  # consent_changes.text_version VARCHAR(50)
 
 

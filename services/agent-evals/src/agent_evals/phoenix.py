@@ -38,9 +38,17 @@ class Settings:
     url: str
     phoenix_key: str = field(repr=False)
     anthropic_key: str | None = field(default=None, repr=False)
+    openai_key: str | None = field(default=None, repr=False)
 
     @classmethod
-    def load(cls, path: Path | None = None, *, running: bool):
+    def load(
+        cls,
+        path: Path | None = None,
+        *,
+        running: bool,
+        provider: str = "anthropic",
+        anthropic_judge: bool = False,
+    ):
         path = path or Path.home() / ".config/stakehold/evals.json"
         try:
             values = json.loads(path.read_text())
@@ -64,7 +72,12 @@ class Settings:
             valid_url = False
         if not valid_url:
             raise PhoenixError("Set phoenix_url to an HTTP(S) URL without embedded credentials")
-        required = ("phoenix_api_key", "anthropic_api_key") if running else ("phoenix_api_key",)
+        required = ["phoenix_api_key"]
+        if running:
+            if provider == "openai":
+                required.append("openai_api_key")
+            if provider != "openai" or anthropic_judge:
+                required.append("anthropic_api_key")
         for key in required:
             value = values.get(key)
             if (
@@ -77,7 +90,8 @@ class Settings:
         return cls(
             url.rstrip("/"),
             values["phoenix_api_key"],
-            values.get("anthropic_api_key") if running else None,
+            values.get("anthropic_api_key") if "anthropic_api_key" in required else None,
+            values.get("openai_api_key") if "openai_api_key" in required else None,
         )
 
 
@@ -87,7 +101,9 @@ class Capture:
     def __init__(self, settings: Settings):
         self.secrets = tuple(
             sorted(
-                filter(None, (settings.phoenix_key, settings.anthropic_key)), key=len, reverse=True
+                filter(None, (settings.phoenix_key, settings.anthropic_key, settings.openai_key)),
+                key=len,
+                reverse=True,
             )
         )
         self.exporter = InMemorySpanExporter()
