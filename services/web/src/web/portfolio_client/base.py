@@ -153,6 +153,55 @@ class PortfolioReturns:
     series: tuple[PortfolioSeriesPoint, ...]
 
 
+# Where an account's contributions come from, as portfolio spells each (CT-1): its cash ledger,
+# or, for a trade-only account, its net trades as an estimate.
+CONTRIBUTION_SOURCES = ("DEPOSITS", "NET_TRADES")
+
+
+@dataclass(frozen=True)
+class MonthlyContribution:
+    """One calendar month's net contribution across every account, mirroring portfolio's
+    MonthlyContributionResponse. month is the first of the month; net_eur is negative when
+    withdrawals outweighed deposits."""
+
+    month: date
+    net_eur: Decimal
+
+
+@dataclass(frozen=True)
+class ContributionEvent:
+    """One contribution, mirroring portfolio's ContributionEventResponse. amount_eur is signed:
+    a withdrawal (or a net sale) is negative. source is one of CONTRIBUTION_SOURCES."""
+
+    date: date
+    account_label: str
+    amount_eur: Decimal
+    source: str
+
+
+@dataclass(frozen=True)
+class ContributionSummary:
+    """portfolio's ContributionSummaryResponse. The last contribution's date and amount are None
+    when there's none yet."""
+
+    total_net_eur: Decimal
+    average_per_month_eur: Decimal
+    months_with_contribution: int
+    longest_gap_months: int
+    last_contribution_date: date | None
+    last_contribution_amount_eur: Decimal | None
+
+
+@dataclass(frozen=True)
+class Contributions:
+    """portfolio's ContributionsResponse (CT-2), across every account, in portfolio's order.
+    Empty monthly and events, and a zero summary, for a user with no contributions."""
+
+    monthly: tuple[MonthlyContribution, ...]
+    events: tuple[ContributionEvent, ...]
+    summary: ContributionSummary
+
+
 @dataclass(frozen=True)
 class Transaction:
     """One row of an account's transaction log, mirroring portfolio's TransactionResponse.
@@ -1106,6 +1155,10 @@ class PortfolioClient(Protocol):
     # The whole portfolio's daily series, across every account. The full history: the chart's
     # ranges crop it on the client. Empty for a user with no accounts.
     async def list_portfolio_returns(self, *, user_id: str) -> PortfolioReturns: ...
+
+    # The user's contributions across every account: monthly net totals, each event and a
+    # summary, calculated by portfolio on read from the transaction log.
+    async def get_contributions(self, *, user_id: str) -> Contributions: ...
 
     # A Labs backtest of (ticker, weight) pairs; weights are normalized by portfolio. Read-only
     # despite the POST. An asset portfolio can't backtest is a status in the result, not an
