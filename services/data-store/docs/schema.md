@@ -534,6 +534,11 @@ year"), `na_item=B1GQ` ("GDP at market prices"), and `s_adj=SCA` ("Seasonally an
 adjusted"). Each spec isolates one already-YoY-comparable series per dataset; `namq_10_gdp`
 without all three pinned would also match quarter-on-quarter, non-adjusted, or non-GDP rows.
 
+An existing stored series identity represents a fixed provider series and filter slice.
+A changed provider code or filter definition requires a new `indicator_code`. Preserve the old
+catalogue entry with `enabled: false` to retain its calculated history. Upserts under the old
+identity would otherwise preserve older observations outside the new series' coverage.
+
 **Loading strategy: true upsert** (`INSERT ... ON CONFLICT (source, indicator_code, region,
 observation_date) DO UPDATE`), same rationale as `raw_market_data`: FRED and Eurostat both
 restate recent figures (a GDP "flash" estimate later revised, a late-corrected CPI print), so
@@ -569,7 +574,8 @@ series has exactly one rates series.
 Index: `(region, indicator_type)`, same rationale as `raw_macro_indicators`'s.
 
 **Each series declares its own treatment.** `measure` and `calculation_method` come from the
-series' entry in `config/macro_series.yaml`, keyed by source and indicator code.
+series' entry in `config/macro_series.yaml`, keyed by source and indicator code. Disabled entries
+retain their treatments, so their stored raw data still produces rates.
 FRED serves both levels that need a YoY change (CPI, PCE, GDP, industrial production and payrolls)
 and rates that pass through (unemployment). A series in `raw_macro_indicators` with no declared treatment gets no rates. The run
 warns about it and reports it in `series_without_rates`, which counts every raw series with no

@@ -1088,46 +1088,66 @@ def ingest_macro_indicators(
     same per-unit failure isolation every other flow here uses (per fund when scraping, per
     ticker when pricing).
     """
+    enabled = [entry for entry in series if entry.enabled]
+    if not enabled:
+        logger.info("ingest-macro-indicators: no enabled series, nothing to do.")
+
     series_by_source = {}
-    for entry in series:
+    for entry in enabled:
         series_by_source.setdefault(entry.source, []).append(entry)
 
     total_saved = 0
-    failed = 0
+    sources_failed = 0
+    series_failed = 0
     for name, entries in series_by_source.items():
         logger.info("ingest-macro-indicators: fetching %s (%d series).", name, len(entries))
-        # fetch and save both live in this one try/except -- a source saved before an escaping
-        # exception is already committed, so letting a save failure propagate would turn a
-        # partial success into a wholly failed run and cost the other source's data too. Mirrors
-        # ingest_market_data's group-level catch.
+        expected = {(name, entry.indicator_code, entry.region) for entry in entries}
+        missing = expected
+        # A provider or database failure affects every series in that source's attempted batch.
+        # Successful observations from other sources are still saved.
         try:
             kwargs = {"api_key": fred_api_key} if name == "fred" else {}
             source = MACRO_INDICATOR_SOURCES[name](**kwargs)
             data = source.fetch(entries)
-            if data.empty:
-                logger.info(f"ingest-macro-indicators: {name} returned no data.")
-                continue
-            # The pipeline stamps the selected provider name on its returned observations.
-            saved = save_raw_macro_indicators(conn, data.assign(source=name))
+            if not data.empty:
+                saved = save_raw_macro_indicators(conn, data.assign(source=name))
+                missing = expected - saved.series
+                logger.info("ingest-macro-indicators: %s saved %d row(s).", name, saved.rows)
+                total_saved += saved.rows
         except Exception as e:
-            failed += 1
             logger.warning(
                 "ingest-macro-indicators: %s failed, skipping: %s", name, e, exc_info=True
             )
-            continue
-        logger.info(f"ingest-macro-indicators: {name} saved {saved} row(s).")
-        total_saved += saved
+
+        if missing:
+            sources_failed += 1
+            series_failed += len(missing)
+            for _, code, region in sorted(missing):
+                logger.warning(
+                    "ingest-macro-indicators: %s/%s (%s) has no saved observations from this run.",
+                    name,
+                    code,
+                    region,
+                )
 
     logger.info(
-        f"ingest-macro-indicators complete: {total_saved} row(s) across {len(series_by_source)} "
-        f"source(s), {failed} source(s) failed."
+        "ingest-macro-indicators complete: %d row(s) across %d source(s), "
+        "%d of %d enabled series failed, %d source(s) with failures, %d disabled.",
+        total_saved,
+        len(series_by_source),
+        series_failed,
+        len(enabled),
+        sources_failed,
+        len(series) - len(enabled),
     )
     return build_run_result(
-        units_total=len(series_by_source),
+        units_total=len(enabled),
         rows_saved=total_saved,
-        failed=failed,
+        failed=series_failed,
         sources=len(series_by_source),
-        sources_failed=failed,
+        sources_failed=sources_failed,
+        series_total=len(enabled),
+        series_failed=series_failed,
     )
 
 

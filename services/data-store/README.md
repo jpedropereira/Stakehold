@@ -365,22 +365,32 @@ uv run data-store calculate-macro-indicator-rates
 
 The example includes US headline and core CPI, core PCE, real GDP, industrial production,
 unemployment and payrolls from FRED, plus euro-area HICP and GDP growth from Eurostat.
-Ingestion requires `FRED_API_KEY` when FRED entries are present (see `.env.example` and
+Ingestion requires `FRED_API_KEY` when enabled FRED entries are present (see `.env.example` and
 <https://fred.stlouisfed.org/docs/api/api_key.html>). Calculation uses the catalogue and stored
 raw observations, so it needs no provider credentials.
 
 Each entry specifies a provider (`source`), its `source_code`, the stable `indicator_code` used
 in the database, `region`, `indicator_type`, `frequency`, `unit`, `measure` and
-`calculation_method`. Eurostat entries also specify `filters` with a single value for each
-dimension, including `geo`. A separate indicator code allows multiple measures from one dataset
-to coexist. Monthly and quarterly frequencies are supported.
+`calculation_method`. An optional boolean `enabled` defaults to `true`. Eurostat entries also
+specify `filters` with a single value for each dimension. The loader requires `filters.geo`
+to match `region`, with `EA` mapped to `EA20`. A separate indicator code allows multiple
+measures from one dataset to coexist. Monthly and quarterly frequencies are supported.
 
 **Migrating from `macro_regions.yaml`.** Copy the new example before upgrading macro jobs. For
 each additional enabled Eurostat region in the old file, duplicate the two Eurostat entries and
 change their `region` and `filters.geo`. For example, set both to `DE` for Germany, or `EL` for
 Greece. The euro-area aggregate uses our stable region code `EA` with provider geo code `EA20`.
-Remove Eurostat entries if you want US-only ingestion. Existing raw series retain their history;
-calculation continues to include stored regions sharing a declared source and indicator code.
+For US-only ingestion, set `enabled: false` on the Eurostat entries. Keep the entries so
+calculation continues to apply their treatments to stored observations and the API can still
+serve their historical rates. Removing the last declaration of a stored source and indicator
+code makes the next rate rebuild skip that series and report a partial result. Ingestion also
+reports a partial result if an enabled series has no observations saved during the run.
+
+**Treat stored series identities as permanent.** When changing an existing series' `source_code`
+or provider filters, assign a new `indicator_code`. Keep the old entry with `enabled: false` if
+you want to retain its history. Reusing the old code for a different series would mix its new
+observations with older dates from the original definition, because raw ingests upsert by
+series identity and date.
 
 `raw_macro_indicators` stores the provider observations verbatim with a unit describing each
 value. `macro_indicator_rates` stores one derived series per

@@ -246,12 +246,15 @@ lets a third provider share it.
 **The YAML catalogue declares each macro series and its treatment.**
 `config_loader.load_macro_series` validates the catalogue before either macro job opens a
 database connection. Entries select the provider, source code, stored indicator code, region,
-category, frequency, raw unit, filters and calculation treatment. The stored indicator code
+category, frequency, raw unit, filters, an optional enabled flag and calculation treatment.
+Eurostat's geo filter must match the configured region (the aggregate region EA maps to EA20),
+preventing a mismatched geo selection from being stored under another region. The stored indicator code
 can differ from the provider's dataset code, allowing multiple filtered series from one
 Eurostat dataset to coexist under the existing database key.
 
-Both jobs load the same catalogue. Ingestion passes the entries to the appropriate source.
-Calculation uses `series.build_series_treatments` to produce the
+Both jobs load the same catalogue. Ingestion passes enabled entries to the appropriate source.
+Disabled entries keep their calculation treatments, so operators can pause ingestion while
+retaining the historical rates the read API serves. Calculation uses `series.build_series_treatments` to produce the
 `(source, indicator_code) -> SeriesTreatment` lookup. The catalogue requires consistent
 treatments across regions with the same source and indicator code, so historically ingested
 regions continue to calculate as long as their code is declared. `series.py` imports no
@@ -316,11 +319,15 @@ and `backfill_fx_rates` both look it up under the literal `"yfinance"` key. Revi
 second FX source actually exists.
 
 `MACRO_INDICATOR_SOURCES` maps catalogue source names to provider implementations.
-The pipeline groups entries by source and constructs only providers with configured entries.
+The pipeline groups enabled entries by source and constructs only providers with enabled entries.
 Each provider fetches its own declared series and stamps the configured metadata on the returned
 observations. Eurostat applies the configured dimension filters and skips ambiguous slices with
 a warning, protecting the raw table's unique observation key. Provider-specific retries and
 source-level fetch/save isolation keep failures from discarding other sources' successful data.
+The pipeline compares the identities actually saved by the raw upsert with the enabled entries,
+reporting missing series in `series_failed` and logging their identities. This includes series
+whose returned values were all rejected by the repository. `sources_failed` counts sources
+with at least one failed series. A partial ingestion cannot unlock the monthly rates rebuild.
 
 `RISK_FREE_RATE_SOURCES` is like `FX_RATE_SOURCES`: one entry, looked up under the literal
 `"ecb"` key, with no config choosing it. Which series to fetch is the source's own `series`, not
@@ -731,7 +738,7 @@ environment like the rest because it's per deployment. `load_settings` refuses a
 a non-negative integer, rather than letting the API fall back to some default.
 
 **`FRED_API_KEY`** is optional in `Settings`. `run_ingest_macro_indicators` raises
-`SettingsError` when the catalogue includes FRED series and the key is missing.
+`SettingsError` when the catalogue includes enabled FRED series and the key is missing.
 
 **`config/macro_series.yaml`** is required by macro ingestion and rate calculation, with an
 example containing seven US and two euro-area series. Both jobs fail with `ConfigError` for a
@@ -739,7 +746,10 @@ missing, empty or invalid catalogue. `DATA_STORE_MACRO_SERIES_PATH` overrides it
 default. The catalogue replaces the former `macro_regions.yaml` configuration, including its
 region choices. See the [README](../README.md#loading-macro-indicators-inflation-growth-and-labour)
 for setup and migration. Existing raw data stays available, and an operator should keep the
-same stored indicator codes when migrating.
+same stored indicator codes when migrating. To change a stored series' provider code or filter
+definition, assign a new indicator code and disable the old entry to retain its history. The raw
+upsert key does not encode the provider selection, so reusing a code for a different definition
+would combine observations from both.
 
 ## Deployment
 

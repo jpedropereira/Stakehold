@@ -30,6 +30,7 @@ class MacroSeriesConfig:
     calculation_method: str
     unit: str
     filters: dict[str, list[str]] = field(default_factory=dict)
+    enabled: bool = True
 
 
 @dataclass(frozen=True)

@@ -1,9 +1,12 @@
 # Copy to macro_series.yaml and edit the series/regions to ingest.
+# enabled: false pauses ingestion while keeping the calculation treatment and stored history.
+# Assign a new indicator_code when changing source_code or filters for a series.
 # indicator_code is the stable database identifier; source_code is the provider's id.
 # Eurostat filters pin one value per dimension, including geo (EA is our alias for EA20).
 # FRED returns raw levels, except for already-reported rates such as unemployment.
 series:
   - source: fred
+    enabled: true
     source_code: CPIAUCSL
     indicator_code: CPIAUCSL
     region: US
@@ -14,6 +17,7 @@ series:
     unit: "Index 1982-1984=100, seasonally adjusted"
 
   - source: fred
+    enabled: true
     source_code: GDPC1
     indicator_code: GDPC1
     region: US
@@ -24,6 +28,7 @@ series:
     unit: "Billions of chained 2017 dollars, seasonally adjusted annual rate"
 
   - source: fred
+    enabled: true
     source_code: CPILFESL
     indicator_code: CPILFESL
     region: US
@@ -34,6 +39,7 @@ series:
     unit: "Index 1982-1984=100, seasonally adjusted"
 
   - source: fred
+    enabled: true
     source_code: PCEPILFE
     indicator_code: PCEPILFE
     region: US
@@ -44,6 +50,7 @@ series:
     unit: "Index 2017=100, seasonally adjusted"
 
   - source: fred
+    enabled: true
     source_code: INDPRO
     indicator_code: INDPRO
     region: US
@@ -54,6 +61,7 @@ series:
     unit: "Index 2022=100, seasonally adjusted"
 
   - source: fred
+    enabled: true
     source_code: UNRATE
     indicator_code: UNRATE
     region: US
@@ -64,6 +72,7 @@ series:
     unit: "Percent, seasonally adjusted"
 
   - source: fred
+    enabled: true
     source_code: PAYEMS
     indicator_code: PAYEMS
     region: US
@@ -75,6 +84,7 @@ series:
 
   # The selected dimension slices already supply year-over-year percentages.
   - source: eurostat
+    enabled: true
     source_code: prc_hicp_manr
     indicator_code: prc_hicp_manr
     region: EA
@@ -89,6 +99,7 @@ series:
       coicop: [CP00]
 
   - source: eurostat
+    enabled: true
     source_code: namq_10_gdp
     indicator_code: namq_10_gdp
     region: EA

@@ -909,3 +909,28 @@ def test_inconsistent_treatment_across_regions(tmp_path):
                 [macro_entry(), macro_entry(region="CA", calculation_method="source_reported")],
             )
         )
+
+
+def test_macro_enabled_defaults_to_true_and_can_be_disabled(tmp_path):
+    entries = [macro_entry(), macro_entry(indicator_code="disabled", enabled=False)]
+    specs = load_macro_series(write_catalogue(tmp_path, entries))
+    assert [s.enabled for s in specs] == [True, False]
+
+
+@pytest.mark.parametrize("enabled", ["false", 0, None])
+def test_macro_enabled_must_be_boolean(tmp_path, enabled):
+    with pytest.raises(ConfigError, match="enabled"):
+        load_macro_series(write_catalogue(tmp_path, [macro_entry(enabled=enabled)]))
+
+
+@pytest.mark.parametrize("region,geo", [("DE", "EA20"), ("EA", "DE"), ("EA", "EA"), ("EL", "GR")])
+def test_eurostat_geo_must_match_region(tmp_path, region, geo):
+    entry = macro_entry(source="eurostat", region=region, filters={"geo": [geo]})
+    with pytest.raises(ConfigError, match="geo"):
+        load_macro_series(write_catalogue(tmp_path, [entry]))
+
+
+@pytest.mark.parametrize("region,geo", [("EA", "EA20"), ("DE", "DE"), ("EL", "EL")])
+def test_eurostat_geo_accepts_matching_regions(tmp_path, region, geo):
+    entry = macro_entry(source="eurostat", region=region, filters={"geo": [geo]})
+    assert load_macro_series(write_catalogue(tmp_path, [entry]))[0].region == region

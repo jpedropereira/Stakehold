@@ -71,7 +71,7 @@ def test_save_raw_macro_indicators_inserts_new_rows():
         [["fred", "TEST", "TEST", date(2024, 1, 1), "inflation", "monthly", 300.1, "Index"]]
     )
 
-    count = save_raw_macro_indicators(conn, df)
+    saved = save_raw_macro_indicators(conn, df)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -81,7 +81,8 @@ def test_save_raw_macro_indicators_inserts_new_rows():
         )
         value, unit = cur.fetchone()
 
-    assert count == 1
+    assert saved.rows == 1
+    assert saved.series == {("fred", "TEST", "TEST")}
     assert float(value) == 300.1
     assert unit == "Index"
     conn.close()
@@ -476,6 +477,40 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
                     )
                     raw_rows = {code: float(value) for code, value in cur.fetchall()}
                 assert raw_rows == {"prc_hicp_manr": 2.5, "core_hicp": 3.1}
+
+        # Pause Eurostat ingestion after both sources have historical data. Existing rates
+        # must still survive a complete monthly rebuild and remain successful.
+        us_only = [
+            replace(spec, enabled=False) if spec.source == "eurostat" else spec
+            for spec in catalogue
+        ]
+
+        def unexpected_eurostat(*args, **kwargs):
+            pytest.fail("disabled Eurostat series was fetched")
+
+        monkeypatch.setattr(
+            "data_store.macro.eurostat_source.eurostat.get_data_df", unexpected_eurostat
+        )
+        ingest = ingest_macro_indicators(conn, fred_api_key="test-key", series=us_only)
+        assert ingest["status"] == "ok"
+        assert ingest["series_total"] == 7
+        assert ingest["series_failed"] == 0
+        assert ingest["rows_saved"] == 83
+        calculated = calculate_macro_indicator_rates(conn, series=us_only)
+        assert calculated["status"] == "ok"
+        assert calculated["series_total"] == len(catalogue)
+        assert calculated["rows_saved"] == 21 + int(include_core_hicp)
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT source, indicator_code, region, measure, rate_value "
+                "FROM macro_indicator_rates WHERE observation_date = %s",
+                (date(2024, 1, 1),),
+            )
+            after_disable = {
+                (source, code, region): (measure, float(value))
+                for source, code, region, measure, value in cur.fetchall()
+            }
+        assert after_disable == rows
     finally:
         with conn.cursor() as cur:
             for spec in catalogue:

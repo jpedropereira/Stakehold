@@ -36,7 +36,7 @@ class Settings:
     # data_store.api.app.
     internal_api_secret: str | None = None
     # Optional at this level for the same reason: only ingest-macro-indicators needs it.
-    # run_ingest_macro_indicators raises SettingsError itself if it's unset -- see jobs.py.
+    # run_ingest_macro_indicators requires it only when FRED series are enabled -- see jobs.py.
     fred_api_key: str | None = None
     # How many new tickers one user may add per rolling 24 hours (admins aren't limited). Only
     # the read API's add-ticker route uses it.

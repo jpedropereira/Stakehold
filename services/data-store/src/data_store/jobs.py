@@ -311,7 +311,10 @@ def run_ingest_macro_indicators() -> dict[str, int | str]:
     configure_logging()
     settings = load_settings()
     series = load_macro_series(settings.macro_series_path)
-    if any(entry.source == "fred" for entry in series) and not settings.fred_api_key:
+    if (
+        any(entry.enabled and entry.source == "fred" for entry in series)
+        and not settings.fred_api_key
+    ):
         raise SettingsError("FRED_API_KEY is not set")
     conn = get_connection(settings.database_url)
     try:

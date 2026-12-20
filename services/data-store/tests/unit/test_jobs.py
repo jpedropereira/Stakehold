@@ -1336,6 +1336,24 @@ def test_eurostat_only_ingest_needs_no_fred_key(monkeypatch, fake_settings):
     assert calls == [(None, specs)]
 
 
+def test_disabled_fred_entries_do_not_require_a_key(monkeypatch, fake_settings):
+    specs = [
+        replace(s, enabled=False) if s.source == "fred" else s
+        for s in config_loader.load_macro_series(fake_settings.macro_series_path)
+    ]
+    monkeypatch.setattr(jobs, "load_settings", lambda: replace(fake_settings, fred_api_key=None))
+    monkeypatch.setattr(jobs, "load_macro_series", lambda path: specs)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    calls = []
+    monkeypatch.setattr(
+        jobs,
+        "ingest_macro_indicators",
+        lambda conn, fred_api_key, series: calls.append((fred_api_key, series)) or flow_result(2),
+    )
+    jobs.run_ingest_macro_indicators()
+    assert calls == [(None, specs)]
+
+
 @pytest.mark.parametrize(
     "job", [jobs.run_ingest_macro_indicators, jobs.run_calculate_macro_indicator_rates]
 )

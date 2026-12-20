@@ -247,7 +247,7 @@ def load_macro_series(path: Path) -> list[MacroSeriesConfig]:
         context = f"Macro series entry {index}"
         if not isinstance(entry, dict):
             raise ConfigError(f"{context}: expected a mapping")
-        unknown = set(entry) - set(_MACRO_SERIES_FIELDS) - {"filters"}
+        unknown = set(entry) - set(_MACRO_SERIES_FIELDS) - {"filters", "enabled"}
         if unknown:
             raise ConfigError(f"{context}: unknown fields {', '.join(map(str, unknown))}")
         for name, limit in _MACRO_SERIES_FIELDS.items():
@@ -265,6 +265,9 @@ def load_macro_series(path: Path) -> list[MacroSeriesConfig]:
             if entry[name] not in valid:
                 raise ConfigError(f"{context}: invalid {name} {entry[name]!r}")
 
+        if not isinstance(entry.get("enabled", True), bool):
+            raise ConfigError(f"{context}: enabled must be a boolean")
+
         filters = entry.get("filters", {})
         if not isinstance(filters, dict) or any(
             not isinstance(key, str)
@@ -278,8 +281,12 @@ def load_macro_series(path: Path) -> list[MacroSeriesConfig]:
             raise ConfigError(f"{context}: filters must map dimensions to single-item string lists")
         if entry["source"] == "fred" and filters:
             raise ConfigError(f"{context}: FRED series do not support filters")
-        if entry["source"] == "eurostat" and "geo" not in filters:
-            raise ConfigError(f"{context}: Eurostat filters must specify geo")
+        if entry["source"] == "eurostat":
+            expected_geo = "EA20" if entry["region"] == "EA" else entry["region"]
+            if filters.get("geo") != [expected_geo]:
+                raise ConfigError(
+                    f"{context}: filters.geo must be [{expected_geo}] for region {entry['region']}"
+                )
 
         config = MacroSeriesConfig(**entry)
         identity = (config.source, config.indicator_code, config.region)
