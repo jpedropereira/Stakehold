@@ -1,15 +1,22 @@
-# Copy to etfs.yaml (in this same directory) and edit for your own funds.
-# etfs.yaml is gitignored — see services/data-store/README.md for why, and for the disclaimer
-# about iShares' own terms of use that applies to any fund you point this at.
+# Copy to etfs.yaml (in this same directory) and edit for your deployment. If that file
+# already exists, merge the desired entries into its funds list. See the README for the
+# provider terms and configuration guidance.
+# fund_key is a stable snapshot identifier. Each entry maps one tradeable listing to its fund.
 
 funds:
-  - key: my_fund                         # stable id: used as fund_key in the DB, and as the
-                                          # --fund CLI flag once ingestion commands exist
-    display_name: "My Fund Display Name"
-    provider: ishares                    # which scraper implementation handles this entry
-    url: "https://www.ishares.com/<...>" # the fund's iShares product page
-    isin: null                           # optional
-    ticker: null                         # optional: the fund's own tradeable ticker (e.g.
-                                          # IWDA.AS), linking a holding to these snapshots
-    price_source: yfinance               # which PriceSource implementation prices its constituents
+  - key: ishares_msci_em_imi
+    display_name: "iShares Core MSCI EM IMI UCITS ETF"
+    provider: ishares
+    url: "https://www.ishares.com/uk/individual/en/products/264659/ishares-core-msci-emerging-markets-imi-ucits-etf"
+    isin: IE00BKM4GZ66
+    ticker: EMIM.AS
+    price_source: yfinance
+    enabled: true
+  - key: ishares_msci_world_small_cap
+    display_name: "iShares MSCI World Small Cap UCITS ETF"
+    provider: ishares
+    url: "https://www.ishares.com/uk/individual/en/products/296576/ishares-msci-world-small-cap-ucits-etf"
+    isin: IE00BF4RFH31
+    ticker: IUSN.DE
+    price_source: yfinance
     enabled: true

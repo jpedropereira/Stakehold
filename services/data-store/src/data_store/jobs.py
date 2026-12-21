@@ -152,6 +152,8 @@ def run_ingest_holdings(*, fund: str | None = None) -> dict[str, int | str]:
             try:
                 count = ingest_holdings(conn, fund_config, date.today())
             except Exception as e:
+                # A failed COPY leaves the transaction aborted. Roll it back before the next fund.
+                conn.rollback()
                 failed += 1
                 # exc_info: the message alone rarely identifies a scraping failure, and
                 # under Airflow the task log is the only diagnostic artifact there is.
