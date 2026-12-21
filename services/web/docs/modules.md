@@ -12,7 +12,9 @@ change.
   `WEB_AGENT_API_URL` and `WEB_AGENT_INTERNAL_SECRET`, both optional (either unset and Pedro is
   unavailable, every page unaffected), and `WEB_AGENT_STREAM_TIMEOUT_SECONDS` (default 150), the
   read timeout on an answer's stream, refused at or under agent's 120s turn so a long answer
-  ends with agent's own event rather than web's timeout. Its own
+  ends with agent's own event rather than web's timeout. MC-3 adds `WEB_DATA_STORE_API_URL` and
+  `WEB_DATA_STORE_INTERNAL_SECRET`, optional in the same way (either unset and `/macro` says its
+  data isn't set up). Its own
   `SettingsError`, but the typed env readers (`int_env`/`float_env`/`bool_env`, including the
   set-but-empty-falls-back-to-default handling that keeps an interpolated-empty compose variable
   from silently stripping `Secure`) come from `shared.env` — the same functions `auth/settings.py`
@@ -68,6 +70,19 @@ change.
   fragments from the same macros the panel renders history with
   (`templates/partials/_pedro.html`). Every auth or agent failure becomes a notice in the panel.
   Its own router, like the other page groups.
+- `datastore_client/{base,errors,http_client,unconfigured}.py` (MC-3) — the `DataStoreClient`
+  Protocol over data-store's read API, in the same split as the other clients:
+  `get_macro_series` and the `MacroSeries`/`MacroPoint` dataclasses. `http_client.py` sends
+  `Authorization: Bearer`, data-store's scheme, and maps a 404 to `MacroSeriesNotFound` and
+  anything else to `DataStoreUnavailable`. `unconfigured.py` raises `DataStoreNotConfigured`.
+  Only for reference data that belongs to no user (see "Key decisions" in
+  [`architecture.md`](architecture.md)).
+- `api/macro.py` and `macro_view.py` (MC-3) — `GET /macro`, on its own router. It fetches the
+  four series concurrently, logs each one's outcome and a summary, and hands what each call
+  returned (a series or its error) to `macro_view.build_macro_page`. That pure function builds
+  each chart's data island (the union of period starts, one value list per region, the 2% target
+  on inflation), the latest figure per region and a note for each region left off. See
+  [`macro-ui.md`](macro-ui.md).
 - `portfolio_client/{base,http_client,errors}.py` (task 11, extended tasks 12 and 17) — the
   `PortfolioClient` Protocol, its real implementation, and one error hierarchy
   (`PortfolioClientError`). The Labs and risk response parsers moved verbatim to
@@ -316,8 +331,8 @@ change.
   `theme_context` context processor, and `safe_next`. It's a separate module because it's
   self-contained and needs neither upstream client.
 - `api/{app,deps,routes,csrf,security_headers,htmx}.py` — app assembly and lifespan (opens/closes
-  two shared `httpx.AsyncClient`s, one per upstream service), FastAPI dependencies (`require_user`,
-  `require_admin`, `optional_user`, `client_ip`, `get_auth_client`/`get_portfolio_client`, and friends), the route
+  one shared `httpx.AsyncClient` per upstream service: auth, portfolio, agent and data-store), FastAPI dependencies (`require_user`,
+  `require_admin`, `optional_user`, `client_ip`, `get_auth_client`/`get_portfolio_client`/`get_datastore_client`, and friends), the route
   handlers, the CSRF helpers, the security-headers middleware, and `htmx.py`'s
   `is_htmx`/`htmx_or_redirect` (shared by `routes.py`'s redirects and `app.py`'s `AuthRequired`
   handler, so every redirect in the app picks htmx-partial vs. full-navigation the same way, and `swap_target`/`vary_on_swap`

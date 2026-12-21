@@ -67,8 +67,9 @@ user's behalf — it owns no data of its own. The AI-processing consent set on t
 Presentation decisions (theme, chart, display formatting, the app shell, form scripts, and
 feedback and error states) are in [`ui-architecture.md`](ui-architecture.md), split out of
 this file for size, `/labs`'s in [`labs-ui.md`](labs-ui.md), `/risk`'s in
-[`risk-ui.md`](risk-ui.md) and the copy and glossary in [`copy-ui.md`](copy-ui.md), each split
-out of that one. All four count as part of this document under `.claude/rules/architecture.md`.
+[`risk-ui.md`](risk-ui.md), `/macro`'s in [`macro-ui.md`](macro-ui.md) and the copy and glossary
+in [`copy-ui.md`](copy-ui.md), each split out of that one. All five count as part of this
+document under `.claude/rules/architecture.md`.
 
 - **Server-rendered, not an SPA; `auth`'s session cookie is proxied, not reissued.** `auth` sets
   `Set-Cookie` itself (`auth/api/cookies.py`); `web`'s `AuthResult` (`auth_client/base.py`)
@@ -141,8 +142,29 @@ out of that one. All four count as part of this document under `.claude/rules/ar
   revalidation round trip per asset on every page load. Known gap: URLs inside a stylesheet
   (`tokens.css`'s Google Fonts `@import`) aren't versioned. None of them points at our own
   files today. A unit test fails if a template links an asset without `asset_url`.
-- **`web` is the only client of `portfolio`/`data-store`/`auth`, for now.** Unchanged from before
-  task 10 — still what justifies `auth`'s cookie-based (rather than bearer-token) session model.
+- **`web` is the only browser-facing client of `portfolio`/`data-store`/`auth`, for now.**
+  Unchanged from before task 10 — still what justifies `auth`'s cookie-based (rather than
+  bearer-token) session model. (`portfolio` is also a client of `data-store`, server to server.)
+- **`web` calls `data-store` directly for reference data that belongs to no user (MC-3), and
+  only for that.** Macro series are the same for every visitor, so there is no user for
+  `portfolio` to scope them to. Relaying them through `portfolio` would add a hop, a second copy
+  of the contract and an outage dependency, and buy nothing. Anything tied to a user (prices of
+  their holdings, FX for their transactions, tracked tickers) still goes through `portfolio`,
+  which owns that scoping. Agreed when the Macro view milestone was planned.
+  - *`datastore_client/` copies `portfolio_client/`'s shape:* a Protocol, the `httpx`
+    implementation, one error hierarchy, and an `unconfigured.py` as `agent_client` has. It sends
+    `Authorization: Bearer <secret>`, data-store's own scheme
+    ([`read-api.md`](../../data-store/docs/read-api.md), "Security"), with the same
+    `INTERNAL_API_SECRET` `portfolio` sends. data-store has one caller-agnostic secret, so web
+    holds it as `WEB_DATA_STORE_INTERNAL_SECRET` rather than a credential of its own. Giving
+    each caller its own credential would need data-store to accept several, and that gap is
+    already recorded there.
+  - *Optional, like agent.* With `WEB_DATA_STORE_API_URL` or `WEB_DATA_STORE_INTERNAL_SECRET`
+    unset, `/macro` says its data isn't set up and makes no call. Every other page is unaffected,
+    and an env file from before MC-3 still starts web. `/health` never probes data-store.
+  - *Each series is its own call, fetched concurrently, and one failing leaves the others.* A
+    404 (no stored rates) reads as "no data yet". Any other failure reads as "couldn't be loaded"
+    and is logged as a warning (see [`macro-ui.md`](macro-ui.md)).
 - **`HttpAuthClient` always sends an explicit (possibly empty) `Cookie` header (`auth_client/
   http_client.py`, `_headers`).** The one `httpx.AsyncClient` in `app.state` is shared by every
   concurrent visitor; httpx's client-level cookie jar auto-stores every `Set-Cookie` it sees and
@@ -464,7 +486,9 @@ opt-in overlay, `services/web/docker-compose.stakehold-net.yml`, passed alongsid
 with a second `-f`: it joins `web` onto `stakehold-net` (an externally-created Docker bridge
 network — `docker network create stakehold-net`, once per machine) and overrides
 `WEB_AUTH_API_URL`/`WEB_PORTFOLIO_API_URL` to `auth-api`'s/`portfolio-api`'s in-network addresses.
-PD-27 added `WEB_AGENT_API_URL=http://agent-api:8003` to the same overlay. `agent-api` is never
+PD-27 added `WEB_AGENT_API_URL=http://agent-api:8003` to the same overlay, and MC-3
+`WEB_DATA_STORE_API_URL=http://data-store-api:8000` (data-store's `api` already joins
+`stakehold-net`, for `portfolio`). `agent-api` is never
 published to the host, so the network is the only route to it, and in the stack only the shared
 secret is left to `.env`. `auth` and `portfolio` gained matching overlay files of their own, joining their own `api`
 containers (not `postgres`/`db-init`) to the same network. A single merged root compose file (via
@@ -504,11 +528,13 @@ one-time network creation. See `docs/smoke-test.md` for the full bring-up sequen
   (PD-26). No other page view calls `agent`, and `/health` never
   probes it, so `agent` being slow or down costs the pages nothing (agent's
   [chat UX contract](../../agent/docs/architecture.md#chat-ux-contract-with-web)).
-- **`data-store`** — turns out not to be needed directly. This line previously anticipated task 12
-  calling `data-store` for market-data reads; in practice `portfolio`'s own `/positions`/`/returns`
-  already return EUR-converted figures (computed against `data-store` on `portfolio`'s side, at
-  rebuild time), so the view built here has no reason to call `data-store` itself. Revisit only if
-  a future view needs data `portfolio` doesn't already expose (e.g. a raw intraday price).
+- **`data-store`** (MC-3) — only for non-user reference data: `/macro` reads
+  `GET /macro/series/{source}/{code}` for its four series, carrying
+  `WEB_DATA_STORE_INTERNAL_SECRET` as `Authorization: Bearer`. Optional: with
+  `WEB_DATA_STORE_API_URL` unset, `/macro` says its data isn't set up and nothing else changes.
+  Everything user-scoped still reaches `data-store` through `portfolio`, as above: positions and
+  returns come back EUR-converted, computed against `data-store` on `portfolio`'s side (see
+  "Key decisions").
 
 All calls are server-to-server; the user's session identity is forwarded as needed, never exposed
 to browser JS.
@@ -524,8 +550,6 @@ to browser JS.
   today. Once a real reverse proxy sits in front of `web`, the correct fix is uvicorn's
   `--proxy-headers` plus a `forwarded_allow_ips` allowlist — not trusting an inbound
   `X-Forwarded-For` unconditionally, which would let any external caller spoof it.
-- Whether a future view will need data `portfolio` doesn't already expose, at which point `web`
-  would need its own `data-store` client — not needed by task 12 (see "Talks to" above).
 - **Service-to-service trust**: resolved for now via network isolation plus a shared internal
   secret — see [`auth`'s architecture doc](../../auth/docs/architecture.md#key-decisions). The
   stronger fix (signed identity assertions from `auth`) is deliberately deferred; see that doc's
@@ -541,6 +565,9 @@ Closed by task 11: the exact `portfolio` API contract (see [`endpoints.md`](endp
 Closed by task 12: the charting library choice (Chart.js, vendored); the portfolio-level return
 aggregation design (`portfolio_view.aggregate_portfolio_returns`); confirmed no direct `data-store`
 call is needed for this view.
+
+Closed by MC-3: whether `web` needs its own `data-store` client. It does, for reference data that
+belongs to no user (see "Talks to").
 
 ### Pedro answer language
 

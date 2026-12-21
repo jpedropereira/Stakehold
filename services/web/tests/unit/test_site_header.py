@@ -1,6 +1,7 @@
-"""UX-4: the site header. The main nav holds only the six sections; Admin, the theme switch and
-Log out live in an account menu, a <details> labelled with the user's name, so it works without
-JS. Logged out, there is no menu and the theme switch sits in the header as before.
+"""UX-4: the site header. The main nav holds only the seven sections (Macro since MC-3);
+Admin, the theme switch and Log out live in an account menu, a <details> labelled with the
+user's name, so it works without JS. Logged out, there is no menu and the theme switch sits in
+the header as before.
 
 Kept apart from test_routes.py, which is near the repo's 64KB file limit.
 """
@@ -18,7 +19,7 @@ from web.portfolio_client.base import Account, Broker
 from web.settings import Settings
 
 _SESSION_COOKIE = "stakehold_session=tok; Path=/; HttpOnly; SameSite=lax"
-_SECTIONS = ["Overview", "Portfolio", "Labs", "Risk", "Accounts", "Tickers"]
+_SECTIONS = ["Overview", "Portfolio", "Labs", "Risk", "Macro", "Accounts", "Tickers"]
 
 _NAV = re.compile(r'<nav class="site-nav"[^>]*>(.*?)</nav>', re.S)
 _MENU = re.compile(r'<details class="account-menu">(.*?)</details>', re.S)

@@ -557,6 +557,8 @@ described here updates this file in the same change.
     muted look: they lengthen a table, and are not detail.
 - **Labs (LB-6 to LB-10, RK-9)** has its own file, [`labs-ui.md`](labs-ui.md): the period
   table, the mix form, the growth chart, and the risk panel and drawdown chart.
+- **Macro (MC-3)** has its own file, [`macro-ui.md`](macro-ui.md): the four series, the
+  ink-and-dash encoding, the 2% line and the client-side region and range switches.
 - **Pedro's chat panel (PD-24, built in PD-25)** has its own file, [`chat-ui.md`](chat-ui.md):
   placement, states, transport, no-JS, accessibility and rendering.
 - **Display formatting (UI-5) is one fixed convention, applied by Jinja filters from a pure

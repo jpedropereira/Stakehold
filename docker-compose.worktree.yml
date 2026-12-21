@@ -167,12 +167,15 @@ services:
       WEB_PORTFOLIO_INTERNAL_SECRET: "${PORTFOLIO_EDGE}"
       WEB_AGENT_API_URL: http://agent-api:8003
       WEB_AGENT_INTERNAL_SECRET: "${AGENT_EDGE}"
+      WEB_DATA_STORE_API_URL: http://market-api:8000
+      WEB_DATA_STORE_INTERNAL_SECRET: "${MARKET_EDGE}"
       WEB_COOKIE_SECURE: "false"
     ports: ["127.0.0.1:${WT_WEB_PORT}:8000"]
     depends_on:
       auth-api: {condition: service_healthy}
       portfolio-api: {condition: service_healthy}
       agent-api: {condition: service_healthy}
+      market-api: {condition: service_healthy}
     healthcheck:
       <<: *health
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
