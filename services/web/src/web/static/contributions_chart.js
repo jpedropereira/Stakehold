@@ -18,18 +18,8 @@ window.StakeholdChartTheme.mount((root) => {
   const DEPOSIT_ALPHA = 0.35;
   const WITHDRAWAL_ALPHA = 0.25;
 
-  // Mirrors web/formatting.py's money/signed_money (UI-5), as portfolio_chart.js's formatEur:
-  // en grouping, a € prefix, a true minus sign, and no sign on a value that displays as zero.
-  // Keep them in step: there's no JS test runner to tie the copies together.
-  const formatEur = (value, { signed = false, digits = 2 } = {}) => {
-    const magnitude = Math.abs(value).toLocaleString("en-US", {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    });
-    const isZero = Number(magnitude.replace(/,/g, "")) === 0;
-    const sign = isZero ? "" : value < 0 ? "−" : signed ? "+" : "";
-    return `${sign}€${magnitude}`;
-  };
+  // As web/formatting.py formats money: static/chart_theme.js.
+  const formatEur = theme.formatEur;
 
   // Every number in mono, the axes' months and euros included.
   const monoFamily = getComputedStyle(document.documentElement)
@@ -38,27 +28,10 @@ window.StakeholdChartTheme.mount((root) => {
   const tickFont = { family: monoFamily || "monospace" };
 
   // The two y-axes share their zero, so a bar above the line's zero never sits beside a running
-  // total drawn below it: each axis keeps its own scale, and the one with less room below zero
-  // is stretched down to match the other. HEADROOM keeps the tallest bar or peak off the edge.
-  // The stretched bound is an odd number, so the bounds get no tick label of their own.
-  const HEADROOM = 1.08;
-  // An axis whose values are all zero (deposits and withdrawals that cancel out) would span
-  // €0 to €0, and Chart.js draws nothing on a range of zero, so it gets a nominal €0 to €100.
-  const EMPTY_RANGE = 100;
-  const bounds = (values) => {
-    const lo = Math.min(0, ...values) * HEADROOM;
-    const hi = Math.max(0, ...values) * HEADROOM;
-    return lo === hi ? { lo: 0, hi: EMPTY_RANGE } : { lo, hi };
-  };
-  const alignZero = (...axes) => {
-    const below = (a) => -a.lo / (a.hi - a.lo);
-    const f = Math.max(...axes.map(below));
-    // Every value at or below zero on some axis: zero is the top of both, so they agree as is.
-    if (f >= 1) return axes.map((a) => ({ min: a.lo, max: a.hi }));
-    return axes.map((a) => ({ min: -(f / (1 - f)) * a.hi, max: a.hi }));
-  };
+  // total drawn below it (static/chart_theme.js). The line is the bars' running sum, so the two
+  // agree in sign, as it needs.
   const totalNeverNegative = data.cumulative_eur.every((v) => v >= 0);
-  const [netRange, totalRange] = alignZero(bounds(data.net_eur), bounds(data.cumulative_eur));
+  const [netRange, totalRange] = theme.zeroAlignedRanges(data.net_eur, data.cumulative_eur);
 
   // Paints the theme colors onto the datasets and axes, whether of the config before the chart
   // exists or of the live chart on a theme change; a canvas doesn't restyle itself.

@@ -6,18 +6,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // [{date: "YYYY-MM-DD", market_value_eur, total_return_eur}], ascending by date.
   const points = JSON.parse(dataEl.textContent);
 
-  // Mirrors web/formatting.py's money/signed_money (UI-5): en grouping, a € prefix, a true
-  // minus sign, and no sign on a value that displays as zero. Keep the two in step.
-  const MINUS = "−";
-  const formatEur = (value, { signed = false, digits = 2 } = {}) => {
-    const magnitude = Math.abs(value).toLocaleString("en-US", {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    });
-    const isZero = Number(magnitude.replace(/,/g, "")) === 0;
-    const sign = isZero ? "" : value < 0 ? MINUS : signed ? "+" : "";
-    return `${sign}€${magnitude}`;
-  };
+  // As web/formatting.py formats money: static/chart_theme.js.
+  const formatEur = window.StakeholdChartTheme.formatEur;
 
   // The views the toggle switches between. Total return is a delta, so it's signed and its line
   // is gain/loss colored; market value is a level, so it's neither.
