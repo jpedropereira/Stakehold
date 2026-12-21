@@ -55,7 +55,11 @@ described here updates this file in the same change.
     the two-column side. A page entry can name an element to click
     once loaded, for a state only a click reaches, such as the transaction log's open delete
     dialog, or each chart view (total return, the default, plus market value, on all
-    three chart pages). `--only` and `--width` narrow a run to some pages or widths. For each variant it
+    three chart pages). `--only` and `--width` narrow a run to some pages or widths. `--serve`
+    (RT-4) runs no review: it keeps the same app and fake data running on 127.0.0.1 and prints
+    its URL and the logins (any password), so a person or an agent's browser, through the
+    Playwright MCP, can explore every state the review data has. The fake auth signs in its two
+    viewers by email, the way the review sets their cookies. For each variant it
     also checks:
     - no sideways scroll, at every width: PF-4's table scrolled the page at tablet width for a
       whole task because the check only ran at phone width;
@@ -67,8 +71,8 @@ described here updates this file in the same change.
       anything in a `.table-scroll` box, so a breakpoint set too low would otherwise go unseen;
     - every chart canvas filling its `.chart-frame` (within 1px), 280 to 560px tall: 280 to
       480px stacked (LY-3), 320 to 560px in a `.split` column (LY-4).
-      Comparing canvas to frame is the only check on the chart script and the CSS together,
-      since there's no JS test runner. Without `maintainAspectRatio: false` the canvas falls back
+      Comparing canvas to frame is the only check on the chart script and the CSS together:
+      the JS unit tests (RT-4, below) cover the scripts' pure functions, not their layout. Without `maintainAspectRatio: false` the canvas falls back
       to 2:1 of its width, which at phone width is 144px inside a 280px frame. Where 2:1 of the
       width already lands inside the bounds (a frame about 560–960px wide), the two agree and the check
       can't tell;
@@ -192,6 +196,22 @@ described here updates this file in the same change.
   and on a `prefers-color-scheme` change.
   Since LB-8 the color reading and that redraw live in `static/chart_theme.js`, loaded before
   each chart script, so `/labs`' chart shares them with this one rather than copying them.
+- **Charts don't animate under `prefers-reduced-motion: reduce` (RT-4).** `chart_theme.js` sets
+  Chart.js's default animation off while the query matches, and follows it if it changes. A
+  default rather than an option per chart, because every chart script loads after
+  `chart_theme.js` and none sets its own animation, so one place covers every chart, the next
+  one too. It is an accessibility fix in its own right. It also makes the worktree screenshot,
+  which asks for reduced motion, catch a chart at its final height: it caught CT-6's chart
+  mid-animation.
+- **The chart scripts' pure functions have unit tests under Node's own runner (RT-4).**
+  `node --test services/web/tests/js/`, with no npm packages, since the repo has no JS build. The
+  scripts stay classic scripts (the CSP allows no inline code, and the pages load no modules),
+  so a test runs `chart_theme.js` unmodified in a bare `vm` context and calls what it puts on
+  `window`. A function worth testing moves into `chart_theme.js`, out of a chart's closure: so
+  far `formatEur`, `formatPct` and `zeroAlignedRanges`. The `js-tests` pre-commit hook runs them
+  when a static script or a JS test changes, with the Node on PATH, and CI sets up Node before
+  its pre-commit run. pre-commit's `language: node` would fetch its own Node, but only to
+  install an npm package, which this has none of.
 - **The chart's view toggle and date ranges (UI-6) work client-side over the one data island.**
   The island carries `market_value_eur` and `total_return_eur` per day, so switching between
   "Total return" and "Market value", or between 1M / 6M / 1Y / All, never makes a request. A
@@ -208,9 +228,14 @@ described here updates this file in the same change.
   they'd do nothing, and the script reveals them. Building them in JS would also put their classes
   outside `test_templates.py`'s template/CSS class check. Only the first draw animates: morphing
   one range into another, with a different point count, draws stray lines. Tooltip and y-axis
-  labels use a small formatter in `portfolio_chart.js` that mirrors `formatting.py`'s
-  `money`/`signed_money`. **Known sharp edge:** that is two copies of one convention, and no test
-  ties them together (there's no JS test runner). A change to the convention must touch both.
+  labels use a small formatter that mirrors `formatting.py`'s `money`/`signed_money`, since RT-4
+  one copy for every chart, `chart_theme.js`'s `formatEur`. It's still two copies of one
+  convention, Python's and JS's, and a change to it must touch both. What ties them together is
+  one set of cases, `tests/js/format_cases.json`, which `test_format_cases.py` checks
+  `formatting.py` against and `tests/js/chart_theme.test.mjs` checks `formatEur` and
+  `formatPct` against. They can still differ on a float just below a tie in binary (1.005),
+  which `formatting.py` rounds up through `str()`. A chart's euros come from Decimals at whole
+  cents, so none sits there.
   Since UX-5 the buttons are the segmented control below.
 - **Every view switch is one segmented control (UX-5).** Period, window, series and sort
   switches had been `.btn-ghost` text, underlined like links, the selected one only losing its
@@ -422,8 +447,9 @@ described here updates this file in the same change.
     contribution, empty ones included, so a gap is an empty slot.
   - *The running total is summed in Decimal* in the view, then sent as floats, so the line ends
     on the total tile's figure to the cent.
-  - The tooltip and tick formatter is a third copy of `formatting.py`'s money convention, the
-    known sharp edge of `portfolio_chart.js`'s `formatEur`.
+  - The tooltip and tick formatter was a third copy of `formatting.py`'s money convention. Since
+    RT-4 it's `chart_theme.js`'s `formatEur`, and the zero alignment is its
+    `zeroAlignedRanges`, both under the JS unit tests.
 - **`/portfolio`'s per-account breakdown is a row of its own under each holding, opened from
   the ticker (PF-4).** One cell spans the table and holds a small table of the accounts. A row of
   its own, rather than a `<details>` in the ticker cell, gives the accounts the table's full
