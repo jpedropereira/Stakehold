@@ -11,6 +11,7 @@ from decimal import Decimal
 def fakes():
     """Fake auth and portfolio clients serving the review data. Imported here rather than at
     module level, so the page list above can be read without the web package's dependencies."""
+    from review_contributions import review_contributions
     from review_regimes import review_regimes
     from web.auth_client.base import AuthResult, AuthUser
     from web.auth_client.errors import SessionInvalid
@@ -486,6 +487,9 @@ def fakes():
                 for p in aggregate_portfolio_returns(history())
             )
             return PortfolioReturns(series=series)
+
+        async def get_contributions(self, *, user_id):
+            return review_contributions(today)
 
         async def list_transactions(self, *, user_id, account_label, newest_first=False, **_):
             # Newest first as written; portfolio's default is oldest first. The log asks for

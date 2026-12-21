@@ -152,7 +152,9 @@ change.
 - `contributions_view.py` (CT-5) — pure. `build_contributions_view` turns portfolio's
   `Contributions` into the page's `ContributionsView`: the tiles (`ContributionTiles`, with
   `gap_label`'s wording), the rows newest first with `SOURCE_LABELS`, and the accounts
-  estimated from net trades. See "Key decisions" in [`architecture.md`](architecture.md).
+  estimated from net trades. Since CT-6 also the chart's data island
+  (`build_contributions_chart_payload`: months, each month's net and the running total, summed
+  in Decimal). See "Key decisions" in [`architecture.md`](architecture.md).
 - `rebuild_outcome.py` (UI-7) — pure. Turns the two rebuild statuses into the confirmation
   banner's one sentence; see "Key decisions".
 - `portfolio_view.py` (task 12) — pure, I/O-free reshaping of what `routes.py` fetches for
@@ -355,7 +357,8 @@ change.
   `labs_chart.js` (LB-8, the Labs growth chart), `labs_drawdown_chart.js` (RK-9, the mix's
   drawdown under it; both take `formatPct` from `chart_theme.js`), `risk_rolling_chart.js`
   (RK-25, every Risk rolling chart, from its data island; one in a closed fold is drawn when
-  the fold first opens, UX-7), `risk_anchor.js` (UX-6, sends an
+  the fold first opens, UX-7), `contributions_chart.js` (CT-6, the Contributions page's monthly
+  bars and running total), `risk_anchor.js` (UX-6, sends an
   old `/risk#section` link on to its sub-page; a fragment never reaches the server), `section_swap.js` (UX-10, focus, announcement and busy state for a section swap), `theme.js` (UI-3, applies a theme
   switch in place), `ticker_tooltip.js` (UX-1, Escape closes a ticker's name tooltip), `account_menu.js` (UX-4, closes the header's account menu on Escape, an outside click or focus leaving it), `transaction_form.js` (UI-9, shows the manual-entry fields the chosen type
   and currency need), `password_toggle.js` (UI-12), `confirm_dialog.js` (opens a delete's

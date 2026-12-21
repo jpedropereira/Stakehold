@@ -1,10 +1,12 @@
 """GET /portfolio/contributions (CT-5): the summary tiles and the list of each contribution from
 portfolio's GET /contributions, the note naming accounts estimated from net trades, and the
 empty and error states. Amounts are neutral: a deposit isn't a gain, nor a withdrawal a loss.
+Since CT-6 the page also carries the monthly chart: its frame, canvas, data island and scripts.
 
 Like test_portfolio_page.py, it carries its own minimal fakes: only the call this page makes.
 """
 
+import json
 import re
 from datetime import date
 from decimal import Decimal
@@ -276,6 +278,122 @@ def test_no_note_when_every_account_has_a_cash_ledger(client):
     _with_history(fake_portfolio, [_event(date(2026, 3, 2))])
 
     assert "contributions-note" not in _page(test_client)
+
+
+# --- monthly chart (CT-6) --------------------------------------------------------------------
+
+
+def _chart_card(html):
+    match = re.search(r"<h1>Contributions by month</h1>.*?</section>", html, re.S)
+    assert match, "no chart card"
+    return match.group(0)
+
+
+def _with_months(fake, *nets):
+    fake.contributions = Contributions(
+        monthly=tuple(
+            MonthlyContribution(month=date(2026, m, 1), net_eur=Decimal(net))
+            for m, net in enumerate(nets, start=1)
+        ),
+        events=(_event(date(2026, 1, 5)),),
+        summary=_EMPTY.summary,
+    )
+
+
+def test_chart_data_island_carries_each_months_net_and_running_total(client):
+    test_client, _, fake_portfolio = client
+    _with_months(fake_portfolio, "500.00", "0", "-120.50")
+
+    card = _chart_card(_page(test_client))
+
+    island = re.search(
+        r'<script id="contributions-chart-data" type="application/json">(.*?)</script>',
+        card,
+        re.S,
+    )
+    assert island, "no chart data island"
+    assert json.loads(island.group(1)) == {
+        "months": ["2026-01", "2026-02", "2026-03"],
+        "net_eur": [500.0, 0.0, -120.5],
+        "cumulative_eur": [500.0, 500.0, 379.5],
+    }
+
+
+def test_chart_canvas_is_an_image_alone_in_its_sizing_frame(client):
+    test_client, _, fake_portfolio = client
+    _with_months(fake_portfolio, "100")
+
+    card = _chart_card(_page(test_client))
+
+    assert re.search(
+        r'<div class="chart-frame">\s*<canvas id="contributions-chart" role="img" '
+        r'aria-label="Net contributions per month, with the running total"></canvas>\s*</div>',
+        card,
+    )
+
+
+def test_chart_note_keys_the_bars_and_line_in_words(client):
+    test_client, _, fake_portfolio = client
+    _with_months(fake_portfolio, "100")
+
+    note = re.search(r'<p class="chart-note">(.*?)</p>', _chart_card(_page(test_client)), re.S)
+
+    assert note, "no chart key"
+    assert _text(note.group(1)) == (
+        "Bars: net contributed each month (left axis). Line: running total (right axis)."
+    )
+
+
+def test_chart_scripts_load_chart_js_then_the_theme_then_the_chart(client):
+    test_client, _, fake_portfolio = client
+    _with_months(fake_portfolio, "100")
+
+    html = _page(test_client)
+
+    scripts = [
+        s.split("?v=")[0] for s in re.findall(r'<script src="([^"]+)" defer></script>', html)
+    ]
+    chart_scripts = [
+        s
+        for s in scripts
+        if s
+        in (
+            "/static/vendor/chart.min.js",
+            "/static/chart_theme.js",
+            "/static/contributions_chart.js",
+        )
+    ]
+    assert chart_scripts == [
+        "/static/vendor/chart.min.js",
+        "/static/chart_theme.js",
+        "/static/contributions_chart.js",
+    ]
+
+
+def test_chart_sits_between_the_tiles_and_the_list(client):
+    test_client, _, fake_portfolio = client
+    _with_months(fake_portfolio, "100")
+
+    html = _page(test_client)
+
+    tiles, chart, table = (
+        html.index("summary-tiles"),
+        html.index('id="contributions-chart"'),
+        html.index("contributions-table"),
+    )
+    assert tiles < chart < table
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_no_chart_on_the_empty_or_error_page(client, broken):
+    test_client, _, fake_portfolio = client
+    if broken:
+        fake_portfolio.error = PortfolioUnavailable("down")
+
+    html = _page(test_client)
+
+    assert "contributions-chart" not in html
+    assert "contributions_chart.js" not in html
 
 
 # --- empty and error --------------------------------------------------------------------------

@@ -401,6 +401,29 @@ described here updates this file in the same change.
   money. A muted one-line note above the list names those accounts and says the cash ledger
   fixes it. It isn't a banner, because nothing failed. Without accounts the page shows the
   sub-nav and "No contributions yet", not the first-run card, which `/portfolio` already shows.
+- **The Contributions chart (CT-6) is ink bars and an ink line on two axes that share zero.**
+  Each month's net is a bar and the running total a line, drawn by
+  `static/contributions_chart.js` from `contributions_view.py`'s data island:
+  - *Ink only*, for CT-5's reason. Deposit bars are `--text` at 35%, a withdrawal bar
+    (below zero) `--text-muted` at 25%, and the line solid `--text`, so it reads first. Gold
+    stays a control colour.
+  - *Two y-axes*: a running total quickly dwarfs any one month, so on one axis the bars would
+    flatten to nothing. The two axes are forced to put zero at the same height. Otherwise
+    Chart.js puts the line's zero at the foot while the bars' zero sits mid-chart whenever a
+    month is negative, and a positive total is drawn below the bars' zero line. Each axis keeps
+    its own scale; the one with less room below zero is stretched down. Its stretched bound is
+    no round number, so the bounds get no tick label, and a total that never went negative
+    shows no negative labels.
+  - *The key is a sentence above the chart*, naming the bars and the line and their axes. Chart.js's
+    legend stays off, as on every chart here, and the two tints are too close to carry
+    meaning alone.
+  - *Months are a category axis* of ISO `YYYY-MM` labels, as the returns chart does with
+    days, so no date adapter is vendored. Portfolio sends every month from the first
+    contribution, empty ones included, so a gap is an empty slot.
+  - *The running total is summed in Decimal* in the view, then sent as floats, so the line ends
+    on the total tile's figure to the cent.
+  - The tooltip and tick formatter is a third copy of `formatting.py`'s money convention, the
+    known sharp edge of `portfolio_chart.js`'s `formatEur`.
 - **`/portfolio`'s per-account breakdown is a row of its own under each holding, opened from
   the ticker (PF-4).** One cell spans the table and holds a small table of the accounts. A row of
   its own, rather than a `<details>` in the ticker cell, gives the accounts the table's full
