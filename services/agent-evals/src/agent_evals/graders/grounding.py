@@ -11,9 +11,11 @@ Simple arithmetic over a column of amounts is traceable too (`derived_numbers`):
 its rows ("Main brokerage holds €19,700"), and a row's or a sum's share of the column's total
 ("TECHA is 67.5%"), the share for a percentage only. So is a TWR growth factor at a series
 endpoint quoted as a return ("1.6125, so 61.25%"), and a gain over the cost in the same record
-("€240 on €10,000, 2.4%"), also as percentages only. A figure the user stated in their own message
-isn't invented when Pedro repeats it ("I can't guarantee 10% a year"). Nothing else is: no mixing
-of columns, no row over another row (docs/architecture.md, "Open questions").
+("€240 on €10,000, 2.4%"), also as percentages only, and so is a run of weights from either end
+of one list ("the eight smallest sectors, 9.6%"), the tools sending each list heaviest first. A
+figure the user stated in their own message isn't invented when Pedro repeats it ("I can't
+guarantee 10% a year"). Nothing else is: no mixing of columns, no row over another row, no subset
+of weights but a run from an end (docs/architecture.md, "Open questions").
 
 A duration ("about 2.8 years") traces only to the span between two dates the tools returned,
 in its unit, or to a duration the user stated: never to a tool's number, so an invented "you'll
@@ -47,7 +49,7 @@ def numeric_grounding(result: RunResult, expect: CaseExpectations) -> Grade:
     user_figures = [f for m in result.messages for f in figures(m)]
     stated = [abs(v) for f in user_figures if f.unit is None for v, _ in f.candidates()]
     sources = [abs(n) for n in source_numbers(result.tool_outcomes)] + derived.sums + stated
-    percent_only = derived.shares + derived.returns
+    percent_only = derived.shares + derived.returns + derived.weight_sums
     tolerance = Decimal(str(expect.grounding_tolerance))
     ungrounded = [
         f.text

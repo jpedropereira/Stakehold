@@ -39,7 +39,8 @@ async def test_each_standard_window_has_its_figures(payloads, tool_ctx):
     three_years = windows[1]
     assert three_years["start"] == "2023-11-30"
     assert three_years["covered"] is True
-    assert three_years["figures"]["volatility"] == {"value": 0.12, "n_obs": 750}
+    # portfolio sends 0.12: a fraction, given here in percent.
+    assert three_years["figures"]["volatility"] == {"value": 12.0, "n_obs": 750}
     assert set(three_years["figures"]) == {
         "cumulative_return",
         "cagr",
@@ -85,6 +86,45 @@ async def test_a_sharpe_keeps_its_standard_error(payloads, tool_ctx):
     result, _ = await run(payload, tool_ctx, payloads)
 
     assert result.content["ex_post"]["windows"][0]["figures"]["sharpe"]["standard_error"] == 0.3
+
+
+_PERCENT_FIGURES = (
+    "cumulative_return",
+    "cagr",
+    "volatility",
+    "downside_deviation",
+    "max_drawdown",
+    "var_95",
+    "cvar_95",
+    "var_99",
+    "cvar_99",
+)
+_PLAIN_FIGURES = ("sharpe", "sortino", "calmar")
+
+
+async def test_returns_and_risk_are_in_percent_and_ratios_stay_plain(payloads, tool_ctx):
+    result, _ = await run(payloads.ex_post([payloads.window()]), tool_ctx, payloads)
+
+    (window,) = result.content["ex_post"]["windows"]
+    for name in _PERCENT_FIGURES:
+        assert window["figures"][name]["value"] == 12.0, name
+    for name in _PLAIN_FIGURES:
+        assert window["figures"][name]["value"] == 0.12, name
+    relative = window["relative"]
+    assert relative["tracking_error"]["value"] == 90.0
+    for name in ("beta", "correlation", "information_ratio"):
+        assert relative[name]["value"] == 0.9, name
+
+
+async def test_a_percent_figures_standard_error_is_in_percent_too(payloads, tool_ctx):
+    volatility = payloads.figure(0.2, standard_error=0.0123456789)
+    payload = payloads.ex_post([payloads.window(volatility=volatility)])
+
+    result, _ = await run(payload, tool_ctx, payloads)
+
+    figure = result.content["ex_post"]["windows"][0]["figures"]["volatility"]
+    assert figure["value"] == 20.0
+    assert figure["standard_error"] == 1.23456789
 
 
 async def test_the_benchmark_and_risk_free_status_are_stated(payloads, tool_ctx):
@@ -181,7 +221,7 @@ async def test_the_ex_ante_section_has_the_figures_pedro_describes(payloads, too
         "end": "2026-11-27",
         "limited_by": [],
     }
-    assert ex_ante["volatility"] == {"value": 0.118, "n_obs": 156}
+    assert ex_ante["volatility"] == {"value": 11.8, "n_obs": 156}
     assert ex_ante["diversification_ratio"] == {"value": 1.21, "n_obs": 156}
     assert ex_ante["effective_n"] == 1.7
     assert ex_ante["constant_weight"]["figures"]["sharpe"] == {"value": 0.12, "n_obs": 750}
@@ -194,8 +234,9 @@ async def test_the_ex_ante_section_has_the_figures_pedro_describes(payloads, too
         "corr_with_portfolio",
     ]
     assert ex_ante["holdings"]["rows"] == [
-        ["VWCE.DE", 0.7, 0.15, 0.11, 0.64, 0.93],
-        ["AGGH.L", 0.3, 0.15, 0.11, 0.64, 0.93],
+        # Weight, volatility, mcr and pcr in percent; the correlation stays a plain number.
+        ["VWCE.DE", 70.0, 15.0, 11.0, 64.0, 0.93],
+        ["AGGH.L", 30.0, 15.0, 11.0, 64.0, 0.93],
     ]
     assert ex_ante["holdings"]["omitted"] == 0
     assert ex_ante["not_included"] == []

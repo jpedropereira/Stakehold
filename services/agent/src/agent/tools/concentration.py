@@ -39,6 +39,7 @@ from agent.tools.shaping import (
     left_out_of_mix,
     no_priced_holdings,
     note_code,
+    percent,
 )
 from pydantic import BaseModel, ConfigDict
 
@@ -121,7 +122,7 @@ class GetConcentration:
                 "location": (
                     None if n.location is None else allowlisted(n.location, field=LOCATION_PATH)
                 ),
-                "weight": jsonable(n.weight),
+                "weight": percent(n.weight),
                 "sources": list(n.sources),
             }
             for n in exposures.names.top
@@ -132,7 +133,7 @@ class GetConcentration:
                 "measured": True,
                 "denominator": DENOMINATOR,
                 "holdings": holdings,
-                "coverage": {k: jsonable(v) for k, v in exposures.coverage.items()},
+                "coverage": {k: percent(v) for k, v in exposures.coverage.items()},
                 "dimensions": dimensions,
                 "names": {
                     "top": names[:n],
@@ -178,14 +179,14 @@ def _holdings(assets: Sequence[LookThroughAsset], mix: HoldingsMix) -> dict[str,
             unmapped.append(
                 {
                     "ticker": a.ticker,
-                    "weight": jsonable(a.weight),
+                    "weight": percent(a.weight),
                     "note": None if note is None else note.value,
                 }
             )
             continue
         asset: dict[str, Any] = {"ticker": a.ticker, "kind": kind.value}
         if a.weight is not None:
-            asset["weight"] = jsonable(a.weight)
+            asset["weight"] = percent(a.weight)
         if a.matched_in is not None:
             asset["matched_in"] = a.matched_in
         included.append(asset)
@@ -210,7 +211,7 @@ def _dimension(key: str, d: LookThroughDimension) -> dict[str, Any]:
             if not rest
             else {
                 "n_buckets": len(rest),
-                "weight": jsonable(sum((b.weight for b in rest), Decimal(0))),
+                "weight": percent(sum((b.weight for b in rest), Decimal(0))),
             }
         ),
         "concentration": _concentration(d.concentration),
@@ -224,7 +225,7 @@ def _issuer(n: LookThroughName) -> str:
 
 
 def _bucket(b: LookThroughBucket) -> dict[str, Any]:
-    bucket = {"label": allowlisted(b.label, field=BUCKET_LABEL_PATH), "weight": jsonable(b.weight)}
+    bucket = {"label": allowlisted(b.label, field=BUCKET_LABEL_PATH), "weight": percent(b.weight)}
     # Nearly every bucket is a provider's own label, so only another kind is stated: on fifty
     # labelled buckets that's room for more names under the cap.
     kind = code(BucketKindCode, b.kind)
@@ -236,8 +237,8 @@ def _bucket(b: LookThroughBucket) -> dict[str, Any]:
 def _concentration(c: LookThroughConcentration) -> dict[str, Any]:
     reason = concentration_reason_code(c.reason)
     return {
-        "top_shares": {str(k): jsonable(v) for k, v in c.top_shares.items()},
-        "known_share": jsonable(c.known_share),
+        "top_shares": {str(k): percent(v) for k, v in c.top_shares.items()},
+        "known_share": percent(c.known_share),
         "herfindahl": jsonable(c.herfindahl),
         "effective_n": jsonable(c.effective_n),
         "reason": None if reason is None else reason.value,

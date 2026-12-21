@@ -27,6 +27,7 @@ from agent.tools.shaping import (
     left_out_of_mix,
     no_priced_holdings,
     not_included,
+    percent,
 )
 from pydantic import BaseModel, ConfigDict
 
@@ -144,8 +145,8 @@ def _from_page(page: Mapping[str, Any] | None) -> tuple[Mix | None, Rebalance]:
 def _row(ticker: str | None, weight: Decimal, periods: Mapping[str, Any]) -> list[Any]:
     return [
         ticker,
-        jsonable(weight),
-        *(jsonable(periods[p].return_pct) if p in periods else None for p in BACKTEST_PERIODS),
+        percent(weight),
+        *(percent(periods[p].return_pct) if p in periods else None for p in BACKTEST_PERIODS),
     ]
 
 

@@ -45,13 +45,17 @@ def test_pedro_preloads_his_holdings_and_offers_performance_and_risk():
     assert spec.loop_policy == LoopPolicy()
 
 
-def test_pedros_prompt_and_its_hash_come_from_one_load_of_v3():
+def test_pedros_prompt_and_its_hash_come_from_one_load_of_v4():
     spec = pedro_spec()
     prompt = load_prompt("pedro", PEDRO_PROMPT_VERSION)
 
-    assert PEDRO_PROMPT_VERSION == 3
+    assert PEDRO_PROMPT_VERSION == 4
     assert spec.system_prompt == prompt.text
     assert spec.prompt_hash == prompt.sha256
+
+
+def test_the_earlier_prompt_stays_loadable_for_the_baselines_that_recorded_it():
+    assert load_prompt("pedro", 3).sha256 != load_prompt("pedro", 4).sha256
 
 
 def test_pedro_runs_on_haiku_first_and_allows_sonnet_with_the_default_sampling():

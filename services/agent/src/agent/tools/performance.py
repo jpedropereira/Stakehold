@@ -21,6 +21,7 @@ from agent.tools.shaping import (
     fit,
     jsonable,
     month_ends,
+    percent,
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -125,7 +126,7 @@ class GetPerformance:
         twr_points = month_ends(twr.points, lambda p: p.price_date)
         # The latest points matter most: the oldest are the ones dropped.
         value_rows = [
-            [jsonable(p.price_date)] + [jsonable(getattr(p, c)) for c in _VALUE_COLUMNS[1:]]
+            [jsonable(p.price_date)] + [_cell(c, getattr(p, c)) for c in _VALUE_COLUMNS[1:]]
             for p in value_points[-MAX_POINTS:]
         ]
         twr_rows = [
@@ -170,3 +171,9 @@ class GetPerformance:
             },
             truncated=truncated,
         )
+
+
+def _cell(column: str, value: Any) -> Any:
+    # The return column is a fraction from portfolio, sent in percent (shaping.UNITS); amounts
+    # stay as sent.
+    return percent(value) if column == "total_return_pct" else jsonable(value)

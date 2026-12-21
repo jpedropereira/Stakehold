@@ -37,6 +37,18 @@ async def test_the_value_series_is_reduced_to_month_ends_plus_the_first_point(pa
     assert series["points_in_period"] == 6
 
 
+async def test_the_return_column_is_in_percent_and_the_twr_growth_stays_a_factor(
+    payloads, tool_ctx
+):
+    days = ["2026-01-05", "2026-01-30"]
+
+    result, _ = await run(tool_ctx, returns=payloads.returns(days), twr=payloads.twr(days))
+
+    # portfolio sends 0.1111 and a growth factor of 1.0500.
+    assert column(result.content["value_series"], "total_return_pct") == ["11.11"] * 2
+    assert column(result.content["twr"], "twr_growth") == ["1.0500"] * 2
+
+
 async def test_the_twr_is_reduced_the_same_way_and_says_it_covers_the_whole_history(
     payloads, tool_ctx
 ):

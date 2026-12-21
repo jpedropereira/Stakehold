@@ -20,14 +20,15 @@ async def run(payload, tool_ctx):
     return result, client
 
 
-async def test_holdings_keep_the_figures_as_portfolio_sent_them(payloads, tool_ctx):
+async def test_holdings_keep_amounts_as_sent_and_give_returns_in_percent(payloads, tool_ctx):
     result, _ = await run(payloads.holdings(), tool_ctx)
 
     assert result.ok
     (holding,) = result.content["holdings"]
     assert holding["ticker"] == "VWCE.DE"
     assert holding["market_value_eur"] == "1200.00"
-    assert holding["total_return_pct"] == "0.2123"
+    # portfolio sends 0.2123: a fraction, given here in percent at the same precision.
+    assert holding["total_return_pct"] == "21.23"
     assert holding["account_label"] == "Main broker"
     assert "accounts" not in holding
     # The totals' date, so not repeated on the holding.

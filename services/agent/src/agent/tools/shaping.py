@@ -27,10 +27,20 @@ from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
 
 logger = logging.getLogger("agent.tools")
 
-# Said once per result, so the model reads every figure the same way.
+# Said once per result, so the model reads every figure the same way. `portfolio` sends shares,
+# weights, returns and risk figures as fractions; the tools send them in percent (`percent`), so
+# the model never has to convert one, and can't misread 0.0024 as 2.4% (PD-41).
 UNITS = {
     "money": "EUR",
-    "returns_and_risk": "fractions: 0.1 is 10%",
+    "percent": (
+        "weights, shares, coverage, returns, volatility, drawdowns, VaR, CVaR, tracking error, "
+        "mcr and pcr are in percent: 67.48 is 67.48%"
+    ),
+    "plain": (
+        "sharpe, sortino, calmar, beta, correlation, corr_with_portfolio, information_ratio, "
+        "diversification_ratio, herfindahl, effective_n and twr_growth are plain numbers, "
+        "not percentages"
+    ),
 }
 
 
@@ -246,6 +256,18 @@ def jsonable(value: Any) -> Any:
     if isinstance(value, date):
         return value.isoformat()
     return value
+
+
+def percent(value: Decimal | float | None) -> str | float | None:
+    """A fraction `portfolio` sent, in percent, at the precision it was sent: the decimal point
+    moves two places and nothing is rounded. A Decimal stays a string, as `jsonable` gives it
+    (0.0500 is `"5.00"`). A float goes through its shortest repr, so 0.0123456789 gives
+    1.23456789 rather than float multiplication's 1.2345678900000001."""
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return format(value.scaleb(2), "f")
+    return float(Decimal(repr(value)).scaleb(2))
 
 
 # The model is told what failed in words it can repeat; the route and portfolio's status code go

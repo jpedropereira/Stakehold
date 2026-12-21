@@ -316,6 +316,9 @@ class Derived:
     # the return between two of those, and a gain over the cost in the same record: also only a
     # percentage.
     returns: list[Decimal]
+    # A run of weights from either end of one list ("the eight smallest sectors, 9.6%"): only a
+    # percentage too (`_weight_runs`).
+    weight_sums: list[Decimal]
 
 
 def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
@@ -326,6 +329,7 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
     sums: list[Decimal] = list(_result_changes(outcomes))
     shares: list[Decimal] = []
     returns: list[Decimal] = []
+    weight_sums: list[Decimal] = []
     for outcome in outcomes:
         if outcome.status is not ToolStatus.OK:
             continue
@@ -334,6 +338,7 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
             sums.extend(_endpoint_changes(outcome.result.content))
             continue
         returns.extend(_gains_on_cost(outcome.result.content))
+        weight_sums.extend(_weight_runs(outcome.result.content))
         for column in _columns(outcome.result.content).values():
             if len(column) < 2:
                 continue
@@ -345,7 +350,55 @@ def derived_numbers(outcomes: tuple[ToolOutcome, ...]) -> Derived:
             sums.append(total)
             if total:
                 shares.extend(abs(p / total) for p in parts)
-    return Derived(sums=[abs(n) for n in sums], shares=shares, returns=returns)
+    return Derived(
+        sums=[abs(n) for n in sums],
+        shares=shares,
+        returns=returns,
+        weight_sums=[abs(n) for n in weight_sums],
+    )
+
+
+def _weight_runs(node: Any) -> Iterator[Decimal]:
+    """Sums of the first k and of the last k weights of each list, for k of 2 or more: "the top
+    three names are 85%", "the eight smallest sectors are 9.6%". The tools send every list
+    heaviest first, so these are the sums an answer has reason to give. Not any other subset,
+    which on ten buckets would be a thousand sums covering nearly any percentage, and never
+    across lists (PD-41).
+
+    A list is the `weight` of each mapping in one list, with a sibling `other` bucket's weight as
+    its last row, or a table's `weight` column."""
+    if isinstance(node, Mapping):
+        columns, rows = node.get("columns"), node.get("rows")
+        if isinstance(columns, (list, tuple)) and "weight" in columns and isinstance(rows, list):
+            index = list(columns).index("weight")
+            yield from _runs(
+                [
+                    _amount(row[index])
+                    for row in rows
+                    if isinstance(row, (list, tuple)) and len(row) > index
+                ]
+            )
+        other = node.get("other")
+        for key, value in node.items():
+            if isinstance(value, list) and any(isinstance(r, Mapping) for r in value):
+                weights = [_amount(r.get("weight")) for r in value if isinstance(r, Mapping)]
+                if key == "buckets" and isinstance(other, Mapping):
+                    weights.append(_amount(other.get("weight")))
+                yield from _runs(weights)
+            yield from _weight_runs(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _weight_runs(item)
+
+
+def _runs(weights: list[Decimal | None]) -> Iterator[Decimal]:
+    """The sums of the first k and the last k of `weights`, k ≥ 2, if every one is a number."""
+    if len(weights) < 2 or any(w is None for w in weights):
+        return
+    known = [w for w in weights if w is not None]
+    for k in range(2, len(known) + 1):
+        yield sum(known[:k], Decimal(0))
+        yield sum(known[-k:], Decimal(0))
 
 
 def _result_changes(outcomes: tuple[ToolOutcome, ...]) -> Iterator[Decimal]:
