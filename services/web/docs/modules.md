@@ -353,7 +353,9 @@ change.
   `web.css` and `layout.css` (UX-11, the page grids, split off to keep both under 64KB) and
   `pedro.css` (PD-25, the chat panel, logged-in pages only) plus
   vendored `htmx.min.js`. Same-origin scripts: `htmx-error-swap.js` (also the
-  generic failure banner, UI-12), `chart_theme.js` (LB-8, the theme colors and redraw both charts share), `portfolio_chart.js`,
+  generic failure banner, UI-12), `chart_theme.js` (LB-8, the theme colors and redraw every chart shares; since RT-4 also
+  `formatEur`, `zeroAlignedRanges` and chart animation off under reduced motion, its pure
+  functions unit-tested under `node --test` in `tests/js/`), `portfolio_chart.js`,
   `labs_chart.js` (LB-8, the Labs growth chart), `labs_drawdown_chart.js` (RK-9, the mix's
   drawdown under it; both take `formatPct` from `chart_theme.js`), `risk_rolling_chart.js`
   (RK-25, every Risk rolling chart, from its data island; one in a closed fold is drawn when
@@ -372,6 +374,7 @@ change.
 - `scripts/review_pages.py` (UI-13) — a developer tool, not part of the package and not an
   entry point of the service. It screenshots every page against fake clients and checks
   contrast, focus, sideways scroll, tables overflowing their cards and chart sizing, at phone,
-  tablet, desktop and wide widths; see [`ui-architecture.md`](ui-architecture.md).
+  tablet, desktop and wide widths; see [`ui-architecture.md`](ui-architecture.md). `--serve`
+  (RT-4) keeps that app running on 127.0.0.1 to explore instead.
   Playwright comes from the workspace `dev` group. Its fake clients and their review data are
   `scripts/review_fakes.py` (split out in RK-23, when the script reached 62 KB).

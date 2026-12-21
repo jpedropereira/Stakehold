@@ -16,14 +16,52 @@ window.StakeholdChartTheme = {
     };
   },
 
+  // Mirrors web/formatting.py's money/signed_money (UI-5): en grouping, a € prefix, a true minus
+  // sign, and no sign on a value that displays as zero; `digits: 0` for an axis's whole euros.
+  // Tied to formatting.py by the cases both are tested on (tests/js/format_cases.json). They
+  // agree on every value a chart gets, which come from Decimals at whole cents. They can differ
+  // on a float that sits just below a tie in binary (1.005), which formatting.py rounds up.
+  formatEur(value, { signed = false, digits = 2 } = {}) {
+    const magnitude = Math.abs(value).toLocaleString("en-US", {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+    const isZero = Number(magnitude.replace(/,/g, "")) === 0;
+    const sign = isZero ? "" : value < 0 ? "−" : signed ? "+" : "";
+    return `${sign}€${magnitude}`;
+  },
+
   // Mirrors web/formatting.py's pct: a signed percentage, a true minus sign, and no sign on a
-  // value that displays as zero. Keep the two in step (as portfolio_chart.js's formatEur). Here
-  // so the Labs growth and drawdown charts share one copy.
+  // value that displays as zero, tied to it as formatEur is. Here so the Labs growth and
+  // drawdown charts share one copy.
   formatPct(fraction, digits) {
     const magnitude = Math.abs(fraction * 100).toFixed(digits);
     const isZero = Number(magnitude) === 0;
     const sign = isZero ? "" : fraction < 0 ? "−" : "+";
     return `${sign}${magnitude}%`;
+  },
+
+  // A {min, max} for each series' y-axis, with every axis's zero at the same height, so a chart
+  // with two axes (CT-6's bars and running total) never draws a value above one zero beside one
+  // below the other. Each axis keeps its own scale, and the one with less room below zero is
+  // stretched down to match the other. HEADROOM keeps the tallest value off the edge. The
+  // stretched bound is an odd number, so it gets no tick label of its own (ticks.includeBounds
+  // false). An all-zero series would span 0 to 0, which Chart.js draws nothing on, so it gets a
+  // nominal 0 to EMPTY_RANGE. The series must agree in sign: one that never goes above zero
+  // beside one that does has no shared zero, and gets its own range as is.
+  zeroAlignedRanges(...series) {
+    const HEADROOM = 1.08;
+    const EMPTY_RANGE = 100;
+    const axes = series.map((values) => {
+      const lo = Math.min(0, ...values) * HEADROOM;
+      const hi = Math.max(0, ...values) * HEADROOM;
+      return lo === hi ? { lo: 0, hi: EMPTY_RANGE } : { lo, hi };
+    });
+    const below = (a) => -a.lo / (a.hi - a.lo);
+    const f = Math.max(...axes.map(below));
+    // An axis with every value at or below zero: zero is its top, as it is of the others.
+    if (f >= 1) return axes.map((a) => ({ min: a.lo, max: a.hi }));
+    return axes.map((a) => ({ min: -(f / (1 - f)) * a.hi, max: a.hi }));
   },
 
   // `color` at `alpha`, for a soft fill (the drawdown's area, a rolling Sharpe's ± 1 s.e.
@@ -90,3 +128,16 @@ window.StakeholdChartTheme = {
     });
   },
 };
+
+// Charts don't animate for anyone who asked their system for less motion (RT-4), following the
+// setting if it changes. Every chart script loads after this one, and none sets its own
+// animation, so the default covers them all. Guarded so the file also loads under Node's tests.
+if (typeof Chart !== "undefined" && window.matchMedia) {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = Chart.defaults.animation;
+  const follow = () => {
+    Chart.defaults.animation = reduce.matches ? false : motion;
+  };
+  follow();
+  reduce.addEventListener("change", follow);
+}

@@ -3,6 +3,7 @@ LY-4, LY-6).
 
     uv run python services/web/scripts/review_pages.py [--out DIR] [--only NAME ...]
         [--width NAME ...]
+    uv run python services/web/scripts/review_pages.py --serve [--port N]
 
 The widths are phone (360px), tablet (768px), desktop (1280px), laptop (1440px, just under the
 split breakpoint) and wide (1920px).
@@ -23,6 +24,9 @@ For a person to review, not a pixel-diff gate: the screenshots land in services/
 
 The run exits non-zero if any check fails.
 
+--serve runs no review: it keeps the same app running on 127.0.0.1 and prints its URL and the
+logins (a person's browser, or an agent's through the Playwright MCP), until Ctrl-C.
+
 The app runs in-process against fake auth and portfolio clients (review_fakes.py), so the run
 needs no stack and never touches a database, and the pages show the same data every run. The
 data is chosen to
@@ -32,6 +36,7 @@ history for the chart, and tracked tickers in every status.
 """
 
 import argparse
+import signal
 import socket
 import sys
 import threading
@@ -634,8 +639,9 @@ _MAX_TABS_ON_ONE = 8
 # ---- the app, on the fake upstreams (review_fakes.py) ------------------------------------------
 
 
-def _serve():
-    """Start the app on a free local port in a background thread; return its base URL."""
+def _serve(port=0):
+    """Start the app on 127.0.0.1 in a background thread, on `port` or a free one; return its base
+    URL and a function that stops it."""
     import uvicorn
     from review_fakes import fakes
     from review_pedro import FakeAgent
@@ -644,9 +650,10 @@ def _serve():
     from web.api.deps import get_agent_client, get_auth_client, get_portfolio_client
     from web.settings import Settings
 
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    if not port:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
     settings = Settings(
         auth_api_url="http://auth.invalid",
         internal_secret="review-script",  # pragma: allowlist secret
@@ -665,10 +672,54 @@ def _serve():
     agent = FakeAgent()
     app.dependency_overrides[get_agent_client] = lambda: agent
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
-    threading.Thread(target=server.run, daemon=True).start()
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
     while not server.started:
         time.sleep(0.05)
-    return f"http://127.0.0.1:{port}"
+
+    def stop():
+        server.should_exit = True
+        thread.join()
+
+    return f"http://127.0.0.1:{port}", stop
+
+
+def _block():
+    """Wait until Ctrl-C."""
+    while True:
+        time.sleep(3600)
+
+
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def _serve_until_interrupted(port) -> int:
+    # Ctrl-C or SIGTERM stops it. An agent usually runs it in the background and ends it with
+    # SIGTERM, and a shell starts a background job with SIGINT ignored, so both are set here.
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, _interrupt)
+    base_url, stop = _serve(port)
+    try:
+        print(
+            f"Serving the review pages at {base_url} (fake data, no stack). Ctrl-C stops it.",
+            flush=True,
+        )
+        print(
+            f"Log in at {base_url}/login as ann@example.com (admin) or bo@example.com (user),"
+            " with any password.",
+            flush=True,
+        )
+        _block()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    print("Stopped.", flush=True)
+    return 0
 
 
 # ---- checks ------------------------------------------------------------------------------------
@@ -830,7 +881,13 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--width", nargs="+", choices=WIDTHS, metavar="NAME", help="review at just these widths"
     )
+    parser.add_argument(
+        "--serve", action="store_true", help="keep the app running to explore; review nothing"
+    )
+    parser.add_argument("--port", type=int, default=0, help="with --serve: port (default free)")
     args = parser.parse_args(argv)
+    if args.serve:
+        return _serve_until_interrupted(args.port)
 
     from playwright.sync_api import sync_playwright
 
@@ -846,7 +903,7 @@ def main(argv=None) -> int:
         f" screenshots to {args.out}"
     )
 
-    base_url = _serve()
+    base_url, stop = _serve()
     failed = 0
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -860,6 +917,7 @@ def main(argv=None) -> int:
                         print(f"       {problem}")
                     failed += bool(problems)
         browser.close()
+    stop()
 
     total = len(pages) * variants
     print(f"Done: {total - failed} of {total} passed, {failed} with problems.")

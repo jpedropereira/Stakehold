@@ -181,8 +181,42 @@ def test_generated_agent_config_is_current():
         capture_output=True,
         text=True,
     )
-    assert "Checking 2 Codex configuration files" in result.stdout
-    assert "2 current, 0 out of date" in result.stdout
+    assert "Checking 3 agent configuration files" in result.stdout
+    assert "3 current, 0 out of date" in result.stdout
+
+
+def playwright_servers():
+    claude = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]["playwright"]
+    codex = tomllib.loads((ROOT / ".codex/config.toml").read_text())["mcp_servers"]["playwright"]
+    return claude, codex
+
+
+def test_both_clients_get_the_same_playwright_server():
+    claude, codex = playwright_servers()
+    assert (claude["command"], claude["args"]) == (codex["command"], codex["args"])
+    # Codex's default 10s isn't enough for npx's first download of the package.
+    assert codex["startup_timeout_sec"] >= 60
+
+
+def test_playwright_server_is_pinned_isolated_and_headless():
+    claude, _ = playwright_servers()
+    package = claude["args"][0]
+    name, _, version = package.rpartition("@")
+    assert name == "@playwright/mcp"
+    assert version and all(part.isdigit() for part in version.split(".")), package
+    assert "--isolated" in claude["args"]
+    assert "--headless" in claude["args"]
+
+
+def test_check_reports_a_stale_client_config(tmp_path, capsys, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    main = runpy.run_path(str(ROOT / "scripts/sync_agent_config.py"))["main"]
+    assert main([], root=tmp_path) == 0
+    (tmp_path / ".mcp.json").write_text("{}\n")
+    assert main(["--check"], root=tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "Missing or out of date: .mcp.json" in out
+    assert "2 current, 1 out of date" in out
 
 
 def test_generated_profile_preserves_read_access_to_the_baseline():

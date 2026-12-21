@@ -157,7 +157,8 @@ upstream calls) is in [`architecture.md`](architecture.md) and [`endpoints.md`](
     default, is about a fifth of it. If it matters, thinning long periods to weekly points is
     the next step.
   - **Known sharp edge:** `formatPct` mirrors `formatting.pct`, a third copy of the display
-    convention beside `portfolio_chart.js`'s `formatEur`, with no test tying them together.
+    convention beside `portfolio_chart.js`'s `formatEur`, with no test tying them together
+    (since RT-4, shared cases do: [`ui-architecture.md`](ui-architecture.md)).
     It lives in `chart_theme.js` (`StakeholdChartTheme.formatPct`, moved there before RK-9), so
     the growth and drawdown charts share one copy.
 - **The Labs risk panel and drawdown chart (RK-9).** Under the drawdown chart since UX-8 (under
