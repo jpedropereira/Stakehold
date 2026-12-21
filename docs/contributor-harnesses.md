@@ -100,7 +100,8 @@ and writes it to `.mcp.json` for Claude Code and to `[mcp_servers.playwright]` i
 - **Codex.** Codex reads the project's `.codex/config.toml`, and so the server, only in a
   trusted checkout. Check it with `/mcp` or `codex mcp list`. `codex exec` rejects
   any approval request at once, so approve the tools' first use in the TUI or the IDE
-  extension.
+  extension. The server starts Chromium and reaches loopback pages under the
+  `stakehold` profile's sandbox with no extra setting (checked with 0.174.0).
 - **What it may touch.** The browser is headless and isolated: its profile lives in memory, so
   it has no cookies or sign-ins of yours. Playwright says the server is not a security
   boundary: point it only at loopback pages, a worktree's URL (`./scripts/worktree url`) or
