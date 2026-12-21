@@ -1,0 +1,126 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix ex:   <https://github.com/jpedropereira/Stakehold/ontology/example#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+# Invented weights, dates and unresolved rows for executable tests. These are not provider holdings.
+ex:SyntheticEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://github.com/jpedropereira/Stakehold/ontology/example#SyntheticSnapshot"^^xsd:anyURI ;
+    kg:sourceLocator "Synthetic test rows constructed for KG-1" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic true .
+
+# Snapshots
+
+ex:SyntheticSnapshot
+    a kg:HoldingSnapshot ;
+    kg:reportedFor ex:WorldFundPortfolio ;
+    kg:reportDate "2025-01-30"^^xsd:date ;
+    kg:scrapeDate "2025-01-31"^^xsd:date ;
+    kg:ingestedAt "2025-01-31T12:00:00Z"^^xsd:dateTime ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:LegacySnapshot
+    a kg:HoldingSnapshot ;
+    kg:reportedFor ex:WorldFundPortfolio ;
+    kg:scrapeDate "2024-12-31"^^xsd:date ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# Holding lines
+
+ex:AlphabetALine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "1" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedTicker "GOOGL" ;
+    kg:weightPercent 3.0 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AlphabetCLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "2" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedTicker "GOOG" ;
+    kg:weightPercent 2.0 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AmbiguousLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "3" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedTicker "AMBIG" ;
+    kg:weightPercent 1.0 ;
+    kg:resolutionStatus kg:Ambiguous ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:UnresolvedLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "4" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedName "Other holdings (synthetic)" ;
+    kg:weightPercent 92.0 ;
+    kg:resolutionStatus kg:Unresolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:CashLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "5" ;
+    kg:reportedAssetClass "Cash" ;
+    kg:reportedCurrency "USD" ;
+    kg:weightPercent 2.0 ;
+    kg:resolutionStatus kg:NotApplicable ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:MissingWeightLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "6" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:resolutionStatus kg:Unresolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# Instrument identity assertions
+
+ex:AlphabetALine kg:heldInstrument ex:AlphabetClassA .
+ex:AlphabetALineResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetALine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassA ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AlphabetCLine kg:heldInstrument ex:AlphabetClassC .
+ex:AlphabetCLineResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetCLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AmbiguousCandidateA
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AmbiguousLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassA ;
+    kg:assertionStatus kg:Candidate ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AmbiguousCandidateC
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AmbiguousLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Candidate ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .

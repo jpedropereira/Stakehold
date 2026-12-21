@@ -1,0 +1,116 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/macro>
+    a owl:Ontology ;
+    rdfs:label "Macroeconomics"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/macro> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+kg:IndicatorConcept
+    a owl:Class ;
+    rdfs:label "Macroeconomic indicator concept"@en .
+
+kg:MacroIndicatorSeries
+    a owl:Class ;
+    rdfs:label "Macroeconomic indicator series"@en ;
+    rdfs:comment "Identity of a fixed provider series and geographical slice; values remain in the macro store."@en .
+
+kg:EconomicMechanism
+    a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    owl:disjointWith kg:RelationshipAssertion ;
+    rdfs:label "Qualitative economic mechanism"@en ;
+    rdfs:comment "A sourced conditional hypothesis linking an economic driver and target."@en .
+
+# Properties
+
+kg:geographicScope
+    a owl:ObjectProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range kg:GeographicArea ;
+    rdfs:label "series measures geographical area"@en ;
+    kg:requiresAssertion true .
+
+kg:measuresConcept
+    a owl:ObjectProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range kg:IndicatorConcept ;
+    rdfs:label "measures indicator concept"@en ;
+    kg:requiresAssertion true .
+
+kg:dataProvider
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range xsd:string ;
+    rdfs:label "data-store provider"@en .
+
+kg:indicatorCode
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range xsd:string ;
+    rdfs:label "data-store indicator code"@en .
+
+kg:providerRegion
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range xsd:string ;
+    rdfs:label "data-store region code"@en .
+
+kg:providerSeriesCode
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range xsd:string ;
+    rdfs:label "upstream series or dataset identifier"@en .
+
+kg:providerSlice
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range xsd:string ;
+    rdfs:label "upstream dimension slice"@en .
+
+kg:measure
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range xsd:string ;
+    rdfs:label "served measure"@en .
+
+kg:frequency
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range xsd:string ;
+    rdfs:label "observation frequency"@en .
+
+kg:unit
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:MacroIndicatorSeries ;
+    rdfs:range xsd:string ;
+    rdfs:label "served unit"@en .
+
+kg:mechanismDriver
+    a owl:ObjectProperty ;
+    rdfs:domain kg:EconomicMechanism ;
+    rdfs:label "hypothesized mechanism driver"@en .
+
+kg:mechanismTarget
+    a owl:ObjectProperty ;
+    rdfs:domain kg:EconomicMechanism ;
+    rdfs:label "hypothesized mechanism target"@en .
+
+kg:mechanismContext
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:EconomicMechanism ;
+    rdfs:range xsd:string ;
+    rdfs:label "conditions and limits of the hypothesis"@en .
+
+kg:mechanismDescription
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:EconomicMechanism ;
+    rdfs:range xsd:string ;
+    rdfs:label "qualitative mechanism description"@en .

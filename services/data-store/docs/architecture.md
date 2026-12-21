@@ -40,6 +40,19 @@ reads `market_returns`. The dividing line is deliberate: this service's job is t
 Postgres is a faithful, complete record of what the sources said, plus the one derived table close
 enough to that record to need no portfolio-level context.
 
+## Knowledge graph vocabulary
+
+The [financial ontology](../ontology/README.md) defines the proposed shared graph semantics
+(KG-1). It distinguishes listings, securities, fund share classes, legal issuers and economic
+companies, and qualifies sourced relationships with dates, provenance and assertion status.
+The [source audit](../ontology/source-audit.md) records measured identity-resolution coverage,
+provider limitations and the first implementation slice. OWL/Turtle and offline SHACL tests
+provide a versioned contract for review before designing the Neo4j persistence model in KG-2.
+The ontology and research utility are repository development artifacts supporting the future
+graph implementation alongside the Postgres data store.
+Portfolio will own user-specific positions and exposure arithmetic, and the graph will supply
+public financial facts and explicitly qualitative economic context.
+
 ## Layering
 
 Dependencies point one way, downward. Nothing in a lower layer imports from a higher one.

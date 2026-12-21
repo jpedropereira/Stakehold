@@ -1,0 +1,57 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/industries>
+    a owl:Ontology ;
+    rdfs:label "Industries"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/industries> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+kg:ClassificationScheme
+    a owl:Class ;
+    rdfs:label "Classification scheme"@en .
+
+kg:Industry
+    a owl:Class ;
+    rdfs:label "Industry or economic activity classification"@en ;
+    rdfs:comment "A concept in a particular version of an industry or activity taxonomy."@en .
+
+# Properties
+
+kg:classificationScheme
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Industry ;
+    rdfs:range kg:ClassificationScheme ;
+    rdfs:label "classification scheme"@en .
+
+kg:schemeVersion
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:ClassificationScheme ;
+    rdfs:range xsd:string ;
+    rdfs:label "scheme version"@en .
+
+kg:classificationCode
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:Industry ;
+    rdfs:range xsd:string ;
+    rdfs:label "classification code"@en .
+
+kg:broaderIndustry
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Industry ;
+    rdfs:range kg:Industry ;
+    rdfs:label "broader industry in same taxonomy"@en ;
+    kg:requiresAssertion true .
+
+kg:classifiedAs
+    a owl:ObjectProperty ;
+    rdfs:domain kg:EconomicCompany ;
+    rdfs:range kg:Industry ;
+    rdfs:label "classified as"@en ;
+    kg:requiresAssertion true .

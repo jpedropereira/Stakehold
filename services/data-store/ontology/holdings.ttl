@@ -1,0 +1,150 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/holdings>
+    a owl:Ontology ;
+    rdfs:label "Fund holdings"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/holdings> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+kg:HoldingSnapshot
+    a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "Fund holdings snapshot"@en .
+
+kg:HoldingLine
+    a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "Individual reported holding line"@en .
+
+kg:ResolutionStatus
+    a owl:Class ;
+    rdfs:label "Holding identity resolution status"@en .
+
+# Resolution statuses
+
+kg:Resolved
+    a kg:ResolutionStatus ;
+    rdfs:label "Resolved"@en .
+
+kg:Ambiguous
+    a kg:ResolutionStatus ;
+    rdfs:label "Ambiguous"@en .
+
+kg:Unresolved
+    a kg:ResolutionStatus ;
+    rdfs:label "Unresolved"@en .
+
+kg:NotApplicable
+    a kg:ResolutionStatus ;
+    rdfs:label "Instrument identity not applicable"@en .
+
+# Properties
+
+kg:reportedFor
+    a owl:ObjectProperty ;
+    rdfs:domain kg:HoldingSnapshot ;
+    rdfs:range [
+        a owl:Class ;
+        owl:unionOf (kg:FundPortfolio kg:FundShareClass)
+    ] ;
+    rdfs:label "snapshot report scope"@en ;
+    rdfs:comment "The portfolio or share class actually covered by the provider report."@en .
+
+kg:inSnapshot
+    a owl:ObjectProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range kg:HoldingSnapshot ;
+    rdfs:label "line belongs to snapshot"@en .
+
+kg:heldInstrument
+    a owl:ObjectProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range kg:FinancialInstrument ;
+    rdfs:label "resolved held instrument"@en ;
+    kg:requiresAssertion true .
+
+kg:reportDate
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingSnapshot ;
+    rdfs:range xsd:date ;
+    rdfs:label "provider holdings report date"@en .
+
+kg:scrapeDate
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingSnapshot ;
+    rdfs:range xsd:date ;
+    rdfs:label "snapshot retrieval date"@en .
+
+kg:ingestedAt
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingSnapshot ;
+    rdfs:range xsd:dateTime ;
+    rdfs:label "ingestion timestamp"@en .
+
+kg:lineReference
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:string ;
+    rdfs:label "source line reference within snapshot"@en .
+
+kg:weightPercent
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:decimal ;
+    rdfs:label "reported weight in percent points"@en ;
+    rdfs:comment "Source weight, potentially signed or absent. Portfolio normalization is a consumer calculation."@en .
+
+kg:reportedTicker
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:string ;
+    rdfs:label "reported ticker"@en .
+
+kg:reportedName
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:string ;
+    rdfs:label "reported holding name"@en .
+
+kg:reportedAssetClass
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:string ;
+    rdfs:label "reported asset class"@en .
+
+kg:reportedLocation
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:string ;
+    rdfs:label "provider-reported location (provider semantics)"@en .
+
+kg:reportedSector
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:string ;
+    rdfs:label "provider-reported sector (provider semantics)"@en .
+
+kg:reportedExchange
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:string ;
+    rdfs:label "provider-reported exchange"@en .
+
+kg:reportedCurrency
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range xsd:string ;
+    rdfs:label "provider-reported market currency"@en .
+
+kg:resolutionStatus
+    a owl:ObjectProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range kg:ResolutionStatus ;
+    rdfs:label "instrument identity resolution status"@en .

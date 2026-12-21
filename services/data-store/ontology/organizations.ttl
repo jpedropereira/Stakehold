@@ -1,0 +1,61 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/organizations>
+    a owl:Ontology ;
+    rdfs:label "Organizations"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/organizations> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+kg:LegalEntity
+    a owl:Class ;
+    rdfs:label "Legal entity"@en ;
+    rdfs:comment "A juridical organization, identifiable where possible by a legal registry identifier."@en .
+
+kg:EconomicCompany
+    a owl:Class ;
+    rdfs:label "Economic company"@en ;
+    rdfs:comment "A business or evidenced corporate group used as a concentration aggregation target."@en .
+
+# Properties
+
+kg:issuedBy
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Security ;
+    rdfs:range kg:LegalEntity ;
+    rdfs:label "issued by"@en ;
+    kg:requiresAssertion true .
+
+kg:managedBy
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Fund ;
+    rdfs:range kg:LegalEntity ;
+    rdfs:label "managed by"@en ;
+    kg:requiresAssertion true .
+
+kg:equityIn
+    a owl:ObjectProperty ;
+    rdfs:domain kg:EquitySecurity ;
+    rdfs:range kg:EconomicCompany ;
+    rdfs:label "equity in economic company"@en ;
+    kg:requiresAssertion true .
+
+kg:legalEntityOf
+    a owl:ObjectProperty ;
+    rdfs:domain kg:LegalEntity ;
+    rdfs:range kg:EconomicCompany ;
+    rdfs:label "legal entity of economic company"@en ;
+    kg:requiresAssertion true .
+
+kg:accountingParent
+    a owl:ObjectProperty ;
+    rdfs:domain kg:LegalEntity ;
+    rdfs:range kg:LegalEntity ;
+    rdfs:label "direct accounting consolidating parent"@en ;
+    kg:requiresAssertion true .
