@@ -59,6 +59,18 @@ _INCOMPLETE = "Can't reach the portfolio service right now — this page may be 
 # Under its card's own heading, so it serves both the holdings card and the chart card.
 _UNAVAILABLE = "Can't reach the portfolio service right now, so they can't be shown."
 
+# Portfolio's sub-nav tabs (CT-4), (key, path, label). Contributions' page is api/
+# contributions.py (CT-5).
+_SUBPAGES = (
+    ("holdings", "/portfolio", "Holdings"),
+    ("contributions", "/portfolio/contributions", "Contributions"),
+)
+
+
+def portfolio_nav_context(active: str) -> dict:
+    """The context partials/_portfolio_subnav.html reads, with `active` the current tab's key."""
+    return {"portfolio_nav": list(_SUBPAGES), "portfolio_nav_active": active}
+
 
 @dataclass(frozen=True)
 class _PortfolioViewData:
@@ -136,6 +148,7 @@ async def portfolio(
             "user": user,
             "csrf_token": csrf_token,
             "nav_active": "portfolio",
+            **portfolio_nav_context("holdings"),
             "first_run": view.accounts == [],
             "rows": rows,
             "totals": None if view.holdings is None else view.holdings.totals,

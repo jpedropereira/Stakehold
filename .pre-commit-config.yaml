@@ -78,6 +78,19 @@ repos:
         # strings, and JSON can't carry an allowlist comment.
         exclude: (^|/)(package-lock\.json|uv\.lock|poetry\.lock)$|^services/web/src/web/static/vendor/htmx\.min\.js$|^services/agent-evals/baselines/[^/]+\.json$|^services/agent-evals/calibration/[^/]+/[^/]+\.json$
 
+  # The static scripts' pure functions, under Node's built-in test runner (no npm packages).
+  # `language: system`, so it runs the Node on PATH (20 or newer, which the Playwright MCP server
+  # needs too): pre-commit's `language: node` insists on an npm package to install. CI sets up
+  # Node before running these hooks. It runs only when a script or its tests change.
+  - repo: local
+    hooks:
+      - id: js-tests
+        name: Run JS unit tests
+        entry: node --test services/web/tests/js/
+        language: system
+        pass_filenames: false
+        files: ^services/web/(src/web/static/[^/]+\.js|tests/js/.*)$
+
   - repo: local
     hooks:
       - id: pytest-fast

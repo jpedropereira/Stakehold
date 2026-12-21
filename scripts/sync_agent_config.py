@@ -1,4 +1,5 @@
-"""Generate harness-specific configuration from the workspace Claude policy."""
+"""Generate harness-specific configuration from the workspace Claude policy, and the MCP servers
+both clients share."""
 
 import argparse
 import json
@@ -7,12 +8,24 @@ from agent_guard import ROOT, claude_denials
 
 GLOB_SCAN_MAX_DEPTH = 4
 
+# Microsoft's Playwright MCP server (RT-4), defined once for Claude Code (.mcp.json) and Codex
+# (.codex/config.toml), so the two can't drift. Pinned: npx would otherwise run whatever release
+# is newest. --isolated keeps the browser profile in memory, never a real one, and --headless
+# opens no window. It's not a security boundary: point it at loopback pages only (worktree
+# stacks, review_pages.py --serve). Needs Node 20 or newer on PATH.
+PLAYWRIGHT_MCP = {
+    "command": "npx",
+    "args": ["@playwright/mcp@0.0.88", "--isolated", "--headless", "--browser", "chromium"],
+}
+# Codex waits 10s for a server by default; npx's first run downloads the package first.
+CODEX_MCP_STARTUP_TIMEOUT_SEC = 120
+
 
 def json_text(value):
     return json.dumps(value, indent=2) + "\n"
 
 
-def generated_files():
+def generated_files(root=ROOT):
     credential_paths = sorted({path for tool, path in claude_denials() if tool == "Read"})
     # Codex supports an exact read-only override inside a writable workspace.
     # The tracked baseline lives at the checkout root.
@@ -50,12 +63,19 @@ def generated_files():
     if protect_baseline and baseline_rule not in credential_paths:
         profile += '".secrets.baseline" = "read"\n'
     profile += "\n[permissions.stakehold.network]\nenabled = true\n"
-    yield ROOT / ".codex/config.toml", profile
+    profile += (
+        "\n[mcp_servers.playwright]\n"
+        f'command = {json.dumps(PLAYWRIGHT_MCP["command"])}\n'
+        f'args = {json.dumps(PLAYWRIGHT_MCP["args"])}\n'
+        f"startup_timeout_sec = {CODEX_MCP_STARTUP_TIMEOUT_SEC}\n"
+    )
+    yield root / ".codex/config.toml", profile
     codex_command = (
         "root=$(git rev-parse --show-toplevel) && "
         'python3 "$root/scripts/agent_guard.py" || exit 2'
     )
-    yield ROOT / ".codex/hooks.json", json_text(
+    yield root / ".mcp.json", json_text({"mcpServers": {"playwright": PLAYWRIGHT_MCP}})
+    yield root / ".codex/hooks.json", json_text(
         {
             "hooks": {
                 "SessionStart": [
@@ -83,29 +103,29 @@ def generated_files():
     )
 
 
-def main():
+def main(argv=None, root=ROOT):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check for configuration drift")
-    args = parser.parse_args()
-    files = list(generated_files())
+    args = parser.parse_args(argv)
+    files = list(generated_files(root))
     action = "Checking" if args.check else "Writing"
-    print(f"{action} {len(files)} Codex configuration files.", flush=True)
+    print(f"{action} {len(files)} agent configuration files.", flush=True)
     out_of_date = 0
     for path, content in files:
         if args.check:
             if not path.is_file() or path.read_text() != content:
-                print(f"Missing or out of date: {path.relative_to(ROOT)}")
+                print(f"Missing or out of date: {path.relative_to(root)}")
                 out_of_date += 1
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
-            print(f"Wrote {path.relative_to(ROOT)}")
+            print(f"Wrote {path.relative_to(root)}")
     if args.check:
         print(
-            f"Codex configuration: {len(files) - out_of_date} current, {out_of_date} out of date."
+            f"Agent configuration: {len(files) - out_of_date} current, {out_of_date} out of date."
         )
     else:
-        print(f"Codex configuration: {len(files)} files written.")
+        print(f"Agent configuration: {len(files)} files written.")
     return int(out_of_date > 0)
 
 

@@ -221,7 +221,8 @@ img.logo-on-dark {
 
 .site-nav a,
 .account-subnav a,
-.risk-subnav a {
+.risk-subnav a,
+.portfolio-subnav a {
   font: var(--text-caption);
   text-decoration: none;
   padding-block: var(--space-1);
@@ -230,7 +231,7 @@ img.logo-on-dark {
 
 /* The current page, set by the route. Gold is the one accent (charter, chapter II); the weight
    change means the mark doesn't rely on color alone. */
-:is(.site-nav, .account-subnav, .risk-subnav) a[aria-current="page"] {
+:is(.site-nav, .account-subnav, .risk-subnav, .portfolio-subnav) a[aria-current="page"] {
   font-weight: 600;
   border-bottom-color: var(--accent);
 }
@@ -383,12 +384,23 @@ img.logo-on-dark {
   margin: 0;
 }
 
-/* The Risk sub-pages' nav (UX-6) is the account one's. */
+/* The Risk sub-pages' nav (UX-6) and Portfolio's (CT-4) are the account one's. */
 .account-subnav,
-.risk-subnav {
+.risk-subnav,
+.portfolio-subnav {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-5);
+}
+
+/* Portfolio's tabs head full-width cards, as the account header does, so they take its place
+   and spacing: the page's width, since .page centres anything narrower, and a gap and a rule
+   between the tabs' underline and the card below. Risk's sit inside its card and need neither. */
+.portfolio-subnav {
+  width: 100%;
+  margin-bottom: var(--space-5);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
 }
 
 .account-switcher {
@@ -917,7 +929,7 @@ img.logo-on-dark {
 }
 
 /* Figures line up on their decimal side. Two classes, to outrank the left-aligned cell rule. */
-:is(.holdings-table, .transactions-table) .num {
+:is(.holdings-table, .transactions-table, .contributions-table) .num {
   text-align: right;
   white-space: nowrap;
 }
@@ -1071,6 +1083,14 @@ img.logo-on-dark {
 }
 
 /* ---- account summary (UI-6) ---- */
+
+/* The Contributions page's note naming the accounts estimated from net trades (CT-5): a
+   caveat on the figures, read before the list, so muted and not a banner. */
+.contributions-note {
+  margin: 0 0 var(--space-4);
+  font: var(--text-caption);
+  color: var(--text-muted);
+}
 
 .as-of {
   width: 100%;

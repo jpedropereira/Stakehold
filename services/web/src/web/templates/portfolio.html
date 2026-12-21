@@ -27,6 +27,7 @@
   <a href="/accounts" class="btn btn-primary">Create an account</a>
 </section>
 {% else %}
+{% include "partials/_portfolio_subnav.html" %}
 {# From portfolio's totals, not the rows: they also count closed positions' dividends, the
    home page's rule, so the two pages agree. #}
 {% if totals %}

@@ -67,7 +67,10 @@ uv run pre-commit install --hook-type pre-commit --hook-type pre-push
 
 Use `./scripts/worktree create <path> <branch>` or run `./scripts/worktree setup` from an
 existing linked checkout. Use `start`, `url`, `test unit`, and `test integration` within that
-checkout. For UI changes, run `screenshot`, open both images, and check its browser report.
+checkout. For UI changes, run `screenshot`, open both images, and check its browser report. To explore
+a page interactively, use the Playwright MCP tools on the worktree's URL or on
+`services/web/scripts/review_pages.py --serve`, whose fake data covers every page state
+(see [contributor harnesses](docs/contributor-harnesses.md#a-browser-for-agents)).
 Use the worktree command for Compose operations and owner-checked cleanup. Real credential
 files and the main development databases stay outside this workflow.
 See [contributor harnesses](docs/contributor-harnesses.md) for client adapters and recovery.
@@ -83,6 +86,13 @@ uv run --frozen --all-extras pytest services scripts           # all unit tests
 uv run --frozen --all-extras pytest services/portfolio          # one service
 uv run --frozen --all-extras pytest services/portfolio/tests/unit/test_cli.py::test_db_init_prints_the_table_count_to_stdout
 uv run --frozen --all-extras pytest services scripts --testmon --tb=short -x  # pre-commit test selection
+```
+
+The web service's chart scripts have JS unit tests under Node's built-in runner (Node 20 or
+newer, no npm packages). The `js-tests` pre-commit hook runs them when a static script changes:
+
+```bash
+node --test services/web/tests/js/
 ```
 
 Integration tests hit a real Postgres (they cover `COPY` upserts, `ON CONFLICT` behaviour and

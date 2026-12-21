@@ -55,7 +55,11 @@ described here updates this file in the same change.
     the two-column side. A page entry can name an element to click
     once loaded, for a state only a click reaches, such as the transaction log's open delete
     dialog, or each chart view (total return, the default, plus market value, on all
-    three chart pages). `--only` and `--width` narrow a run to some pages or widths. For each variant it
+    three chart pages). `--only` and `--width` narrow a run to some pages or widths. `--serve`
+    (RT-4) runs no review: it keeps the same app and fake data running on 127.0.0.1 and prints
+    its URL and the logins (any password), so a person or an agent's browser, through the
+    Playwright MCP, can explore every state the review data has. The fake auth signs in its two
+    viewers by email, the way the review sets their cookies. For each variant it
     also checks:
     - no sideways scroll, at every width: PF-4's table scrolled the page at tablet width for a
       whole task because the check only ran at phone width;
@@ -67,8 +71,8 @@ described here updates this file in the same change.
       anything in a `.table-scroll` box, so a breakpoint set too low would otherwise go unseen;
     - every chart canvas filling its `.chart-frame` (within 1px), 280 to 560px tall: 280 to
       480px stacked (LY-3), 320 to 560px in a `.split` column (LY-4).
-      Comparing canvas to frame is the only check on the chart script and the CSS together,
-      since there's no JS test runner. Without `maintainAspectRatio: false` the canvas falls back
+      Comparing canvas to frame is the only check on the chart script and the CSS together:
+      the JS unit tests (RT-4, below) cover the scripts' pure functions, not their layout. Without `maintainAspectRatio: false` the canvas falls back
       to 2:1 of its width, which at phone width is 144px inside a 280px frame. Where 2:1 of the
       width already lands inside the bounds (a frame about 560–960px wide), the two agree and the check
       can't tell;
@@ -192,6 +196,22 @@ described here updates this file in the same change.
   and on a `prefers-color-scheme` change.
   Since LB-8 the color reading and that redraw live in `static/chart_theme.js`, loaded before
   each chart script, so `/labs`' chart shares them with this one rather than copying them.
+- **Charts don't animate under `prefers-reduced-motion: reduce` (RT-4).** `chart_theme.js` sets
+  Chart.js's default animation off while the query matches, and follows it if it changes. A
+  default rather than an option per chart, because every chart script loads after
+  `chart_theme.js` and none sets its own animation, so one place covers every chart, the next
+  one too. It is an accessibility fix in its own right. It also makes the worktree screenshot,
+  which asks for reduced motion, catch a chart at its final height: it caught CT-6's chart
+  mid-animation.
+- **The chart scripts' pure functions have unit tests under Node's own runner (RT-4).**
+  `node --test services/web/tests/js/`, with no npm packages, since the repo has no JS build. The
+  scripts stay classic scripts (the CSP allows no inline code, and the pages load no modules),
+  so a test runs `chart_theme.js` unmodified in a bare `vm` context and calls what it puts on
+  `window`. A function worth testing moves into `chart_theme.js`, out of a chart's closure: so
+  far `formatEur`, `formatPct` and `zeroAlignedRanges`. The `js-tests` pre-commit hook runs them
+  when a static script or a JS test changes, with the Node on PATH, and CI sets up Node before
+  its pre-commit run. pre-commit's `language: node` would fetch its own Node, but only to
+  install an npm package, which this has none of.
 - **The chart's view toggle and date ranges (UI-6) work client-side over the one data island.**
   The island carries `market_value_eur` and `total_return_eur` per day, so switching between
   "Total return" and "Market value", or between 1M / 6M / 1Y / All, never makes a request. A
@@ -208,9 +228,14 @@ described here updates this file in the same change.
   they'd do nothing, and the script reveals them. Building them in JS would also put their classes
   outside `test_templates.py`'s template/CSS class check. Only the first draw animates: morphing
   one range into another, with a different point count, draws stray lines. Tooltip and y-axis
-  labels use a small formatter in `portfolio_chart.js` that mirrors `formatting.py`'s
-  `money`/`signed_money`. **Known sharp edge:** that is two copies of one convention, and no test
-  ties them together (there's no JS test runner). A change to the convention must touch both.
+  labels use a small formatter that mirrors `formatting.py`'s `money`/`signed_money`, since RT-4
+  one copy for every chart, `chart_theme.js`'s `formatEur`. It's still two copies of one
+  convention, Python's and JS's, and a change to it must touch both. What ties them together is
+  one set of cases, `tests/js/format_cases.json`, which `test_format_cases.py` checks
+  `formatting.py` against and `tests/js/chart_theme.test.mjs` checks `formatEur` and
+  `formatPct` against. They can still differ on a float just below a tie in binary (1.005),
+  which `formatting.py` rounds up through `str()`. A chart's euros come from Decimals at whole
+  cents, so none sits there.
   Since UX-5 the buttons are the segmented control below.
 - **Every view switch is one segmented control (UX-5).** Period, window, series and sort
   switches had been `.btn-ghost` text, underlined like links, the selected one only losing its
@@ -356,6 +381,18 @@ described here updates this file in the same change.
   re-render pays for that call, never a successful write. The Risk sub-pages (UX-6) share
   `partials/_risk_header.html` the same way: `risk_nav_active` marks the current sub-page, and
   `.risk-subnav` takes the account sub-nav's styles. See [`risk-ui.md`](risk-ui.md).
+  Portfolio's sub-pages (CT-4) get the same treatment: `partials/_portfolio_subnav.html` lists
+  Holdings (`/portfolio`) and Contributions (`/portfolio/contributions`), `portfolio_nav_active`
+  (`holdings` / `contributions`) marks the current one, and `.portfolio-subnav` takes the same
+  styles. Contributions is a tab under Portfolio, not a seventh section, because the site nav is
+  laid out and tested for six links on one row at 360px (below). The sub-nav renders nothing
+  while it has one tab, since a lone tab says nothing. CT-4 shipped it that way, so no tab
+  pointed at a page that didn't exist yet (the mistake the Transactions link made, below).
+  CT-5 added Contributions' entry to `api/portfolio.py`'s `_SUBPAGES` with its page. It sits above the as-of line and is left off the
+  first-run Welcome card, where neither tab has anything to show. Unlike Risk's, which sit inside
+  its card, these tabs head full-width cards, as the account header does. So they take its width
+  and spacing: without `width: 100%`, `.page`'s centring put them mid-page, and with no gap their
+  underline touched the Holdings card.
 - **Site header (UX-4): six sections in the nav, the rest in an account menu.** The header
   had grown to seven nav links, the user's name, Log out and the three theme buttons on one
   row. The main nav now holds only the sections: Overview, Portfolio, Labs, Risk, Accounts and
@@ -376,6 +413,43 @@ described here updates this file in the same change.
     gutters, so opening it neither makes the header taller nor pushes a phone-width page
     sideways. At phone width the mark and the name share the first row and the six sections
     fill the second, spread with `space-between` to fit one line at 360px.
+- **The Contributions page (CT-5) shows every amount in neutral ink.** A deposit isn't a gain
+  and a withdrawal isn't a loss, and `--gain`/`--loss` mean exactly those (the charter's
+  palette). So the list's signed amounts use `signed_money` in plain mono, never `delta()`,
+  and the source is the transactions log's neutral `.badge`. A unit test checks the page has
+  no gain or loss class. The list is newest first, like the transactions log, because the
+  question it answers is "what did I put in lately". The chart (CT-6) shows the whole history.
+  Every contribution is listed with no paging: there are a few a month at most, against a
+  trade log's many. The tiles are portfolio's summary. "Months with a contribution" is shown as
+  N of M months covered, since N alone doesn't say how regular that is. When an account has
+  no cash ledger, its figures are buys less sells, which can count reinvested dividends as new
+  money. A muted one-line note above the list names those accounts and says the cash ledger
+  fixes it. It isn't a banner, because nothing failed. Without accounts the page shows the
+  sub-nav and "No contributions yet", not the first-run card, which `/portfolio` already shows.
+- **The Contributions chart (CT-6) is ink bars and an ink line on two axes that share zero.**
+  Each month's net is a bar and the running total a line, drawn by
+  `static/contributions_chart.js` from `contributions_view.py`'s data island:
+  - *Ink only*, for CT-5's reason. Deposit bars are `--text` at 35%, a withdrawal bar
+    (below zero) `--text-muted` at 25%, and the line solid `--text`, so it reads first. Gold
+    stays a control colour.
+  - *Two y-axes*: a running total quickly dwarfs any one month, so on one axis the bars would
+    flatten to nothing. The two axes are forced to put zero at the same height. Otherwise
+    Chart.js puts the line's zero at the foot while the bars' zero sits mid-chart whenever a
+    month is negative, and a positive total is drawn below the bars' zero line. Each axis keeps
+    its own scale; the one with less room below zero is stretched down. Its stretched bound is
+    no round number, so the bounds get no tick label, and a total that never went negative
+    shows no negative labels.
+  - *The key is a sentence above the chart*, naming the bars and the line and their axes. Chart.js's
+    legend stays off, as on every chart here, and the two tints are too close to carry
+    meaning alone.
+  - *Months are a category axis* of ISO `YYYY-MM` labels, as the returns chart does with
+    days, so no date adapter is vendored. Portfolio sends every month from the first
+    contribution, empty ones included, so a gap is an empty slot.
+  - *The running total is summed in Decimal* in the view, then sent as floats, so the line ends
+    on the total tile's figure to the cent.
+  - The tooltip and tick formatter was a third copy of `formatting.py`'s money convention. Since
+    RT-4 it's `chart_theme.js`'s `formatEur`, and the zero alignment is its
+    `zeroAlignedRanges`, both under the JS unit tests.
 - **`/portfolio`'s per-account breakdown is a row of its own under each holding, opened from
   the ticker (PF-4).** One cell spans the table and holds a small table of the accounts. A row of
   its own, rather than a `<details>` in the ticker cell, gives the accounts the table's full

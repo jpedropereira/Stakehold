@@ -164,6 +164,12 @@ change.
   and what isn't read can't break. RK-29 added `rank_candidates` (`POST /risk/what-if/ranking`)
   and `CandidateRanking`: each ranked row must carry exactly `RANKING_ROW_KEYS`, reusing the
   what-if's row parser.
+- `contributions_view.py` (CT-5) — pure. `build_contributions_view` turns portfolio's
+  `Contributions` into the page's `ContributionsView`: the tiles (`ContributionTiles`, with
+  `gap_label`'s wording), the rows newest first with `SOURCE_LABELS`, and the accounts
+  estimated from net trades. Since CT-6 also the chart's data island
+  (`build_contributions_chart_payload`: months, each month's net and the running total, summed
+  in Decimal). See "Key decisions" in [`architecture.md`](architecture.md).
 - `rebuild_outcome.py` (UI-7) — pure. Turns the two rebuild statuses into the confirmation
   banner's one sentence; see "Key decisions".
 - `portfolio_view.py` (task 12) — pure, I/O-free reshaping of what `routes.py` fetches for
@@ -187,7 +193,11 @@ change.
   renders through `routes._render` and shares `routes.py`'s account-page header helpers with the
   transactions and import pages.
 - `api/portfolio.py` — `GET /portfolio`: the combined page across accounts (PF-4) and the 308
-  from the old per-account URL (PF-2), in one handler (see "Key decisions").
+  from the old per-account URL (PF-2), in one handler (see "Key decisions"). Also owns Portfolio's
+  sub-nav tabs (CT-4): `portfolio_nav_context` builds what `partials/_portfolio_subnav.html` reads.
+- `api/contributions.py` (CT-5) — `GET /portfolio/contributions`, the Contributions tab, on its
+  own router for the same file-size reason as `api/overview.py`. One `get_contributions` call,
+  rendered through `routes._render` into `portfolio_contributions.html`.
 - `api/labs.py` (LB-6) — `GET /labs`, the Labs backtest page, on its own router for the
   same file-size reason as `api/overview.py`. Fetches holdings, then the backtest for the
   `?period=` the chart shows (LB-8), each failing on its own. LB-7 added the edited mix: the
@@ -343,6 +353,7 @@ change.
   top nav and the theme toggle, plus one per page; `partials/_form_errors.html` for the htmx swap
   target; `partials/_banner.html`, the message macro, and `partials/_logo.html`, the two-logo
   pair (UI-12); `partials/_account_header.html`, included by every account-scoped page;
+  `partials/_portfolio_subnav.html` (CT-4), Portfolio's Holdings and Contributions tabs;
   `partials/_delta.html`, the gain/loss-colored figure macro shared by home and portfolio;
   `partials/_ticker.html` (UX-1), a ticker with its full name in a tooltip;
   `partials/_fold.html` (UX-7), the `<details>` that folds secondary detail;
@@ -357,11 +368,14 @@ change.
   `web.css` and `layout.css` (UX-11, the page grids, split off to keep both under 64KB) and
   `pedro.css` (PD-25, the chat panel, logged-in pages only) plus
   vendored `htmx.min.js`. Same-origin scripts: `htmx-error-swap.js` (also the
-  generic failure banner, UI-12), `chart_theme.js` (LB-8, the theme colors and redraw both charts share), `portfolio_chart.js`,
+  generic failure banner, UI-12), `chart_theme.js` (LB-8, the theme colors and redraw every chart shares; since RT-4 also
+  `formatEur`, `zeroAlignedRanges` and chart animation off under reduced motion, its pure
+  functions unit-tested under `node --test` in `tests/js/`), `portfolio_chart.js`,
   `labs_chart.js` (LB-8, the Labs growth chart), `labs_drawdown_chart.js` (RK-9, the mix's
   drawdown under it; both take `formatPct` from `chart_theme.js`), `risk_rolling_chart.js`
   (RK-25, every Risk rolling chart, from its data island; one in a closed fold is drawn when
-  the fold first opens, UX-7), `risk_anchor.js` (UX-6, sends an
+  the fold first opens, UX-7), `contributions_chart.js` (CT-6, the Contributions page's monthly
+  bars and running total), `risk_anchor.js` (UX-6, sends an
   old `/risk#section` link on to its sub-page; a fragment never reaches the server), `section_swap.js` (UX-10, focus, announcement and busy state for a section swap), `theme.js` (UI-3, applies a theme
   switch in place), `ticker_tooltip.js` (UX-1, Escape closes a ticker's name tooltip), `account_menu.js` (UX-4, closes the header's account menu on Escape, an outside click or focus leaving it), `transaction_form.js` (UI-9, shows the manual-entry fields the chosen type
   and currency need), `password_toggle.js` (UI-12), `confirm_dialog.js` (opens a delete's
@@ -375,6 +389,7 @@ change.
 - `scripts/review_pages.py` (UI-13) — a developer tool, not part of the package and not an
   entry point of the service. It screenshots every page against fake clients and checks
   contrast, focus, sideways scroll, tables overflowing their cards and chart sizing, at phone,
-  tablet, desktop and wide widths; see [`ui-architecture.md`](ui-architecture.md).
+  tablet, desktop and wide widths; see [`ui-architecture.md`](ui-architecture.md). `--serve`
+  (RT-4) keeps that app running on 127.0.0.1 to explore instead.
   Playwright comes from the workspace `dev` group. Its fake clients and their review data are
   `scripts/review_fakes.py` (split out in RK-23, when the script reached 62 KB).

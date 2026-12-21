@@ -108,6 +108,10 @@ file in the same change. The CSS is `static/layout.css`.
     card and the list and tiles still show. Before LY-6 an account-list failure was a banner
     alone on the page. The first run (the list loaded and empty) is still the narrow welcome
     card alone, with no chart.
+- **The Contributions page stays one column (CT-6).** Its chart and list are full-width
+  cards under the tiles, with no `.split` grid. The list has four short columns, so it gains
+  nothing from sitting beside the chart, and a monthly bar chart is easier to read wide than in
+  a column. The chart keeps the default `.chart-frame`, within `review_pages.py`'s bounds.
 - **A form beside the list it adds to: `.split-form` (UX-11).** On four pages a form changed a
   list the reader couldn't see while filling it in. Each now shares a row with that list from
   the "form-split" breakpoint (1100px), and stacks below it:

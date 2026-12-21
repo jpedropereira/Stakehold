@@ -11,9 +11,10 @@ from decimal import Decimal
 def fakes():
     """Fake auth and portfolio clients serving the review data. Imported here rather than at
     module level, so the page list above can be read without the web package's dependencies."""
+    from review_contributions import review_contributions
     from review_regimes import review_regimes
     from web.auth_client.base import AuthResult, AuthUser
-    from web.auth_client.errors import SessionInvalid
+    from web.auth_client.errors import InvalidCredentials, SessionInvalid
     from web.portfolio_client.base import (
         BACKTEST_PERIODS,
         BACKTEST_RISK_WINDOWS,
@@ -333,6 +334,16 @@ def fakes():
                     return AuthResult(user=user, set_cookie=f"stakehold_session={token}; Path=/")
             raise SessionInvalid("no session")
 
+        async def login(self, *, email, password, client_ip):
+            # For review_pages.py --serve: each viewer signs in by email, with any password.
+            for token, user in users.items():
+                if user.email == email:
+                    return AuthResult(user=user, set_cookie=f"stakehold_session={token}; Path=/")
+            raise InvalidCredentials("not a review viewer")
+
+        async def logout(self, *, cookie_header):
+            return None
+
         async def delegate_token(self, *, cookie_header):
             # review_pedro.FakeAgent answers by token: the review_pedro cookie names the state.
             for state in ("empty", "down"):
@@ -486,6 +497,9 @@ def fakes():
                 for p in aggregate_portfolio_returns(history())
             )
             return PortfolioReturns(series=series)
+
+        async def get_contributions(self, *, user_id):
+            return review_contributions(today)
 
         async def list_transactions(self, *, user_id, account_label, newest_first=False, **_):
             # Newest first as written; portfolio's default is oldest first. The log asks for

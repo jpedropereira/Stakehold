@@ -14,6 +14,7 @@ from web.portfolio_client.base import (
     Backtest,
     Broker,
     CandidateRanking,
+    Contributions,
     DefaultMix,
     ExAnteRisk,
     ExPostRisk,
@@ -56,7 +57,7 @@ from web.portfolio_client.errors import (
     TrackedTickerNotFound,
     TransactionNotFound,
 )
-from web.portfolio_client.parsing import _bool, _opt_date, _opt_decimal
+from web.portfolio_client.parsing import _bool, _contributions, _opt_date, _opt_decimal
 from web.portfolio_client.risk_parsing import (
     _backtest,
     _candidate_ranking,
@@ -691,6 +692,12 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         return _portfolio_returns(_json_body(response))
+
+    async def get_contributions(self, *, user_id: str) -> Contributions:
+        response = await self._request("GET", "/contributions", params={"user_id": user_id})
+        if response.status_code != 200:
+            _raise_for_status(response)
+        return _contributions(_json_body(response))
 
     async def backtest(
         self,

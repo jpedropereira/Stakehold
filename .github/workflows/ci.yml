@@ -37,6 +37,13 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras --dev
 
+      # For the js-tests hook (node --test over the static scripts' pure functions), which runs
+      # the Node on PATH. Pinned to a major rather than left to whatever the runner image has.
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
       # pre-commit is run directly rather than via pre-commit/action, for two reasons:
       # that action pip-installs its own unpinned pre-commit -- so CI linted with a
       # different version than the uv.lock-pinned one developers run, which is exactly the

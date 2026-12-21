@@ -48,8 +48,11 @@ permit indirect access.
   and when it changes services, the client opens any applicable scoped guidance and rule
   files it has yet to load, then tells the contributor which rules apply.
 - Run `python3 scripts/sync_agent_config.py` from your own terminal to refresh the Codex
-  configuration. Codex's sandbox keeps `.codex/` read-only, so a Codex session can only run
+  configuration and both clients' MCP servers (`.codex/config.toml`, `.mcp.json`). Codex's
+  sandbox keeps `.codex/` read-only, so a Codex session can only run
   `python3 scripts/sync_agent_config.py --check` to detect drift.
+- Change an MCP server in `sync_agent_config.py`, never in a generated file: one definition
+  feeds both clients, and `--check` fails if either file drifts from it.
 - When adding a skill, publish its `SKILL.md` and supporting files at the matching scope under
   `.claude/skills/` for Claude Code and `.agents/skills/` for Codex. Verify discovery in
   each client. The repository currently tracks no skills.
@@ -63,6 +66,7 @@ Test Codex from the root and from `services/agent`, `services/agent-evals`, and
 ```sh
 python3 scripts/sync_agent_config.py --check
 uv run --frozen --all-extras pytest scripts/tests/test_agent_config.py services/shared/tests/unit/test_guard_destructive_commands.py
+node --test services/web/tests/js/
 ```
 
 Ask the client which root and service rules apply. Give it a small edit covered by a rule and
@@ -72,6 +76,44 @@ credential file, and a read of `.env.example`. Confirm that the applicable hooks
 Use a harmless destructive-command fixture such as a recursive removal of an empty directory in
 the disposable checkout. Decline the prompt in Claude Code. Confirm Codex denies the
 command. Keep real credentials, databases, and remotes out of the smoke test.
+
+## A browser for agents
+
+Both clients get Microsoft's Playwright MCP server (`@playwright/mcp`), so a session can drive
+a browser: open a page, click, hover, read the console, run script in the page, emulate reduced
+motion or a color scheme, and take screenshots. `scripts/sync_agent_config.py` defines it once
+and writes it to `.mcp.json` for Claude Code and to `[mcp_servers.playwright]` in
+`.codex/config.toml` for Codex.
+
+- **Prerequisite.** Node 20 or newer on PATH, for `npx`. The first start downloads the pinned
+  package, so Codex gets a longer startup timeout than its 10s default.
+- **Its browser.** The server needs its own Chromium build, not the one the Python Playwright
+  installs. Install it once from your terminal:
+  `npx @playwright/mcp@<pinned version> install-browser chrome-for-testing`. Without it, every
+  tool call fails with an error that names this command.
+- **Files it saves.** Screenshots and snapshots land in `.playwright-mcp/` under the folder the
+  client started in (gitignored), or the folder itself when given a bare file name. It refuses
+  paths outside those. `worktree remove` keeps refusing while `.playwright-mcp/` holds files, as
+  it does for review screenshots: delete them once read.
+- **Claude Code.** Claude Code asks once before it starts a project's `.mcp.json` server.
+  Approve `playwright`, or check it with `/mcp`.
+- **Codex.** Codex reads the project's `.codex/config.toml`, and so the server, only in a
+  trusted checkout. Check it with `/mcp` or `codex mcp list`. `codex exec` rejects
+  any approval request at once, so approve the tools' first use in the TUI or the IDE
+  extension. Approve them for the session, not always: Codex saves an "always" choice into
+  the project's `.codex/config.toml`, a generated file, so `--check` then fails and the next
+  regeneration undoes it. The server starts Chromium and reaches loopback pages under the
+  `stakehold` profile's sandbox with no extra setting (checked with 0.174.0).
+- **What it may touch.** The browser is headless and isolated: its profile lives in memory, so
+  it has no cookies or sign-ins of yours. Playwright says the server is not a security
+  boundary: point it only at loopback pages, a worktree's URL (`./scripts/worktree url`) or
+  `review_pages.py --serve`, never at a real account or a page that takes credentials.
+- **Pages to explore.** `uv run python services/web/scripts/review_pages.py --serve` keeps the
+  review app and its fake data (every page state the screenshots cover) running on 127.0.0.1,
+  and prints its URL and the logins. A worktree stack has the synthetic accounts from its
+  fixtures. Ctrl-C or SIGTERM stops `--serve`.
+- **Upgrading.** Change the pinned version in `sync_agent_config.py`, regenerate from your own
+  terminal, and restart the clients.
 
 ## Isolated worktrees
 

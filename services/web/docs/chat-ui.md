@@ -406,7 +406,8 @@ until PD-25 runs them.
   fragment is escaped and rendered by `web`'s templates. That's the contract's "`web` keeps sole
   control of escaping", carried into the browser.
   - *Rejected: JSON events rendered by the script*, which would put a second renderer, and its
-    escaping, in JS, with no JS test runner to check it.
+    escaping, in JS, with no JS test runner to check it (RT-4 since added one, for pure
+    functions; escaping would still be a second copy of the templates' rules).
 - **Framing.** A fragment's newlines become one `data:` line each, as SSE requires. The parser is
   about 30 lines: split on blank lines, join the `data:` lines, dispatch on `event:`.
 - **Rendering while it streams.** On each flush `web` re-renders the *whole* message's markdown

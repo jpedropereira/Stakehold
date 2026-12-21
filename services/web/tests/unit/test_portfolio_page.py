@@ -285,6 +285,40 @@ def test_nav_has_a_portfolio_link_marked_current(client):
     assert '<a href="/portfolio" aria-current="page">Portfolio</a>' in nav
 
 
+def test_site_nav_has_exactly_seven_links(client):
+    """CT-4: Contributions goes under Portfolio as a tab, not as a section of its own. The seventh
+    link is Macro (MC-3), a section in its own right."""
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    nav = re.search(r'<nav class="site-nav".*?</nav>', _page(test_client), re.S).group(0)
+
+    assert len(re.findall(r"<a ", nav)) == 7
+    assert "Contributions" not in nav
+
+
+def test_portfolio_subnav_heads_the_page_with_holdings_current(client):
+    """CT-5 added Contributions' tab, so the sub-nav shows on every state but first run."""
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    html = _page(test_client)
+
+    nav = re.search(r'<nav class="portfolio-subnav"[^>]*>(.*?)</nav>', html, re.S)
+    assert nav, "no Portfolio sub-nav"
+    assert '<a href="/portfolio" aria-current="page">Holdings</a>' in nav.group(1)
+    assert '<a href="/portfolio/contributions">Contributions</a>' in nav.group(1)
+    assert html.index("portfolio-subnav") < html.index('<div class="split">')
+
+
+def test_no_portfolio_subnav_on_first_run(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_accounts_result = []
+
+    assert "portfolio-subnav" not in _page(test_client)
+
+
 def test_other_pages_link_to_portfolio_without_marking_it_current(client):
     test_client, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)

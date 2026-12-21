@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from web.agent_client.http_client import HttpAgentClient
 from web.agent_client.unconfigured import UnconfiguredAgentClient
 from web.api.account_rename import router as account_rename_router
+from web.api.contributions import router as contributions_router
 from web.api.deletion import router as deletion_router
 from web.api.deps import AdminRequired, AuthRequired
 from web.api.editing import router as editing_router
@@ -145,6 +146,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(overview_router)
     app.include_router(holdings_router)
     app.include_router(portfolio_router)
+    app.include_router(contributions_router)
     app.include_router(labs_router)
     app.include_router(saved_labs_router)
     app.include_router(risk_router)
