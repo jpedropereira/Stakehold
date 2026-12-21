@@ -27,7 +27,8 @@ The run exits non-zero if any check fails.
 --serve runs no review: it keeps the same app running on 127.0.0.1 and prints its URL and the
 logins (a person's browser, or an agent's through the Playwright MCP), until Ctrl-C.
 
-The app runs in-process against fake auth and portfolio clients (review_fakes.py), so the run
+The app runs in-process against fake auth, portfolio and data-store clients (review_fakes.py,
+review_macro.py), so the run
 needs no stack and never touches a database, and the pages show the same data every run. The
 data is chosen to
 exercise every state worth seeing: a gain, a loss, a holding whose prices are still loading, a
@@ -222,6 +223,10 @@ PAGES = [
     ),
     # RK-12: 1Y, 3Y and Max measured, 5Y and 10Y greyed, flags and their legend, a greyed
     # Sharpe, and a holding left out.
+    # MC-3: both regions over 10 years (the default), the US alone, and every year stored.
+    Page("macro", "/macro", "user"),
+    Page("macro-us", "/macro", "user", click="[data-macro-region=US]"),
+    Page("macro-max", "/macro", "user", click="[data-macro-range=max]"),
     Page("risk", "/risk", "user"),
     # UX-6: a link to an old in-page section goes on to its sub-page (risk_anchor.js), so this
     # one should show Concentration, not ex-post.
@@ -644,10 +649,16 @@ def _serve(port=0):
     URL and a function that stops it."""
     import uvicorn
     from review_fakes import fakes
+    from review_macro import FakeDataStore
     from review_pedro import FakeAgent
     from web import settings as settings_module
     from web.api.app import create_app
-    from web.api.deps import get_agent_client, get_auth_client, get_portfolio_client
+    from web.api.deps import (
+        get_agent_client,
+        get_auth_client,
+        get_datastore_client,
+        get_portfolio_client,
+    )
     from web.settings import Settings
 
     if not port:
@@ -671,6 +682,8 @@ def _serve(port=0):
     app.dependency_overrides[get_portfolio_client] = lambda: portfolio
     agent = FakeAgent()
     app.dependency_overrides[get_agent_client] = lambda: agent
+    data_store = FakeDataStore()
+    app.dependency_overrides[get_datastore_client] = lambda: data_store
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

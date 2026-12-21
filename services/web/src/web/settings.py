@@ -37,6 +37,10 @@ class Settings:
     agent_api_url: str | None = None
     agent_internal_secret: str | None = None
     agent_stream_timeout_seconds: float = 150.0
+    # The macro page (MC-3). Optional for the same reason: with either unset, /macro says its
+    # data isn't set up (datastore_client/unconfigured.py) and nothing else changes.
+    data_store_api_url: str | None = None
+    data_store_internal_secret: str | None = None
 
 
 def load_settings() -> Settings:
@@ -72,6 +76,13 @@ def load_settings() -> Settings:
             f"{AGENT_TURN_WALL_CLOCK_SECONDS:.0f}s turn"
         )
 
+    # Must equal data-store's own INTERNAL_API_SECRET, the bearer token it checks (portfolio
+    # sends the same one). Read for reference data only: macro series, which belong to no user.
+    data_store_api_url = (os.environ.get("WEB_DATA_STORE_API_URL") or "").strip() or None
+    data_store_internal_secret = (
+        os.environ.get("WEB_DATA_STORE_INTERNAL_SECRET") or ""
+    ).strip() or None
+
     brand_dir_raw = os.environ.get("WEB_BRAND_DIR")
     brand_dir = Path(brand_dir_raw) if brand_dir_raw else _DEFAULT_BRAND_DIR
 
@@ -88,4 +99,6 @@ def load_settings() -> Settings:
         agent_api_url=agent_api_url.rstrip("/") if agent_api_url else None,
         agent_internal_secret=agent_internal_secret,
         agent_stream_timeout_seconds=agent_stream_timeout_seconds,
+        data_store_api_url=data_store_api_url.rstrip("/") if data_store_api_url else None,
+        data_store_internal_secret=data_store_internal_secret,
     )

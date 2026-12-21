@@ -166,3 +166,39 @@ def test_a_stream_timeout_shorter_than_agents_turn_is_refused(no_agent_env, monk
 
     with pytest.raises(SettingsError, match="WEB_AGENT_STREAM_TIMEOUT_SECONDS"):
         load_settings()
+
+
+# --- data-store (MC-3): optional, so web runs with or without the macro page -------------------
+
+
+@pytest.fixture
+def no_data_store_env(monkeypatch):
+    monkeypatch.delenv("WEB_DATA_STORE_API_URL", raising=False)
+    monkeypatch.delenv("WEB_DATA_STORE_INTERNAL_SECRET", raising=False)
+
+
+def test_data_store_settings_are_optional(no_data_store_env):
+    result = load_settings()
+
+    assert result.data_store_api_url is None
+    assert result.data_store_internal_secret is None
+
+
+def test_data_store_settings_are_read_from_env(no_data_store_env, monkeypatch):
+    monkeypatch.setenv("WEB_DATA_STORE_API_URL", "http://localhost:8000/")
+    monkeypatch.setenv("WEB_DATA_STORE_INTERNAL_SECRET", "data-store-secret")
+
+    result = load_settings()
+
+    assert result.data_store_api_url == "http://localhost:8000"
+    assert result.data_store_internal_secret == "data-store-secret"  # pragma: allowlist secret
+
+
+def test_empty_data_store_settings_count_as_unset(no_data_store_env, monkeypatch):
+    monkeypatch.setenv("WEB_DATA_STORE_API_URL", "  ")
+    monkeypatch.setenv("WEB_DATA_STORE_INTERNAL_SECRET", "")
+
+    result = load_settings()
+
+    assert result.data_store_api_url is None
+    assert result.data_store_internal_secret is None

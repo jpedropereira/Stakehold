@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "partials/_banner.html" import banner %}
+{% from "partials/_segmented.html" import segmented_buttons %}
+{% block title %}Macro — Stakehold{% endblock %}
+{% block content %}
+{# /macro (MC-3): growth and inflation, US against the euro area, built by macro_view.py and drawn
+   by static/macro_chart.js from each canvas's data island. Ink lines only: US solid, euro area
+   dashed, the 2% target dotted. Neither a growth rate nor an inflation rate is a gain or a loss,
+   and gold stays for controls (docs/macro-ui.md). The region and range switches work in the
+   browser over the whole series, so they ship hidden and the script shows them. #}
+<section class="card card-wide" aria-labelledby="macro-title">
+  <h1 id="macro-title">Macro</h1>
+  <p class="entry-subtitle">How the US and euro-area economies are growing, and how fast prices
+    are rising. Each figure is the change on the same period a year earlier, dated at the start
+    of the quarter or month it covers.</p>
+  {% if page.not_configured %}
+  {% call banner("warning") %}<strong>Macro data isn't set up.</strong> This deployment has no
+    connection to the market data service, so there is nothing to show.{% endcall %}
+  {% else %}
+  {% if page.charts | selectattr("payload") | list %}
+  <div class="chart-controls" hidden>
+    {{ segmented_buttons("Region", [("both", "Both"), ("US", "US"), ("EA", "Euro area")], "both", "macro-region") }}
+    {{ segmented_buttons("Range", [("5y", "5Y"), ("10y", "10Y"), ("max", "Max")], "10y", "macro-range", mono=true) }}
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+
+{% for chart in page.charts %}
+<section class="card card-wide" id="macro-{{ chart.key }}" aria-labelledby="macro-{{ chart.key }}-title">
+  <h2 id="macro-{{ chart.key }}-title">{{ chart.title }}</h2>
+  {% if chart.key == "growth" %}
+  <p class="labs-note">Real GDP, % change on the same quarter a year earlier.</p>
+  {% else %}
+  <p class="labs-note">Consumer prices (US CPI, euro-area HICP), % change on the same month a year
+    earlier. The dotted line is the <span class="mono">2%</span> both central banks aim for.</p>
+  {% endif %}
+  {% if chart.payload %}
+  <div class="chart-frame">
+    <canvas id="{{ chart.canvas_id }}" data-macro="{{ chart.data_id }}" role="img" aria-label="{{ chart.title }} over time, US and euro area"></canvas>
+  </div>
+  <script id="{{ chart.data_id }}" type="application/json">{{ chart.payload | tojson }}</script>
+  <p class="chart-note">Latest:
+    {%- for s in chart.summaries %} {{ s.label }} <span class="mono">{{ s.value | pct1 }}</span> (<span class="mono">{{ s.period }}</span>){% if not loop.last %};{% else %}.{% endif %}{% endfor %}
+    {% if chart.summaries | length > 1 %}US is the solid line, the euro area the dashed one.{% endif %}</p>
+  {% else %}
+  <p class="entry-empty">{{ chart.empty_reason }}</p>
+  {% endif %}
+  {% for note in chart.notes %}
+  <p class="labs-note">{{ note }}</p>
+  {% endfor %}
+</section>
+{% endfor %}
+
+{% if page.charts | selectattr("payload") | list %}
+<script src="{{ asset_url('/static/vendor/chart.min.js') }}" defer></script>
+<script src="{{ asset_url('/static/chart_theme.js') }}" defer></script>
+<script src="{{ asset_url('/static/macro_chart.js') }}" defer></script>
+{% endif %}
+{% endblock %}

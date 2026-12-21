@@ -281,18 +281,20 @@ def test_nav_has_a_portfolio_link_marked_current(client):
 
     nav = re.search(r'<nav class="site-nav".*?</nav>', html, re.S).group(0)
     labels = re.findall(r">(\w+)</a>", nav)
-    assert labels[:5] == ["Overview", "Portfolio", "Labs", "Risk", "Accounts"]
+    assert labels[:6] == ["Overview", "Portfolio", "Labs", "Risk", "Macro", "Accounts"]
     assert '<a href="/portfolio" aria-current="page">Portfolio</a>' in nav
 
 
-def test_site_nav_still_has_exactly_six_links(client):
-    """CT-4: Contributions goes under Portfolio as a tab, not as a seventh section."""
+def test_site_nav_has_exactly_seven_links(client):
+    """CT-4: Contributions goes under Portfolio as a tab, not as a section of its own. The seventh
+    link is Macro (MC-3), a section in its own right."""
     test_client, fake_auth, _ = client
     _logged_in(test_client, fake_auth)
 
     nav = re.search(r'<nav class="site-nav".*?</nav>', _page(test_client), re.S).group(0)
 
-    assert len(re.findall(r"<a ", nav)) == 6
+    assert len(re.findall(r"<a ", nav)) == 7
+    assert "Contributions" not in nav
 
 
 def test_portfolio_subnav_heads_the_page_with_holdings_current(client):

@@ -20,6 +20,7 @@ from web.api.glossary import router as glossary_router
 from web.api.holdings import router as holdings_router
 from web.api.htmx import htmx_or_redirect
 from web.api.labs import router as labs_router
+from web.api.macro import router as macro_router
 from web.api.overview import router as overview_router
 from web.api.pedro import router as pedro_router
 from web.api.portfolio import router as portfolio_router
@@ -33,6 +34,8 @@ from web.api.theme import theme_context
 from web.api.tickers import router as tickers_router
 from web.api.transactions_list import router as transactions_list_router
 from web.auth_client.http_client import HttpAuthClient
+from web.datastore_client.http_client import HttpDataStoreClient
+from web.datastore_client.unconfigured import UnconfiguredDataStoreClient
 from web.formatting import FILTERS
 from web.portfolio_client.http_client import HttpPortfolioClient
 from web.settings import Settings, load_settings
@@ -60,6 +63,11 @@ def _lifespan(settings: Settings):
                 base_url=settings.agent_api_url or "http://agent.invalid",
                 timeout=settings.http_timeout_seconds,
             ) as agent_http_client,
+            # The macro page's reads (MC-3). Unused when data-store isn't configured.
+            httpx.AsyncClient(
+                base_url=settings.data_store_api_url or "http://data-store.invalid",
+                timeout=settings.http_timeout_seconds,
+            ) as datastore_http_client,
         ):
             app.state.settings = settings
             app.state.auth_client = HttpAuthClient(auth_http_client, settings.internal_secret)
@@ -74,6 +82,12 @@ def _lifespan(settings: Settings):
                 )
             else:
                 app.state.agent_client = UnconfiguredAgentClient()
+            if settings.data_store_api_url and settings.data_store_internal_secret:
+                app.state.datastore_client = HttpDataStoreClient(
+                    datastore_http_client, settings.data_store_internal_secret
+                )
+            else:
+                app.state.datastore_client = UnconfiguredDataStoreClient()
             app.state.templates = Jinja2Templates(
                 directory=_TEMPLATES_DIR, context_processors=[theme_context]
             )
@@ -82,10 +96,12 @@ def _lifespan(settings: Settings):
                 {"/static": _STATIC_DIR, "/brand": settings.brand_dir}
             )
             logger.info(
-                "web api: started, auth_api_url=%s, portfolio_api_url=%s, agent_api_url=%s.",
+                "web api: started, auth_api_url=%s, portfolio_api_url=%s, agent_api_url=%s, "
+                "data_store_api_url=%s.",
                 settings.auth_api_url,
                 settings.portfolio_api_url,
                 settings.agent_api_url or "unset (Pedro unavailable)",
+                settings.data_store_api_url or "unset (macro page unavailable)",
             )
             yield
         logger.info("web api: http clients closed.")
@@ -134,6 +150,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(labs_router)
     app.include_router(saved_labs_router)
     app.include_router(risk_router)
+    app.include_router(macro_router)
     app.include_router(router)
     app.include_router(transactions_list_router)
     app.include_router(deletion_router)
