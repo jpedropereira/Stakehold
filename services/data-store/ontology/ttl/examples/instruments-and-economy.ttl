@@ -11,7 +11,7 @@
 ex:IwdaProductEvidence
     a kg:Evidence ;
     kg:sourceURL "https://www.ishares.com/uk/professionals/en/products/251882/ishares-core-msci-world-ucits-etf"^^xsd:anyURI ;
-    kg:sourceLocator "Key facts and listings; Euronext Amsterdam and London USD line" ;
+    kg:sourceLocator "Key facts (benchmark index) and listings; Euronext Amsterdam and London USD line" ;
     kg:retrievedOn "2026-12-20"^^xsd:date ;
     kg:synthetic false .
 
@@ -39,7 +39,7 @@ ex:GleifEvidence
 ex:GoldProductEvidence
     a kg:Evidence ;
     kg:sourceURL "https://www.ishares.com/uk/professionals/en/products/258441/ishares-physical-gold-etc-fund"^^xsd:anyURI ;
-    kg:sourceLocator "Key facts and EGLN listing" ;
+    kg:sourceLocator "Key facts (base currency) and EGLN listing" ;
     kg:retrievedOn "2026-12-20"^^xsd:date ;
     kg:synthetic false .
 
@@ -146,6 +146,10 @@ ex:IwdaShareClass
 ex:WorldFund
     a kg:Fund ;
     rdfs:label "iShares Core MSCI World subfund" .
+
+ex:MsciWorldIndex
+    a kg:Index ;
+    rdfs:label "MSCI World Index" .
 
 ex:WorldFundIssuer
     a kg:LegalEntity ;
@@ -262,13 +266,12 @@ ex:EaHicp
     kg:unit "percent" ;
     prov:wasDerivedFrom ex:MacroCatalogueEvidence, ex:EurostatEvidence .
 
-# The category below is a hypothesis context, not a standardized company classification.
-ex:CapitalIntensiveIndustry rdfs:label "Businesses dependent on external financing for capital investment" .
+# The target is the area whose businesses the source discusses, so holdings exposed there reach it.
 ex:CostOfCapitalMechanism
     a kg:EconomicMechanism ;
     kg:mechanismDriver ex:PolicyRate ;
-    kg:mechanismTarget ex:CapitalIntensiveIndustry ;
-    kg:mechanismDescription "A policy-rate increase may raise borrowing costs and reduce investment." ;
+    kg:mechanismTarget ex:EuroArea20 ;
+    kg:mechanismDescription "A euro-area policy-rate increase may raise borrowing costs for euro-area businesses and reduce their investment." ;
     kg:mechanismContext "Depends on rate pass-through, debt structure and access to financing; magnitude and timing vary." ;
     prov:wasDerivedFrom ex:EcbMechanismEvidence .
 
@@ -350,6 +353,15 @@ ex:IwdaBase
     kg:assertionStatus kg:Accepted ;
     prov:wasDerivedFrom ex:IwdaProductEvidence .
 
+ex:WorldFund kg:tracksIndex ex:MsciWorldIndex .
+ex:IwdaIndex
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:WorldFund ;
+    rdf:predicate kg:tracksIndex ;
+    rdf:object ex:MsciWorldIndex ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
 ex:IwdaShareClass kg:issuedBy ex:WorldFundIssuer .
 ex:IwdaIssuer
     a kg:RelationshipAssertion ;
@@ -421,6 +433,15 @@ ex:GoldCurrency
     rdf:subject ex:GoldEtcListing ;
     rdf:predicate kg:tradingCurrency ;
     rdf:object ex:EUR ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldProductEvidence .
+
+ex:GoldEtc kg:referenceCurrency ex:USD .
+ex:GoldReferenceCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldEtc ;
+    rdf:predicate kg:referenceCurrency ;
+    rdf:object ex:USD ;
     kg:assertionStatus kg:Accepted ;
     prov:wasDerivedFrom ex:GoldProductEvidence .
 

@@ -230,8 +230,30 @@ ex:ExampleOverlapOtherLine
     kg:inSnapshot ex:ExampleOverlapSnapshot ;
     kg:lineReference "2" ;
     kg:reportedAssetClass "Equity" ;
-    kg:weightPercent 96.0 ;
+    kg:weightPercent 92.5 ;
     kg:resolutionStatus kg:Unresolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:ExampleOverlapSnapshot ;
+    kg:lineReference "3" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedName "Example Circuits (synthetic)" ;
+    kg:reportedLocation "Ireland" ;
+    kg:reportedCurrency "EUR" ;
+    kg:weightPercent 3.0 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleIndexFutureLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:ExampleOverlapSnapshot ;
+    kg:lineReference "4" ;
+    kg:reportedAssetClass "Futures" ;
+    kg:reportedName "Example equity index future (synthetic)" ;
+    kg:weightPercent 0.5 ;
+    kg:resolutionStatus kg:Resolved ;
     prov:wasDerivedFrom ex:SyntheticEvidence .
 
 ex:ExampleOverlapShareClass kg:shareClassOf ex:ExampleOverlapFund .
@@ -276,5 +298,120 @@ ex:OverlapAlphabetResolution
     rdf:subject ex:ExampleOverlapAlphabetLine ;
     rdf:predicate kg:heldInstrument ;
     rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# An invented electronics company reaches gold through a reviewed crosswalk from its SEC SIC
+# classification to the ISIC activity that consumes gold. The company and evidence are synthetic.
+
+ex:ExampleElectronicsCompany
+    a kg:Company ;
+    rdfs:label "Example Circuits (synthetic)" .
+
+ex:ExampleElectronicsShare
+    a kg:EquitySecurity ;
+    rdfs:label "Example Circuits ordinary share (synthetic)" .
+
+ex:SicPrintedCircuitBoards
+    a kg:Industry ;
+    rdfs:label "Printed circuit boards" ;
+    kg:classificationScheme ex:SecSic ;
+    kg:classificationCode "3672" .
+
+ex:ExampleElectronicsLine kg:heldInstrument ex:ExampleElectronicsShare .
+ex:ElectronicsLineResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:ExampleElectronicsShare ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsLine kg:reportedCountry ex:Ireland .
+ex:ElectronicsLineCountry
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsLine ;
+    rdf:predicate kg:reportedCountry ;
+    rdf:object ex:Ireland ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsLine kg:reportedMarketCurrency ex:EUR .
+ex:ElectronicsLineCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsLine ;
+    rdf:predicate kg:reportedMarketCurrency ;
+    rdf:object ex:EUR ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsShare kg:equityIn ex:ExampleElectronicsCompany .
+ex:ElectronicsEquity
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsShare ;
+    rdf:predicate kg:equityIn ;
+    rdf:object ex:ExampleElectronicsCompany ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsCompany kg:classifiedAs ex:SicPrintedCircuitBoards .
+ex:ElectronicsClassification
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsCompany ;
+    rdf:predicate kg:classifiedAs ;
+    rdf:object ex:SicPrintedCircuitBoards ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:SicPrintedCircuitBoards kg:correspondsToIndustry ex:ElectronicsManufacturing .
+ex:SicToIsicElectronics
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:SicPrintedCircuitBoards ;
+    rdf:predicate kg:correspondsToIndustry ;
+    rdf:object ex:ElectronicsManufacturing ;
+    kg:assertionStatus kg:Accepted ;
+    kg:roleContext "Partial: SIC 3672 is one of the activities within ISIC Rev. 4 class 2610." ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# An invented equity index future held by the overlapping fund references an index, not a commodity.
+
+ex:ExampleEquityIndex
+    a kg:Index ;
+    rdfs:label "Example equity index (synthetic)" .
+
+ex:ExampleIndexFuturesProduct
+    a kg:FuturesProduct ;
+    rdfs:label "Example equity index futures (synthetic)" .
+
+ex:ExampleIndexFuture
+    a kg:FuturesContract ;
+    rdfs:label "Example equity index future, March 2025 (synthetic)" ;
+    kg:contractMonth "2025-03"^^xsd:gYearMonth ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleIndexFutureLine kg:heldInstrument ex:ExampleIndexFuture .
+ex:IndexFutureLineResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleIndexFutureLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:ExampleIndexFuture ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleIndexFuture kg:contractOf ex:ExampleIndexFuturesProduct .
+ex:IndexFutureProduct
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleIndexFuture ;
+    rdf:predicate kg:contractOf ;
+    rdf:object ex:ExampleIndexFuturesProduct ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleIndexFuture kg:underlyingIndex ex:ExampleEquityIndex .
+ex:IndexFutureUnderlying
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleIndexFuture ;
+    rdf:predicate kg:underlyingIndex ;
+    rdf:object ex:ExampleEquityIndex ;
     kg:assertionStatus kg:Accepted ;
     prov:wasDerivedFrom ex:SyntheticEvidence .

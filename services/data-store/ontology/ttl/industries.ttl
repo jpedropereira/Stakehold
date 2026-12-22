@@ -49,6 +49,14 @@ kg:broaderIndustry
     rdfs:label "broader industry in same taxonomy"@en ;
     kg:requiresAssertion true .
 
+kg:correspondsToIndustry
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Industry ;
+    rdfs:range kg:Industry ;
+    rdfs:label "corresponds to industry in another scheme"@en ;
+    rdfs:comment "A reviewed crosswalk between concepts of different classification schemes covering the same or an overlapping activity. The assertion's roleContext states whether the match is exact or partial."@en ;
+    kg:requiresAssertion true .
+
 kg:classifiedAs
     a owl:ObjectProperty ;
     rdfs:domain kg:Company ;

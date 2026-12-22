@@ -150,6 +150,14 @@ kg:resolutionStatus
     rdfs:label "instrument identity resolution status"@en .
 
 # Optional normalized provider classifications of a reported holding line
+kg:reportedMarketCurrency
+    a owl:ObjectProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range kg:Currency ;
+    rdfs:label "provider-reported market currency mapped to a currency"@en ;
+    rdfs:comment "The provider's market currency of the line. A proxy for currency exposure, not where revenue is earned."@en ;
+    kg:requiresAssertion true .
+
 
 kg:reportedCountry
     a owl:ObjectProperty ;

@@ -46,8 +46,11 @@ The [financial ontology](../ontology/README.md) defines the proposed shared grap
 (KG-1). It distinguishes listings, securities, fund share classes and organizations, with one
 canonical organization identity able to play both company and legal issuer roles. Dated holding
 reports reference a fund or share class directly. Sourced relationships carry dates, provenance
-and assertion status. Detailed corporate structure and fixed-income contracts are optional
-[extensions](../ontology/docs/extensions.md) that can be used as product coverage develops.
+and assertion status. The vocabulary is limited to the questions its README lists, each
+answered by an offline test. Terms no question needs, such as detailed fixed-income contracts
+and corporate-group structure, are not part of 0.1.0. Macro context is reached only through
+exposure geography, never legal domicile, so a fund's or issuer's domicile can't be mistaken
+for economic exposure.
 The [source audit](../ontology/docs/source-audit.md) records measured identity-resolution coverage,
 provider limitations and the first implementation slice. OWL/Turtle and offline SHACL tests
 provide a versioned contract for review before designing the Neo4j persistence model in KG-2.

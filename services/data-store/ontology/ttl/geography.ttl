@@ -36,6 +36,7 @@ kg:domiciledIn
     rdfs:domain kg:LegalEntity ;
     rdfs:range kg:Country ;
     rdfs:label "legally domiciled in"@en ;
+    rdfs:comment "Legal domicile only. It is not exposure geography: use reportedCountry, operatesIn or revenueGeography to relate an exposure to a geography."@en ;
     kg:requiresAssertion true .
 
 kg:headquarteredIn

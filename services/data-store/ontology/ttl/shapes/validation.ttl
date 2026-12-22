@@ -17,6 +17,9 @@ kg:SupportedRelationshipShape
         kg:lists,
         kg:onVenue,
         kg:tradingCurrency,
+        kg:referenceCurrency,
+        kg:tracksIndex,
+        kg:underlyingIndex,
         kg:shareClassOf,
         kg:baseCurrency,
         kg:hedgedToCurrency,
@@ -30,6 +33,7 @@ kg:SupportedRelationshipShape
         kg:revenueGeography,
         kg:broaderIndustry,
         kg:classifiedAs,
+        kg:correspondsToIndustry,
         kg:underlyingCommodity,
         kg:producesCommodity,
         kg:consumesCommodity,
@@ -40,7 +44,8 @@ kg:SupportedRelationshipShape
         kg:representsSovereign,
         kg:denominatedIn,
         kg:reportedCountry,
-        kg:reportedIndustry ;
+        kg:reportedIndustry,
+        kg:reportedMarketCurrency ;
     sh:sparql [
         sh:message "A factual edge requires an accepted, sourced assertion with the same subject, predicate and object." ;
         sh:select """
@@ -151,13 +156,13 @@ kg:AssertionShape
         """
     ] ;
     sh:sparql [
-        sh:message "Commodity uses and economic roles require a stated context." ;
+        sh:message "Commodity uses, economic roles and industry crosswalks require a stated context." ;
         sh:select """
             PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
             PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
             SELECT $this WHERE {
                 $this rdf:predicate ?p .
-                FILTER (?p IN (kg:hasEconomicRole, kg:producesCommodity, kg:consumesCommodity))
+                FILTER (?p IN (kg:hasEconomicRole, kg:producesCommodity, kg:consumesCommodity, kg:correspondsToIndustry))
                 FILTER NOT EXISTS { $this kg:roleContext ?context . FILTER (isLiteral(?context) && STRLEN(STR(?context)) > 0) }
             }
         """
@@ -317,6 +322,16 @@ kg:FutureShape
         sh:path kg:expirationDate ;
         sh:maxCount 1 ;
         sh:datatype xsd:date
+    ] ;
+    sh:sparql [
+        sh:message "A futures contract needs an underlying commodity or an underlying index." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                FILTER NOT EXISTS { $this kg:underlyingCommodity ?commodity }
+                FILTER NOT EXISTS { $this kg:underlyingIndex ?index }
+            }
+        """
     ] .
 
 kg:ContractMonthShape
@@ -391,6 +406,20 @@ kg:IndustryShape
             SELECT $this WHERE {
                 $this kg:classificationScheme ?scheme ; kg:broaderIndustry ?broader .
                 ?broader kg:classificationScheme ?other . FILTER (?scheme != ?other)
+            }
+        """
+    ] .
+
+kg:IndustryCrosswalkShape
+    a sh:NodeShape ;
+    sh:targetSubjectsOf kg:correspondsToIndustry ;
+    sh:sparql [
+        sh:message "An industry crosswalk must connect concepts of different classification schemes." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this ?value WHERE {
+                $this kg:correspondsToIndustry ?value ; kg:classificationScheme ?scheme .
+                ?value kg:classificationScheme ?scheme .
             }
         """
     ] .
@@ -587,18 +616,8 @@ kg:MacroSeriesShape
 kg:MechanismShape
     a sh:NodeShape ;
     sh:targetClass kg:EconomicMechanism ;
-    sh:property [
-        sh:path kg:mechanismDriver ;
-        sh:minCount 1 ;
-        sh:maxCount 1 ;
-        sh:nodeKind sh:IRI
-    ] ;
-    sh:property [
-        sh:path kg:mechanismTarget ;
-        sh:minCount 1 ;
-        sh:maxCount 1 ;
-        sh:nodeKind sh:IRI
-    ] ;
+    sh:property kg:MechanismDriverShape ;
+    sh:property kg:MechanismTargetShape ;
     sh:property [
         sh:path kg:mechanismDescription ;
         sh:minCount 1 ;
@@ -621,3 +640,20 @@ kg:MechanismShape
     sh:not [
         sh:class kg:RelationshipAssertion
     ] .
+
+kg:MechanismDriverShape
+    a sh:PropertyShape ;
+    sh:path kg:mechanismDriver ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:nodeKind sh:IRI ;
+    sh:or ( [ sh:class kg:IndicatorConcept ] [ sh:class kg:Commodity ] ) .
+
+# Targets are limited to concepts a holding can reach, so a mechanism can be related to a portfolio.
+kg:MechanismTargetShape
+    a sh:PropertyShape ;
+    sh:path kg:mechanismTarget ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:nodeKind sh:IRI ;
+    sh:or ( [ sh:class kg:Industry ] [ sh:class kg:GeographicArea ] [ sh:class kg:Commodity ] ) .

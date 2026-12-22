@@ -3,8 +3,7 @@
 **Version 0.1.0**
 
 This guide explains the vocabulary used by Stakehold's knowledge graph in everyday financial
-terms. It covers every core node type, relationship, literal property and named value.
-The [extension guide](extensions.md) covers the optional terms. The
+terms. It covers every node type, relationship, literal property and named value. The
 [Turtle definitions](../README.md#core-vocabulary) contain the formal vocabulary,
 and the [source audit](source-audit.md) records the available data and evidence.
 
@@ -61,6 +60,7 @@ flowchart LR
 | `kg:TradingVenue` | A market or exchange where instruments are traded. | London Stock Exchange |
 | `kg:Currency` | A monetary currency used for trading, valuation or hedging. | EUR, USD |
 | `kg:Fund` | An investment fund or subfund to which share classes belong. | iShares Core MSCI World subfund |
+| `kg:Index` | A published market index that a fund tracks or a derivative references. Not an instrument. | MSCI World Index |
 
 A FuturesProduct can have many dated FuturesContract instances. A Security can have many Listing
 instances. A Gold ETC can be typed both ExchangeTradedCommodity and DebtSecurity when its legal
@@ -76,6 +76,9 @@ product structure supports both classifications.
 | `kg:shareClassOf` | FundShareClass → Fund | Identifies the fund to which the share class belongs. |
 | `kg:baseCurrency` | Fund → Currency | Currency in which the fund expresses its base valuation. |
 | `kg:hedgedToCurrency` | FundShareClass → Currency | Identifies the currency to which that particular class is hedged, when evidenced. |
+| `kg:referenceCurrency` | FinancialInstrument → Currency | Currency in which the instrument's value is referenced, independent of a listing's quote currency. A gold ETC traded in EUR is referenced in USD. |
+| `kg:tracksIndex` | Fund → Index | The index the fund is managed to track, e.g. IWDA's fund tracks the MSCI World Index. |
+| `kg:underlyingIndex` | Derivative → Index | The index a derivative references, e.g. an equity index future. A validated futures contract has an underlying commodity or an underlying index. |
 | `kg:contractOf` | FuturesContract → FuturesProduct | Connects an individual dated contract to its product. Exactly one per validated futures contract. |
 
 ### Literal properties
@@ -125,9 +128,9 @@ also a company, use that same organization identity. Contractual dates and denom
 optional, and maturity must be on or after issue date when both are supplied.
 
 The [synthetic basic fixed-income example](../ttl/examples/synthetic-fixed-income.ttl)
-illustrates a 60/40 government and corporate bond fund. Additional coupon structures,
-guarantees, securitized debt and rate or credit derivatives are in the
-[optional fixed-income vocabulary](extensions.md#fixed-income-contracts).
+illustrates a 60/40 government and corporate bond fund. Coupon structures, guarantees,
+securitized debt and rate or credit derivatives are not part of 0.1.0. See
+[the README](../README.md#examples-and-validation) for where the draft is kept.
 
 ## 2. Holdings and weights
 
@@ -173,6 +176,7 @@ unresolved holdings and the reported total when calculating normalized exposures
 | `kg:resolutionStatus` | HoldingLine → ResolutionStatus | The current outcome of instrument identity resolution. Required, exactly one. |
 | `kg:reportedCountry` | HoldingLine → Country | Optional evidenced mapping of the provider's country classification of the line. |
 | `kg:reportedIndustry` | HoldingLine → Industry | Optional evidenced mapping of the provider's sector or industry label to a particular scheme and version. |
+| `kg:reportedMarketCurrency` | HoldingLine → Currency | Optional evidenced mapping of the provider's market currency. A proxy for currency exposure, not where revenue is earned. |
 
 ### Literal properties
 
@@ -195,6 +199,9 @@ A missing weight represents unknown data. Signed source weights are retained, an
 must be on or before its scrape date when both are available. Line-level provider fields preserve
 the original observations. The optional country and industry edges represent the provider's
 classification of the holding line. Company domicile and industry require their own evidence.
+A directly held stock has no holding line of its own. It takes the `reportedCountry` of a fund
+line resolved to the same company, from the latest snapshot that has one, and its country is
+"unknown" otherwise. Domicile is never used as a fallback.
 Multiple reports retain their separate weights and scope. The synthetic holdings example also
 shows an older report with 4% Alphabet and another fund with 4% Alphabet.
 
@@ -239,9 +246,8 @@ an ETC or certain depositary receipts.
 | `kg:equityIn` | EquitySecurity → Company | Links an equity security to the business represented for economic exposure. |
 
 The same organization node can serve both roles. Labels and identifiers are documented in
-[identity and evidence](#8-identity-and-evidence). The
-[corporate structure extension](extensions.md#corporate-structure) covers additional group,
-accounting parent and management relationships.
+[identity and evidence](#8-identity-and-evidence). Corporate-group, accounting parent and
+management relationships are not part of 0.1.0.
 
 ## 4. Geography
 
@@ -263,15 +269,18 @@ independent of them.
 
 | Property | From → To | Meaning |
 | --- | --- | --- |
-| `kg:domiciledIn` | LegalEntity → Country | Legal domicile or incorporation jurisdiction expressed at country level. |
+| `kg:domiciledIn` | LegalEntity → Country | Legal domicile or incorporation jurisdiction expressed at country level. A legal fact, not exposure geography. |
 | `kg:headquarteredIn` | Company → Country | Location of the company's headquarters. |
 | `kg:operatesIn` | Company → GeographicArea | Evidence of company operations in an area. |
 | `kg:hasMemberCountry` | EconomicArea → Country | Membership in the specified economic-area composition. |
 | `kg:revenueGeography` | Company → GeographicArea | Identifies an area for which the company reports revenue. |
 
-For example, iShares Physical Metals plc is domiciled in Ireland, which belongs to EA20. This path
-allows a reader to find euro-area indicators as economic context. Quantified revenue exposure would
-require a further reported quantity model. The current relationship describes the geography only.
+**Exposure geography** is where an investment's economic exposure lies: a holding line's
+`reportedCountry`, or a company's `operatesIn` and `revenueGeography`. Macro series and economic
+mechanisms are reached only through exposure geography. Legal domicile is not: iShares Physical
+Metals plc is domiciled in Ireland, which belongs to EA20, but its gold ETC is not exposed to the
+euro area. Quantified revenue exposure would require a further reported quantity model. The
+current relationships describe the geography only.
 
 ## 5. Industries and classification
 
@@ -293,6 +302,7 @@ node carries its scheme, version and code so the meaning is precise.
 | --- | --- | --- |
 | `kg:classificationScheme` | Industry → ClassificationScheme | Identifies the scheme that defines the industry. Required, exactly one. |
 | `kg:broaderIndustry` | Industry → Industry | Connects a detailed industry to a broader category in the same scheme version. |
+| `kg:correspondsToIndustry` | Industry → Industry | A reviewed crosswalk to a concept in a different scheme covering the same or an overlapping activity. Its assertion's `kg:roleContext` states whether the match is exact or partial. Validation rejects a crosswalk within one scheme. |
 | `kg:classifiedAs` | Company → Industry | A sourced industry classification for the economic company. |
 
 ### Literal properties
@@ -303,7 +313,9 @@ node carries its scheme, version and code so the meaning is precise.
 | `kg:classificationCode` | Industry | Text | Code within the taxonomy, e.g. `2610`. Required. |
 
 The provider sector label on a holdings line can coexist with a sourced standardized industry
-classification. The [source audit](source-audit.md#classification-and-economic-relationships)
+classification. A company classified in one scheme reaches commodity facts recorded in another
+only through `correspondsToIndustry`. For example, SEC SIC 3672 (printed circuit boards) corresponds
+partially to ISIC Rev. 4 class 2610, which consumes gold. The [source audit](source-audit.md#classification-and-economic-relationships)
 discusses the available schemes and their applicability.
 
 ## 6. Commodities and economic uses
@@ -342,7 +354,7 @@ flowchart LR
 
 | Property | On node | Value type | Meaning and example |
 | --- | --- | --- | --- |
-| `kg:roleContext` | RelationshipAssertion | Text | Conditions or scope of a commodity use or role. Required on `producesCommodity`, `consumesCommodity` and `hasEconomicRole` assertions. For example, monetary gold held under the control of a monetary authority. |
+| `kg:roleContext` | RelationshipAssertion | Text | Conditions or scope of a commodity use, role or industry crosswalk. Required on `producesCommodity`, `consumesCommodity`, `hasEconomicRole` and `correspondsToIndustry` assertions. For example, monetary gold held under the control of a monetary authority. |
 
 Direct investment exposure and industrial-use relationships serve different analytical purposes.
 The ETC can give portfolio commodity exposure. A company classified in a gold-consuming industry
@@ -359,11 +371,13 @@ and conditions.
 
 ```mermaid
 flowchart LR
-    L[Legal issuer] -->|domiciledIn| US[United States]
+    L[Holding line] -->|reportedCountry| US[United States]
     CPI[US CPI series] -->|geographicScope| US
     CPI -->|measuresConcept| I[Inflation]
     M[Cost-of-capital mechanism] -->|mechanismDriver| R[Policy rate concept]
-    M -->|mechanismTarget| B[Financing-dependent businesses]
+    M -->|mechanismTarget| EA[Euro area EA20]
+    EA -->|hasMemberCountry| IE[Ireland]
+    L2[Holding line] -->|reportedCountry| IE
 ```
 
 ### Node types
@@ -380,12 +394,13 @@ flowchart LR
 | --- | --- | --- |
 | `kg:geographicScope` | MacroIndicatorSeries → GeographicArea | The geography measured by the series. Exactly one per validated series. |
 | `kg:measuresConcept` | MacroIndicatorSeries → IndicatorConcept | The general phenomenon measured. Exactly one per validated series. |
-| `kg:mechanismDriver` | EconomicMechanism → Resource | The economic driver or condition in the hypothesis, e.g. policy rates. Exactly one IRI. |
-| `kg:mechanismTarget` | EconomicMechanism → Resource | The subject potentially affected by the mechanism, e.g. financing-dependent businesses. Exactly one IRI. |
+| `kg:mechanismDriver` | EconomicMechanism → IndicatorConcept or Commodity | The economic driver or condition in the hypothesis, e.g. policy rates. Exactly one. |
+| `kg:mechanismTarget` | EconomicMechanism → Industry, GeographicArea or Commodity | What the mechanism may affect, e.g. euro-area businesses. Exactly one. |
 
-The driver and target can refer to an appropriate existing ontology node or other named resource.
-The mechanism node carries the source, description and context. Its edges identify the endpoints
-of the hypothesis.
+The target is limited to concepts a holding can reach, through exposure geography, industry
+classification or commodity underlyings, so a mechanism can be related to a portfolio. The
+mechanism node carries the source, description and context. Its edges identify the endpoints of
+the hypothesis.
 
 ### Literal properties
 
@@ -537,8 +552,7 @@ These properties describe the vocabulary itself.
 All factual properties marked `requiresAssertion` are checked by the SHACL relationship and
 assertion shapes. The [FIBO alignment file](../ttl/alignments.ttl) maps the 2026Q3 reference terms for
 FinancialInstrument, Security, Listing, lists, FundShareClass, FuturesContract, ISIN, Bond,
-GovernmentBond and CorporateBond. Additional fixed-income alignments are in the
-[extension guide](extensions.md#fixed-income-contracts).
+GovernmentBond and CorporateBond.
 
 ## 9. Standard RDF, OWL and provenance vocabulary
 
@@ -585,9 +599,21 @@ and property vocabulary.
 - [Instruments and economy](../ttl/examples/instruments-and-economy.ttl) contains the sourced IWDA,
   Alphabet, gold ETC, gold futures, classification, geographical and economic context examples.
 - [Synthetic fixed income](../ttl/examples/synthetic-fixed-income.ttl) illustrates bond terms, issuer
-  relationships and fixed-income fund exposures. The [optional examples](../ttl/extensions/examples/)
-  add detailed contract terms, derivatives and corporate structure.
+  relationships and fixed-income fund exposures.
 - [Synthetic holdings](../ttl/examples/synthetic-holdings.ttl) illustrates the report and line structure,
-  including the 5% Alphabet example, unresolved weight and candidate matches.
-- The [architecture and design overview](../README.md) explains the overall ontology, competency
-  questions and process for validating extensions.
+  including the 5% Alphabet example, unresolved weight, candidate matches, an industry crosswalk to
+  gold and an equity index future.
+- The [architecture and design overview](../README.md) explains the overall ontology, the competency
+  questions and their tests, and the process for adding a relationship.
+
+## 11. Known limitations
+
+- A holding line carries only `weightPercent`. The export's market value and notional value are
+  not modelled, so a derivative line's exposure is its reported weight, not its notional. This is
+  negligible for IWDA's four futures lines, but not for funds that use derivatives heavily.
+  Revisit in KG-5.
+- `kg:Fund` is not a legal entity, so a fund's domicile, which is relevant to withholding tax, is
+  reached through its share class: `issuedBy` → `domiciledIn`.
+- A direct stock's country depends on some fund holding the same company. A stock no fund holds
+  has an "unknown" country.
+- `correspondsToIndustry` assertions need a reviewed source. The example crosswalk is synthetic.

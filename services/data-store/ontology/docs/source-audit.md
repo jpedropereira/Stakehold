@@ -204,9 +204,11 @@ frequency and unit. FRED [CPIAUCSL](https://fred.stlouisfed.org/series/CPIAUCSL)
 `coicop=CP00`. The region alias `EA` must link to the fixed 20-country composition and not the
 new 21-country composition from 2026. A future change to filters needs a new series code. See
 [Eurostat geography definitions](https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Tutorial%3ACountry_codes_and_protocol_order).
-Both series link to their measured area. The fixed EA20 composition includes Ireland, as confirmed by [Eurostat's euro-area membership glossary](https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Glossary%3AEuro_area_enlargements). A country of domicile is sufficient context for
-finding related macro series, but not a claim about a company's revenue, currency or rate
-sensitivity. Observation dates are period starts. The current macro store restates values and retains no vintage history.
+Both series link to their measured area. The fixed EA20 composition includes Ireland, as confirmed by [Eurostat's euro-area membership glossary](https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Glossary%3AEuro_area_enlargements). Macro series are found through exposure
+geography (a holding line's reported country, or a company's operations or revenue geography),
+never through legal domicile: the gold ETC's Irish issuer does not make the ETC a euro-area
+exposure. Even exposure geography is context, not a claim about a company's revenue, currency or
+rate sensitivity. Observation dates are period starts. The current macro store restates values and retains no vintage history.
 
 ## FIBO alignment decisions
 
@@ -247,14 +249,14 @@ the approved graph, subject to source terms and the existing agent consent and d
 | [FRED terms](https://fred.stlouisfed.org/legal/terms/) | Attribute FRED and underlying source. Third-party copyright varies by series. Check series notes before redistribution/processing. Store graph series identity and scope rather than copying time series or metadata descriptions wholesale. |
 | [Eurostat reuse policy](https://ec.europa.eu/eurostat/help/copyright-notice) | Attributed statistical data/metadata reuse generally allowed, with exceptions for third-party content and use of marks. Indicate modifications. Suitable for typed scope facts. Verify dataset-specific terms for external model input. |
 | [ECB reuse policy](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html) | Public ESCB statistics generally reusable with attribution and conditions on alteration and third-party data. The example uses a paraphrased research interpretation, not a statistical feed. Check document-specific rights for publishing/reusing source text or model transfer. |
+| Index providers (MSCI for IWDA's benchmark) | An index's name, cited from the fund's own product page, is a fact the graph can store and display. Index constituents, weights, country and sector classifications are the provider's licensed data. The graph links a fund to its index and takes holdings from the fund's own export, never from the index. |
 | [FIBO license and ontology guide](https://github.com/edmcouncil/fibo/blob/master/ONTOLOGY_GUIDE.md) | MIT-licensed ontology, reusable with copyright/license notices for copied material. Current alignment annotations link to concepts in a pinned reference release. |
 
 ## Recommended first implementation slice
 
 1. KG-2 maps the core ontology and qualified assertions to Neo4j labels, relations, constraints and
    validity rules. Agree canonical IDs, scoped identifiers, conflict handling and snapshot
-   publication with the owner before database implementation. Optional extensions can be mapped
-   as product coverage and analytical requirements develop.
+   publication with the owner before database implementation.
 2. KG-4 starts with sourced IWDA Amsterdam/London share-class equivalence and named legal issuer,
    Alphabet equity classes pointing to one company with verified LEI and CIK, and the gold ETC
    legal structure. Keep
@@ -270,16 +272,41 @@ the approved graph, subject to source terms and the existing agent consent and d
    Pedro. Portfolio calculates weighted user exposures and overlap. Qualitative economic paths
    are explanatory context and must not be added as quantitative weights.
 
+### Open decisions for KG-2
+
+These are left to the KG-2 schema proposal and its approval. KG-1 records them so they are decided
+deliberately.
+
+- **Which predicates need full assertion nodes.** In 0.1.0 every edge marked `kg:requiresAssertion`
+  has a separate assertion node. Neo4j can't point a node at a relationship, so each predicate needs
+  one of two mappings:
+  - Evidence, status and dates as properties of the relationship. This is enough for a single
+    accepted claim.
+  - A separate assertion node. This is needed where candidates, disputes or several dated claims
+    must sit side by side: `heldInstrument`, `identifies`, `equityIn`, `issuedBy`,
+    `classifiedAs` and `correspondsToIndustry`.
+
+  Fairly stable facts such as `onVenue`, `tradingCurrency`, `hasMemberCountry` and
+  `broaderIndustry` are candidates for the lighter mapping.
+- **How a direct stock's country is chosen** when several fund lines on the same company report
+  different countries, or different snapshot dates.
+- **Where crosswalks come from.** Reviewed published concordances, or hand review per pair, and
+  how their partial matches are shown to readers.
+
 Confidence is high for the instrument-grain distinctions and the measured candidate coverage on
 this snapshot, moderate for cross-provider matching at scale, and limited for global issuer
 coverage until an additional validated identity source is available. The next design should favour
 qualified relationships and conservative resolution, accepting partial coverage as explicit data.
 
-## Fixed-income vocabulary extension — 21 December 2026
+## Fixed-income vocabulary — 21 December 2026
 
-The draft core includes basic bonds, money-market securities, fixed-income funds, sovereign
-issuers and common debt terms. Detailed contract terms, specialized securities and derivatives
-are available in an optional module. Both have synthetic fixtures. The measured IWDA audit and its source coverage remain specific to the equity
+The core includes basic bonds, money-market securities, fixed-income funds, sovereign issuers and
+common debt terms, with a synthetic fixture. Detailed contract terms, specialized securities and
+derivatives were drafted as an optional module. On 23 December 2026 that module, and the
+corporate-structure module, were moved out of 0.1.0 because none of the ontology's questions needs
+them. They are kept on the
+[`kg-ontology-extensions`](https://github.com/jpedropereira/Stakehold/tree/kg-ontology-extensions/services/data-store/ontology/ttl/extensions)
+branch. The measured IWDA audit and its source coverage remain specific to the equity
 snapshot. The following references establish the conceptual distinctions for later fixed-income
 source investigation.
 
@@ -306,12 +333,11 @@ source investigation.
   support credit reference entity and obligation concepts. Rate swap and CDS legs, schedules,
   pricing and risk measures require additional modeling and evidence when those products are ingested.
 
-Selected FIBO mappings have been extended after checking the matching classes in the 2026Q3
-release of Bonds, TradedShortTermDebt, MortgageBackedSecurities and FuturesAndForwards. Use the
+The core FIBO mappings for Bond, GovernmentBond and CorporateBond were checked against the
+2026Q3 Bonds release. The drafted module's further mappings (TradedShortTermDebt,
+MortgageBackedSecurities, FuturesAndForwards) are on the branch with it. Use the
 [core fixed-income module](../ttl/fixed-income.ttl) and its
 [synthetic example](../ttl/examples/synthetic-fixed-income.ttl) for common instrument semantics.
-The [optional fixed-income module](../ttl/extensions/fixed-income.ttl) and its
-[extended example](../ttl/extensions/examples/synthetic-fixed-income.ttl) cover richer contract terms. A future ingestion task must test source-level bond identifiers,
-terms, dates, currency, structured debt and issuer mapping coverage and establish applicable data
-rights. No additional licensed datasets or live instrument observations were retrieved for this
-extension.
+A future ingestion task must test source-level bond identifiers, terms, dates, currency,
+structured debt and issuer mapping coverage, and establish applicable data rights. No additional
+licensed datasets or live instrument observations were retrieved for this work.

@@ -1,15 +1,15 @@
 """Offline competency questions and validation for the KG-1 ontology release."""
 
+import re
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from pyshacl import validate
 from rdflib import Graph, Literal, Namespace
-from rdflib.namespace import OWL, RDF, XSD
+from rdflib.namespace import OWL, RDF, RDFS, XSD
 
 ROOT = Path(__file__).resolve().parents[2] / "ontology" / "ttl"
-EXTENSIONS = ROOT / "extensions"
 KG = Namespace("https://github.com/jpedropereira/Stakehold/ontology#")
 EX = Namespace("https://github.com/jpedropereira/Stakehold/ontology/example#")
 PROV = Namespace("http://www.w3.org/ns/prov#")
@@ -37,21 +37,6 @@ def example(vocabulary):
     return vocabulary + load_graph((ROOT / "examples").glob("*.ttl"))
 
 
-@pytest.fixture(scope="module")
-def extended_vocabulary(vocabulary):
-    return vocabulary + load_graph(EXTENSIONS.glob("*.ttl"))
-
-
-@pytest.fixture(scope="module")
-def extended_shapes(shapes):
-    return shapes + load_graph((EXTENSIONS / "shapes").glob("*.ttl"))
-
-
-@pytest.fixture
-def extended_example(example, extended_vocabulary):
-    return example + extended_vocabulary + load_graph((EXTENSIONS / "examples").glob("*.ttl"))
-
-
 def query(graph, sparql):
     return list(graph.query(sparql, initNs={"kg": KG, "ex": EX, "prov": PROV, "rdf": RDF}))
 
@@ -69,58 +54,25 @@ def assert_invalid(graph, shapes, expected_shape):
     ), report
 
 
-def test_versioned_modules(vocabulary, extended_vocabulary):
-    assert len(set(vocabulary.subjects(RDF.type, OWL.Ontology))) == 10
-    modules = set(extended_vocabulary.subjects(RDF.type, OWL.Ontology))
-    assert len(modules) == 13  # core plus two domain extensions and their alignment module
+def test_versioned_modules(vocabulary):
+    modules = set(vocabulary.subjects(RDF.type, OWL.Ontology))
+    assert len(modules) == 10
     for module in modules:
-        assert str(extended_vocabulary.value(module, OWL.versionInfo)) == "0.1.0"
-        assert "/0.1.0/" in str(extended_vocabulary.value(module, OWL.versionIRI))
+        assert str(vocabulary.value(module, OWL.versionInfo)) == "0.1.0"
+        assert "/0.1.0/" in str(vocabulary.value(module, OWL.versionIRI))
     assert list(vocabulary.triples((None, KG.alignedWith, None)))
+
+
+def test_question_catalogue_names_existing_tests():
+    readme = (ROOT.parent / "README.md").read_text()
+    catalogue = readme.split("## Questions the core answers")[1].split("\n## ")[0]
+    named = set(re.findall(r"`(test_\w+)`", catalogue))
+    assert named
+    assert named <= {name for name in globals() if name.startswith("test_")}
 
 
 def test_example_conforms(example, shapes):
     assert_valid(example, shapes)
-
-
-def test_extensions_conform_independently_of_core(example, extended_example, extended_shapes):
-    assert (KG.Bond, RDF.type, OWL.Class) in example
-    assert (KG.CreditDefaultSwap, RDF.type, OWL.Class) not in example
-    assert (KG.CouponType, RDF.type, OWL.Class) not in example
-    assert (KG.CorporateGroup, RDF.type, OWL.Class) not in example
-    assert (KG.CreditDefaultSwap, RDF.type, OWL.Class) in extended_example
-    assert_valid(extended_example, extended_shapes)
-
-
-@pytest.mark.parametrize(
-    "module,fixture_name",
-    [
-        ("fixed-income", "synthetic-fixed-income"),
-        ("corporate-structure", "synthetic-corporate-structure"),
-    ],
-)
-def test_each_extension_loads_with_core(example, shapes, module, fixture_name):
-    paths = [EXTENSIONS / f"{module}.ttl"]
-    if module == "fixed-income":
-        paths.append(EXTENSIONS / "alignments.ttl")
-    graph = example + load_graph(paths + [EXTENSIONS / "examples" / f"{fixture_name}.ttl"])
-    extension_shapes = shapes + load_graph([EXTENSIONS / "shapes" / f"{module}.ttl"])
-    assert_valid(graph, extension_shapes)
-
-
-def test_core_does_not_reference_extension_terms(vocabulary, shapes, example, extended_vocabulary):
-    extension_terms = set(extended_vocabulary.subjects(RDF.type, OWL.Class)) - set(
-        vocabulary.subjects(RDF.type, OWL.Class)
-    )
-    extension_terms |= set(extended_vocabulary.subjects(RDF.type, OWL.ObjectProperty)) - set(
-        vocabulary.subjects(RDF.type, OWL.ObjectProperty)
-    )
-    extension_terms |= set(extended_vocabulary.subjects(RDF.type, OWL.DatatypeProperty)) - set(
-        vocabulary.subjects(RDF.type, OWL.DatatypeProperty)
-    )
-    core_terms = {term for triple in example + shapes for term in triple}
-    assert extension_terms
-    assert not extension_terms & core_terms
 
 
 def test_bond_fund_look_through_uses_debt_issuer_identity(example):
@@ -141,26 +93,6 @@ def test_bond_fund_look_through_uses_debt_issuer_identity(example):
     }
 
 
-def test_fixed_income_terms_and_reference_products(extended_example):
-    example = extended_example
-    rows = query(
-        example,
-        """
-        SELECT ?currency ?coupon ?maturity WHERE {
-          ex:ExampleGovernmentBond kg:denominatedIn ?currency;
-              kg:fixedCouponRatePercent ?coupon; kg:maturityDate ?maturity.
-        }
-        """,
-    )
-    assert [(currency, float(coupon), str(maturity)) for currency, coupon, maturity in rows] == [
-        (EX.EUR, 3.5, "2035-01-15")
-    ]
-    assert (EX.ExampleCorporateBond, KG.couponBenchmark, EX.ExampleRate) in example
-    assert (EX.ExampleBondFuture, KG.eligibleDeliverable, EX.ExampleGovernmentBond) in example
-    assert (EX.ExampleRateFuture, KG.settlementBenchmark, EX.ExampleRate) in example
-    assert example.value(EX.GoldEtc, KG.maturityDate) is None
-
-
 def test_bond_dates_are_validated_in_core(example, shapes):
     example.set(
         (EX.ExampleGovernmentBond, KG.maturityDate, Literal("2020-01-01", datatype=XSD.date))
@@ -168,33 +100,10 @@ def test_bond_dates_are_validated_in_core(example, shapes):
     assert_invalid(example, shapes, KG.DebtSecurityShape)
 
 
-def test_fixed_coupon_terms_do_not_describe_floating_coupon(extended_example, extended_shapes):
-    extended_example.add(
-        (EX.ExampleCorporateBond, KG.fixedCouponRatePercent, Literal("2.0", datatype=XSD.decimal))
-    )
-    assert_invalid(extended_example, extended_shapes, KG.DebtContractTermsShape)
-
-
-def test_nominal_face_amount_requires_denomination_in_extension(extended_example, extended_shapes):
-    extended_example.remove((EX.ExampleGovernmentBond, KG.denominatedIn, None))
-    extended_example.remove((EX.GovernmentBondCurrencyAssertion, None, None))
-    assert_invalid(extended_example, extended_shapes, KG.DebtContractTermsShape)
-
-
 def test_all_evidence_qualified_relationships_are_targets(vocabulary, shapes):
     sh = Namespace("http://www.w3.org/ns/shacl#")
     marked = set(vocabulary.subjects(KG.requiresAssertion, Literal(True)))
     assert set(shapes.objects(KG.SupportedRelationshipShape, sh.targetSubjectsOf)) == marked
-
-
-def test_extension_evidence_qualified_relationships_are_targets(
-    extended_vocabulary, extended_shapes
-):
-    sh = Namespace("http://www.w3.org/ns/shacl#")
-    marked = set(extended_vocabulary.subjects(KG.requiresAssertion, Literal(True)))
-    assert (
-        set(extended_shapes.objects(KG.SupportedRelationshipShape, sh.targetSubjectsOf)) == marked
-    )
 
 
 def test_listings_share_one_security_but_keep_their_own_currency(example):
@@ -248,22 +157,6 @@ def test_company_exposure_and_legal_identity_use_one_organization(example):
     assert not list(example.triples((None, None, EX.AlphabetIssuer)))
 
 
-def test_distinct_issuer_and_economic_company_are_supported_when_needed(extended_example):
-    assert (EX.ExampleReceipt, KG.issuedBy, EX.ExampleIntermediary) in extended_example
-    assert (EX.ExampleReceipt, KG.equityIn, EX.ExampleCorporateIssuer) in extended_example
-    assert (
-        EX.ExampleCorporateIssuer,
-        KG.memberOfGroup,
-        EX.ExampleCorporateGroup,
-    ) in extended_example
-    assert (EX.ExampleCorporateGroup, RDF.type, KG.CorporateGroup) in extended_example
-
-
-def test_group_membership_requires_a_distinct_entity(extended_example, extended_shapes):
-    extended_example.set((EX.ExampleCorporateIssuer, KG.memberOfGroup, EX.ExampleCorporateIssuer))
-    assert_invalid(extended_example, extended_shapes, KG.CorporateGroupMembershipShape)
-
-
 def test_combined_direct_and_overlapping_fund_exposure(example):
     rows = query(
         example,
@@ -283,6 +176,7 @@ def test_combined_direct_and_overlapping_fund_exposure(example):
     assert weights == {
         (EX.IwdaAmsterdam, EX.Alphabet): Decimal("5.0"),
         (EX.ExampleOverlapListing, EX.Alphabet): Decimal("4.0"),
+        (EX.ExampleOverlapListing, EX.ExampleElectronicsCompany): Decimal("3.0"),
     }
     direct_company = query(example, "SELECT ?c WHERE { ex:GooglListing kg:lists/kg:equityIn ?c. }")[
         0
@@ -381,37 +275,47 @@ def test_commodity_paths_and_roles(example):
     )
 
 
-def test_macro_scope_and_company_geography(example):
-    assert (
-        set(
-            query(
-                example,
-                """
-        SELECT ?series ?code WHERE {
-          ex:Alphabet kg:domiciledIn ?area.
-          ?series kg:geographicScope ?area; kg:indicatorCode ?code.
-        }
-        """,
-            )
-        )
-        == {(EX.UsCpi, Literal("CPIAUCSL"))}
-    )
+# Exposure geography: where an instrument's economic exposure lies. Legal domicile is excluded.
+EXPOSURE_SERIES = """
+    SELECT DISTINCT ?series WHERE {
+      { ?line kg:heldInstrument $instrument; kg:reportedCountry ?country. }
+      UNION
+      { $instrument kg:equityIn/(kg:operatesIn|kg:revenueGeography) ?country. }
+      ?series kg:geographicScope ?area.
+      ?area kg:hasMemberCountry? ?country.
+    }
+"""
+
+
+def exposure_series(graph, instrument):
+    return set(query(graph, EXPOSURE_SERIES.replace("$instrument", f"<{instrument}>")))
+
+
+def test_macro_series_follow_exposure_geography(example):
+    assert exposure_series(example, EX.AlphabetClassA) == {(EX.UsCpi,)}
+    assert exposure_series(example, EX.ExampleElectronicsShare) == {(EX.EaHicp,)}
     assert (EX.EaHicp, KG.geographicScope, EX.EuroArea20) in example
-    assert (
-        set(
-            query(
-                example,
-                """
-        SELECT ?series WHERE {
-          ex:GoldEtc kg:issuedBy/kg:domiciledIn ?country.
-          ?series kg:geographicScope/kg:hasMemberCountry ?country.
+    assert (EX.EuroArea20, RDF.type, KG.Country) not in example
+
+
+def test_issuer_domicile_is_not_exposure_geography(example):
+    # The gold ETC's issuer is domiciled in Ireland, a euro-area member, but that is a legal fact.
+    assert (EX.GoldEtcIssuer, KG.domiciledIn, EX.Ireland) in example
+    assert (EX.EuroArea20, KG.hasMemberCountry, EX.Ireland) in example
+    assert exposure_series(example, EX.GoldEtc) == set()
+
+
+def test_direct_stock_country_comes_from_a_fund_line_on_the_same_company(example):
+    rows = query(
+        example,
+        """
+        SELECT DISTINCT ?country WHERE {
+          ex:GooglListing kg:lists/kg:equityIn ?company.
+          ?line kg:heldInstrument/kg:equityIn ?company; kg:reportedCountry ?country.
         }
         """,
-            )
-        )
-        == {(EX.EaHicp,)}
     )
-    assert (EX.EuroArea20, RDF.type, KG.Country) not in example
+    assert set(rows) == {(EX.UnitedStates,)}
 
 
 def test_ambiguous_and_unknown_holdings_preserve_weight(example):
@@ -484,9 +388,122 @@ def test_hypothesis_is_queryable_without_a_quantitative_claim(example):
         """,
             )
         )
-        == {(EX.PolicyRate, EX.CapitalIntensiveIndustry)}
+        == {(EX.PolicyRate, EX.EuroArea20)}
     )
-    assert not list(example.triples((EX.PolicyRate, None, EX.CapitalIntensiveIndustry)))
+    assert not list(example.triples((EX.PolicyRate, None, EX.EuroArea20)))
+
+
+def test_mechanisms_are_reachable_from_holdings(example):
+    rows = query(
+        example,
+        """
+        SELECT DISTINCT ?line ?mechanism WHERE {
+          ?line kg:reportedCountry ?country.
+          ?mechanism a kg:EconomicMechanism; kg:mechanismTarget ?area.
+          ?area kg:hasMemberCountry? ?country.
+        }
+        """,
+    )
+    assert set(rows) == {(EX.ExampleElectronicsLine, EX.CostOfCapitalMechanism)}
+
+
+def test_mechanism_target_must_be_a_reachable_concept(example, shapes):
+    example.add(
+        (EX.UntypedTarget, RDFS.label, Literal("Businesses dependent on external financing"))
+    )
+    example.set((EX.CostOfCapitalMechanism, KG.mechanismTarget, EX.UntypedTarget))
+    assert_invalid(example, shapes, KG.MechanismTargetShape)
+
+
+def test_holding_reaches_commodity_through_an_industry_crosswalk(example):
+    rows = query(
+        example,
+        """
+        SELECT ?commodity ?evidence WHERE {
+          ex:ExampleElectronicsLine kg:heldInstrument/kg:equityIn/kg:classifiedAs ?industry.
+          ?industry kg:correspondsToIndustry? ?used.
+          ?used kg:consumesCommodity ?commodity.
+          ?claim rdf:subject ?industry; rdf:predicate kg:correspondsToIndustry;
+                 rdf:object ?used; kg:assertionStatus kg:Accepted;
+                 prov:wasDerivedFrom ?evidence.
+        }
+        """,
+    )
+    assert set(rows) == {(EX.Gold, EX.SyntheticEvidence)}
+    assert not query(
+        example,
+        """
+        SELECT ?commodity WHERE {
+          ex:Alphabet kg:classifiedAs/kg:correspondsToIndustry?/kg:consumesCommodity ?commodity.
+        }
+        """,
+    )
+
+
+def test_industry_crosswalk_must_cross_schemes(example, shapes):
+    example.add((EX.SicPrintedCircuitBoards, KG.correspondsToIndustry, EX.ComputerServices))
+    claim = EX.SameSchemeCrosswalk
+    for predicate, value in (
+        (RDF.type, KG.RelationshipAssertion),
+        (RDF.subject, EX.SicPrintedCircuitBoards),
+        (RDF.predicate, KG.correspondsToIndustry),
+        (RDF.object, EX.ComputerServices),
+        (KG.assertionStatus, KG.Accepted),
+        (PROV.wasDerivedFrom, EX.SyntheticEvidence),
+        (KG.roleContext, Literal("partial")),
+    ):
+        example.add((claim, predicate, value))
+    assert_invalid(example, shapes, KG.IndustryCrosswalkShape)
+
+
+def test_industry_crosswalk_requires_a_match_context(example, shapes):
+    example.remove((EX.SicToIsicElectronics, KG.roleContext, None))
+    assert_invalid(example, shapes, KG.AssertionShape)
+
+
+def test_currency_of_holdings_and_of_an_etc(example):
+    rows = query(
+        example,
+        """
+        SELECT ?line ?currency WHERE {
+          ?line kg:inSnapshot ex:ExampleOverlapSnapshot; kg:reportedMarketCurrency ?currency.
+        }
+        """,
+    )
+    assert set(rows) == {(EX.ExampleElectronicsLine, EX.EUR)}
+    rows = query(
+        example,
+        """
+        SELECT ?trading ?reference WHERE {
+          ex:GoldEtcListing kg:tradingCurrency ?trading; kg:lists/kg:referenceCurrency ?reference.
+        }
+        """,
+    )
+    assert set(rows) == {(EX.EUR, EX.USD)}
+
+
+def test_fund_index_and_index_future_underlying(example):
+    rows = query(
+        example,
+        "SELECT ?index WHERE { ex:IwdaAmsterdam kg:lists/kg:shareClassOf/kg:tracksIndex ?index. }",
+    )
+    assert set(rows) == {(EX.MsciWorldIndex,)}
+    rows = query(
+        example,
+        """
+        SELECT ?index ?weight WHERE {
+          ?line kg:inSnapshot ex:ExampleOverlapSnapshot; kg:weightPercent ?weight;
+                kg:heldInstrument/kg:underlyingIndex ?index.
+        }
+        """,
+    )
+    assert [(index, float(weight)) for index, weight in rows] == [(EX.ExampleEquityIndex, 0.5)]
+
+
+def test_future_needs_a_commodity_or_index_underlying(example, shapes):
+    example.remove((EX.GoldFuture, KG.underlyingCommodity, None))
+    example.remove((EX.FutureUnderlying, None, None))
+    assert_invalid(example, shapes, KG.FutureShape)
 
 
 @pytest.mark.parametrize(

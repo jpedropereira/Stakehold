@@ -96,12 +96,22 @@ kg:unit
 kg:mechanismDriver
     a owl:ObjectProperty ;
     rdfs:domain kg:EconomicMechanism ;
-    rdfs:label "hypothesized mechanism driver"@en .
+    rdfs:range [
+        a owl:Class ;
+        owl:unionOf (kg:IndicatorConcept kg:Commodity)
+    ] ;
+    rdfs:label "hypothesized mechanism driver"@en ;
+    rdfs:comment "The economic condition that drives the hypothesis: an indicator concept or a commodity."@en .
 
 kg:mechanismTarget
     a owl:ObjectProperty ;
     rdfs:domain kg:EconomicMechanism ;
-    rdfs:label "hypothesized mechanism target"@en .
+    rdfs:range [
+        a owl:Class ;
+        owl:unionOf (kg:Industry kg:GeographicArea kg:Commodity)
+    ] ;
+    rdfs:label "hypothesized mechanism target"@en ;
+    rdfs:comment "What the hypothesis may affect, limited to concepts a holding can reach: an industry, a geographic area or a commodity."@en .
 
 kg:mechanismContext
     a owl:DatatypeProperty ;

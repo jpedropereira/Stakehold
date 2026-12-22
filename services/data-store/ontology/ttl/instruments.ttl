@@ -72,6 +72,11 @@ kg:Currency
     a owl:Class ;
     rdfs:label "Currency"@en .
 
+kg:Index
+    a owl:Class ;
+    rdfs:label "Index"@en ;
+    rdfs:comment "A published market index that a fund tracks or a derivative references. Its constituents and classifications are the index provider's data."@en ;
+    owl:disjointWith kg:FinancialInstrument .
 kg:Fund
     a owl:Class ;
     rdfs:label "Fund or subfund"@en ;
@@ -121,6 +126,25 @@ kg:hedgedToCurrency
     rdfs:label "share class hedge currency"@en ;
     kg:requiresAssertion true .
 
+kg:referenceCurrency
+    a owl:ObjectProperty ;
+    rdfs:domain kg:FinancialInstrument ;
+    rdfs:range kg:Currency ;
+    rdfs:label "reference currency"@en ;
+    rdfs:comment "Currency in which the instrument's value is referenced, independent of a listing's quote currency, e.g. a gold ETC priced in USD."@en ;
+    kg:requiresAssertion true .
+kg:tracksIndex
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Fund ;
+    rdfs:range kg:Index ;
+    rdfs:label "tracks index"@en ;
+    kg:requiresAssertion true .
+kg:underlyingIndex
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Derivative ;
+    rdfs:range kg:Index ;
+    rdfs:label "has underlying index"@en ;
+    kg:requiresAssertion true .
 kg:contractOf
     a owl:ObjectProperty ;
     rdfs:domain kg:FuturesContract ;
