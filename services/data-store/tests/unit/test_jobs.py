@@ -742,6 +742,40 @@ def test_ingest_holdings_continues_after_one_fund_fails(monkeypatch, fake_settin
     assert result["status"] == "partial"
 
 
+def test_ingest_holdings_reports_partial_when_rollback_fails(monkeypatch, fake_settings, caplog):
+    from psycopg import OperationalError
+
+    caplog.set_level(logging.INFO)
+    funds = [make_fund("a"), make_fund("b"), make_fund("c")]
+    attempted = []
+    closed = []
+
+    class Connection(FakeConn):
+        def rollback(self):
+            raise OperationalError("the connection is closed")
+
+    def ingest(conn, fund, today):
+        attempted.append(fund.key)
+        if fund.key == "a":
+            return 5
+        raise OperationalError("connection lost during save")
+
+    monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
+    monkeypatch.setattr(jobs, "load_funds", lambda path: funds)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: Connection(closed))
+    monkeypatch.setattr(jobs, "ingest_holdings", ingest)
+
+    result = jobs.run_ingest_holdings()
+
+    assert attempted == ["a", "b", "c"]
+    assert closed == [True]
+    assert result == {"status": "partial", "rows_saved": 5, "funds": 3, "funds_failed": 2}
+    assert "b failed, skipping: connection lost during save" in caplog.text
+    assert "b rollback failed: the connection is closed" in caplog.text
+    assert "c rollback failed: the connection is closed" in caplog.text
+    assert "ingest-holdings complete: 5 row(s) across 3 fund(s), 2 fund(s) failed." in caplog.text
+
+
 def test_tracked_tickers_file_present_but_empty_is_treated_as_none(tmp_path, monkeypatch):
     # The README documents this file as optional; a copied-but-not-yet-filled-in template is
     # the same situation as an absent one, not a hard error that breaks all four commands.

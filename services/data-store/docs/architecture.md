@@ -564,9 +564,10 @@ Airflow XCom — pickled in this service's interpreter and unpickled in Airflow'
 `ModuleNotFoundError`. A test asserts the contract rather than trusting it.
 
 `ingest_holdings` is the exception: it stays a bare row count because it is a per-fund primitive,
-not a run. Run-level aggregation across funds belongs to its caller. The job rolls back the
-connection after a failed fund so a PostgreSQL COPY failure cannot abort subsequent funds or
-commit a partial snapshot replacement.
+not a run. Run-level aggregation across funds belongs to its caller. The job attempts to roll back
+a failed fund's transaction before the next fund. If the connection has been lost, a rollback
+failure is logged and the remaining funds are still attempted, so the run reports its summary
+and partial status.
 
 For iShares, the scraper first reads the server-rendered holdings component context and report
 date to construct the same BlackRock document URL as the provider's download button. Where the
