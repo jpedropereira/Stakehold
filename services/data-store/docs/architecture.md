@@ -45,7 +45,7 @@ enough to that record to need no portfolio-level context.
 The [financial ontology](../ontology/README.md) defines the proposed shared graph semantics
 (KG-1). It distinguishes listings, securities, fund share classes, legal issuers and economic
 companies, and qualifies sourced relationships with dates, provenance and assertion status.
-The [source audit](../ontology/source-audit.md) records measured identity-resolution coverage,
+The [source audit](../ontology/docs/source-audit.md) records measured identity-resolution coverage,
 provider limitations and the first implementation slice. OWL/Turtle and offline SHACL tests
 provide a versioned contract for review before designing the Neo4j persistence model in KG-2.
 The ontology and research utility are repository development artifacts supporting the future

@@ -110,7 +110,7 @@ review of existing scraping behavior.
 
 ### Measured coverage, 17 December snapshot
 
-The repeatable [audit utility](audit_iwda.py) queried all eligible equity lines with the raw ticker,
+The repeatable [audit utility](../scripts/audit_iwda.py) queried all eligible equity lines with the raw ticker,
 venue (explicit ISO MIC or US composite fallback for Nasdaq), price currency, and `Equity` sector.
 The venue mapping was compared against OpenFIGI's accepted MIC code list. The London GBP case
 required `GBp`, as demonstrated by SHEL. A total of 1,211 unique jobs were submitted in batches of
@@ -166,7 +166,7 @@ Use `--resolve` to call OpenFIGI and omit it to recompute from a previous cache.
 The output contains aggregate counts and weights only.
 
 ```bash
-uv run --frozen --all-extras python services/data-store/ontology/audit_iwda.py /tmp/iShares-holdings.csv --cache /tmp/iwda-figi-cache.json --resolve
+uv run --frozen --all-extras python services/data-store/ontology/scripts/audit_iwda.py /tmp/iShares-holdings.csv --cache /tmp/iwda-figi-cache.json --resolve
 ```
 
 ## Classification and economic relationships
@@ -197,8 +197,8 @@ reserve. The ECB's [cost-of-capital discussion](https://www.ecb.europa.eu/press/
 provides source evidence for a qualitative rate-to-investment hypothesis with uncertain
 pass-through, magnitude and timing. None of these links supplies measured portfolio sensitivity.
 
-For macroeconomic context, seed graph series references from the [existing catalogue](../config/macro_series.yaml.example).
-The [read API](../docs/read-api.md) uses `(source, indicator_code, region)` and serves a measure,
+For macroeconomic context, seed graph series references from the [existing catalogue](../../config/macro_series.yaml.example).
+The [read API](../../docs/read-api.md) uses `(source, indicator_code, region)` and serves a measure,
 frequency and unit. FRED [CPIAUCSL](https://fred.stlouisfed.org/series/CPIAUCSL) represents US CPI, from which Stakehold calculates YoY inflation. `eurostat/prc_hicp_manr?region=EA` fixes `geo=EA20`, `unit=RCH_A`,
 `coicop=CP00`. The region alias `EA` must link to the fixed 20-country composition and not the
 new 21-country composition from 2026. A future change to filters needs a new series code. See
@@ -304,7 +304,7 @@ source investigation.
 
 Selected FIBO mappings have been extended after checking the matching classes in the 2026Q3
 release of Bonds, TradedShortTermDebt, MortgageBackedSecurities and FuturesAndForwards. Use the
-[fixed-income module](fixed-income.ttl) and the [synthetic example](examples/synthetic-fixed-income.ttl)
+[fixed-income module](../ttl/fixed-income.ttl) and the [synthetic example](../ttl/examples/synthetic-fixed-income.ttl)
 for the initial contract semantics. A future ingestion task must test source-level bond identifiers,
 terms, dates, currency, structured debt and issuer mapping coverage and establish applicable data
 rights. No additional licensed datasets or live instrument observations were retrieved for this

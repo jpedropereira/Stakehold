@@ -4,7 +4,7 @@
 
 This guide explains the vocabulary used by Stakehold's knowledge graph in everyday financial
 terms. It covers every node type, relationship, literal property and named value defined in the
-ontology. The [Turtle definitions](README.md#vocabulary-and-identity) contain the formal vocabulary,
+ontology. The [Turtle definitions](../README.md#vocabulary-and-identity) contain the formal vocabulary,
 and the [source audit](source-audit.md) records the available data and evidence.
 
 ## How to read the ontology
@@ -26,7 +26,7 @@ validation rules where those rules specify them. Further persistence constraints
 
 ## 1. Financial instruments
 
-Formal vocabulary in [instruments.ttl](instruments.ttl).
+Formal vocabulary in [instruments.ttl](../ttl/instruments.ttl).
 
 An investment has several levels of identity. For example, IWDA trades on multiple exchanges, with
 separate listing currencies, while each of those listings references the same fund share class.
@@ -89,7 +89,7 @@ product structure supports both classifications.
 
 ### Fixed-income instruments and related products
 
-Formal vocabulary in [fixed-income.ttl](fixed-income.ttl).
+Formal vocabulary in [fixed-income.ttl](../ttl/fixed-income.ttl).
 
 A bond is a debt security. Its issuer promises repayment according to the contractual terms, which
 can include periodic coupons, a maturity date, a currency and guarantees. The ontology also
@@ -202,7 +202,7 @@ These named individuals of `kg:CouponType` identify the contractual coupon struc
 Absence of the property indicates unknown coupon structure. OtherCoupon records a known structure
 that falls outside the first three choices. The two cases have different meanings.
 
-The [synthetic fixed-income example](examples/synthetic-fixed-income.ttl) demonstrates a 60% sovereign
+The [synthetic fixed-income example](../ttl/examples/synthetic-fixed-income.ttl) demonstrates a 60% sovereign
 bond and 40% floating-rate corporate bond fund snapshot. It also shows an eligible bond for a bond
 future, a settlement benchmark for a rate future, a swap reference rate and a credit-reference
 obligation. These are invented examples to validate the vocabulary for future use. Data-source
@@ -211,7 +211,7 @@ selection and production ingestion for fixed-income instruments will be evaluate
 
 ## 2. Holdings and weights
 
-Formal vocabulary in [holdings.ttl](holdings.ttl).
+Formal vocabulary in [holdings.ttl](../ttl/holdings.ttl).
 
 This is the part of the ontology used to understand how much of a fund is invested in particular
 instruments and economic companies. Each provider report creates a dated snapshot. Each reported
@@ -291,7 +291,7 @@ available for coverage calculations.
 
 ## 3. Organizations and companies
 
-Formal vocabulary in [organizations.ttl](organizations.ttl).
+Formal vocabulary in [organizations.ttl](../ttl/organizations.ttl).
 
 Separate legal identity from the economic company used to calculate investment concentration.
 For example, Alphabet's Class A and Class C equity securities refer to one legal issuer, Alphabet
@@ -320,7 +320,7 @@ The core organization vocabulary uses them to attach company names, LEIs and CIK
 
 ## 4. Geography
 
-Formal vocabulary in [geography.ttl](geography.ttl).
+Formal vocabulary in [geography.ttl](../ttl/geography.ttl).
 
 A business may be domiciled in one country, headquartered elsewhere and earn revenue in many
 other markets. These geographical relationships have distinct meanings. Listing currency is also
@@ -350,7 +350,7 @@ require a further reported quantity model. The current relationship describes th
 
 ## 5. Industries and classification
 
-Formal vocabulary in [industries.ttl](industries.ttl).
+Formal vocabulary in [industries.ttl](../ttl/industries.ttl).
 
 Different classification systems can assign different industries to the same company. An industry
 node carries its scheme, version and code so the meaning is precise.
@@ -383,7 +383,7 @@ discusses the available schemes and their applicability.
 
 ## 6. Commodities and economic uses
 
-Formal vocabulary in [commodities.ttl](commodities.ttl).
+Formal vocabulary in [commodities.ttl](../ttl/commodities.ttl).
 
 A commodity can have a contractual relationship to a security or derivative, and real-economy
 relationships to the industries that produce or use it.
@@ -426,7 +426,7 @@ investigated using additional evidence.
 
 ## 7. Macroeconomic context and mechanisms
 
-Formal vocabulary in [macro.ttl](macro.ttl).
+Formal vocabulary in [macro.ttl](../ttl/macro.ttl).
 
 The graph can connect geographical exposure to economic indicators already available from the
 existing data store. It can also describe potential economic mechanisms with their source evidence
@@ -484,7 +484,7 @@ supporting evidence and uncertainty. Quantitative portfolio sensitivity is a sep
 
 ## 8. Identity and evidence
 
-Formal vocabulary in [identity.ttl](identity.ttl).
+Formal vocabulary in [identity.ttl](../ttl/identity.ttl).
 
 Identity allows the same security to be recognized across providers and listings. Evidence makes
 financial facts and their sources inspectable, and assertion statuses allow candidate or disputed
@@ -610,7 +610,7 @@ These properties describe the vocabulary itself.
 | `kg:alignedWith` | Local class, property or identifier scheme | A conceptual alignment to an external ontology term, understood as a correspondence when reviewing the definitions. |
 
 All factual properties marked `requiresAssertion` are checked by the SHACL relationship and
-assertion shapes. The [FIBO alignment file](alignments.ttl) maps the 2026Q3 reference terms for
+assertion shapes. The [FIBO alignment file](../ttl/alignments.ttl) maps the 2026Q3 reference terms for
 FinancialInstrument, Security, Listing, lists, FundPortfolio, FundShareClass, FuturesContract
 and ISIN. Fixed-income alignments additionally cover Bond, GovernmentBond, CorporateBond, MunicipalBond, InflationLinkedBond, CommercialPaper, MortgageBackedSecurity, BondFuture and InterestRateFuture. Those correspondences help maintain compatible terminology and ontology design.
 
@@ -649,18 +649,18 @@ The literal types include `xsd:string` (text), `xsd:decimal` (exact decimal numb
 or false) and `xsd:anyURI` (URI). The `^^` syntax declares a literal's datatype, such as
 `"2009-10-13"^^xsd:date`.
 
-The [SHACL shapes](shapes/validation.ttl) are the executable validation rules. They specify required
+The [SHACL shapes](../ttl/shapes/validation.ttl) are the executable validation rules. They specify required
 values, allowed classes and statuses, property counts, consistency of dates, and the requirement
 that factual relationships have matching accepted assertions. These rules complement OWL's class
 and property vocabulary.
 
 ## 10. Try the example graphs
 
-- [Instruments and economy](examples/instruments-and-economy.ttl) contains the sourced IWDA,
+- [Instruments and economy](../ttl/examples/instruments-and-economy.ttl) contains the sourced IWDA,
   Alphabet, gold ETC, gold futures, classification, geographical and economic context examples.
-- [Synthetic fixed income](examples/synthetic-fixed-income.ttl) illustrates bond terms, issuer
+- [Synthetic fixed income](../ttl/examples/synthetic-fixed-income.ttl) illustrates bond terms, issuer
   relationships, fixed-income fund exposures and rate and credit derivatives.
-- [Synthetic holdings](examples/synthetic-holdings.ttl) illustrates the report and line structure,
+- [Synthetic holdings](../ttl/examples/synthetic-holdings.ttl) illustrates the report and line structure,
   including the 5% Alphabet example, unresolved weight and candidate matches.
-- The [architecture and design overview](README.md) explains the overall ontology, competency
+- The [architecture and design overview](../README.md) explains the overall ontology, competency
   questions and process for validating extensions.

@@ -7,7 +7,7 @@ from pyshacl import validate
 from rdflib import Graph, Literal, Namespace
 from rdflib.namespace import OWL, RDF, XSD
 
-ROOT = Path(__file__).resolve().parents[2] / "ontology"
+ROOT = Path(__file__).resolve().parents[2] / "ontology" / "ttl"
 KG = Namespace("https://github.com/jpedropereira/Stakehold/ontology#")
 EX = Namespace("https://github.com/jpedropereira/Stakehold/ontology/example#")
 PROV = Namespace("http://www.w3.org/ns/prov#")

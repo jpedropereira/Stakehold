@@ -2,12 +2,24 @@
 
 The vocabulary describes public financial instruments and economic relationships for the data-store
 knowledge graph. Its initial purpose is to support look-through exposures and sourced explanations
-in portfolio and Pedro. The [source audit](source-audit.md) records the evidence available for KG-1
+in portfolio and Pedro. The [source audit](docs/source-audit.md) records the evidence available for KG-1
 and the first proposed ingestion slice. This is the initial vocabulary version for owner review.
 The persisted Neo4j model is the separate KG-2 design, which requires schema approval.
 
 For an explanation of every node type, relationship, property and status, see the
-[human-readable ontology reference](reference.md).
+[human-readable ontology reference](docs/reference.md).
+
+## Directory layout
+
+```text
+ontology/
+├── README.md          Overview and links
+├── ttl/               OWL/Turtle vocabulary modules
+│   ├── examples/      Example instance graphs
+│   └── shapes/        SHACL validation shapes
+├── docs/              Human-readable reference and source audit
+└── scripts/           Reproducible research utilities
+```
 
 ## Vocabulary and identity
 
@@ -18,16 +30,16 @@ identifiers in RDF, with the repository files as the local source of truth.
 
 | Module | Scope | Dependencies |
 | --- | --- | --- |
-| [Identity](identity.ttl) | Identifier schemes, name aliases, evidence, qualified assertions, statuses and dates | Core |
-| [Instruments](instruments.ttl) | Listings, venues, currencies, securities, funds, portfolios, dated futures and futures products | Identity |
-| [Fixed income](fixed-income.ttl) | Bonds, money-market securities, securitized debt, fixed-income funds, rate and credit derivatives, contractual debt terms and reference indices | Instruments, organizations, geography, identity |
-| [Organizations](organizations.ttl) | Legal issuers, economic companies, managers and accounting parents | Identity, instruments |
-| [Geography](geography.ttl) | Countries, statistical areas, domicile, headquarters, operations and revenue geography | Organizations |
-| [Industries](industries.ttl) | Versioned classification schemes, hierarchy and company assignments | Organizations |
-| [Commodities](commodities.ttl) | Commodity underlyings, industry production/consumption and economic roles | Instruments, industries |
-| [Holdings](holdings.ttl) | Published portfolio/share-class snapshots and source lines (including unresolved and non-equity lines) | Instruments, identity |
-| [Macro](macro.ttl) | Indicator concepts, data-store series identity, geographic scope and qualitative mechanisms | Geography, identity |
-| [Alignments](alignments.ttl) | Selected FIBO concepts, kept outside the operational definitions | Reviewed local concepts |
+| [Identity](ttl/identity.ttl) | Identifier schemes, name aliases, evidence, qualified assertions, statuses and dates | Core |
+| [Instruments](ttl/instruments.ttl) | Listings, venues, currencies, securities, funds, portfolios, dated futures and futures products | Identity |
+| [Fixed income](ttl/fixed-income.ttl) | Bonds, money-market securities, securitized debt, fixed-income funds, rate and credit derivatives, contractual debt terms and reference indices | Instruments, organizations, geography, identity |
+| [Organizations](ttl/organizations.ttl) | Legal issuers, economic companies, managers and accounting parents | Identity, instruments |
+| [Geography](ttl/geography.ttl) | Countries, statistical areas, domicile, headquarters, operations and revenue geography | Organizations |
+| [Industries](ttl/industries.ttl) | Versioned classification schemes, hierarchy and company assignments | Organizations |
+| [Commodities](ttl/commodities.ttl) | Commodity underlyings, industry production/consumption and economic roles | Instruments, industries |
+| [Holdings](ttl/holdings.ttl) | Published portfolio/share-class snapshots and source lines (including unresolved and non-equity lines) | Instruments, identity |
+| [Macro](ttl/macro.ttl) | Indicator concepts, data-store series identity, geographic scope and qualitative mechanisms | Geography, identity |
+| [Alignments](ttl/alignments.ttl) | Selected FIBO concepts, kept outside the operational definitions | Reviewed local concepts |
 
 Load all ten local Turtle modules together. The modular files use stable shared terms and make
 no network imports. They can be inspected with an OWL-aware editor such as
@@ -120,10 +132,10 @@ review and synthetic validation ahead of future fixed-income source ingestion.
 
 ## Example graph and competency questions
 
-The [instrument and economy example](examples/instruments-and-economy.ttl) is a small, cited
-research graph. The [fixed-income example](examples/synthetic-fixed-income.ttl) illustrates sovereign
+The [instrument and economy example](ttl/examples/instruments-and-economy.ttl) is a small, cited
+research graph. The [fixed-income example](ttl/examples/synthetic-fixed-income.ttl) illustrates sovereign
 and corporate bond terms, bond-fund holdings and related derivatives using synthetic data.
-The [holdings example](examples/synthetic-holdings.ttl) uses invented report lines,
+The [holdings example](ttl/examples/synthetic-holdings.ttl) uses invented report lines,
 weights and dates created expressly for tests. Each
 example is marked with the nature of its evidence. The examples share a vocabulary and can be
 loaded together for the competency questions below. The precise factual source boundaries are

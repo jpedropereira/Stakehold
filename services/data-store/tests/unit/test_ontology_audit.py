@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[2] / "ontology" / "audit_iwda.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "ontology" / "scripts" / "audit_iwda.py"
 
 
 def test_audit_distinguishes_candidate_coverage_and_non_equity(tmp_path):
