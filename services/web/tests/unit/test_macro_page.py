@@ -66,8 +66,8 @@ def _default_series():
             "eurostat", "namq_10_gdp", "EA", "quarterly", [(date(2026, 7, 1), "1.3")]
         ),
         ("fred", "CPIAUCSL", "US"): _series("fred", "CPIAUCSL", "US", "monthly", months),
-        ("eurostat", "prc_hicp_manr", "EA"): _series(
-            "eurostat", "prc_hicp_manr", "EA", "monthly", [(date(2026, 10, 1), "2.1")]
+        ("eurostat", "prc_hicp_minr", "EA"): _series(
+            "eurostat", "prc_hicp_minr", "EA", "monthly", [(date(2026, 10, 1), "2.1")]
         ),
     }
 

@@ -34,7 +34,8 @@ class SeriesKey:
 US_GDP = SeriesKey("fred", "GDPC1", "US")
 EA_GDP = SeriesKey("eurostat", "namq_10_gdp", "EA")
 US_CPI = SeriesKey("fred", "CPIAUCSL", "US")
-EA_HICP = SeriesKey("eurostat", "prc_hicp_manr", "EA")
+# prc_hicp_minr (ECOICOP version 2), not prc_hicp_manr, which Eurostat froze at December 2025.
+EA_HICP = SeriesKey("eurostat", "prc_hicp_minr", "EA")
 
 _REGION_LABELS = {"US": "US", "EA": "Euro area"}
 # The region as an adjective inside a sentence ("No euro-area growth data yet."); a note that

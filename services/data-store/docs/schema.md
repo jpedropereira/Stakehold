@@ -507,7 +507,7 @@ after editing the CSV, without waiting for the next scheduled run.
 One row per `(source, indicator_code, region, observation_date)` — US inflation, growth and labour from FRED and
 EU/euro-area inflation and GDP growth from Eurostat, landed exactly as each source returned it.
 Deliberately a raw landing zone, the same role `raw_market_data` plays for prices: FRED's
-`CPIAUCSL`/`GDPC1` are index/level series, not rates, while Eurostat's `prc_hicp_manr`/
+`CPIAUCSL`/`GDPC1` are index/level series, not rates, while Eurostat's `prc_hicp_minr`/
 `namq_10_gdp` (queried at the specific dimension slice that is already a year-over-year rate) are
 rates already — this table stores both exactly as-is rather than deciding at ingest time which
 representation is "the" inflation or growth number. `macro_indicator_rates` below is the
@@ -516,7 +516,7 @@ derived counterpart, one series per raw series, each labelled with its `measure`
 | Column             | Type            | Notes |
 |---------------------|-----------------|-------|
 | `source`            | `VARCHAR(20)`   | Part of PK. `'fred'` / `'eurostat'`. |
-| `indicator_code`    | `VARCHAR(50)`   | Part of PK. Stable series identifier declared in the catalogue, e.g. `CPIAUCSL`, `GDPC1`, `prc_hicp_manr`. Distinct filtered slices of a dataset use distinct identifiers. |
+| `indicator_code`    | `VARCHAR(50)`   | Part of PK. Stable series identifier declared in the catalogue, e.g. `CPIAUCSL`, `GDPC1`, `prc_hicp_minr`. Distinct filtered slices of a dataset use distinct identifiers. |
 | `region`            | `VARCHAR(10)`   | Part of PK. `'US'` (the configured FRED region), `'EA'` (our own alias for Eurostat's euro-area aggregate geo code, currently `EA20`), or a country's Eurostat geo code (`'DE'`, `'FR'`, ... — not always the ISO2 code; Greece is `'EL'`). |
 | `observation_date`  | `DATE`          | Part of PK. Period-start convention (month start / quarter start) for both sources. |
 | `indicator_type`    | `VARCHAR(20)`   | Not part of PK — descriptive, like `raw_market_data.asset_type`. Categories include `'inflation'`, `'growth'`, `'labour'`, `'sentiment'`, `'expectations'`, `'policy_rate'` and `'yield'`. Names the *concept* the series feeds, not the shape of this row's `value` — `GDPC1` is tagged `'growth'` even though the stored value is a level, not a rate; `unit` is what tells a reader that. |
@@ -527,12 +527,22 @@ derived counterpart, one series per raw series, each labelled with its `measure`
 
 Index: `(region, indicator_type)` for cross-cutting queries like "every inflation series for DE".
 
-**The Eurostat dimension codes in the catalogue were verified against its live SDMX API.** HICP uses
-`unit=RCH_A` ("Annual rate of change") and `coicop=CP00` ("All-items HICP"); GDP uses
+**The Eurostat dimension codes in the catalogue were verified against its live SDMX API.** HICP
+(`prc_hicp_minr`) uses `unit=RCH_A` ("Annual rate of change") and `coicop18=TOTAL` ("All-items
+HICP"); GDP uses
 `unit=CLV_PCH_SM` ("Chain linked volumes, percentage change compared to same period in previous
 year"), `na_item=B1GQ` ("GDP at market prices"), and `s_adj=SCA` ("Seasonally and calendar
 adjusted"). Each spec isolates one already-YoY-comparable series per dataset; `namq_10_gdp`
 without all three pinned would also match quarter-on-quarter, non-adjusted, or non-GDP rows.
+
+**`prc_hicp_manr` is frozen at December 2025.** From the January 2026 data on, Eurostat classifies
+HICP under ECOICOP version 2 for the whole series and publishes it as `prc_hicp_minr`, whose
+all-items code is `coicop18=TOTAL` rather than `coicop=CP00`. Every dataset in the version-1
+HICP family is frozen the same way. Because a changed source gets a new `indicator_code`, the
+two are separate series: the catalogue ingests `prc_hicp_minr` and keeps `prc_hicp_manr` with
+`enabled: false`, so rows already stored under it keep their treatment. The restated history
+matches the frozen one in 290 of 301 common months for EA20, and differs by 0.1 point in the
+rest.
 
 An existing stored series identity represents a fixed provider series and filter slice.
 A changed provider code or filter definition requires a new `indicator_code`. Preserve the old

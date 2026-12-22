@@ -215,7 +215,7 @@ def test_ingest_macro_indicators_handles_empty_fetch_result_without_saving():
     mock_save.assert_not_called()
     assert result["rows_saved"] == 0
     assert result["status"] == "partial"
-    assert result["series_failed"] == len(catalogue())
+    assert result["series_failed"] == len([s for s in catalogue() if s.enabled])
 
 
 def test_calculate_macro_indicator_rates_logs_nothing_to_do_on_empty_raw_table():
@@ -321,24 +321,24 @@ def test_calculate_macro_indicator_rates_reports_a_series_dropped_while_saving_a
 
 
 def test_same_eurostat_dataset_slices_reach_both_saves_as_distinct_series(monkeypatch):
-    headline = next(s for s in catalogue() if s.indicator_code == "prc_hicp_manr")
+    headline = next(s for s in catalogue() if s.indicator_code == "prc_hicp_minr")
     core = replace(
         headline,
         indicator_code="core_hicp",
-        filters=dict(headline.filters, coicop=["TOT_X_NRG_FOOD"]),
+        filters=dict(headline.filters, coicop18=["TOT_X_NRG_FOOD"]),
     )
     specs = [headline, core]
 
     def fake_dataset(code, *, flags, filter_pars):
-        assert code == "prc_hicp_manr"
-        coicop = filter_pars["coicop"][0]
+        assert code == "prc_hicp_minr"
+        coicop = filter_pars["coicop18"][0]
         return pd.DataFrame(
             [
                 {
                     "geo\\TIME_PERIOD": "EA20",
                     "unit": "RCH_A",
-                    "coicop": coicop,
-                    "2024-01": 2.8 if coicop == "CP00" else 3.1,
+                    "coicop18": coicop,
+                    "2024-01": 2.8 if coicop == "TOTAL" else 3.1,
                 }
             ]
         )
@@ -351,7 +351,7 @@ def test_same_eurostat_dataset_slices_reach_both_saves_as_distinct_series(monkey
         ingest = ingest_macro_indicators(conn, fred_api_key=None, series=specs)
     assert ingest["rows_saved"] == 2
     raw = save_raw.call_args.args[1]
-    expected = {("eurostat", "prc_hicp_manr", "EA"): 2.8, ("eurostat", "core_hicp", "EA"): 3.1}
+    expected = {("eurostat", "prc_hicp_minr", "EA"): 2.8, ("eurostat", "core_hicp", "EA"): 3.1}
     key_columns = ["source", "indicator_code", "region"]
     assert raw.set_index(key_columns)["value"].to_dict() == expected
     assert len(raw) == 2
@@ -397,10 +397,10 @@ def test_missing_fred_series_is_reported_as_partial(monkeypatch, caplog):
 
 
 def test_missing_one_region_is_reported_as_partial(caplog):
-    specs = [s for s in catalogue(["EA", "DE"]) if s.indicator_code == "prc_hicp_manr"]
+    specs = [s for s in catalogue(["EA", "DE"]) if s.indicator_code == "prc_hicp_minr"]
 
     def fake_fetch(entries):
-        return pd.DataFrame([{"indicator_code": "prc_hicp_manr", "region": "EA", "value": 2.8}])
+        return pd.DataFrame([{"indicator_code": "prc_hicp_minr", "region": "EA", "value": 2.8}])
 
     eurostat = MagicMock()
     eurostat.fetch.side_effect = fake_fetch

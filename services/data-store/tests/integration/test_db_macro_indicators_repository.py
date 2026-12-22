@@ -399,14 +399,18 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
     )
 
     if include_core_hicp:
-        headline = next(s for s in catalogue if s.indicator_code == "prc_hicp_manr")
+        headline = next(s for s in catalogue if s.indicator_code == "prc_hicp_minr")
         catalogue.append(
             replace(
                 headline,
                 indicator_code="core_hicp",
-                filters=dict(headline.filters, coicop=["TOT_X_NRG_FOOD"]),
+                filters=dict(headline.filters, coicop18=["TOT_X_NRG_FOOD"]),
             )
         )
+
+    # A fresh install never ingests the disabled entries (prc_hicp_manr, frozen by Eurostat), so
+    # they have no rows to calculate; only the enabled series make the round trip.
+    ingested = [s for s in catalogue if s.enabled]
 
     class FakeFred:
         def __init__(self, *, api_key):
@@ -426,7 +430,7 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
     def fake_eurostat(code, *, flags, filter_pars):
         metadata = {key: values[0] for key, values in filter_pars.items() if key != "geo"}
         period = "2024-Q1" if code == "namq_10_gdp" else "2024-01"
-        value = 3.1 if filter_pars.get("coicop") == ["TOT_X_NRG_FOOD"] else 2.5
+        value = 3.1 if filter_pars.get("coicop18") == ["TOT_X_NRG_FOOD"] else 2.5
         return pd.DataFrame(
             [{**metadata, "geo\\TIME_PERIOD": filter_pars["geo"][0], period: value}]
         )
@@ -443,7 +447,7 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
             assert ingest["rows_saved"] == 85 + int(include_core_hicp)
             calculated = calculate_macro_indicator_rates(conn, series=catalogue)
             assert calculated["status"] == "ok"
-            assert calculated["series_total"] == len(catalogue)
+            assert calculated["series_total"] == len(ingested)
             assert calculated["rows_saved"] == 21 + int(include_core_hicp)
             with conn.cursor() as cur:
                 cur.execute(
@@ -455,8 +459,8 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
                     (source, code, region): (measure, float(value))
                     for source, code, region, measure, value in cur.fetchall()
                 }
-            assert set(rows) == {(s.source, s.indicator_code, s.region) for s in catalogue}
-            for spec in catalogue:
+            assert set(rows) == {(s.source, s.indicator_code, s.region) for s in ingested}
+            for spec in ingested:
                 measure, value = rows[(spec.source, spec.indicator_code, spec.region)]
                 assert measure == spec.measure
                 expected = (
@@ -473,10 +477,10 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
                         "SELECT indicator_code, value FROM raw_macro_indicators "
                         "WHERE source = %s AND region = %s AND observation_date = %s "
                         "AND indicator_code IN (%s, %s)",
-                        ("eurostat", "EA", date(2024, 1, 1), "prc_hicp_manr", "core_hicp"),
+                        ("eurostat", "EA", date(2024, 1, 1), "prc_hicp_minr", "core_hicp"),
                     )
                     raw_rows = {code: float(value) for code, value in cur.fetchall()}
-                assert raw_rows == {"prc_hicp_manr": 2.5, "core_hicp": 3.1}
+                assert raw_rows == {"prc_hicp_minr": 2.5, "core_hicp": 3.1}
 
         # Pause Eurostat ingestion after both sources have historical data. Existing rates
         # must still survive a complete monthly rebuild and remain successful.
@@ -498,7 +502,7 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
         assert ingest["rows_saved"] == 83
         calculated = calculate_macro_indicator_rates(conn, series=us_only)
         assert calculated["status"] == "ok"
-        assert calculated["series_total"] == len(catalogue)
+        assert calculated["series_total"] == len(ingested)
         assert calculated["rows_saved"] == 21 + int(include_core_hicp)
         with conn.cursor() as cur:
             cur.execute(
