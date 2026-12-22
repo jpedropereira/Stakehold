@@ -155,3 +155,32 @@ def test_db_init_widens_price_columns_created_at_four_decimals_and_keeps_their_v
 
     assert types == [(table, column, 20, 6) for table, column in _PRICE_COLUMNS]
     assert str(close) == "1234.567800"
+
+
+def _etf_holdings_report_date_column(cur):
+    cur.execute("""
+        SELECT data_type, is_nullable FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'etf_holdings'
+          AND column_name = 'report_date'
+        """)
+    return cur.fetchone()
+
+
+def test_db_init_gives_etf_holdings_a_nullable_report_date():
+    assert cli.main(["db", "init"]) == 0
+
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            assert _etf_holdings_report_date_column(cur) == ("date", "YES")
+
+
+def test_db_init_adds_report_date_to_an_etf_holdings_table_created_before_it():
+    assert cli.main(["db", "init"]) == 0
+    with _connect() as conn:
+        conn.execute("ALTER TABLE etf_holdings DROP COLUMN report_date")
+
+    assert cli.main(["db", "init"]) == 0
+
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            assert _etf_holdings_report_date_column(cur) == ("date", "YES")

@@ -7,14 +7,15 @@ structured, see [`architecture.md`](architecture.md).
 
 ## `etf_holdings`
 
-One row per `(fund_key, as_of_date, holding)` — a full snapshot of an ETF's constituents as scraped
-from its provider (iShares, currently) on a given date.
+One row per `(fund_key, as_of_date, holding)` — a full snapshot of an ETF's constituents as fetched
+from its provider (iShares or Vanguard, by the fund's `provider:`) on a given date. Every line is
+kept, cash and derivatives included, so a snapshot's weights sum to the whole fund.
 
 | Column           | Type            | Notes                                                       |
 |------------------|-----------------|---------------------------------------------------------------|
 | `id`             | `BIGSERIAL`     | Surrogate PK.                                                  |
 | `fund_key`       | `VARCHAR(50)`   | Matches the `key` in `config/etfs.yaml`.                       |
-| `as_of_date`     | `DATE`          | The scrape date (v1 simplification — not the CSV's own as-of date). |
+| `as_of_date`     | `DATE`          | The scrape date: when the snapshot was fetched. Part of the snapshot's identity: a rerun the same day replaces it. |
 | `holding_ticker` | `VARCHAR(20)`   | Nullable — cash/derivative lines have none.                    |
 | `holding_name`   | `VARCHAR(200)`  |                                                                 |
 | `sector`         | `VARCHAR(100)`  |                                                                 |
@@ -28,6 +29,17 @@ from its provider (iShares, currently) on a given date.
 | `exchange`       | `VARCHAR(100)`  |                                                                 |
 | `currency`       | `VARCHAR(10)`   |                                                                 |
 | `ingested_at`    | `TIMESTAMPTZ`   | Defaults to `now()`.                                           |
+| `report_date`    | `DATE`          | Nullable. The provider's own as-of date for the snapshot (iShares' "Fund Holdings as of", Vanguard's `effectiveDate`), the same on every row of a snapshot. It says which date the snapshot describes, which can be weeks before `as_of_date`, and lets ingest skip a fund whose current report is already stored. NULL where the provider gave none that parsed, and on rows stored before the column existed. Added by `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`. |
+
+**Vanguard rows.** Vanguard gives no exchange, currency, notional value or price. So:
+`notional_value` and `price` are NULL; `market_value` is in the fund's base currency (USD for
+VWCE); `location`, `currency` and, for equity lines, `exchange` are derived from the line's
+listing country by `holdings/vanguard_mapping.py`. `exchange` is NULL for a market whose Vanguard
+symbols yfinance doesn't use (India, Sweden and others), and on every non-equity line. A US line's
+`exchange` is `US Composite`, since Vanguard doesn't say which US exchange. `asset_class` is
+`Equity`, `Rights`, `Warrants`, `Cash`, `FX`, `Futures` or `Swaps`, by Vanguard's security type;
+`sector` is the GICS sector, in iShares' spelling, and `Cash and/or Derivatives` on non-equity
+lines. See [`holdings-providers.md`](holdings-providers.md#vanguard).
 
 Indexes: `(fund_key, as_of_date)` for snapshot lookups, `(holding_ticker)` for cross-fund ticker
 lookups (used by `raw_market_data` ingestion to find what to price).
@@ -224,6 +236,14 @@ ticker → final ticker rewrites for cases no general rule covers — either the
 tagging is simply wrong (e.g. `"HEIA"` tagged under a US exchange but actually needing
 `"HEIA.AS"`), or the raw ticker needs a full rewrite (e.g. `"BRKB"` → `"BRK-B"`). An override wins
 outright and skips exchange resolution entirely.
+
+Vanguard's symbols are Bloomberg-style, with `/` where iShares writes `.` or a space (`"BRK/B"` →
+`"BRK-B"`, `"RR/"` → `"RR.L"`, `"TECK/B"` → `"TECK-B.TO"`, `"DELTA/F"` → `"DELTA.BK"`); the
+normalizers handle both spellings. An override is keyed by the raw ticker alone, so it applies to
+every provider's line with that symbol; each one present in VWCE's 2026-11-30 snapshot is the
+same security there. Unlike iShares', a Vanguard row's `exchange` is derived at ingest (see
+"Vanguard rows" above), so a fix to that mapping needs a re-ingest; the next monthly snapshot
+brings one.
 
 ## `market_returns`
 

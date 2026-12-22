@@ -458,9 +458,10 @@ with every weight a fixed-point string fraction of the mix, and `concentration` 
    ISLN.L: silver; all priced in USD). Its sector bucket is "Commodity: gold", its asset class
    "Commodity", its country "n/a (commodity)", and its currency the commodity's.
 2. **Looked through**, if `GET /etf-holdings` names it as a fund with a snapshot. Supported
-   examples include IWDA.AS, EMIM.AS and IUSN.DE when configured and ingested.
+   examples include IWDA.AS, EMIM.AS and IUSN.DE (iShares) and VWCE.DE (Vanguard) when
+   configured and ingested.
 3. **Unmapped**, if `tracked_tickers` says `etf` or `etc` and the asset has no available snapshot
-   (for example VWCE).
+   (for example an ETF whose provider data-store doesn't support).
    It gets one "unmapped: <ticker>" bucket in every dimension but trading currency, where its
    own listing currency counts, and a `note` says why: "no
    holdings data for this ETF", "holdings never ingested", "no holdings snapshot", "holdings
@@ -480,13 +481,21 @@ Agreed rules, and why:
   currency view as "hedged: <ticker>" (kind `other`) instead of through its constituents. Its
   other dimensions still look through.
 - **An issuer is (normalised name, location)** (`look_through/issuer.py`). Trailing share-class
-  words ("CLASS A", "SUBORDINATE VOTING", "PREF", …) are stripped. On IWDA's 2026-08-30
-  snapshot this merges exactly the six real multi-line issuers (Alphabet, Atlas Copco, Epiroc,
-  Heico, Fox, Lindt). The location keeps apart the two different companies called "EQT" (US and
-  Sweden). **Sharp edge:** two different companies with one name in one country would merge.
-  None do today. The exact fix is an issuer id from the source. *Rejected: one name per
-  listing*, which splits Alphabet, the fifth-biggest name, in two; *and a hand-kept
-  share-class map*.
+  words ("CLASS A", "SUBORDINATE VOTING", "PREF", …) and legal forms ("INC", "CORP", "PLC",
+  "AG", "& CO", "/THE", …) are stripped, after punctuation is normalised. The legal forms are
+  what match one issuer across providers: iShares writes "APPLE", Vanguard "Apple Inc". On IWDA's
+  2026-08-30 snapshot this merges exactly the seven real multi-line issuers (Alphabet, Atlas
+  Copco, Constellation Software, Epiroc, Heico, Fox, Lindt). Against VWCE's 2026-11-30 snapshot it
+  finds the Vanguard issuer for 92.1% of IWDA's equity weight (31.6% with share classes alone).
+  The location keeps apart the two different companies called "EQT" (US and Sweden).
+  **Sharp edges:** two different companies with one name in one country would merge; names that
+  differ beyond their suffix stay apart ("TEXAS INSTRUMENT", iShares' truncation, vs "Texas
+  Instruments Inc"; "GE AEROSPACE" vs "General Electric Co"). "REIT" is deliberately not
+  stripped, since it merged "Sekisui House Ltd" with "Sekisui House Reit Inc". And Vanguard's
+  location is a line's listing market, so a Hong Kong-listed Chinese company is "Hong Kong" there
+  and "China" at iShares. The exact fix is an issuer id from the source, which the knowledge
+  graph (KG-9) brings. *Rejected: one name per listing*, which splits Alphabet, the
+  fifth-biggest name, in two; *and a hand-kept share-class map*.
 - **Only equity lines are names.** A fund's cash, FX, futures and money-market lines stay in the
   other dimensions under their own asset class, but aren't a company you're exposed to. Two
   ETCs on one commodity are one name ("Commodity: gold"), because that is one exposure.

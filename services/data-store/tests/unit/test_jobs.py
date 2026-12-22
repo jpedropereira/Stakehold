@@ -769,11 +769,63 @@ def test_ingest_holdings_reports_partial_when_rollback_fails(monkeypatch, fake_s
 
     assert attempted == ["a", "b", "c"]
     assert closed == [True]
-    assert result == {"status": "partial", "rows_saved": 5, "funds": 3, "funds_failed": 2}
+    assert result == {
+        "status": "partial",
+        "rows_saved": 5,
+        "funds": 3,
+        "funds_failed": 2,
+        "funds_skipped": 0,
+    }
     assert "b failed, skipping: connection lost during save" in caplog.text
     assert "b rollback failed: the connection is closed" in caplog.text
     assert "c rollback failed: the connection is closed" in caplog.text
-    assert "ingest-holdings complete: 5 row(s) across 3 fund(s), 2 fund(s) failed." in caplog.text
+    assert (
+        "ingest-holdings complete: 5 row(s) across 3 fund(s), 0 fund(s) already up to date, "
+        "2 fund(s) failed." in caplog.text
+    )
+
+
+def test_ingest_holdings_counts_a_fund_already_up_to_date_as_skipped(
+    monkeypatch, fake_settings, caplog
+):
+    caplog.set_level(logging.INFO)
+    funds = [make_fund("a"), make_fund("b")]
+
+    monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
+    monkeypatch.setattr(jobs, "load_funds", lambda path: funds)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    monkeypatch.setattr(
+        jobs, "ingest_holdings", lambda conn, fund, today: None if fund.key == "a" else 5
+    )
+
+    result = jobs.run_ingest_holdings()
+
+    assert result == {
+        "status": "ok",
+        "rows_saved": 5,
+        "funds": 2,
+        "funds_failed": 0,
+        "funds_skipped": 1,
+    }
+    assert "a: already up to date, skipped" in caplog.text
+    assert (
+        "ingest-holdings complete: 5 row(s) across 2 fund(s), 1 fund(s) already up to date, "
+        "0 fund(s) failed." in caplog.text
+    )
+
+
+def test_ingest_holdings_with_every_fund_up_to_date_has_nothing_to_do(monkeypatch, fake_settings):
+    # Nothing new at the provider is a quiet run, not a failure: it must not look like one
+    # whose every fund broke, and the status is what tells them apart.
+    monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
+    monkeypatch.setattr(jobs, "load_funds", lambda path: [make_fund("a")])
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    monkeypatch.setattr(jobs, "ingest_holdings", lambda conn, fund, today: None)
+
+    result = jobs.run_ingest_holdings()
+
+    assert result["status"] == "nothing_to_do"
+    assert result["funds_skipped"] == 1
 
 
 def test_tracked_tickers_file_present_but_empty_is_treated_as_none(tmp_path, monkeypatch):

@@ -194,12 +194,17 @@ up the one it holds. A duplicate ticker is a config error, so the lookup is neve
   for EM IMI and 100.42 for World Small Cap on the 2026-12-18 provider report). Rescaling them
   is the consumer's decision. Read logs include the counts and raw weights of resolved and
   unresolved equity lines; resolving a symbol does not verify its price history.
-- **`as_of_date` is the scrape date**, not iShares' own as-of date ([`schema.md`](schema.md#etf_holdings)'s
-  v1 simplification). It can be later than the composition it describes. Ingestion logs the
-  provider report date separately when present in the CSV.
-- **`currency` is the listing's currency**, iShares' "market currency", verbatim. It's a proxy
-  for currency exposure, not where the revenue comes from. iShares writes `GBP` where yfinance
-  writes `GBp` (above).
+- **Two dates: `as_of_date` is when the snapshot was scraped, `report_date` which date it
+  describes** (the provider's own as-of date; the list gives `latest_as_of_date` and
+  `latest_report_date`). They differ: Vanguard publishes each month-end snapshot about three
+  weeks later. `report_date` is null where the provider gave none, and on snapshots stored
+  before it existed.
+- **`currency` is the listing's currency**: iShares' "market currency", verbatim, or derived
+  from a Vanguard line's listing country. It's a proxy for currency exposure, not where the
+  revenue comes from. iShares writes `GBP` where yfinance writes `GBp` (above).
+- **A Vanguard line's `location` is its listing market** (Tencent: Hong Kong), where iShares'
+  is the issuer's country (Tencent: China), and its `exchange` is derived, null for markets
+  whose symbols yfinance doesn't use ([`holdings-providers.md`](holdings-providers.md#vanguard)).
 - **Both 404s keep the "a match on nothing is a failure" stance.** A `fund_key` outside
   `etfs.yaml` is likely a typo. A configured fund with no snapshot has had nothing ingested,
   and is logged as a warning ("has ingest-holdings run?"). The messages tell the two apart. A

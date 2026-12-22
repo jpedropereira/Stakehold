@@ -10,7 +10,8 @@ decisions that would otherwise look arbitrary. The read API's endpoints and thei
 
 Getting external financial data into Postgres, correctly and repeatably. Five things go in:
 
-- **ETF holdings** — scraped from a fund provider's website (iShares today).
+- **ETF holdings** — fetched from each fund's provider: iShares (the CSV export behind its fund
+  pages) and Vanguard (the GraphQL API behind its UK fund pages).
 - **Raw daily market data** — OHLCV prices, dividends and stock splits, for every ticker those
   holdings contain plus directly tracked ones. One fetch, one table (`raw_market_data`) —
   unprocessed, matching the source's own grain, not decomposed into a return calculation there.
@@ -60,7 +61,7 @@ flowchart TD
     end
 
     subgraph domain["Domain modules"]
-        HOLD["holdings/<br/>scraper · parser · repository"]
+        HOLD["holdings/<br/>base · ishares_source (scraper · parser) · vanguard_source · vanguard_mapping · repository"]
         MKT["market_data/<br/>yfinance_source · repository"]
         FX["fx/<br/>yfinance_source · repository"]
         RET["returns/<br/>calculator · repository"]
@@ -87,7 +88,7 @@ flowchart TD
     end
 
     PG[("Postgres")]
-    EXT(["External: iShares, yfinance"])
+    EXT(["External: iShares, Vanguard, yfinance"])
     EXT2(["External: FRED, Eurostat, ECB"])
 
     DAGS -->|subprocess| CLI
@@ -208,14 +209,14 @@ Each domain follows the same split, and a new one should too:
 | `*_source.py` | Talking to one external provider; reshaping its response into long-form rows | Touch the database |
 | `repository.py` | Reading and writing one table | Know where the data came from |
 
-`holdings/` has an extra pair because scraping is two steps: `scraper.py` drives a real browser to
-resolve the download URL, and `parser.py` fetches and parses the CSV. They're split because only
-the first needs Playwright — the resolved URL is a plain unauthenticated GET, so the expensive
-browser dependency stays confined to the one function that genuinely needs it.
+`holdings/` has one source per provider behind `base.py`'s `HoldingsSource` Protocol, which returns
+the lines already in `etf_holdings`' columns plus the provider's report date. `ishares_source.py`
+is two steps: `scraper.py` drives a real browser to resolve the download URL, and `parser.py`
+fetches the CSV, a plain GET, so Playwright stays confined to the one step that needs it.
+`vanguard_source.py` makes plain HTTP requests; `vanguard_mapping.py` maps its lines.
 
-`column_mapping.py` is the single declaration of how provider CSV columns map to database columns
-and types. A provider renaming a column is a one-line change there, not a hunt through parsing
-code.
+`column_mapping.py` declares the stored columns, their types and iShares' CSV names for them, so
+an iShares column rename is a one-line change there.
 
 `returns/` deviates the other way: just `calculator.py` (pure arithmetic, no I/O) and
 `repository.py`. There is no `base.py` because there's no provider Protocol to satisfy, and no
@@ -303,14 +304,15 @@ New providers are registry entries, not new branches. All five registries live a
 `pipeline.py`:
 
 ```python
-SCRAPERS              = {"ishares": get_holdings_csv_url}
+HOLDINGS_SOURCES      = {"ishares": ISharesHoldingsSource, "vanguard": VanguardHoldingsSource}
 MARKET_DATA_SOURCES   = {"yfinance": YFinanceMarketDataSource}
 FX_RATE_SOURCES       = {"yfinance": YFinanceFxRateSource}
 MACRO_INDICATOR_SOURCES = {"fred": FredMacroIndicatorSource, "eurostat": EurostatMacroIndicatorSource}
 RISK_FREE_RATE_SOURCES  = {"ecb": EcbRiskFreeRateSource}
 ```
 
-Adding a second market-data (or FX-rate) provider means writing a class satisfying
+A holdings provider is a class satisfying `holdings/base.py`'s `HoldingsSource`, selected by a
+fund's `provider:`. Adding a second market-data (or FX-rate) provider means writing a class satisfying
 `market_data/base.py`'s `MarketDataSource` (or `fx/base.py`'s `FxRateSource`) Protocol and adding
 one line. No flow function changes. `FX_RATE_SOURCES` has one entry today and, unlike
 `MARKET_DATA_SOURCES`, its key isn't selected from user config (`config/currencies.yaml` has no
@@ -355,7 +357,7 @@ Ten live in `pipeline.py`. Two, the tracked-ticker sync and ticker onboarding, l
 
 | Flow | Command | Cadence | Reads | Writes |
 |---|---|---|---|---|
-| Holdings ingest | `ingest-holdings` | weekly | provider site | `etf_holdings` |
+| Holdings ingest | `ingest-holdings` | weekly | provider site or API | `etf_holdings` |
 | Market data ingest | `ingest-market-data` | daily, in parallel with regimes, FX and risk-free ingest | `etf_holdings` + `tracked_tickers` (`ready` rows only) | `raw_market_data` |
 | Market data backfill | `backfill-market-data` | manual | `raw_market_data` + `tracked_tickers` (every enabled row) | `raw_market_data` |
 | Returns calculation | `calculate-returns` | daily, immediately after market data ingest succeeds (same run) | `raw_market_data` | `market_returns` |
@@ -563,19 +565,14 @@ Airflow XCom — pickled in this service's interpreter and unpickled in Airflow'
 `data_store` is not importable. A dataclass, enum, `date` or numpy integer would fail there with
 `ModuleNotFoundError`. A test asserts the contract rather than trusting it.
 
-`ingest_holdings` is the exception: it stays a bare row count because it is a per-fund primitive,
-not a run. Run-level aggregation across funds belongs to its caller. The job attempts to roll back
-a failed fund's transaction before the next fund. If the connection has been lost, a rollback
-failure is logged and the remaining funds are still attempted, so the run reports its summary
-and partial status.
+`ingest_holdings` is the exception: a row count, or None for a skipped fund, because it is a
+per-fund primitive, not a run. Run-level aggregation belongs to its caller, which counts
+`funds_skipped`; a run that skipped every fund is `nothing_to_do`. The job attempts to roll back a failed fund's transaction before the
+next fund. If the connection has been lost, a rollback failure is logged and the remaining funds
+are still attempted, so the run reports its summary and partial status.
 
-For iShares, the scraper first reads the server-rendered holdings component context and report
-date to construct the same BlackRock document URL as the provider's download button. Where the
-component context is unavailable it captures the browser's download request as before. The CSV
-parser preserves ticker strings (including leading zeroes), and the repository rejects empty,
-malformed-weight or non-positive-total snapshots before replacement. The report date is logged
-alongside the stored scrape date. This preserves the existing snapshot identity and allows
-pricing and exposure reads to apply updated ticker mappings to stored source rows.
+Skipping a fund with nothing new, snapshot validation, and each provider's specifics are in
+[`holdings-providers.md`](holdings-providers.md).
 
 **They are deliberately independent.** The pricing flows read whatever ticker list is currently in
 `etf_holdings`; they never trigger a scrape. So a holdings scrape failing doesn't cascade into

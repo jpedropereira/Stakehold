@@ -6,6 +6,8 @@ import pandas as pd
 import pytest
 from data_store import pipeline
 from data_store.config_loader import FundConfig, TickerConfig
+from data_store.holdings.base import HoldingsSnapshot
+from data_store.holdings.column_mapping import COLUMN_MAPPING
 
 
 def make_fund(*, provider="ishares", price_source="yfinance", key="test_fund"):
@@ -42,44 +44,56 @@ class FakeMarketDataSource:
         return pd.DataFrame({"ticker": tickers, "price_date": [start_date] * len(tickers)})
 
 
-def test_ingest_holdings_scrapes_fetches_normalizes_and_saves(monkeypatch):
-    fund = make_fund()
-    conn = object()
-    resolved_urls = []
-    fetched_urls = []
-    normalize_inputs = []
-    save_calls = []
+class FakeHoldingsSource:
+    """A provider whose report-date check and fetch are scripted, and which records calls."""
 
-    def fake_resolve_url(url):
-        resolved_urls.append(url)
-        return "https://example.com/holdings.csv"
+    def __init__(self, *, latest=None, report_date=date(2026, 11, 30), weights=(60.0, 40.0)):
+        self.latest = latest
+        self.report_date = report_date
+        self.weights = weights
+        self.calls = []
 
-    def fake_fetch(csv_url):
-        fetched_urls.append(csv_url)
-        return pd.DataFrame({"raw": [1]})
+    def latest_report_date(self, fund):
+        self.calls.append(("latest_report_date", fund.key))
+        return self.latest
 
-    def fake_normalize(df):
-        normalize_inputs.append(df)
-        return pd.DataFrame({"holding_ticker": ["AAPL"]})
+    def fetch(self, fund):
+        self.calls.append(("fetch", fund.key))
+        holdings = pd.DataFrame({col: [None] * len(self.weights) for col in COLUMN_MAPPING})
+        holdings["holding_ticker"] = [f"T{i}" for i in range(len(self.weights))]
+        holdings["weight_percent"] = list(self.weights)
+        return HoldingsSnapshot(holdings=holdings, report_date=self.report_date)
 
-    def fake_save(conn_arg, fund_key, as_of_date, df):
-        save_calls.append((conn_arg, fund_key, as_of_date, df))
+
+def _patch_holdings(monkeypatch, source, *, stored=None):
+    """Install `source` as the "ishares" provider; `stored` is the report dates already stored."""
+    saved = []
+    monkeypatch.setitem(pipeline.HOLDINGS_SOURCES, "ishares", lambda: source)
+    monkeypatch.setattr(pipeline, "get_latest_report_dates", lambda conn: dict(stored or {}))
+
+    def fake_save(conn, fund_key, as_of_date, df, report_date=None):
+        saved.append((fund_key, as_of_date, df["holding_ticker"].tolist(), report_date))
         return len(df)
 
-    monkeypatch.setitem(pipeline.SCRAPERS, "ishares", fake_resolve_url)
-    monkeypatch.setattr(pipeline, "fetch_holdings_csv", fake_fetch)
-    monkeypatch.setattr(pipeline, "normalize_holdings", fake_normalize)
     monkeypatch.setattr(pipeline, "save_holdings", fake_save)
+    return saved
 
-    count = pipeline.ingest_holdings(conn, fund, date(2026, 1, 1))
 
-    assert count == 1
-    assert resolved_urls == [fund.url]
-    assert fetched_urls == ["https://example.com/holdings.csv"]
-    assert len(normalize_inputs) == 1
-    assert len(save_calls) == 1
-    assert save_calls[0][:3] == (conn, fund.key, date(2026, 1, 1))
-    assert save_calls[0][3]["holding_ticker"].tolist() == ["AAPL"]
+def test_ingest_holdings_saves_the_providers_snapshot_with_its_report_date(monkeypatch):
+    source = FakeHoldingsSource()
+    saved = _patch_holdings(monkeypatch, source)
+
+    count = pipeline.ingest_holdings(object(), make_fund(), date(2026, 12, 22))
+
+    assert count == 2
+    assert saved == [("test_fund", date(2026, 12, 22), ["T0", "T1"], date(2026, 11, 30))]
+
+
+@pytest.mark.parametrize("provider", ["ishares", "vanguard"])
+def test_each_configurable_provider_has_a_holdings_source(provider):
+    source = pipeline.HOLDINGS_SOURCES[provider]()
+
+    assert callable(source.fetch) and callable(source.latest_report_date)
 
 
 def test_ingest_holdings_raises_on_unknown_provider():
@@ -87,6 +101,68 @@ def test_ingest_holdings_raises_on_unknown_provider():
 
     with pytest.raises(ValueError, match="unknown_provider"):
         pipeline.ingest_holdings(object(), fund, date(2026, 1, 1))
+
+
+def test_ingest_holdings_skips_a_fund_whose_report_is_already_stored(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    source = FakeHoldingsSource(latest=date(2026, 11, 30))
+    saved = _patch_holdings(monkeypatch, source, stored={"test_fund": date(2026, 11, 30)})
+
+    result = pipeline.ingest_holdings(object(), make_fund(), date(2026, 12, 22))
+
+    assert result is None
+    assert source.calls == [("latest_report_date", "test_fund")]  # the snapshot isn't fetched
+    assert saved == []
+    assert "test_fund: provider report date 2026-11-30 is already stored" in caplog.text
+
+
+def test_ingest_holdings_fetches_when_the_provider_has_a_newer_report(monkeypatch):
+    source = FakeHoldingsSource(latest=date(2026, 11, 30))
+    saved = _patch_holdings(monkeypatch, source, stored={"test_fund": date(2026, 10, 31)})
+
+    assert pipeline.ingest_holdings(object(), make_fund(), date(2026, 12, 22)) == 2
+    assert [call[0] for call in source.calls] == ["latest_report_date", "fetch"]
+    assert len(saved) == 1
+
+
+@pytest.mark.parametrize("stored", [{}, {"test_fund": None}, {"other_fund": date(2026, 11, 30)}])
+def test_ingest_holdings_fetches_without_checking_when_no_report_date_is_stored(
+    monkeypatch, stored
+):
+    source = FakeHoldingsSource(latest=date(2026, 11, 30))
+    _patch_holdings(monkeypatch, source, stored=stored)
+
+    assert pipeline.ingest_holdings(object(), make_fund(), date(2026, 12, 22)) == 2
+    assert source.calls == [("fetch", "test_fund")]
+
+
+def test_ingest_holdings_fetches_when_the_provider_cannot_say_cheaply(monkeypatch):
+    source = FakeHoldingsSource(latest=None)
+    _patch_holdings(monkeypatch, source, stored={"test_fund": date(2026, 11, 30)})
+
+    assert pipeline.ingest_holdings(object(), make_fund(), date(2026, 12, 22)) == 2
+    assert [call[0] for call in source.calls] == ["latest_report_date", "fetch"]
+
+
+def test_ingest_holdings_rejects_a_snapshot_with_no_usable_weight_before_saving(monkeypatch):
+    source = FakeHoldingsSource(weights=(0.0, 0.0))
+    saved = _patch_holdings(monkeypatch, source)
+
+    with pytest.raises(ValueError, match="weight"):
+        pipeline.ingest_holdings(object(), make_fund(), date(2026, 12, 22))
+    assert saved == []
+
+
+def test_ingest_holdings_logs_the_report_date_beside_the_stored_snapshot_date(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    _patch_holdings(monkeypatch, FakeHoldingsSource(report_date=None))
+
+    pipeline.ingest_holdings(object(), make_fund(), date(2026, 12, 22))
+
+    assert (
+        "ingest-holdings: test_fund provider report date unknown, stored snapshot date "
+        "2026-12-22." in caplog.text
+    )
 
 
 def _patch_market_data_source(monkeypatch, fake_source, save_calls):

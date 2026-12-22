@@ -12,7 +12,7 @@ def test_share_classes_of_one_company_share_a_key():
 
 def test_the_key_is_the_name_without_its_share_class_and_the_location():
     assert issuer_key("BERKSHIRE HATHAWAY INC CLASS B", "United States") == (
-        "BERKSHIRE HATHAWAY INC",
+        "BERKSHIRE HATHAWAY",
         "United States",
     )
 
@@ -37,7 +37,7 @@ def test_one_name_in_two_countries_is_two_issuers():
         ("ROGERS COMMUNICATIONS NON-VOTING CLASS B", "ROGERS COMMUNICATIONS"),
         ("HENKEL PREF", "HENKEL"),
         ("SCHINDLER HOLDING PARTICIPATION CERTIFICATE", "SCHINDLER HOLDING"),
-        ("CLASS ACTION CORP", "CLASS ACTION CORP"),  # only a trailing class is stripped
+        ("CLASS ACTION CORP", "CLASS ACTION"),  # only a trailing class (or legal form) goes
     ],
 )
 def test_share_class_suffixes_are_stripped(name, expected):
@@ -47,3 +47,55 @@ def test_share_class_suffixes_are_stripped(name, expected):
 def test_a_line_with_no_name_has_no_key():
     assert issuer_key(None, "United States") is None
     assert issuer_key("  ", "United States") is None
+
+
+# Cross-provider: iShares (IWDA) and Vanguard (VWCE) spell the same issuer differently. Each pair
+# is the two providers' real spellings of one company.
+@pytest.mark.parametrize(
+    "ishares, vanguard, location",
+    [
+        ("APPLE", "Apple Inc", "United States"),
+        ("NVIDIA", "NVIDIA Corp", "United States"),
+        ("META PLATFORMS INC CLASS A", "Meta Platforms Inc", "United States"),
+        ("ELI LILLY", "Eli Lilly & Co", "United States"),
+        ("PROCTER & GAMBLE", "Procter & Gamble Co/The", "United States"),
+        ("KKR AND CO INC", "KKR & Co Inc", "United States"),
+        ("LOWES COMPANIES INC", "Lowe's Cos Inc", "United States"),
+        ("SHELL PLC", "Shell PLC", "United Kingdom"),
+        ("TOYOTA MOTOR CORP", "Toyota Motor Corp", "Japan"),
+        ("ASML HOLDING NV", "ASML Holding NV", "Netherlands"),
+        ("NOVO NORDISK CLASS B", "Novo Nordisk A/S", "Denmark"),
+        ("SIEMENS N AG", "Siemens AG", "Germany"),
+        ("NESTLE SA", "Nestle SA", "Switzerland"),
+    ],
+)
+def test_the_same_issuer_has_one_key_across_providers(ishares, vanguard, location):
+    assert issuer_key(ishares, location) == issuer_key(vanguard, location)
+
+
+@pytest.mark.parametrize(
+    "a, b",
+    [
+        # A REIT is often a separate issuer from the company it is named after, so "REIT" is
+        # never stripped, though iShares appends it to names Vanguard writes without it.
+        ("Sekisui House Ltd", "Sekisui House Reit Inc"),
+        ("Keppel Ltd", "Keppel REIT"),
+        # Only trailing legal forms go: a different company that differs before them stays apart.
+        ("Siemens AG", "Siemens Energy AG"),
+    ],
+)
+def test_different_issuers_keep_different_keys(a, b):
+    assert issuer_key(a, "X") != issuer_key(b, "X")
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("Toronto-Dominion Bank/The", "TORONTO DOMINION BANK"),
+        ("L'Oreal SA", "LOREAL"),
+        ("SAMSUNG ELECTRONICS-PREF", "SAMSUNG ELECTRONICS"),
+        ("CLASS ACTION CORP", "CLASS ACTION"),
+    ],
+)
+def test_legal_forms_and_punctuation_are_normalised(name, expected):
+    assert issuer_key(name, "X")[0] == expected

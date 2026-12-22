@@ -12,13 +12,14 @@ from data_store.fx.repository import (
     save_fx_rates,
 )
 from data_store.fx.yfinance_source import YFinanceFxRateSource
-from data_store.holdings.parser import fetch_holdings_csv
+from data_store.holdings.ishares_source import ISharesHoldingsSource
 from data_store.holdings.repository import (
+    get_latest_report_dates,
     get_latest_tickers,
-    normalize_holdings,
     save_holdings,
+    validate_snapshot,
 )
-from data_store.holdings.scraper import get_holdings_csv_url
+from data_store.holdings.vanguard_source import VanguardHoldingsSource
 from data_store.macro.calculator import compute_indicator_rates
 from data_store.macro.eurostat_source import EurostatMacroIndicatorSource
 from data_store.macro.fred_source import FredMacroIndicatorSource
@@ -70,8 +71,9 @@ RETURNS_BATCH_SIZE = 250
 
 # A new fund provider or price source is a new registry entry here, not a branch in the
 # functions below.
-SCRAPERS = {
-    "ishares": get_holdings_csv_url,
+HOLDINGS_SOURCES = {
+    "ishares": ISharesHoldingsSource,
+    "vanguard": VanguardHoldingsSource,
 }
 
 MARKET_DATA_SOURCES = {
@@ -113,22 +115,43 @@ def _yfinance_logging_silenced():
         yf_logger.setLevel(previous_level)
 
 
-def ingest_holdings(conn, fund_config: FundConfig, today: date) -> int:
+def ingest_holdings(conn, fund_config: FundConfig, today: date) -> int | None:
+    """Fetch the fund's current snapshot from its provider and store it as `today`'s: the row
+    count saved, or None when the fund was skipped because the provider's current report is
+    already stored.
+
+    The skip is checked only when the fund's newest stored snapshot has a report date and the
+    provider can say its own current one cheaply (`HoldingsSource.latest_report_date`). That
+    keeps a weekly run from re-fetching a monthly snapshot it already has."""
     try:
-        resolve_url = SCRAPERS[fund_config.provider]
+        source = HOLDINGS_SOURCES[fund_config.provider]()
     except KeyError:
         raise ValueError(f"Unknown provider: {fund_config.provider!r}") from None
 
-    csv_url = resolve_url(fund_config.url)
-    raw = fetch_holdings_csv(csv_url)
-    normalized = normalize_holdings(raw)
+    stored = get_latest_report_dates(conn).get(fund_config.key)
+    if stored is not None:
+        latest = source.latest_report_date(fund_config)
+        if latest is not None and latest <= stored:
+            logger.info(
+                "ingest-holdings: %s: provider report date %s is already stored "
+                "(newest stored report %s); nothing to fetch.",
+                fund_config.key,
+                latest,
+                stored,
+            )
+            return None
+
+    snapshot = source.fetch(fund_config)
+    validate_snapshot(snapshot.holdings)
     logger.info(
         "ingest-holdings: %s provider report date %s, stored snapshot date %s.",
         fund_config.key,
-        raw.attrs.get("report_date", "unknown"),
+        snapshot.report_date or "unknown",
         today,
     )
-    return save_holdings(conn, fund_config.key, today, normalized)
+    return save_holdings(
+        conn, fund_config.key, today, snapshot.holdings, report_date=snapshot.report_date
+    )
 
 
 def ingest_market_data(

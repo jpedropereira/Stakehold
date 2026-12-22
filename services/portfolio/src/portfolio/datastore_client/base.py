@@ -91,7 +91,7 @@ class EtfConstituent:
     """One line of a fund's snapshot, as data-store stores it: cash, FX and futures lines
     included, each with its `asset_class`."""
 
-    ticker: str | None  # iShares' raw symbol
+    ticker: str | None  # the provider's raw symbol
     # What data-store prices the line as -- the key a directly held stock matches on. None
     # unless it's an equity line on a mapped exchange.
     yfinance_ticker: str | None
@@ -108,7 +108,7 @@ class EtfConstituent:
 class EtfHoldings:
     fund_key: str
     ticker: str | None
-    as_of_date: date  # the scrape date, not iShares' own as-of date
+    as_of_date: date  # the scrape date, not the provider's own as-of date
     constituents: list[EtfConstituent]  # heaviest first
 
 

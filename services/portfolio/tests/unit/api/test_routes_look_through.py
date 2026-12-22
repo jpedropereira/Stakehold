@@ -222,7 +222,7 @@ def test_look_through_end_to_end(monkeypatch, client):
             "names": {
                 "top": [
                     {
-                        "issuer": "BERKSHIRE HATHAWAY INC",
+                        "issuer": "BERKSHIRE HATHAWAY",
                         "location": "United States",
                         "weight": "0.85000000",
                         "sources": ["BRK-B", "IWDA.AS"],
@@ -325,3 +325,112 @@ def test_new_fund_look_through_preserves_unresolved_weight(monkeypatch, client):
     assert (
         result["exposures"]["dimensions"]["sector"]["concentration"]["known_share"] == "0.89500000"
     )
+
+
+def _line(ticker, yf, name, asset_class, location, currency, weight, sector="Tech"):
+    return EtfConstituent(
+        ticker, yf, name, sector, asset_class, location, None, currency, Decimal(weight)
+    )
+
+
+def test_vwce_and_iwda_combine_shared_issuers_and_keep_vanguards_gaps_visible(monkeypatch, client):
+    # Synthetic snapshots in each provider's real spelling: iShares writes "APPLE", Vanguard
+    # "Apple Inc". One pair is a known miss, iShares' truncated "TEXAS INSTRUMENT".
+    class TwoProviders(_FakeDataStoreClient):
+        def get_ticker_info(self, ticker):
+            return TickerInfo(True, True, None, "EUR", "EUR")
+
+        def list_etf_funds(self):
+            return [
+                EtfFund("world", "iShares Core MSCI World", "IWDA.AS", True, date(2026, 8, 30)),
+                EtfFund(
+                    "all_world", "Vanguard FTSE All-World", "VWCE.DE", True, date(2026, 12, 22)
+                ),
+            ]
+
+        def get_latest_etf_holdings(self, fund_key):
+            if fund_key == "world":
+                return EtfHoldings(
+                    "world",
+                    "IWDA.AS",
+                    date(2026, 8, 30),
+                    [
+                        _line("AAPL", "AAPL", "APPLE", "Equity", "United States", "USD", "60"),
+                        _line("NVDA", "NVDA", "NVIDIA", "Equity", "United States", "USD", "30"),
+                        _line(
+                            "TXN", "TXN", "TEXAS INSTRUMENT", "Equity", "United States", "USD", "10"
+                        ),
+                    ],
+                )
+            return EtfHoldings(
+                "all_world",
+                "VWCE.DE",
+                date(2026, 12, 22),
+                [
+                    _line("AAPL", "AAPL", "Apple Inc", "Equity", "United States", "USD", "50"),
+                    _line("NVDA", "NVDA", "NVIDIA Corp", "Equity", "United States", "USD", "20"),
+                    _line(
+                        "TXN",
+                        "TXN",
+                        "Texas Instruments Inc",
+                        "Equity",
+                        "United States",
+                        "USD",
+                        "10",
+                    ),
+                    # No verified ticker mapping for India: unpriced, but still a name and a
+                    # country.
+                    _line("HDFCB", None, "HDFC Bank Ltd", "Equity", "India", "INR", "10"),
+                    # China A shares held through a swap: an exposure, but no single name.
+                    _line(
+                        None,
+                        None,
+                        "TRS:China A",
+                        "Swaps",
+                        "China",
+                        "CNY",
+                        "9",
+                        sector="Cash and/or Derivatives",
+                    ),
+                    _line(
+                        "USD",
+                        None,
+                        "US Dollar",
+                        "Cash",
+                        "United States",
+                        "USD",
+                        "1",
+                        sector="Cash and/or Derivatives",
+                    ),
+                ],
+            )
+
+    monkeypatch.setattr(
+        risk_jobs, "_require_datastore_client", lambda settings, command: TwoProviders()
+    )
+    response = client.post(
+        "/risk/look-through",
+        json=_body([{"ticker": "IWDA.AS", "weight": "50"}, {"ticker": "VWCE.DE", "weight": "50"}]),
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert [a["kind"] for a in result["assets"]] == ["look_through", "look_through"]
+    names = {(n["issuer"], n["location"]): n for n in result["exposures"]["names"]["top"]}
+    # Each shared issuer is one name: 50% x its IWDA weight + 50% x its VWCE weight.
+    assert names[("APPLE", "United States")]["weight"] == "0.55000000"  # 0.30 + 0.25
+    assert names[("APPLE", "United States")]["sources"] == ["IWDA.AS", "VWCE.DE"]
+    assert names[("NVIDIA", "United States")]["weight"] == "0.25000000"  # 0.15 + 0.10
+    # The known miss stays two names, each with its own fund.
+    assert names[("TEXAS INSTRUMENT", "United States")]["sources"] == ["IWDA.AS"]
+    assert names[("TEXAS INSTRUMENTS", "United States")]["sources"] == ["VWCE.DE"]
+    assert names[("HDFC BANK", "India")]["weight"] == "0.05000000"
+    dimensions = result["exposures"]["dimensions"]
+    countries = {b["label"]: b["weight"] for b in dimensions["country"]["buckets"]}
+    assert countries == {
+        "United States": "0.90500000",  # 0.50 (IWDA) + 0.40 equity + 0.005 cash (VWCE)
+        "India": "0.05000000",
+        "China": "0.04500000",
+    }
+    asset_classes = {b["label"]: b["weight"] for b in dimensions["asset_class"]["buckets"]}
+    assert asset_classes == {"Equity": "0.95000000", "Swaps": "0.04500000", "Cash": "0.00500000"}

@@ -163,3 +163,35 @@ def test_new_fund_symbols_use_committed_resolution_rules(raw, exchange, expected
         )
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    "raw,exchange,expected",
+    [
+        # Vanguard's holdings use Bloomberg spellings: "/" marks a share class, or a bare
+        # trailing "/" stands where iShares writes a trailing "." (London).
+        ("BRK/B", "US Composite", "BRK-B"),
+        ("AAPL", "US Composite", "AAPL"),
+        ("RR/", "London Stock Exchange", "RR.L"),
+        ("BT/A", "London Stock Exchange", "BT-A.L"),
+        ("TECK/B", "Toronto Stock Exchange", "TECK-B.TO"),
+        # The foreign-board line of a Thai stock is priced under the stock's own symbol.
+        ("DELTA/F", "Stock Exchange Of Thailand", "DELTA.BK"),
+        ("DELTA.R", "Stock Exchange Of Thailand", "DELTA-R.BK"),
+        ("700", "Hong Kong Exchanges And Clearing Ltd", "0700.HK"),
+        ("600519", "Shanghai Stock Exchange", "600519.SS"),
+    ],
+)
+def test_vanguard_symbols_use_committed_resolution_rules(raw, exchange, expected):
+    from pathlib import Path
+
+    from data_store.config_loader import load_ticker_resolution
+
+    config = Path(__file__).resolve().parents[2] / "config/yfinance_exchange_suffixes.yaml"
+    resolution = load_ticker_resolution(config)
+    assert (
+        resolve_yfinance_ticker(
+            raw, exchange, resolution.exchange_suffixes, resolution.ticker_overrides
+        )
+        == expected
+    )

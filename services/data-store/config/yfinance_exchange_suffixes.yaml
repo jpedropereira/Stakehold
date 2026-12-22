@@ -118,6 +118,11 @@ exchanges:
     suffix: null
   - exchange: "TXE"
     suffix: null
+  # Not an exchange: Vanguard gives a line's listing country, not its venue, so every US line
+  # (NYSE, NASDAQ, Cboe) is "US Composite", Bloomberg's name for the same thing. yfinance
+  # needs no suffix for any of them.
+  - exchange: "US Composite"
+    suffix: null
   # "NO MARKET (E.G. UNLISTED)" deliberately has no entry -- an ambiguous/unresolvable case,
   # not a "no suffix needed" one. Holdings on it correctly warn + skip.
 
