@@ -16,8 +16,63 @@ Set yours up by copying the template:
 cp services/data-store/config/etfs.yaml.example services/data-store/config/etfs.yaml
 ```
 
-then edit it to list the fund(s) you want to track — see the comments in
-`etfs.yaml.example` for the shape of each entry.
+then edit it to list the funds you want to track. For an existing deployment, merge the
+new entries into its existing `funds` list. The example contains public mappings for two funds:
+
+| Fund key | ISIN | Listed ticker |
+|---|---|---|
+| `ishares_msci_em_imi` | IE00BKM4GZ66 | `EMIM.AS` |
+| `ishares_msci_world_small_cap` | IE00BF4RFH31 | `IUSN.DE` |
+
+Use the matching entries in `tracked_tickers.yaml.example` to track the funds' own prices.
+Once the database is initialized and the deployment configuration is merged, ingest them with:
+
+```bash
+uv run data-store ingest-holdings --fund ishares_msci_em_imi
+uv run data-store ingest-holdings --fund ishares_msci_world_small_cap
+uv run data-store sync-tracked-tickers
+```
+
+The existing ticker-onboarding job brings their prices and returns into the ingested universe.
+The weekly holdings DAG updates both enabled funds. Look-through uses constituent metadata and
+weights independently of constituent price history.
+
+### KG-11 holdings validation
+
+The public exports dated 18 December 2026 were retrieved through the iShares product pages and
+BlackRock document API. The following coverage is measured in raw reported percentage points:
+
+| Fund | Lines | Raw total | Equity lines | Resolved equity lines | Resolved equity weight | Unresolved equity weight |
+|---|---:|---:|---:|---:|---:|---:|
+| EM IMI | 2,864 | 98.42 | 2,816 | 2,638 | 95.45 | 2.43 |
+| World Small Cap | 3,593 | 100.42 | 3,561 | 3,554 | 99.80 | 0.03 |
+
+The existing MSCI World fund (`ishares_msci_world`, `IWDA.AS`) also passed a live ingest and
+readback against disposable PostgreSQL: 1,284 lines with a raw weight total of 100.06% from the
+same report date. Its Canadian ticker `NA` is preserved as a literal symbol and resolves to
+`NA.TO`. All three listed ETF tickers were also backfilled for the week of 14 December 2026,
+onboarded to `ready`, and used together in a synthetic portfolio look-through against the
+stored snapshots in the disposable integration database.
+
+The exports publish weights at two decimal places. Preserve these values, including zero and
+negative weights, and expose the raw sum. The portfolio calculator rescales each snapshot as it
+already does for other funds. The stored `as_of_date` is the scrape date; ingestion logs the
+provider report date separately.
+
+Resolution means the shared mapping produces a Yahoo symbol. Representative symbols on each new
+mapped exchange were checked against Yahoo's public ticker search. Availability of historical
+prices for individual constituents still depends on the price provider. Unresolved equity weight
+in EM IMI includes Abu Dhabi (0.95), Malaysia (1.08), BSE (0.10) and the Philippines (0.30),
+whose raw symbols or exchange mappings need additional verification. Remaining unmapped lines on
+unlisted or unsupported markets carry zero reported weight in that export. Small Cap's gaps
+include a 0.01-point AKT line and a 0.02-point equity line without a ticker. These lines continue
+to contribute any available country, sector, currency, name and asset-class metadata to exposure
+reads. The API returns null `yfinance_ticker` for each unresolved line.
+
+The EM IMI export also contains two different names with Hong Kong symbol `2268`: the current
+WuXi XDC line at 0.02% and a zero-weight Youyuan line. Both source rows are retained; market-data
+fetches deduplicate their resolved symbol, and the heavier row takes precedence when matching a
+direct stock. This is a limitation of matching listings by symbol and exchange.
 
 A fund's optional `ticker` is its own tradeable ticker (e.g. `IWDA.AS` for
 `ishares_msci_world`). It's how portfolio finds the holdings of a fund someone holds, through

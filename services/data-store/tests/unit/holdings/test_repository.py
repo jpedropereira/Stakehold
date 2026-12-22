@@ -318,3 +318,39 @@ def test_save_holdings_writes_none_for_values_missing_in_the_parsed_csv():
     written_row = conn._cursor.copy_rows[0]
     assert written_row[2] is None  # holding_ticker
     assert written_row[4] is None  # sector
+
+
+@pytest.mark.parametrize("weight", [None, "garbage", "0", "-1", "inf"])
+def test_normalize_rejects_snapshots_without_finite_positive_total_weight(weight):
+    raw = make_raw_df(
+        [["A", "Example", "Tech", "Equity", "10", weight, "10", "1", "10", "US", "NASDAQ", "USD"]]
+    )
+    with pytest.raises(ValueError, match="weight"):
+        normalize_holdings(raw)
+
+
+def test_normalize_preserves_partially_unidentified_weighted_holdings():
+    raw = make_raw_df(
+        [
+            [
+                "A",
+                "Example",
+                "Tech",
+                "Equity",
+                "10",
+                "99.5",
+                "10",
+                "1",
+                "10",
+                "US",
+                "NASDAQ",
+                "USD",
+            ],
+            [None, "Cash", None, "Cash", "1", "0.5", "1", "1", "1", None, "-", "USD"],
+            [None, "Unweighted", None, "Equity", None, None, None, None, None, None, None, None],
+        ]
+    )
+    result = normalize_holdings(raw)
+    assert len(result) == 3
+    assert result["weight_percent"].sum() == 100
+    assert pd.isna(result.iloc[2]["weight_percent"])

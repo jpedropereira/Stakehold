@@ -1,4 +1,5 @@
 from datetime import date
+from math import isfinite
 
 import pandas as pd
 from data_store.holdings.column_mapping import COLUMN_MAPPING
@@ -16,7 +17,12 @@ def normalize_holdings(df: pd.DataFrame) -> pd.DataFrame:
     for db_col, spec in COLUMN_MAPPING.items():
         if spec["dtype"] == "float":
             df[db_col] = df[db_col].astype(str).str.replace(",", "", regex=False)
-            df[db_col] = pd.to_numeric(df[db_col], errors="coerce")
+            raw = df[db_col]
+            df[db_col] = pd.to_numeric(raw, errors="coerce")
+            if db_col == "weight_percent":
+                invalid = raw.notna() & ~raw.str.strip().isin(["", "-"]) & df[db_col].isna()
+                if invalid.any():
+                    raise ValueError("Holdings CSV contains invalid weights")
         else:
             # Safe only because pandas >= 3.0 (pinned in pyproject.toml) makes astype(str)
             # yield the NA-preserving `str` dtype: an empty CSV field stays NA rather than
@@ -27,6 +33,9 @@ def normalize_holdings(df: pd.DataFrame) -> pd.DataFrame:
             # priced. See test_normalize_holdings_keeps_missing_string_values_missing.
             df[db_col] = df[db_col].astype(str)
 
+    weights = df["weight_percent"].dropna()
+    if not weights.map(isfinite).all() or not isfinite(weights.sum()) or weights.sum() <= 0:
+        raise ValueError("Holdings CSV must have finite weights with a positive total weight")
     return df
 
 

@@ -1,3 +1,7 @@
+import json
+from datetime import datetime
+from urllib.parse import urlencode, urlsplit, urlunsplit
+
 from playwright.sync_api import sync_playwright
 
 # iShares shows a Terms & Conditions modal and a separate OneTrust cookie banner on first
@@ -7,6 +11,7 @@ TNC_MODAL_SELECTOR = ".oneds-tnc-modal"
 TNC_ACCEPT_SELECTOR = ".oneds-tnc-modal a.oneds-button-v2-primary"
 COOKIE_BANNER_SELECTOR = "#onetrust-accept-btn-handler"
 
+HOLDINGS_CONTEXT_SELECTOR = 'walrus-render-on-client[componentkey="HoldingsTable"]'
 DOWNLOAD_HOLDINGS_BUTTON_SELECTOR = 'button[aria-label="Download Holdings"]'
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -19,12 +24,11 @@ class ScraperError(Exception):
 
 
 def get_holdings_csv_url(fund_url: str, *, timeout_ms: int = 60000) -> str:
-    """Drives a real page load to resolve the current holdings CSV download URL.
+    """Resolve the current holdings CSV using the fund page's report date and context.
 
-    The "Download Holdings" button doesn't expose a static href — clicking it fires an XHR
-    to a BlackRock document API carrying the fund's current as-of date, so the URL can't be
-    constructed offline. The URL it resolves to is otherwise a plain, unauthenticated GET
-    (confirmed fetchable via a plain HTTP client), so only URL resolution needs a browser.
+    Current iShares pages publish the HoldingsTable component's input in the server-rendered
+    page. This allows the same document URL as the download button to be resolved even when
+    the table fails to render. Older pages still use the browser's download request.
     """
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -41,6 +45,10 @@ def get_holdings_csv_url(fund_url: str, *, timeout_ms: int = 60000) -> str:
             _dismiss_if_present(page, TNC_MODAL_SELECTOR, TNC_ACCEPT_SELECTOR)
             _dismiss_if_present(page, COOKIE_BANNER_SELECTOR, COOKIE_BANNER_SELECTOR)
 
+            document_url = _holdings_context_url(page)
+            if document_url is not None:
+                return document_url
+
             try:
                 with page.expect_request(_is_holdings_document_request) as request_info:
                     page.locator(DOWNLOAD_HOLDINGS_BUTTON_SELECTOR).click()
@@ -52,6 +60,45 @@ def get_holdings_csv_url(fund_url: str, *, timeout_ms: int = 60000) -> str:
             return request_info.value.url
         finally:
             browser.close()
+
+
+def _holdings_context_url(page) -> str | None:
+    context_element = page.locator(HOLDINGS_CONTEXT_SELECTOR)
+    if context_element.count() != 1:
+        return None
+
+    try:
+        properties = json.loads(context_element.get_attribute("componentprops") or "{}")
+        context = properties["context"]
+        report_date = properties["initAsOfDates"]["all"]
+        datetime.strptime(report_date, "%Y%m%d")
+        api = urlsplit(properties["apiHost"])
+        suffix = "/v2/get-product-data"
+        if (
+            api.scheme != "https"
+            or api.netloc != "www.blackrock.com"
+            or not api.path.startswith("/varnish-api/")
+            or not api.path.endswith(suffix)
+            or context["appSubType"] != "ISHARES"
+            or not context["productId"].isdigit()
+        ):
+            return None
+        query = urlencode(
+            {
+                "appType": "PRODUCT_PAGE",
+                "appSubType": context["appSubType"],
+                "targetSite": context["targetSite"],
+                "locale": context["locale"],
+                "portfolioId": context["productId"],
+                "userType": context["userType"],
+                "asOfDate": report_date,
+                "component": "holdings",
+            }
+        )
+    except AttributeError, KeyError, TypeError, ValueError:
+        return None
+    path = api.path.removesuffix(suffix) + "/v1/get-fund-document"
+    return urlunsplit((api.scheme, api.netloc, path, query, ""))
 
 
 def _is_holdings_document_request(request) -> bool:

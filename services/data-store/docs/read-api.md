@@ -190,10 +190,13 @@ up the one it holds. A duplicate ticker is a config error, so the lookup is neve
   matching a stock it holds directly (`0700.HK`) to a constituent would otherwise need a second
   copy of the rules, which `ticker_resolution.py` exists to prevent. `ticker` is the raw symbol
   (`-` becomes null).
-- **Weights are served as stored, not normalised.** A snapshot sums to a little over 100
-  (100.03 for IWDA on 2026-08-30). Rescaling it, or not, is the consumer's decision.
+- **Weights are served as stored, not normalised.** Snapshot totals can differ from 100 (98.42
+  for EM IMI and 100.42 for World Small Cap on the 2026-12-18 provider report). Rescaling them
+  is the consumer's decision. Read logs include the counts and raw weights of resolved and
+  unresolved equity lines; resolving a symbol does not verify its price history.
 - **`as_of_date` is the scrape date**, not iShares' own as-of date ([`schema.md`](schema.md#etf_holdings)'s
-  v1 simplification). It can be a day or two later than the composition it describes.
+  v1 simplification). It can be later than the composition it describes. Ingestion logs the
+  provider report date separately when present in the CSV.
 - **`currency` is the listing's currency**, iShares' "market currency", verbatim. It's a proxy
   for currency exposure, not where the revenue comes from. iShares writes `GBP` where yfinance
   writes `GBp` (above).

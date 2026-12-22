@@ -229,3 +229,4 @@ def test_logs_a_summary_of_what_it_served(holdings, caplog):
         "3 line(s), weights sum to 100.0300%; 2 equity line(s): 1 resolved, 1 unresolvable"
         in caplog.text
     )
+    assert "resolved equity weight 60.0100%; unresolved equity weight 40.0000%" in caplog.text

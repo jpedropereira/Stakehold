@@ -108,3 +108,65 @@ def test_closes_browser_on_failure(monkeypatch):
         get_holdings_csv_url("https://www.ishares.com/uk/fund")
 
     browser.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "portfolio_id,report_date",
+    [("264659", "20261218"), ("296576", "20261217"), ("251882", "20261218")],
+)
+def test_resolves_document_url_from_server_rendered_holdings_context(
+    monkeypatch, portfolio_id, report_date
+):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    page = build_mock_page()
+    patch_playwright(monkeypatch, page)
+    page.locator.return_value.count.return_value = 1
+    page.locator.return_value.get_attribute.return_value = json.dumps(
+        {
+            "apiHost": (
+                "https://www.blackrock.com/varnish-api/uk-retail01-product-data/"
+                "product-data/api/v2/get-product-data?"
+            ),
+            "context": {
+                "productId": portfolio_id,
+                "appSubType": "ISHARES",
+                "targetSite": "ishares-uk",
+                "locale": "en_GB",
+                "userType": "individual",
+            },
+            "initAsOfDates": {"all": report_date},
+        }
+    )
+
+    url = urlsplit(get_holdings_csv_url("https://www.ishares.com/uk/fund"))
+
+    assert url.netloc == "www.blackrock.com"
+    assert url.path.endswith("/api/v1/get-fund-document")
+    assert parse_qs(url.query) == {
+        "appType": ["PRODUCT_PAGE"],
+        "appSubType": ["ISHARES"],
+        "targetSite": ["ishares-uk"],
+        "locale": ["en_GB"],
+        "portfolioId": [portfolio_id],
+        "userType": ["individual"],
+        "asOfDate": [report_date],
+        "component": ["holdings"],
+    }
+    page.expect_request.assert_not_called()
+
+
+def test_invalid_document_context_falls_back_to_browser_request(monkeypatch):
+    page = build_mock_page(
+        resolved_url="https://blackrock.com/get-fund-document?component=holdings"
+    )
+    patch_playwright(monkeypatch, page)
+    page.locator.return_value.count.return_value = 1
+    page.locator.return_value.get_attribute.return_value = '{"apiHost":"https://example.com"}'
+
+    assert (
+        get_holdings_csv_url("https://www.ishares.com/uk/fund")
+        == "https://blackrock.com/get-fund-document?component=holdings"
+    )
+    page.expect_request.assert_called_once()

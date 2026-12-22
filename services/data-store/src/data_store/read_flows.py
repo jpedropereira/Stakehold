@@ -441,7 +441,7 @@ def latest_etf_holdings(
 
     constituents = [_constituent(row, resolution) for row in rows]
 
-    equity = [c for c in constituents if _is_priced_line(c)]
+    equity = [c for c in constituents if (c["asset_class"] or "").lower() == "equity"]
     resolved = sum(c["yfinance_ticker"] is not None for c in equity)
     weight_sum = sum(
         (c["weight_percent"] for c in constituents if c["weight_percent"] is not None),
@@ -456,6 +456,20 @@ def latest_etf_holdings(
         len(equity),
         resolved,
         len(equity) - resolved,
+    )
+    resolved_weight = sum(
+        (c["weight_percent"] or Decimal(0) for c in equity if c["yfinance_ticker"] is not None),
+        Decimal(0),
+    )
+    unresolved_weight = sum(
+        (c["weight_percent"] or Decimal(0) for c in equity if c["yfinance_ticker"] is None),
+        Decimal(0),
+    )
+    logger.info(
+        "etf-holdings: %s resolved equity weight %s%%; unresolved equity weight %s%%.",
+        fund_key,
+        resolved_weight,
+        unresolved_weight,
     )
 
     return {

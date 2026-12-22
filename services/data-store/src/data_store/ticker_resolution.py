@@ -39,7 +39,21 @@ def _dot_to_hyphen(raw_ticker: str) -> str:
     return raw_ticker.replace(".", "-")
 
 
+def _strip_turkish_equity_suffix(raw_ticker: str) -> str:
+    return raw_ticker.removesuffix(".E")
+
+
+def _strip_mexican_series_marker(raw_ticker: str) -> str:
+    return raw_ticker.removesuffix("*")
+
+
 TICKER_NORMALIZERS = {
+    "New York Stock Exchange Inc.": _space_to_hyphen,
+    "National Stock Exchange Of India": _dot_to_hyphen,
+    "Istanbul Stock Exchange": _strip_turkish_equity_suffix,
+    "Bolsa Mexicana De Valores": _strip_mexican_series_marker,
+    "Stock Exchange Of Thailand": _dot_to_hyphen,
+    "Santiago Stock Exchange": _dot_to_hyphen,
     "Hong Kong Exchanges And Clearing Ltd": _zero_pad_hk,
     "London Stock Exchange": _normalize_london,
     "Nasdaq Omx Nordic": _space_to_hyphen,

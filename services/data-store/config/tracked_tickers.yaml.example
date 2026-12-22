@@ -12,8 +12,13 @@
 # an entry leaves its row in place -- set `enabled: false` to stop pricing a ticker.
 
 tickers:
-  - ticker: MY_TICKER               # the yfinance symbol, e.g. IWDA.AS, BTC-USD, GC=F
-    display_name: "My Ticker"
-    asset_type: etf                 # one of: equity, etf, commodity, crypto, etc, fund
-    price_source: yfinance          # which PriceSource implementation prices it
+  - ticker: EMIM.AS
+    display_name: "iShares Core MSCI EM IMI UCITS ETF"
+    asset_type: etf
+    price_source: yfinance
+    enabled: true
+  - ticker: IUSN.DE
+    display_name: "iShares MSCI World Small Cap UCITS ETF"
+    asset_type: etf
+    price_source: yfinance
     enabled: true

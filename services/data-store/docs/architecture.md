@@ -564,7 +564,18 @@ Airflow XCom — pickled in this service's interpreter and unpickled in Airflow'
 `ModuleNotFoundError`. A test asserts the contract rather than trusting it.
 
 `ingest_holdings` is the exception: it stays a bare row count because it is a per-fund primitive,
-not a run. Run-level aggregation across funds belongs to its caller.
+not a run. Run-level aggregation across funds belongs to its caller. The job attempts to roll back
+a failed fund's transaction before the next fund. If the connection has been lost, a rollback
+failure is logged and the remaining funds are still attempted, so the run reports its summary
+and partial status.
+
+For iShares, the scraper first reads the server-rendered holdings component context and report
+date to construct the same BlackRock document URL as the provider's download button. Where the
+component context is unavailable it captures the browser's download request as before. The CSV
+parser preserves ticker strings (including leading zeroes), and the repository rejects empty,
+malformed-weight or non-positive-total snapshots before replacement. The report date is logged
+alongside the stored scrape date. This preserves the existing snapshot identity and allows
+pricing and exposure reads to apply updated ticker mappings to stored source rows.
 
 **They are deliberately independent.** The pricing flows read whatever ticker list is currently in
 `etf_holdings`; they never trigger a scrape. So a holdings scrape failing doesn't cascade into

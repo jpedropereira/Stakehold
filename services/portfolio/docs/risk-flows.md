@@ -457,9 +457,10 @@ with every weight a fixed-point string fraction of the mix, and `concentration` 
 1. **A commodity**, if it's in `look_through/instruments.py`'s `ETCS` (EGLN.L, SGLD.MI: gold;
    ISLN.L: silver; all priced in USD). Its sector bucket is "Commodity: gold", its asset class
    "Commodity", its country "n/a (commodity)", and its currency the commodity's.
-2. **Looked through**, if `GET /etf-holdings` names it as a fund with a snapshot. Today that's
-   only IWDA.AS.
-3. **Unmapped**, if `tracked_tickers` says `etf` or `etc` (VWCE, EM IMI and Small Cap today).
+2. **Looked through**, if `GET /etf-holdings` names it as a fund with a snapshot. Supported
+   examples include IWDA.AS, EMIM.AS and IUSN.DE when configured and ingested.
+3. **Unmapped**, if `tracked_tickers` says `etf` or `etc` and the asset has no available snapshot
+   (for example VWCE).
    It gets one "unmapped: <ticker>" bucket in every dimension but trading currency, where its
    own listing currency counts, and a `note` says why: "no
    holdings data for this ETF", "holdings never ingested", "no holdings snapshot", "holdings

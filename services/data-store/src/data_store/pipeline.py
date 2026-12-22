@@ -122,6 +122,12 @@ def ingest_holdings(conn, fund_config: FundConfig, today: date) -> int:
     csv_url = resolve_url(fund_config.url)
     raw = fetch_holdings_csv(csv_url)
     normalized = normalize_holdings(raw)
+    logger.info(
+        "ingest-holdings: %s provider report date %s, stored snapshot date %s.",
+        fund_config.key,
+        raw.attrs.get("report_date", "unknown"),
+        today,
+    )
     return save_holdings(conn, fund_config.key, today, normalized)
 
 

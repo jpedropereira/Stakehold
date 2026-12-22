@@ -744,3 +744,107 @@ def test_etf_holdings_endpoint_404s_for_a_configured_fund_never_scraped(holdings
 
     assert response.status_code == 404
     assert response.json() == {"detail": f"no holdings snapshot stored: {FUND}"}
+
+
+def test_new_funds_ingest_through_job_and_serve_latest_snapshot(monkeypatch, tmp_path):
+    from data_store import jobs, pipeline
+    from data_store.config_loader import load_funds
+    from data_store.holdings.parser import parse_holdings_csv
+
+    example = Path(__file__).parents[2] / "config/etfs.yaml.example"
+    funds = load_funds(example)
+    assert {fund.ticker for fund in funds} == {"EMIM.AS", "IUSN.DE"}
+    # Use isolated synthetic keys to exercise both public mappings without altering other tests.
+    data = (
+        example.read_text()
+        .replace("ishares_msci_em_imi", FUND + "_em")
+        .replace("ishares_msci_world_small_cap", FUND + "_small")
+    )
+    config = tmp_path / "etfs.yaml"
+    config.write_text(data)
+    monkeypatch.setenv("DATA_STORE_CONFIG_PATH", str(config))
+    monkeypatch.setenv("INTERNAL_API_SECRET", "integration-test-secret")
+    monkeypatch.setattr(pipeline, "SCRAPERS", {"ishares": lambda url: url})
+    header = (
+        'Fund Holdings as of,"18/Dec/2026"\n\n'
+        "Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Notional Value,"
+        "Shares,Price,Location,Exchange,Market Currency\n"
+    )
+    em = (
+        header + "005930,Synthetic Korean equity,Technology,Equity,90,90,90,1,90,Korea,"
+        "Korea Exchange (Stock Market),KRW\n"
+        "PBBANK,Synthetic unresolved equity,Financials,Equity,9,9,9,1,9,Malaysia,"
+        "Bursa Malaysia,MYR\n"
+        "-,Cash,,Cash,1,1,1,1,1,, -,USD\n"
+    )
+    small = (
+        header + "MOG A,Synthetic class A,Industrials,Equity,99,99,99,1,99,United States,"
+        "New York Stock Exchange Inc.,USD\n"
+        "-,Cash,,Cash,1,1,1,1,1,, -,USD\n"
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "fetch_holdings_csv",
+        lambda url: parse_holdings_csv(em if "264659" in url else small),
+    )
+    keys = [FUND + "_em", FUND + "_small"]
+    with _connect() as conn:
+        try:
+            first = jobs.run_ingest_holdings()
+            second = jobs.run_ingest_holdings()
+            assert first["rows_saved"] == second["rows_saved"] == 5
+            api = TestClient(create_app())
+            listed = api.get("/etf-holdings", headers=AUTH).json()["funds"]
+            assert {row["ticker"] for row in listed if row["latest_as_of_date"]} == {
+                "EMIM.AS",
+                "IUSN.DE",
+            }
+            em_rows = api.get(f"/etf-holdings/{keys[0]}/latest", headers=AUTH).json()[
+                "constituents"
+            ]
+            small_rows = api.get(f"/etf-holdings/{keys[1]}/latest", headers=AUTH).json()[
+                "constituents"
+            ]
+            assert [(r["ticker"], r["yfinance_ticker"], r["weight_percent"]) for r in em_rows] == [
+                ("005930", "005930.KS", "90.0000"),
+                ("PBBANK", None, "9.0000"),
+                (None, None, "1.0000"),
+            ]
+            assert [(r["ticker"], r["yfinance_ticker"]) for r in small_rows] == [
+                ("MOG A", "MOG-A"),
+                (None, None),
+            ]
+            # A malformed export leaves the old snapshot available and the other fund ingestible.
+            monkeypatch.setattr(
+                pipeline,
+                "fetch_holdings_csv",
+                lambda url: parse_holdings_csv(
+                    em.replace("90,90,90", "90,invalid,90") if "264659" in url else small
+                ),
+            )
+            result = jobs.run_ingest_holdings()
+            assert result["status"] == "partial"
+            assert result["rows_saved"] == 2
+            assert (
+                api.get(f"/etf-holdings/{keys[0]}/latest", headers=AUTH).json()["constituents"]
+                == em_rows
+            )
+            # A value wider than the existing NUMERIC column fails COPY after DELETE.
+            monkeypatch.setattr(
+                pipeline,
+                "fetch_holdings_csv",
+                lambda url: parse_holdings_csv(
+                    em.replace("90,90,90", "999999999999999999999999,90,90")
+                    if "264659" in url
+                    else small
+                ),
+            )
+            result = jobs.run_ingest_holdings()
+            assert result["status"] == "partial"
+            assert result["rows_saved"] == 2
+            assert (
+                api.get(f"/etf-holdings/{keys[0]}/latest", headers=AUTH).json()["constituents"]
+                == em_rows
+            )
+        finally:
+            conn.execute("DELETE FROM etf_holdings WHERE fund_key = ANY(%s)", (keys,))

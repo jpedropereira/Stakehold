@@ -161,6 +161,16 @@ def run_ingest_holdings(*, fund: str | None = None) -> dict[str, int | str]:
                     e,
                     exc_info=True,
                 )
+                # A failed COPY may leave the transaction aborted or the connection closed.
+                try:
+                    conn.rollback()
+                except Exception as rollback_error:
+                    logger.warning(
+                        "ingest-holdings: %s rollback failed: %s",
+                        fund_config.key,
+                        rollback_error,
+                        exc_info=True,
+                    )
                 continue
             logger.info(f"{fund_config.key}: {count} holdings rows")
             total += count

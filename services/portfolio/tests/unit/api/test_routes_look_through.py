@@ -239,3 +239,89 @@ def test_look_through_end_to_end(monkeypatch, client):
             },
         },
     }
+
+
+def test_new_fund_look_through_preserves_unresolved_weight(monkeypatch, client):
+    class NewFunds(_FakeDataStoreClient):
+        def get_ticker_info(self, ticker):
+            return TickerInfo(True, True, None, "EUR", "EUR")
+
+        def list_etf_funds(self):
+            return [
+                EtfFund("em", "EM IMI", "EMIM.AS", True, date(2026, 12, 18)),
+                EtfFund("small", "World Small Cap", "IUSN.DE", True, date(2026, 12, 18)),
+            ]
+
+        def get_latest_etf_holdings(self, fund_key):
+            if fund_key == "em":
+                return EtfHoldings(
+                    "em",
+                    "EMIM.AS",
+                    date(2026, 12, 18),
+                    [
+                        EtfConstituent(
+                            "005930",
+                            "005930.KS",
+                            "SYNTHETIC KOREA",
+                            "Technology",
+                            "Equity",
+                            "Korea",
+                            "Korea Exchange (Stock Market)",
+                            "KRW",
+                            Decimal("80"),
+                        ),
+                        EtfConstituent(
+                            "PBBANK",
+                            None,
+                            "SYNTHETIC MALAYSIA",
+                            None,
+                            "Equity",
+                            "Malaysia",
+                            "Bursa Malaysia",
+                            "MYR",
+                            Decimal("20"),
+                        ),
+                    ],
+                )
+            return EtfHoldings(
+                "small",
+                "IUSN.DE",
+                date(2026, 12, 18),
+                [
+                    EtfConstituent(
+                        "MOG A",
+                        "MOG-A",
+                        "SYNTHETIC US",
+                        "Industrials",
+                        "Equity",
+                        "United States",
+                        "NYSE",
+                        "USD",
+                        Decimal("99"),
+                    ),
+                    EtfConstituent(
+                        None, None, "CASH", None, "Cash", None, None, "USD", Decimal("1")
+                    ),
+                ],
+            )
+
+    monkeypatch.setattr(
+        risk_jobs, "_require_datastore_client", lambda settings, command: NewFunds()
+    )
+    response = client.post(
+        "/risk/look-through",
+        json=_body([{"ticker": "EMIM.AS", "weight": "50"}, {"ticker": "IUSN.DE", "weight": "50"}]),
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert [a["kind"] for a in result["assets"]] == ["look_through", "look_through"]
+    assert result["exposures"]["coverage"]["look_through"] == "1.00000000"
+    countries = {
+        b["label"]: b["weight"] for b in result["exposures"]["dimensions"]["country"]["buckets"]
+    }
+    assert countries["Malaysia"] == "0.10000000"
+    assert countries["Korea"] == "0.40000000"
+    assert countries["unknown"] == "0.00500000"
+    assert (
+        result["exposures"]["dimensions"]["sector"]["concentration"]["known_share"] == "0.89500000"
+    )
