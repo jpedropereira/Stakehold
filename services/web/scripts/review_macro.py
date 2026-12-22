@@ -58,7 +58,7 @@ def review_series() -> dict:
     us_gdp = ("fred", "GDPC1", "US")
     ea_gdp = ("eurostat", "namq_10_gdp", "EA")
     us_cpi = ("fred", "CPIAUCSL", "US")
-    ea_hicp = ("eurostat", "prc_hicp_manr", "EA")
+    ea_hicp = ("eurostat", "prc_hicp_minr", "EA")
     return {
         # Dips at 2008-09 (quarters 34-40) and 2020 (quarters 80-83).
         us_gdp: _series(

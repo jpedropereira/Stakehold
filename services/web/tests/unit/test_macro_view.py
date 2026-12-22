@@ -54,11 +54,13 @@ def _chart(page, key):
 
 
 def test_the_four_series_are_the_issues_headline_ones():
+    """Euro-area inflation is prc_hicp_minr: Eurostat froze prc_hicp_manr at December 2025 when
+    HICP moved to ECOICOP version 2, so the old series would stop the line there."""
     assert {(k.source, k.code, k.region) for k in SERIES_KEYS} == {
         ("fred", "GDPC1", "US"),
         ("eurostat", "namq_10_gdp", "EA"),
         ("fred", "CPIAUCSL", "US"),
-        ("eurostat", "prc_hicp_manr", "EA"),
+        ("eurostat", "prc_hicp_minr", "EA"),
     }
 
 

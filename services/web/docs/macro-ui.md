@@ -11,8 +11,10 @@ updates this file in the same change. The server side (the route, the data-store
 
 - **Four headline series, hard-coded.** Growth is real GDP (FRED `GDPC1` for the US, Eurostat
   `namq_10_gdp` for the euro area), and inflation is consumer prices (FRED `CPIAUCSL`, Eurostat
-  `prc_hicp_manr`), each as the change on the same period a year earlier. `macro_view.py` names
-  them. *Rejected: charting every series in data-store's `growth` and `inflation` categories.*
+  `prc_hicp_minr`), each as the change on the same period a year earlier. `macro_view.py` names
+  them. Euro-area HICP is the ECOICOP version 2 dataset: Eurostat froze the older
+  `prc_hicp_manr` at December 2025, so reading it would stop the line there (see data-store's
+  [`schema.md`](../../data-store/docs/schema.md)). *Rejected: charting every series in data-store's `growth` and `inflation` categories.*
   Since MC-4 those also hold core CPI, core PCE and industrial production, which would crowd two
   headline charts and mix monthly with quarterly data on one axis. A series joins the page on
   purpose, in a later task.

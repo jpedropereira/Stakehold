@@ -83,8 +83,27 @@ series:
     unit: "Thousands of persons, seasonally adjusted"
 
   # The selected dimension slices already supply year-over-year percentages.
+  # HICP under ECOICOP version 2, which Eurostat applies to the whole series from the January 2026
+  # data on. Its all-items code is coicop18 TOTAL.
   - source: eurostat
     enabled: true
+    source_code: prc_hicp_minr
+    indicator_code: prc_hicp_minr
+    region: EA
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Annual rate of change (HICP, all-items, ECOICOP ver. 2)"
+    filters:
+      geo: [EA20]
+      unit: [RCH_A]
+      coicop18: [TOTAL]
+
+  # Frozen by Eurostat at December 2025 and replaced by prc_hicp_minr above. Disabled rather than
+  # removed, so the rates rebuild keeps treating the history already stored under this code.
+  - source: eurostat
+    enabled: false
     source_code: prc_hicp_manr
     indicator_code: prc_hicp_manr
     region: EA
