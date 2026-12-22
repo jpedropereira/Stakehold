@@ -1,0 +1,73 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# Extend evidence validation when fixed-income contract terms are loaded.
+
+kg:SupportedRelationshipShape
+    sh:targetSubjectsOf
+        kg:guaranteedBy,
+        kg:couponType,
+        kg:couponBenchmark,
+        kg:principalIndex,
+        kg:eligibleDeliverable,
+        kg:settlementBenchmark,
+        kg:swapReferenceRate,
+        kg:creditReferenceEntity,
+        kg:creditReferenceObligation .
+
+# Optional debt contract terms
+
+kg:DebtContractTermsShape
+    a sh:NodeShape ;
+    sh:targetClass kg:DebtSecurity ;
+    sh:property [
+        sh:path kg:couponType ;
+        sh:maxCount 1 ;
+        sh:in (kg:FixedCoupon kg:FloatingCoupon kg:ZeroCoupon kg:OtherCoupon)
+    ] ;
+    sh:property [
+        sh:path kg:faceAmount ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:decimal ;
+        sh:minExclusive 0
+    ] ;
+    sh:property [
+        sh:path kg:fixedCouponRatePercent ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:decimal
+    ] ;
+    sh:property [
+        sh:path kg:couponSpreadBasisPoints ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:decimal
+    ] ;
+    sh:property [
+        sh:path kg:couponPaymentsPerYear ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:positiveInteger
+    ] ;
+    sh:sparql [
+        sh:message "A reported nominal principal amount requires its denomination currency." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:faceAmount ?amount .
+                FILTER NOT EXISTS { $this kg:denominatedIn ?currency }
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "A static fixed coupon rate must be compatible with the specified coupon type." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:couponType ?type ; kg:fixedCouponRatePercent ?rate .
+                FILTER (?type IN (kg:FloatingCoupon, kg:OtherCoupon) ||
+                        (?type = kg:ZeroCoupon && ?rate != 0))
+            }
+        """
+    ] .

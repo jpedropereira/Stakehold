@@ -52,10 +52,10 @@ kg:reportedFor
     rdfs:domain kg:HoldingSnapshot ;
     rdfs:range [
         a owl:Class ;
-        owl:unionOf (kg:FundPortfolio kg:FundShareClass)
+        owl:unionOf (kg:Fund kg:FundShareClass)
     ] ;
     rdfs:label "snapshot report scope"@en ;
-    rdfs:comment "The portfolio or share class actually covered by the provider report."@en .
+    rdfs:comment "The fund or share class actually covered by the provider report."@en .
 
 kg:inSnapshot
     a owl:ObjectProperty ;
@@ -148,3 +148,21 @@ kg:resolutionStatus
     rdfs:domain kg:HoldingLine ;
     rdfs:range kg:ResolutionStatus ;
     rdfs:label "instrument identity resolution status"@en .
+
+# Optional normalized provider classifications of a reported holding line
+
+kg:reportedCountry
+    a owl:ObjectProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range kg:Country ;
+    rdfs:label "provider-reported location mapped to a country"@en ;
+    rdfs:comment "Represents the provider's country classification of the line, under that source's meaning."@en ;
+    kg:requiresAssertion true .
+
+kg:reportedIndustry
+    a owl:ObjectProperty ;
+    rdfs:domain kg:HoldingLine ;
+    rdfs:range kg:Industry ;
+    rdfs:label "provider-reported sector or industry mapped to a classification concept"@en ;
+    rdfs:comment "Mapping supported by evidence of the provider's classification scheme and version."@en ;
+    kg:requiresAssertion true .

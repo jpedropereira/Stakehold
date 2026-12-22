@@ -1,0 +1,23 @@
+@prefix kg:     <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dct:    <http://purl.org/dc/terms/> .
+@prefix bond:   <https://spec.edmcouncil.org/fibo/ontology/SEC/Debt/Bonds/> .
+@prefix stdebt: <https://spec.edmcouncil.org/fibo/ontology/SEC/Debt/TradedShortTermDebt/> .
+@prefix mbs:    <https://spec.edmcouncil.org/fibo/ontology/SEC/Debt/MortgageBackedSecurities/> .
+@prefix ff:     <https://spec.edmcouncil.org/fibo/ontology/DER/DerivativesContracts/FuturesAndForwards/> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/extensions/alignments>
+    a owl:Ontology ;
+    rdfs:label "Optional FIBO conceptual alignments"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/extensions/alignments> ;
+    owl:versionInfo "0.1.0" ;
+    dct:source <https://spec.edmcouncil.org/fibo/ontology/master/2026Q3/> ;
+    rdfs:comment "Conceptual crosswalks against FIBO 2026Q3 (MIT), with no imported axioms or equivalence entailments."@en .
+
+kg:MunicipalBond kg:alignedWith bond:MunicipalBond .
+kg:InflationLinkedBond kg:alignedWith bond:InflationLinkedBond .
+kg:CommercialPaper kg:alignedWith stdebt:CommercialPaper .
+kg:MortgageBackedSecurity kg:alignedWith mbs:MortgageBackedSecurity .
+kg:BondFuture kg:alignedWith ff:BondFuture .
+kg:InterestRateFuture kg:alignedWith ff:InterestRateFuture .

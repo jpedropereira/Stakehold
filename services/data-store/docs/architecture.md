@@ -43,8 +43,11 @@ enough to that record to need no portfolio-level context.
 ## Knowledge graph vocabulary
 
 The [financial ontology](../ontology/README.md) defines the proposed shared graph semantics
-(KG-1). It distinguishes listings, securities, fund share classes, legal issuers and economic
-companies, and qualifies sourced relationships with dates, provenance and assertion status.
+(KG-1). It distinguishes listings, securities, fund share classes and organizations, with one
+canonical organization identity able to play both company and legal issuer roles. Dated holding
+reports reference a fund or share class directly. Sourced relationships carry dates, provenance
+and assertion status. Detailed corporate structure and fixed-income contracts are optional
+[extensions](../ontology/docs/extensions.md) that can be used as product coverage develops.
 The [source audit](../ontology/docs/source-audit.md) records measured identity-resolution coverage,
 provider limitations and the first implementation slice. OWL/Turtle and offline SHACL tests
 provide a versioned contract for review before designing the Neo4j persistence model in KG-2.

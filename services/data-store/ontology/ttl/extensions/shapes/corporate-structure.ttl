@@ -1,0 +1,29 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# Extend evidence validation when corporate-structure facts are loaded.
+
+kg:SupportedRelationshipShape
+    sh:targetSubjectsOf
+        kg:memberOfGroup,
+        kg:accountingParent,
+        kg:managedBy .
+
+# A distinct group is only useful where it actually differs from the member entity.
+
+kg:CorporateGroupMembershipShape
+    a sh:NodeShape ;
+    sh:targetSubjectsOf kg:memberOfGroup ;
+    sh:sparql [
+        sh:message "An organization's group must be a distinct entity." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:memberOfGroup $this .
+            }
+        """
+    ] .

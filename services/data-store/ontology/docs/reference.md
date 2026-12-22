@@ -3,8 +3,9 @@
 **Version 0.1.0**
 
 This guide explains the vocabulary used by Stakehold's knowledge graph in everyday financial
-terms. It covers every node type, relationship, literal property and named value defined in the
-ontology. The [Turtle definitions](../README.md#vocabulary-and-identity) contain the formal vocabulary,
+terms. It covers every core node type, relationship, literal property and named value.
+The [extension guide](extensions.md) covers the optional terms. The
+[Turtle definitions](../README.md#core-vocabulary) contain the formal vocabulary,
 and the [source audit](source-audit.md) records the available data and evidence.
 
 ## How to read the ontology
@@ -30,7 +31,7 @@ Formal vocabulary in [instruments.ttl](../ttl/instruments.ttl).
 
 An investment has several levels of identity. For example, IWDA trades on multiple exchanges, with
 separate listing currencies, while each of those listings references the same fund share class.
-The share class belongs to a fund, and the fund has its investment portfolio.
+The share class belongs to a fund. Holdings reports can cover the fund or a particular share class.
 
 ```mermaid
 flowchart LR
@@ -41,7 +42,6 @@ flowchart LR
     L -->|onVenue| LSE[London Stock Exchange]
     L -->|tradingCurrency| USD[USD]
     S -->|shareClassOf| F[Fund]
-    F -->|hasPortfolio| P[Fund portfolio]
 ```
 
 ### Node types
@@ -61,7 +61,6 @@ flowchart LR
 | `kg:TradingVenue` | A market or exchange where instruments are traded. | London Stock Exchange |
 | `kg:Currency` | A monetary currency used for trading, valuation or hedging. | EUR, USD |
 | `kg:Fund` | An investment fund or subfund to which share classes belong. | iShares Core MSCI World subfund |
-| `kg:FundPortfolio` | The underlying investment portfolio belonging to a fund. | The MSCI World fund's holdings portfolio |
 
 A FuturesProduct can have many dated FuturesContract instances. A Security can have many Listing
 instances. A Gold ETC can be typed both ExchangeTradedCommodity and DebtSecurity when its legal
@@ -75,7 +74,6 @@ product structure supports both classifications.
 | `kg:onVenue` | Listing → TradingVenue | Exchange or venue of a listing. Exactly one per validated listing. |
 | `kg:tradingCurrency` | Listing → Currency | Currency in which the listing is quoted. Exactly one per validated listing. |
 | `kg:shareClassOf` | FundShareClass → Fund | Identifies the fund to which the share class belongs. |
-| `kg:hasPortfolio` | Fund → FundPortfolio | Connects the fund to its investment portfolio. |
 | `kg:baseCurrency` | Fund → Currency | Currency in which the fund expresses its base valuation. |
 | `kg:hedgedToCurrency` | FundShareClass → Currency | Identifies the currency to which that particular class is hedged, when evidenced. |
 | `kg:contractOf` | FuturesContract → FuturesProduct | Connects an individual dated contract to its product. Exactly one per validated futures contract. |
@@ -87,34 +85,13 @@ product structure supports both classifications.
 | `kg:contractMonth` | FuturesContract | Year and month | Delivery/contract month, e.g. `2027-02`. Required. |
 | `kg:expirationDate` | FuturesContract | Date | Contract expiration date, when evidenced. Optional. |
 
-### Fixed-income instruments and related products
+### Basic fixed income
 
 Formal vocabulary in [fixed-income.ttl](../ttl/fixed-income.ttl).
 
-A bond is a debt security. Its issuer promises repayment according to the contractual terms, which
-can include periodic coupons, a maturity date, a currency and guarantees. The ontology also
-covers bonds with floating, zero or inflation-linked coupons or principal, short-term securities,
-securitized debt, fixed-income funds and common interest-rate and credit derivatives.
-[TreasuryDirect's marketable securities reference](https://www.treasurydirect.gov/marketable-securities/)
-and [Investor.gov's guide to bonds](https://www.investor.gov/introduction-investing/investing-basics/investment-products/bonds-or-fixed-income-products/bonds)
-describe examples of these distinctions.
-
-```mermaid
-flowchart LR
-    B[Bond] -->|issuedBy| I[Legal issuer]
-    I -->|representsSovereign| C[Country]
-    B -->|denominatedIn| EUR[EUR]
-    B -->|couponType| T[Fixed coupon]
-    B -->|fixedCouponRatePercent| R[3.5%]
-    B -->|maturityDate| D[2035-01-15]
-    BF[Bond future contract] -->|eligibleDeliverable| B
-    FR[Floating-rate bond] -->|couponBenchmark| BR[Interest rate benchmark]
-    RF[Rate-benchmark future] -->|settlementBenchmark| BR
-```
-
-The diagram illustrates the synthetic government-bond and futures terms. `representsSovereign`
-applies to a sovereign issuer. Corporate debt issuer context can be reached through `issuedBy` and
-`legalEntityOf`, preserving the difference between equity ownership and creditor exposure.
+Bonds and money-market securities use the same instrument, issuer and dated holdings model as
+equities. The core captures common debt types, principal currency, maturity and issue dates.
+A sovereign issuer connects government debt to the relevant country.
 
 #### Node types
 
@@ -122,33 +99,11 @@ applies to a sovereign issuer. Corporate debt issuer context can be reached thro
 | --- | --- | --- |
 | `kg:Bond` | A DebtSecurity with contractual repayment terms and applicable interest provisions. The general class covers bonds and notes. | A fixed-rate ten-year note |
 | `kg:GovernmentBond` | A Bond issued by a government authority. | A government bond |
-| `kg:SovereignBond` | A GovernmentBond issued by a central government or its authorized sovereign issuer. | Government treasury bond |
-| `kg:MunicipalBond` | A GovernmentBond issued by a local or regional government authority. | A municipal revenue bond |
 | `kg:CorporateBond` | A Bond issued by a corporation. | A corporate fixed-rate or floating-rate note |
-| `kg:SupranationalBond` | A Bond issued by a supranational institution. | A development bank bond |
-| `kg:InflationLinkedBond` | A Bond with principal or interest adjusted using an inflation index. Can also be classified as a SovereignBond or another issuer-based type. | TIPS |
 | `kg:MoneyMarketSecurity` | A negotiable short-term DebtSecurity. | Treasury bill, commercial paper |
-| `kg:TreasuryBill` | A MoneyMarketSecurity issued as a short-term sovereign treasury obligation. | A six-month T-bill |
-| `kg:CommercialPaper` | A MoneyMarketSecurity issued for short-term financing. | A 90-day corporate note |
-| `kg:AssetBackedSecurity` | A DebtSecurity with cash flows supported by a pool of financial assets. | A security backed by auto loans |
-| `kg:MortgageBackedSecurity` | A mortgage-backed type of AssetBackedSecurity. | A security backed by a mortgage pool |
 | `kg:SovereignIssuer` | A LegalEntity acting in the issuance of sovereign debt. | A treasury department |
 | `kg:BondFund` | A Fund with an investment mandate focused on bonds. | A government-bond ETF or corporate-bond mutual fund |
 | `kg:MoneyMarketFund` | A Fund focused on liquid short-term instruments. | A short-term liquidity fund |
-| `kg:BondFuture` | A FuturesContract referencing debt securities. | A government-bond futures contract |
-| `kg:InterestRateFuture` | A FuturesContract directly referencing an interest rate benchmark. | A dated SOFR futures contract |
-| `kg:InterestRateSwap` | A Derivative exchanging interest payment streams. | A fixed-versus-floating rate swap |
-| `kg:CreditDefaultSwap` | A Derivative transferring specified credit-event risk of a reference entity or obligation. | Single-name corporate CDS |
-| `kg:ReferenceIndex` | A specified index or benchmark used in financial terms. | A contractual inflation index or reference rate |
-| `kg:InterestRateBenchmark` | A ReferenceIndex defining a reference interest rate. | SOFR |
-| `kg:InflationIndex` | A ReferenceIndex defining a price or inflation index. | The CPI-U index used in US TIPS terms |
-| `kg:CouponType` | The type of named values identifying a debt security's coupon structure. | FixedCoupon |
-
-A BondFund uses the existing FundShareClass, Listing, FundPortfolio and HoldingLine classes to
-represent share classes, tradable listings and constituent debt holdings. Fund classification
-and exchange trading therefore apply independently. A debt instrument can be held through a fund
-or directly, including instruments traded over the counter. Eligible delivery securities for a
-BondFuture identify a contractual delivery set and have no allocation weight on that relationship.
 
 #### Relationships
 
@@ -156,19 +111,6 @@ BondFuture identify a contractual delivery set and have no allocation weight on 
 | --- | --- | --- |
 | `kg:representsSovereign` | SovereignIssuer → Country | The sovereign country on whose behalf debt is issued. |
 | `kg:denominatedIn` | DebtSecurity → Currency | Currency of contractual principal, independent of the listing quote currency. Optional, at most one. |
-| `kg:guaranteedBy` | DebtSecurity → LegalEntity | A legal entity undertaking an evidenced contractual guarantee. |
-| `kg:couponType` | DebtSecurity → CouponType | The contractual coupon structure when known. Optional, at most one. |
-| `kg:couponBenchmark` | DebtSecurity → ReferenceIndex | Index or benchmark used to determine coupon payments. |
-| `kg:principalIndex` | DebtSecurity → ReferenceIndex | Index used to adjust contractual principal, e.g. inflation-linked principal. |
-| `kg:eligibleDeliverable` | BondFuture → Bond | A particular bond eligible for delivery according to the contract terms. Membership may change and is qualified by evidence and dates. |
-| `kg:settlementBenchmark` | InterestRateFuture → InterestRateBenchmark | Interest rate benchmark used for settlement of the dated futures contract. |
-| `kg:swapReferenceRate` | InterestRateSwap → InterestRateBenchmark | A benchmark referenced by an interest payment stream under the swap. |
-| `kg:creditReferenceEntity` | CreditDefaultSwap → LegalEntity | The legal entity whose credit event is referenced by the contract. |
-| `kg:creditReferenceObligation` | CreditDefaultSwap → DebtSecurity | A particular debt obligation referenced by the contract. |
-
-The general `kg:issuedBy`, `kg:contractOf`, `kg:shareClassOf` and `kg:hasPortfolio` relationships
-also apply to the appropriate fixed-income instruments and funds. The new fixed-income edges
-require accepted qualified assertions like the other factual relationships.
 
 #### Literal properties
 
@@ -176,38 +118,16 @@ require accepted qualified assertions like the other factual relationships.
 | --- | --- | --- | --- |
 | `kg:issueDate` | DebtSecurity | Date | Original issue date, when evidenced. |
 | `kg:maturityDate` | DebtSecurity | Date | Scheduled final maturity under the contract, e.g. January 15, 2035. Optional, including perpetual securities. |
-| `kg:faceAmount` | DebtSecurity | Decimal | Nominal principal per specified security unit in its denomination currency, e.g. 1,000 EUR. Requires denomination when present. |
-| `kg:fixedCouponRatePercent` | DebtSecurity | Decimal | Annual contractual static coupon rate in percentage points, e.g. `3.5` for a 3.5% fixed coupon. A known zero coupon has value `0.0`. |
-| `kg:couponSpreadBasisPoints` | DebtSecurity | Decimal | Signed contractual margin over an applicable benchmark, e.g. `120.0` means 1.20 percentage points above the benchmark. |
-| `kg:couponPaymentsPerYear` | DebtSecurity | Positive integer | Number of scheduled payments in a year for a regular coupon schedule, e.g. `2` for semiannual coupons. |
 
-All contractual terms are optional at the vocabulary's current validation stage. If present,
-maturity must be on or after issue date and a face amount must be positive. A fixed coupon rate,
-when supplied alongside an explicit coupon type, must match a FixedCoupon or ZeroCoupon structure.
-Floating-rate reset observations, market yield and duration are time-dependent quantities outside
-the scope of these static contractual values. Later source work can define dated observations and
-more detailed cash-flow, credit-rating and securitization terms when they are needed.
+A BondFund or MoneyMarketFund uses FundShareClass, Listing, HoldingSnapshot and HoldingLine.
+Debt holdings use `issuedBy` to identify creditor exposure. For a corporate issuer that is
+also a company, use that same organization identity. Contractual dates and denomination are
+optional, and maturity must be on or after issue date when both are supplied.
 
-#### Coupon types
-
-These named individuals of `kg:CouponType` identify the contractual coupon structure.
-
-| Value | Meaning |
-| --- | --- |
-| `kg:FixedCoupon` | A fixed contractual coupon rate. |
-| `kg:FloatingCoupon` | A coupon that adjusts based on the applicable contractual benchmark or formula. |
-| `kg:ZeroCoupon` | Securities with no periodic interest coupon. |
-| `kg:OtherCoupon` | Another or mixed coupon structure, such as a step-up coupon or conditional interest terms. |
-
-Absence of the property indicates unknown coupon structure. OtherCoupon records a known structure
-that falls outside the first three choices. The two cases have different meanings.
-
-The [synthetic fixed-income example](../ttl/examples/synthetic-fixed-income.ttl) demonstrates a 60% sovereign
-bond and 40% floating-rate corporate bond fund snapshot. It also shows an eligible bond for a bond
-future, a settlement benchmark for a rate future, a swap reference rate and a credit-reference
-obligation. These are invented examples to validate the vocabulary for future use. Data-source
-selection and production ingestion for fixed-income instruments will be evaluated separately.
-
+The [synthetic basic fixed-income example](../ttl/examples/synthetic-fixed-income.ttl)
+illustrates a 60/40 government and corporate bond fund. Additional coupon structures,
+guarantees, securitized debt and rate or credit derivatives are in the
+[optional fixed-income vocabulary](extensions.md#fixed-income-contracts).
 
 ## 2. Holdings and weights
 
@@ -219,7 +139,7 @@ row creates a holding line, with its own weight and resolution status.
 
 ```mermaid
 flowchart TD
-    S[Holding snapshot] -->|reportedFor| P[Fund portfolio]
+    S[Holding snapshot] -->|reportedFor| F[Fund]
     A[Holding line A] -->|inSnapshot| S
     B[Holding line C] -->|inSnapshot| S
     A -->|heldInstrument| EA[Alphabet Class A]
@@ -239,7 +159,7 @@ unresolved holdings and the reported total when calculating normalized exposures
 
 | Class | Meaning | Example |
 | --- | --- | --- |
-| `kg:HoldingSnapshot` | A provider's holdings report for a given portfolio or share class, with retrieval and report dates. | A report dated January 30 |
+| `kg:HoldingSnapshot` | A provider's holdings report for a given fund or share class, with retrieval and report dates. | A report dated January 30 |
 | `kg:HoldingLine` | An individual row of the provider's report. It may represent a security, cash, FX or another holding. | Alphabet Class A reported at 3% |
 | `kg:ResolutionStatus` | The type of the named statuses used to indicate whether a holding's canonical instrument identity was established. | Resolved |
 
@@ -247,10 +167,12 @@ unresolved holdings and the reported total when calculating normalized exposures
 
 | Property | From → To | Meaning |
 | --- | --- | --- |
-| `kg:reportedFor` | HoldingSnapshot → FundPortfolio or FundShareClass | The scope actually covered by the provider's report. Required, exactly one. |
+| `kg:reportedFor` | HoldingSnapshot → Fund or FundShareClass | The scope actually covered by the provider's report. Required, exactly one. |
 | `kg:inSnapshot` | HoldingLine → HoldingSnapshot | Connects a row to its report. Required, exactly one. |
 | `kg:heldInstrument` | HoldingLine → FinancialInstrument | The canonical instrument identified for the row. Exactly one on resolved lines. |
 | `kg:resolutionStatus` | HoldingLine → ResolutionStatus | The current outcome of instrument identity resolution. Required, exactly one. |
+| `kg:reportedCountry` | HoldingLine → Country | Optional evidenced mapping of the provider's country classification of the line. |
+| `kg:reportedIndustry` | HoldingLine → Industry | Optional evidenced mapping of the provider's sector or industry label to a particular scheme and version. |
 
 ### Literal properties
 
@@ -271,7 +193,10 @@ unresolved holdings and the reported total when calculating normalized exposures
 
 A missing weight represents unknown data. Signed source weights are retained, and the report date
 must be on or before its scrape date when both are available. Line-level provider fields preserve
-the original observations and can help establish canonical relationships later.
+the original observations. The optional country and industry edges represent the provider's
+classification of the holding line. Company domicile and industry require their own evidence.
+Multiple reports retain their separate weights and scope. The synthetic holdings example also
+shows an older report with 4% Alphabet and another fund with 4% Alphabet.
 
 ### Resolution statuses
 
@@ -293,30 +218,30 @@ available for coverage calculations.
 
 Formal vocabulary in [organizations.ttl](../ttl/organizations.ttl).
 
-Separate legal identity from the economic company used to calculate investment concentration.
-For example, Alphabet's Class A and Class C equity securities refer to one legal issuer, Alphabet
-Inc., and one economic company, Alphabet. An investment fund and an ETC have their own legal
-issuers.
+Alphabet Class A and Class C both point to the same Alphabet Inc. node. It has both Company
+and LegalEntity types, so it can also carry its verified LEI, CIK and domicile. A separate legal
+issuer is useful for instruments where the issuer and underlying exposure differ, including
+an ETC or certain depositary receipts.
 
 ### Node types
 
 | Class | Meaning | Example |
 | --- | --- | --- |
-| `kg:LegalEntity` | A juridical organization that can issue securities, manage funds or participate in accounting relationships. | Alphabet Inc., iShares III plc |
-| `kg:EconomicCompany` | The business or evidenced corporate group that represents economic-company exposure. | Alphabet |
+| `kg:Organization` | A canonical organization identity that can play business and legal roles. | Alphabet Inc. |
+| `kg:LegalEntity` | An organization with a legal identity, identifiable where possible by a legal registry identifier. | Alphabet Inc., iShares III plc |
+| `kg:Company` | A business used as an economic exposure target. | Alphabet Inc. |
 
 ### Relationships
 
 | Property | From → To | Meaning |
 | --- | --- | --- |
 | `kg:issuedBy` | Security → LegalEntity | The legal entity that issues the security. |
-| `kg:managedBy` | Fund → LegalEntity | The organization entrusted with fund management. |
-| `kg:equityIn` | EquitySecurity → EconomicCompany | Links an equity security to the business represented for economic exposure. |
-| `kg:legalEntityOf` | LegalEntity → EconomicCompany | Connects a legal entity to an economic-company grouping, where that grouping is supported by evidence. |
-| `kg:accountingParent` | LegalEntity → LegalEntity | Identifies a direct accounting consolidating parent in the relevant source. |
+| `kg:equityIn` | EquitySecurity → Company | Links an equity security to the business represented for economic exposure. |
 
-Labels and identifiers are documented in [identity and evidence](#8-identity-and-evidence).
-The core organization vocabulary uses them to attach company names, LEIs and CIKs.
+The same organization node can serve both roles. Labels and identifiers are documented in
+[identity and evidence](#8-identity-and-evidence). The
+[corporate structure extension](extensions.md#corporate-structure) covers additional group,
+accounting parent and management relationships.
 
 ## 4. Geography
 
@@ -339,10 +264,10 @@ independent of them.
 | Property | From → To | Meaning |
 | --- | --- | --- |
 | `kg:domiciledIn` | LegalEntity → Country | Legal domicile or incorporation jurisdiction expressed at country level. |
-| `kg:headquarteredIn` | EconomicCompany → Country | Location of the company's headquarters. |
-| `kg:operatesIn` | EconomicCompany → GeographicArea | Evidence of company operations in an area. |
+| `kg:headquarteredIn` | Company → Country | Location of the company's headquarters. |
+| `kg:operatesIn` | Company → GeographicArea | Evidence of company operations in an area. |
 | `kg:hasMemberCountry` | EconomicArea → Country | Membership in the specified economic-area composition. |
-| `kg:revenueGeography` | EconomicCompany → GeographicArea | Identifies an area for which the company reports revenue. |
+| `kg:revenueGeography` | Company → GeographicArea | Identifies an area for which the company reports revenue. |
 
 For example, iShares Physical Metals plc is domiciled in Ireland, which belongs to EA20. This path
 allows a reader to find euro-area indicators as economic context. Quantified revenue exposure would
@@ -368,7 +293,7 @@ node carries its scheme, version and code so the meaning is precise.
 | --- | --- | --- |
 | `kg:classificationScheme` | Industry → ClassificationScheme | Identifies the scheme that defines the industry. Required, exactly one. |
 | `kg:broaderIndustry` | Industry → Industry | Connects a detailed industry to a broader category in the same scheme version. |
-| `kg:classifiedAs` | EconomicCompany → Industry | A sourced industry classification for the economic company. |
+| `kg:classifiedAs` | Company → Industry | A sourced industry classification for the economic company. |
 
 ### Literal properties
 
@@ -459,7 +384,7 @@ flowchart LR
 | `kg:mechanismTarget` | EconomicMechanism → Resource | The subject potentially affected by the mechanism, e.g. financing-dependent businesses. Exactly one IRI. |
 
 The driver and target can refer to an appropriate existing ontology node or other named resource.
-The mechanism node carries the source, description and context; its edges identify the endpoints
+The mechanism node carries the source, description and context. Its edges identify the endpoints
 of the hypothesis.
 
 ### Literal properties
@@ -611,8 +536,9 @@ These properties describe the vocabulary itself.
 
 All factual properties marked `requiresAssertion` are checked by the SHACL relationship and
 assertion shapes. The [FIBO alignment file](../ttl/alignments.ttl) maps the 2026Q3 reference terms for
-FinancialInstrument, Security, Listing, lists, FundPortfolio, FundShareClass, FuturesContract
-and ISIN. Fixed-income alignments additionally cover Bond, GovernmentBond, CorporateBond, MunicipalBond, InflationLinkedBond, CommercialPaper, MortgageBackedSecurity, BondFuture and InterestRateFuture. Those correspondences help maintain compatible terminology and ontology design.
+FinancialInstrument, Security, Listing, lists, FundShareClass, FuturesContract, ISIN, Bond,
+GovernmentBond and CorporateBond. Additional fixed-income alignments are in the
+[extension guide](extensions.md#fixed-income-contracts).
 
 ## 9. Standard RDF, OWL and provenance vocabulary
 
@@ -659,7 +585,8 @@ and property vocabulary.
 - [Instruments and economy](../ttl/examples/instruments-and-economy.ttl) contains the sourced IWDA,
   Alphabet, gold ETC, gold futures, classification, geographical and economic context examples.
 - [Synthetic fixed income](../ttl/examples/synthetic-fixed-income.ttl) illustrates bond terms, issuer
-  relationships, fixed-income fund exposures and rate and credit derivatives.
+  relationships and fixed-income fund exposures. The [optional examples](../ttl/extensions/examples/)
+  add detailed contract terms, derivatives and corporate structure.
 - [Synthetic holdings](../ttl/examples/synthetic-holdings.ttl) illustrates the report and line structure,
   including the 5% Alphabet example, unresolved weight and candidate matches.
 - The [architecture and design overview](../README.md) explains the overall ontology, competency

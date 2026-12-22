@@ -40,14 +40,14 @@ kg:domiciledIn
 
 kg:headquarteredIn
     a owl:ObjectProperty ;
-    rdfs:domain kg:EconomicCompany ;
+    rdfs:domain kg:Company ;
     rdfs:range kg:Country ;
     rdfs:label "headquartered in"@en ;
     kg:requiresAssertion true .
 
 kg:operatesIn
     a owl:ObjectProperty ;
-    rdfs:domain kg:EconomicCompany ;
+    rdfs:domain kg:Company ;
     rdfs:range kg:GeographicArea ;
     rdfs:label "has business operations in"@en ;
     kg:requiresAssertion true .
@@ -61,7 +61,7 @@ kg:hasMemberCountry
 
 kg:revenueGeography
     a owl:ObjectProperty ;
-    rdfs:domain kg:EconomicCompany ;
+    rdfs:domain kg:Company ;
     rdfs:range kg:GeographicArea ;
     rdfs:label "reports revenue in geographic area"@en ;
     kg:requiresAssertion true .

@@ -18,15 +18,11 @@ kg:SupportedRelationshipShape
         kg:onVenue,
         kg:tradingCurrency,
         kg:shareClassOf,
-        kg:hasPortfolio,
         kg:baseCurrency,
         kg:hedgedToCurrency,
         kg:contractOf,
         kg:issuedBy,
-        kg:managedBy,
         kg:equityIn,
-        kg:legalEntityOf,
-        kg:accountingParent,
         kg:domiciledIn,
         kg:headquarteredIn,
         kg:operatesIn,
@@ -43,15 +39,8 @@ kg:SupportedRelationshipShape
         kg:measuresConcept,
         kg:representsSovereign,
         kg:denominatedIn,
-        kg:guaranteedBy,
-        kg:couponType,
-        kg:couponBenchmark,
-        kg:principalIndex,
-        kg:eligibleDeliverable,
-        kg:settlementBenchmark,
-        kg:swapReferenceRate,
-        kg:creditReferenceEntity,
-        kg:creditReferenceObligation ;
+        kg:reportedCountry,
+        kg:reportedIndustry ;
     sh:sparql [
         sh:message "A factual edge requires an accepted, sourced assertion with the same subject, predicate and object." ;
         sh:select """
@@ -337,7 +326,7 @@ kg:ContractMonthShape
     sh:maxCount 1 ;
     sh:datatype xsd:gYearMonth .
 
-# Fixed-income terms (partial data is valid)
+# Basic fixed-income terms (partial data is valid)
 
 kg:DebtSecurityShape
     a sh:NodeShape ;
@@ -346,11 +335,6 @@ kg:DebtSecurityShape
         sh:path kg:denominatedIn ;
         sh:maxCount 1 ;
         sh:class kg:Currency
-    ] ;
-    sh:property [
-        sh:path kg:couponType ;
-        sh:maxCount 1 ;
-        sh:in (kg:FixedCoupon kg:FloatingCoupon kg:ZeroCoupon kg:OtherCoupon)
     ] ;
     sh:property [
         sh:path kg:issueDate ;
@@ -362,27 +346,6 @@ kg:DebtSecurityShape
         sh:maxCount 1 ;
         sh:datatype xsd:date
     ] ;
-    sh:property [
-        sh:path kg:faceAmount ;
-        sh:maxCount 1 ;
-        sh:datatype xsd:decimal ;
-        sh:minExclusive 0
-    ] ;
-    sh:property [
-        sh:path kg:fixedCouponRatePercent ;
-        sh:maxCount 1 ;
-        sh:datatype xsd:decimal
-    ] ;
-    sh:property [
-        sh:path kg:couponSpreadBasisPoints ;
-        sh:maxCount 1 ;
-        sh:datatype xsd:decimal
-    ] ;
-    sh:property [
-        sh:path kg:couponPaymentsPerYear ;
-        sh:maxCount 1 ;
-        sh:datatype xsd:positiveInteger
-    ] ;
     sh:sparql [
         sh:message "Contractual maturity cannot precede issuance." ;
         sh:select """
@@ -390,27 +353,6 @@ kg:DebtSecurityShape
             SELECT $this WHERE {
                 $this kg:issueDate ?issue ; kg:maturityDate ?maturity .
                 FILTER (?maturity < ?issue)
-            }
-        """
-    ] ;
-    sh:sparql [
-        sh:message "A reported nominal principal amount requires its denomination currency." ;
-        sh:select """
-            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
-            SELECT $this WHERE {
-                $this kg:faceAmount ?amount .
-                FILTER NOT EXISTS { $this kg:denominatedIn ?currency }
-            }
-        """
-    ] ;
-    sh:sparql [
-        sh:message "A static fixed coupon rate must be compatible with the specified coupon type." ;
-        sh:select """
-            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
-            SELECT $this WHERE {
-                $this kg:couponType ?type ; kg:fixedCouponRatePercent ?rate .
-                FILTER (?type IN (kg:FloatingCoupon, kg:OtherCoupon) ||
-                        (?type = kg:ZeroCoupon && ?rate != 0))
             }
         """
     ] .
@@ -465,7 +407,7 @@ kg:SnapshotShape
         sh:maxCount 1 ;
         sh:or (
             [
-                sh:class kg:FundPortfolio
+                sh:class kg:Fund
             ]
             [
                 sh:class kg:FundShareClass

@@ -77,10 +77,6 @@ kg:Fund
     rdfs:label "Fund or subfund"@en ;
     rdfs:comment "The investment vehicle or subfund to which share classes belong."@en .
 
-kg:FundPortfolio
-    a owl:Class ;
-    rdfs:label "Fund portfolio"@en .
-
 # Properties
 
 kg:lists
@@ -109,13 +105,6 @@ kg:shareClassOf
     rdfs:domain kg:FundShareClass ;
     rdfs:range kg:Fund ;
     rdfs:label "share class of"@en ;
-    kg:requiresAssertion true .
-
-kg:hasPortfolio
-    a owl:ObjectProperty ;
-    rdfs:domain kg:Fund ;
-    rdfs:range kg:FundPortfolio ;
-    rdfs:label "has portfolio"@en ;
     kg:requiresAssertion true .
 
 kg:baseCurrency

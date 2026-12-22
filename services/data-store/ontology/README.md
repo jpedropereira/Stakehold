@@ -1,203 +1,177 @@
 # Stakehold financial ontology 0.1.0
 
-The vocabulary describes public financial instruments and economic relationships for the data-store
-knowledge graph. Its initial purpose is to support look-through exposures and sourced explanations
-in portfolio and Pedro. The [source audit](docs/source-audit.md) records the evidence available for KG-1
-and the first proposed ingestion slice. This is the initial vocabulary version for owner review.
-The persisted Neo4j model is the separate KG-2 design, which requires schema approval.
+The knowledge graph describes public financial instruments and economic relationships for
+Stakehold's portfolio look-through and Pedro. The core vocabulary is driven by the questions
+below. The [source audit](docs/source-audit.md) records the available evidence and the first
+implementation slice. Version 0.1.0 is the initial vocabulary under review for KG-1. KG-2 will
+translate these concepts into the approved Neo4j storage model.
 
-For an explanation of every node type, relationship, property and status, see the
-[human-readable ontology reference](docs/reference.md).
+## Questions the core answers
+
+| Portfolio question | Graph knowledge |
+| --- | --- |
+| What companies am I exposed to? | Listings, instruments, fund holdings and canonical companies |
+| How concentrated is my portfolio? | Dated constituent weights and company identities |
+| Where do my funds overlap? | Shared instruments and companies across reports |
+| Where and in which industries am I invested? | Sourced company and provider-reported classifications |
+| What commodities am I exposed to? | Commodity underlyings and industry production/use |
+| Which economic developments are relevant? | Geographical indicator series and sourced qualitative mechanisms |
 
 ## Directory layout
 
 ```text
 ontology/
-├── README.md          Overview and links
-├── ttl/               OWL/Turtle vocabulary modules
-│   ├── examples/      Example instance graphs
-│   └── shapes/        SHACL validation shapes
-├── docs/              Human-readable reference and source audit
-└── scripts/           Reproducible research utilities
+├── README.md
+├── ttl/                  Core OWL/Turtle vocabulary modules
+│   ├── examples/         Core example graphs
+│   ├── shapes/           Core SHACL validation shapes
+│   └── extensions/       Optional corporate structure and detailed fixed income
+│       ├── examples/     Extension example graphs
+│       └── shapes/       Extension SHACL validation shapes
+├── docs/                 Human-readable vocabulary and source audit
+└── scripts/              Reproducible research utilities
 ```
 
-## Vocabulary and identity
+The [core reference](docs/reference.md) explains every core term. The
+[extension reference](docs/extensions.md) explains the additional financial terms to use when
+those products or relationships are needed.
 
-The term namespace is `https://github.com/jpedropereira/Stakehold/ontology#`. Module ontology IRIs
-are under `https://github.com/jpedropereira/Stakehold/ontology/`, with immutable version IRIs under
-`/0.1.0/`. Example individuals live in a separate `ontology/example#` namespace. These IRIs are
-identifiers in RDF, with the repository files as the local source of truth.
+## Core vocabulary
 
-| Module | Scope | Dependencies |
-| --- | --- | --- |
-| [Identity](ttl/identity.ttl) | Identifier schemes, name aliases, evidence, qualified assertions, statuses and dates | Core |
-| [Instruments](ttl/instruments.ttl) | Listings, venues, currencies, securities, funds, portfolios, dated futures and futures products | Identity |
-| [Fixed income](ttl/fixed-income.ttl) | Bonds, money-market securities, securitized debt, fixed-income funds, rate and credit derivatives, contractual debt terms and reference indices | Instruments, organizations, geography, identity |
-| [Organizations](ttl/organizations.ttl) | Legal issuers, economic companies, managers and accounting parents | Identity, instruments |
-| [Geography](ttl/geography.ttl) | Countries, statistical areas, domicile, headquarters, operations and revenue geography | Organizations |
-| [Industries](ttl/industries.ttl) | Versioned classification schemes, hierarchy and company assignments | Organizations |
-| [Commodities](ttl/commodities.ttl) | Commodity underlyings, industry production/consumption and economic roles | Instruments, industries |
-| [Holdings](ttl/holdings.ttl) | Published portfolio/share-class snapshots and source lines (including unresolved and non-equity lines) | Instruments, identity |
-| [Macro](ttl/macro.ttl) | Indicator concepts, data-store series identity, geographic scope and qualitative mechanisms | Geography, identity |
-| [Alignments](ttl/alignments.ttl) | Selected FIBO concepts, kept outside the operational definitions | Reviewed local concepts |
-
-Load all ten local Turtle modules together. The modular files use stable shared terms and make
-no network imports. They can be inspected with an OWL-aware editor such as
-[Protégé Desktop](https://protege.stanford.edu/software.php/). Alignments are annotation properties,
-with the FIBO 2026Q3 version fixed in the mapping file. They convey reviewed conceptual overlap
-without importing its formal restrictions into the smaller vocabulary. The source audit explains
-the scope differences. Provenance uses [PROV-O](https://www.w3.org/TR/prov-o/) and qualified
-statements use RDF's subject/predicate/object representation.
-
-Each entity has a stable Stakehold URI at its own grain. Identifier assignments carry a scheme,
-scope and value, e.g. a global ISIN, provider-specific ticker, or LEI. Keep venue, listing currency,
-and applicable dates on the relationship/identity evidence. The same ticker can refer to distinct
-securities across venues, currencies, providers and time. A name alias is deliberately a separate
-kind of resource. Matching names generate candidates for review. FIGI,
-composite FIGI and share-class FIGI remain distinct schemes, and a composite result is evidence
-about a market grouping rather than a verified listing. A legal issuer's LEI and an economic-company
-aggregation target can be related without merging them. No identifier scheme is universally complete.
-
-### Relationship semantics
-
-| Path direction | Meaning |
+| Module | Purpose |
 | --- | --- |
-| Listing → `lists` → FinancialInstrument | The tradable line references the underlying financial instrument |
-| Listing → `onVenue` / `tradingCurrency` → Venue / Currency | Trading context, independent of fund base or hedge currency |
-| FundShareClass → `shareClassOf` → Fund → `hasPortfolio` → FundPortfolio | Fund investment structure, including separate currency and hedge treatment by share class |
-| Security → `issuedBy` → LegalEntity | Legal issuance, including fund and ETC issuers |
-| EquitySecurity → `equityIn` → EconomicCompany | Verified economic-company grouping for equity look-through |
-| LegalEntity → `legalEntityOf` → EconomicCompany | Evidence of economic grouping, not a universal parent inference |
-| LegalEntity → `accountingParent` → LegalEntity | Direct accounting consolidation as evidenced by the source |
-| LegalEntity → `domiciledIn` → Country | Legal domicile, distinct from headquarters, operations and sales geography |
-| EconomicCompany → `classifiedAs` → Industry | Sourced assignment within a particular taxonomy version |
-| Industry → `producesCommodity` / `consumesCommodity` → Commodity | Qualitative industry activity with context |
-| FinancialInstrument → `underlyingCommodity` → Commodity | Contractual underlying or directly referenced commodity exposure |
-| Commodity → `hasEconomicRole` → EconomicRole | Contextual role, such as monetary gold in official reserves |
-| FuturesContract → `contractOf` → FuturesProduct | A dated contract of a product. Continuous price-series symbols identify their provider series |
-| DebtSecurity → `denominatedIn` / `couponType` → Currency / CouponType | Debt principal currency and contractual coupon structure |
-| DebtSecurity → `couponBenchmark` / `principalIndex` → ReferenceIndex | Coupon determination or principal adjustment index |
-| SovereignIssuer → `representsSovereign` → Country | Evidenced sovereign issuer identity |
-| BondFuture → `eligibleDeliverable` → Bond | A bond eligible for delivery under the futures contract terms |
-| InterestRateFuture → `settlementBenchmark` → InterestRateBenchmark | Benchmark referenced for futures settlement |
-| HoldingSnapshot → `reportedFor` → FundPortfolio or FundShareClass | The scope identified by the report |
-| HoldingLine → `inSnapshot` / `heldInstrument` → HoldingSnapshot / FinancialInstrument | One report line and its resolved instrument, when available |
-| MacroIndicatorSeries → `geographicScope` / `measuresConcept` → GeographicArea / IndicatorConcept | Statistical scope and measured concept |
+| [Identity](ttl/identity.ttl) | Scoped identifiers, name aliases, evidence, dates and resolution of claims |
+| [Instruments](ttl/instruments.ttl) | Listings, trading venues, currencies, securities, funds, share classes and futures |
+| [Organizations](ttl/organizations.ttl) | One organization identity with company and legal-entity classifications |
+| [Holdings](ttl/holdings.ttl) | Dated fund or share-class reports, constituent rows and weights |
+| [Industries](ttl/industries.ttl) | Versioned classification schemes and industry assignments |
+| [Geography](ttl/geography.ttl) | Countries, statistical areas, geographical company facts and area membership |
+| [Commodities](ttl/commodities.ttl) | Commodity underlyings, industrial production/use and economic roles |
+| [Macro](ttl/macro.ttl) | Indicator concepts, stored series scope and qualitative economic mechanisms |
+| [Basic fixed income](ttl/fixed-income.ttl) | Bonds, money-market securities and funds, sovereign issuers, denomination and maturity |
+| [Alignments](ttl/alignments.ttl) | Selected conceptual crosswalks to FIBO 2026Q3 |
 
-Every factual object property marked `kg:requiresAssertion true` is represented by a named
-`kg:RelationshipAssertion` referring to the subject, predicate and object. An assertion has one
-status (`Accepted`, `Candidate`, `Disputed`, `Rejected`) and at least one `prov:wasDerivedFrom`
-evidence record. Accepted assertions also expose the corresponding direct edge for traversal.
-Candidate, disputed and rejected claims remain qualified records and supply no factual edge on
-their own. Conflicting sources can have distinct assertion records about the same triple. If
-sources conflict about identity, retain the competing candidates and withhold the accepted
-assignment until reviewed. Use explicit identifiers rather than `owl:sameAs` or a transitive name
-matching rule to join entities.
+Load `ttl/*.ttl` for the core vocabulary, `ttl/shapes/*.ttl` for its validation constraints and
+`ttl/examples/*.ttl` for the examples. The optional modules extend this vocabulary independently.
+The term namespace is `https://github.com/jpedropereira/Stakehold/ontology#` with separate module
+and version IRIs under `ontology/` and `ontology/0.1.0/`. Example instance IRIs use
+`ontology/example#`. Local files are authoritative and the FIBO crosswalks are annotations.
 
-An accepted edge is a convenient view over evidence, not proof of timeless validity. For historical
-questions, select the qualifying assertion records by effective dates and evidence availability.
-A missing date leaves historical applicability unknown. `effectiveFrom` is inclusive and
-`effectiveUntil` exclusive. The evidence records identify a document/API, locator and retrieval date.
-`observationDate` describes the source's observed period when supplied. Further historical version
-selection, contradiction policy and publication semantics belong in KG-2.
-
-A holdings snapshot records the provider's `reportDate` when known, mandatory `scrapeDate`,
-optional `ingestedAt`, and its source. Existing PostgreSQL `etf_holdings.as_of_date` is the **scrape
-date** and maps to `scrapeDate`. The lost report date remains unknown. Each line gets its own
-reference within the snapshot. Its weight is signed decimal percentage points as reported.
-An absent weight represents missing data. Cash, FX and other non-equity lines remain represented.
-Only a `Resolved` line has a `heldInstrument`. Candidate identities of an ambiguous line remain in
-assertions and non-instrument cash can be `NotApplicable`. Portfolio owns normalization and
-weighted exposure calculations using facts owned by data-store.
-
-Macro series reference the existing `(source, indicator_code, region)` identity and its fixed
-provider slice. Values, their revision behavior and time-series calculations stay in the existing
-macro store. Period start, release date and retrieval date differ. A fixed geography such as EA20
-has its own identity independent of EA21, and scope is never inferred from listing currency.
-
-Economic mechanisms are independent evidence-backed `EconomicMechanism` resources with a driver,
-target, natural-language description and conditions. They express conditional interpretation
-without creating direct causal edges, quantified sensitivity, or an arithmetic portfolio weight.
-An industry that uses gold may or may not have exposure material to its financial results.
-
-The fixed-income vocabulary extends `DebtSecurity`, `Fund` and `Derivative` with common debt and
-related product types. Principal denomination, coupon terms, maturity and reference indices describe
-the instrument contract. Missing terms are permitted because perpetual, zero-coupon and other
-securities have different terms and source coverage varies. Debt exposure can be interpreted through
-the existing `issuedBy` and `legalEntityOf` paths, and bond funds use regular holdings snapshots.
-Deliverable bonds in a futures contract are eligibility facts rather than fractional fund holdings.
-Market yield, duration, observed credit ratings and swap payment schedules require dated observations
-or more detailed contract terms in later work. The initial vocabulary includes the extension for
-review and synthetic validation ahead of future fixed-income source ingestion.
-
-## Example graph and competency questions
-
-The [instrument and economy example](ttl/examples/instruments-and-economy.ttl) is a small, cited
-research graph. The [fixed-income example](ttl/examples/synthetic-fixed-income.ttl) illustrates sovereign
-and corporate bond terms, bond-fund holdings and related derivatives using synthetic data.
-The [holdings example](ttl/examples/synthetic-holdings.ttl) uses invented report lines,
-weights and dates created expressly for tests. Each
-example is marked with the nature of its evidence. The examples share a vocabulary and can be
-loaded together for the competency questions below. The precise factual source boundaries are
-recorded in the audit.
+### Which listing refers to the same investment?
 
 ```mermaid
 flowchart LR
-    A[IWDA.AS] -->|lists| S[Fund share class]
-    L[IWDA.L] -->|lists| S
-    S -->|share class of| F[Fund]
-    F -->|has portfolio| P[Fund portfolio]
-    H[Dated snapshot] -->|reported for| P
-    X[Holding line A] -->|in snapshot| H
-    Y[Holding line C] -->|in snapshot| H
-    X -->|held instrument| EA[Alphabet A]
-    Y -->|held instrument| EC[Alphabet C]
-    D[GOOGL listing] -->|lists| EA
-    EA -->|equity in| C[Alphabet company]
-    EC -->|equity in| C
-    EA -->|issued by| I[Alphabet legal issuer]
-    EC -->|issued by| I
-    I -->|domiciled in| US[United States]
-    CPI[US CPI series] -->|geographic scope| US
+    A[IWDA.AS listing, EUR] -->|lists| S[IWDA USD accumulating share class]
+    L[IWDA.L listing, USD] -->|lists| S
+    S -->|shareClassOf| F[MSCI World fund]
 ```
 
-[Offline SPARQL tests](../tests/unit/test_ontology.py) implement the following questions and pin their
-expected answers against the fixture.
+A listing has its venue and trading currency. The share class identifies the security and links
+to its fund. A holdings report references its actual scope using `reportedFor`, either the fund
+or a particular share class. This lets several share classes share a fund's report and also
+supports providers that report at share-class scope.
 
-| Question | Example answer |
-| --- | --- |
-| What listings refer to one share class? | IWDA.AS and IWDA.L each retain their own venue and quote currency |
-| Which equity holdings and direct positions represent one company? | Distinct Alphabet Class A and C securities aggregate to Alphabet with a synthetic fund weight of 5 percentage points |
-| Which legal entity issues the shares? | Both Alphabet securities share one legal issuer with distinct LEI and CIK identifiers |
-| Which investment vehicles reference the same commodity? | The gold ETC and February 2027 gold futures contract reference gold |
-| How are bond fund exposures resolved? | The synthetic bond fund has 60% sovereign and 40% corporate bond weight, linked to the respective issuers |
-| What distinguishes fixed-income contract terms? | The synthetic sovereign bond has a 3.5% fixed coupon and January 2035 maturity. The corporate bond references a floating benchmark |
-| What economic use is evidenced, and with what scope? | Refiners produce gold, electronics manufacturing uses it, and monetary authorities can hold it as reserves |
-| Which series describes a geographical area? | CPIAUCSL describes the US, and the EA20 HICP scope includes Ireland |
-| Which relationships were observed, and from what source? | Amsterdam listing evidence includes its effective listing date. A legacy snapshot has only a scrape date |
-| What remains unresolvable? | An ambiguous 1% synthetic line retains two candidates, 92% remains unresolved, and 2% is cash |
-| How can a mechanism be explained? | The cost-of-capital hypothesis links policy rates to financing-dependent businesses via qualified evidence |
+### How much exposure do I have to a company?
 
-## Validate and extend
+```mermaid
+flowchart TD
+    H[Holdings snapshot] -->|reportedFor| F[MSCI World fund]
+    X[Holding line A, weightPercent 3.0] -->|inSnapshot| H
+    Y[Holding line C, weightPercent 2.0] -->|inSnapshot| H
+    X -->|heldInstrument| EA[Alphabet Class A]
+    Y -->|heldInstrument| EC[Alphabet Class C]
+    D[GOOGL listing] -->|lists| EA
+    EA -->|equityIn| C[Alphabet Inc.]
+    EC -->|equityIn| C
+```
 
-From the workspace root:
+The displayed weights are synthetic. Portfolio adds the 3% and 2% constituent weights to get 5%
+in Alphabet, then applies the user's fund allocation and any direct Alphabet investment. The
+same company identity can be reached through other funds. Alphabet Inc. is a single organization
+with both `Company` and `LegalEntity` types, so it can also carry its verified LEI and CIK.
+`equityIn` expresses the business underlying an equity security, and `issuedBy` expresses legal
+issuance where needed for the question, such as a bond or an ETC. These roles can refer to
+separate organizations when the evidence establishes distinct entities. The optional corporate
+structure vocabulary covers that grouping case.
+
+Snapshots preserve `reportDate` when known, `scrapeDate` and optional `ingestedAt`. Existing
+PostgreSQL `etf_holdings.as_of_date` is the scrape date. Each holding line has a source reference,
+raw source attributes, resolution status, and a signed decimal `weightPercent` when supplied.
+Cash, FX, unidentified constituents and ambiguous candidates remain in the report. An absent
+weight means missing data. Portfolio owns normalization, aggregation and overlap calculations.
+
+### What economic context is relevant?
+
+```mermaid
+flowchart LR
+    AL[Alphabet Inc.] -->|classifiedAs| SIC[SEC SIC industry]
+    AL -->|domiciledIn| US[United States]
+    CPI[US CPI series] -->|geographicScope| US
+```
+
+Provider-reported country and sector belong to the holding observation. Preserve its original
+`reportedLocation` and `reportedSector` and optionally link them to canonical `reportedCountry`
+and `reportedIndustry` when evidenced. Verified company domicile, economic activities and
+industry assignments have their own relations. Classification scheme and version determine
+comparability across providers. Macro series link to the geography they measure and reference
+the existing data-store series `(source, indicator_code, region)`.
+
+```mermaid
+flowchart LR
+    E[Gold ETC] -->|underlyingCommodity| G[Gold]
+    F[Gold futures contract] -->|underlyingCommodity| G
+    P[Precious-metal refining] -->|producesCommodity| G
+    C[Electronics manufacturing] -->|consumesCommodity| G
+    G -->|hasEconomicRole| R[Monetary reserves]
+```
+
+An instrument's commodity exposure can participate in portfolio weights. Industrial-use links
+provide qualitative context with the applicable evidence and conditions. An `EconomicMechanism`
+records a conditional hypothesis, for example interest-rate changes affecting financing-dependent
+businesses. Quantitative sensitivities require evidence and calculations beyond these relationships.
+
+## Identity, dates and evidence
+
+Every source-backed object property marked `kg:requiresAssertion true` is accompanied by a named
+`RelationshipAssertion` with subject, predicate, object, status and at least one evidence record.
+Accepted claims expose a direct edge. Other statuses retain identity candidates, disputes and
+rejected claims for review. Evidence records identify the source, locator and retrieval date,
+and assertions carry effective and observation dates when known. An accepted historical claim is
+qualified by its date bounds. This supports reliable graph reads without guessing historical facts.
+
+Identifiers retain scheme, value and scope. Names alone are candidate evidence. Distinct listing,
+composite and share-class FIGIs preserve their identity grains. LEI and CIK assignments target a
+verified legal identity, which can also be the company's economic exposure node. Preserve partial
+identity coverage explicitly. The source audit found single security candidates covering **96.18%**
+of IWDA's reported equity weight. Verified issuer evidence remains a lower bound of 3.48% of equity
+weight, illustrating the importance of continuing the identity-resolution work.
+
+The core diagrams show the financial relationships used in the questions. The accompanying
+Turtle fixtures include the evidence and qualified assertions that support those relationships.
+
+## Examples and validation
+
+- [Sourced instruments and economy](ttl/examples/instruments-and-economy.ttl) demonstrates IWDA,
+  Alphabet, a gold ETC, a dated gold future, and industry and macro relationships.
+- [Synthetic holdings](ttl/examples/synthetic-holdings.ttl) demonstrates multiple dated reports,
+  overlapping fund exposure, an ambiguous line, unresolved weight and provider classifications.
+- [Synthetic basic fixed income](ttl/examples/synthetic-fixed-income.ttl) demonstrates a 60/40
+  sovereign/corporate bond fund and basic debt terms using invented data.
+- [Optional examples](ttl/extensions/examples/) demonstrate richer fixed-income contracts and
+  genuinely distinct legal issuer and corporate-group identities.
+
+The offline SPARQL tests verify the core competency questions, including the synthetic 14.2%
+Alphabet exposure from 60% invested in IWDA, 30% in a second fund and 10% held directly. SHACL
+checks evidence, valid relationship endpoints, report scope, dates, status and required types.
+The tests also validate each optional extension against the core independently.
 
 ```bash
 uv sync --frozen --all-extras --dev
 uv run --frozen --all-extras pytest services/data-store/tests/unit/test_ontology.py services/data-store/tests/unit/test_ontology_audit.py
 ```
 
-RDFLib parses the local Turtle and runs the SPARQL questions. pySHACL validates the explicitly
-loaded vocabulary and examples with [SHACL](https://www.w3.org/TR/shacl/) using local files. Shapes check required evidence, domain/range, qualified fact promotion,
-identifier grain, snapshot dates and line identity, industry hierarchy, series scope and mechanism
-structure. Invalid fixtures exercise candidate promotion, unsupported or mistyped relationships,
-missing evidence, invalid dates and missing identities. SHACL tests evaluate the finite example
-and ingestion contract, including record-completeness constraints beyond OWL's open-world semantics.
-
-To extend a relationship, propose its competency question and direction, define its local term and
-classes with labels and meaning, mark factual edges as requiring an assertion, update the shapes
-and positive/negative fixture, and identify sources and applicable rights. Review the diff and run
-the tests. Preserve stable term IRIs for unchanged concepts, bump the version and version IRIs for
-a vocabulary release, and document deprecated terms and changed meanings explicitly. The source
-audit is version-specific. The future Neo4j mapping will translate these semantics into storage
-constraints and ingestion validation after owner approval.
+For a new relationship, identify the question it answers, define its meaning and evidence, add
+a positive and negative fixture, and update the reference and validation rules. Maintain stable
+term IRIs for unchanged concepts and version future releases. The approved core is the basis for
+the KG-2 persistence proposal. Optional extensions are available for later use as source coverage
+and portfolio requirements develop.

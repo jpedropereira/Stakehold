@@ -1,0 +1,164 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix ex:   <https://github.com/jpedropereira/Stakehold/ontology/example#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+# Optional synthetic contract terms and derivatives, loaded with the core examples.
+
+ex:ExampleGovernmentBond
+    a kg:SovereignBond ;
+    kg:faceAmount 1000.0 ;
+    kg:fixedCouponRatePercent 3.5 ;
+    kg:couponPaymentsPerYear "2"^^xsd:positiveInteger .
+
+ex:ExampleCorporateBond kg:couponSpreadBasisPoints 120.0 .
+
+ex:ExampleTreasuryBill
+    a kg:TreasuryBill ;
+    rdfs:label "Example zero-coupon treasury bill" ;
+    kg:issueDate "2025-01-15"^^xsd:date ;
+    kg:maturityDate "2025-07-15"^^xsd:date ;
+    kg:fixedCouponRatePercent 0.0 ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleRate
+    a kg:InterestRateBenchmark ;
+    rdfs:label "Example overnight benchmark" .
+
+ex:ExampleBondFuturesProduct
+    a kg:FuturesProduct ;
+    rdfs:label "Example bond futures product" .
+
+ex:ExampleBondFuture
+    a kg:BondFuture ;
+    rdfs:label "Example dated bond future" ;
+    kg:contractMonth "2027-03"^^xsd:gYearMonth ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleRateFuturesProduct
+    a kg:FuturesProduct ;
+    rdfs:label "Example rate futures product" .
+
+ex:ExampleRateFuture
+    a kg:InterestRateFuture ;
+    rdfs:label "Example dated rate-benchmark future" ;
+    kg:contractMonth "2027-03"^^xsd:gYearMonth ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleSwap
+    a kg:InterestRateSwap ;
+    rdfs:label "Example interest rate swap" .
+
+ex:ExampleCreditSwap
+    a kg:CreditDefaultSwap ;
+    rdfs:label "Example credit default swap" .
+
+ex:ExampleGovernmentBond kg:couponType kg:FixedCoupon .
+ex:GovernmentBondCouponAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleGovernmentBond ;
+    rdf:predicate kg:couponType ;
+    rdf:object kg:FixedCoupon ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleCorporateBond kg:couponType kg:FloatingCoupon .
+ex:CorporateBondCouponAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleCorporateBond ;
+    rdf:predicate kg:couponType ;
+    rdf:object kg:FloatingCoupon ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleCorporateBond kg:couponBenchmark ex:ExampleRate .
+ex:CorporateBondBenchmarkAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleCorporateBond ;
+    rdf:predicate kg:couponBenchmark ;
+    rdf:object ex:ExampleRate ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleTreasuryBill kg:issuedBy ex:ExampleSovereignIssuer .
+ex:TreasuryBillIssuerAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleTreasuryBill ;
+    rdf:predicate kg:issuedBy ;
+    rdf:object ex:ExampleSovereignIssuer ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleTreasuryBill kg:couponType kg:ZeroCoupon .
+ex:TreasuryBillCouponAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleTreasuryBill ;
+    rdf:predicate kg:couponType ;
+    rdf:object kg:ZeroCoupon ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleBondFuture kg:contractOf ex:ExampleBondFuturesProduct .
+ex:BondFuturesProductAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleBondFuture ;
+    rdf:predicate kg:contractOf ;
+    rdf:object ex:ExampleBondFuturesProduct ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleBondFuture kg:eligibleDeliverable ex:ExampleGovernmentBond .
+ex:BondFutureDeliverableAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleBondFuture ;
+    rdf:predicate kg:eligibleDeliverable ;
+    rdf:object ex:ExampleGovernmentBond ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleRateFuture kg:contractOf ex:ExampleRateFuturesProduct .
+ex:RateFuturesProductAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleRateFuture ;
+    rdf:predicate kg:contractOf ;
+    rdf:object ex:ExampleRateFuturesProduct ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleRateFuture kg:settlementBenchmark ex:ExampleRate .
+ex:RateFutureBenchmarkAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleRateFuture ;
+    rdf:predicate kg:settlementBenchmark ;
+    rdf:object ex:ExampleRate ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleSwap kg:swapReferenceRate ex:ExampleRate .
+ex:SwapRateAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleSwap ;
+    rdf:predicate kg:swapReferenceRate ;
+    rdf:object ex:ExampleRate ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleCreditSwap kg:creditReferenceEntity ex:ExampleCorporateIssuer .
+ex:CreditEntityAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleCreditSwap ;
+    rdf:predicate kg:creditReferenceEntity ;
+    rdf:object ex:ExampleCorporateIssuer ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .
+
+ex:ExampleCreditSwap kg:creditReferenceObligation ex:ExampleCorporateBond .
+ex:CreditObligationAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleCreditSwap ;
+    rdf:predicate kg:creditReferenceObligation ;
+    rdf:object ex:ExampleCorporateBond ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FixedIncomeFixtureEvidence .

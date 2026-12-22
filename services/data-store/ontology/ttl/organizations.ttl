@@ -13,17 +13,24 @@
 
 # Classes
 
+kg:Organization
+    a owl:Class ;
+    rdfs:label "Organization"@en ;
+    rdfs:comment "A canonical organization identity that can play business and legal roles."@en .
+
 kg:LegalEntity
     a owl:Class ;
+    rdfs:subClassOf kg:Organization ;
     rdfs:label "Legal entity"@en ;
-    rdfs:comment "A juridical organization, identifiable where possible by a legal registry identifier."@en .
+    rdfs:comment "An organization with a legal identity, identifiable where possible by a legal registry identifier."@en .
 
-kg:EconomicCompany
+kg:Company
     a owl:Class ;
-    rdfs:label "Economic company"@en ;
-    rdfs:comment "A business or evidenced corporate group used as a concentration aggregation target."@en .
+    rdfs:subClassOf kg:Organization ;
+    rdfs:label "Company"@en ;
+    rdfs:comment "A business used as an economic exposure target. It can also be the legal entity issuing its securities."@en .
 
-# Properties
+# Relationships
 
 kg:issuedBy
     a owl:ObjectProperty ;
@@ -32,30 +39,9 @@ kg:issuedBy
     rdfs:label "issued by"@en ;
     kg:requiresAssertion true .
 
-kg:managedBy
-    a owl:ObjectProperty ;
-    rdfs:domain kg:Fund ;
-    rdfs:range kg:LegalEntity ;
-    rdfs:label "managed by"@en ;
-    kg:requiresAssertion true .
-
 kg:equityIn
     a owl:ObjectProperty ;
     rdfs:domain kg:EquitySecurity ;
-    rdfs:range kg:EconomicCompany ;
-    rdfs:label "equity in economic company"@en ;
-    kg:requiresAssertion true .
-
-kg:legalEntityOf
-    a owl:ObjectProperty ;
-    rdfs:domain kg:LegalEntity ;
-    rdfs:range kg:EconomicCompany ;
-    rdfs:label "legal entity of economic company"@en ;
-    kg:requiresAssertion true .
-
-kg:accountingParent
-    a owl:ObjectProperty ;
-    rdfs:domain kg:LegalEntity ;
-    rdfs:range kg:LegalEntity ;
-    rdfs:label "direct accounting consolidating parent"@en ;
+    rdfs:range kg:Company ;
+    rdfs:label "equity in company"@en ;
     kg:requiresAssertion true .

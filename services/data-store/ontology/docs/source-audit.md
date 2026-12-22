@@ -46,8 +46,9 @@ venue. The form also describes ticker history, demonstrating why ticker aliases 
 | Class A | `US02079K3059` | `BBG009S39JY5` | `5493006MHB84DD0ZWV18` |
 | Class C | `US02079K1079` | `BBG009S3NB21` | `5493006MHB84DD0ZWV18` |
 
-The issuer's legal identity is verified by the ISIN-to-LEI mappings and its filing. A separately
-modeled economic company lets portfolio sum distinct securities' exposures. SEC SIC 7370 is a
+The issuer's legal identity is verified by the ISIN-to-LEI mappings and its filing. A single
+Alphabet Inc. organization has both Company and LegalEntity types, allowing portfolio to sum
+distinct securities' exposures and retain verified legal identifiers. SEC SIC 7370 is a
 registrant-level classification from [EDGAR](https://www.sec.gov/edgar/browse/?CIK=CIK0001652044),
 with scope specific to the SEC SIC scheme and the registrant.
 
@@ -219,9 +220,9 @@ requirements enter Stakehold's validation contract.
 | --- | --- |
 | FinancialInstrument, Security, FuturesContract | FIBO FinancialInstruments `FinancialInstrument`, `Security`, `Future` share the core instrument/contract distinction. Commodity futures are a specific future under FIBO CommoditiesContracts. |
 | Listing, lists | FIBO SecuritiesListings `Listing`, `lists` provide explicit venue context and FIBO's richer legal and offering semantics. |
-| FundPortfolio, FundShareClass | FIBO CollectiveInvestmentVehicles `FundPortfolio`, `FundShareClassUnit` provide a conceptual crosswalk to Stakehold's class identity. |
+| FundShareClass | FIBO CollectiveInvestmentVehicles `FundShareClassUnit` provides a conceptual crosswalk to Stakehold's class identity. Its FundPortfolio concept was also reviewed. Stakehold reports reference the fund or share class directly. |
 | ISIN scheme | FIBO SecuritiesIdentification `InternationalSecuritiesIdentificationNumber` is a conceptual alignment of the scheme to an identifier class. |
-| LegalEntity, EconomicCompany | FIBO financial-instrument `Issuer` is a role, whereas Stakehold's `issuedBy` points to the underlying legal party. Economic-company aggregation is a separate application concept. Avoid equivalence of the role or entity. |
+| Organization, LegalEntity, Company | FIBO financial-instrument `Issuer` is a role. Stakehold's `issuedBy` points to the underlying legal party, while `equityIn` points to the business for exposure aggregation. One organization can fill both roles. |
 | Evidence, snapshots, classification, economic mechanisms | Use local vocabulary and PROV-O. Evidence date qualification and provider-specific resolution gaps are specific to this application. No need to import the FIBO dependency tree. |
 
 ## Terms and use boundaries
@@ -250,13 +251,16 @@ the approved graph, subject to source terms and the existing agent consent and d
 
 ## Recommended first implementation slice
 
-1. KG-2 maps the ontology and qualified assertions to Neo4j labels, relations, constraints and
+1. KG-2 maps the core ontology and qualified assertions to Neo4j labels, relations, constraints and
    validity rules. Agree canonical IDs, scoped identifiers, conflict handling and snapshot
-   publication with the owner before database implementation.
+   publication with the owner before database implementation. Optional extensions can be mapped
+   as product coverage and analytical requirements develop.
 2. KG-4 starts with sourced IWDA Amsterdam/London share-class equivalence and named legal issuer,
-   Alphabet equity classes/issuer (independent LEI and CIK) and the gold ETC legal structure. Keep
+   Alphabet equity classes pointing to one company with verified LEI and CIK, and the gold ETC
+   legal structure. Keep
    unknown LEIs and ambiguous candidates. An industry assignment is specific to its scheme version.
-3. KG-5 adds IWDA snapshot records, preserving provider report and retrieval dates separately.
+3. KG-5 adds IWDA snapshot records scoped directly to the fund or share class, preserving provider
+   report and retrieval dates separately. Preserve provider classifications on the holding lines.
    The 96.18% unique-candidate equity-weight result suggests broad potential, but production
    auto-acceptance requires validation and issuer reconciliation. Report both security and issuer
    coverage with unresolved holdings explicit and issuer identity based on evidence.
@@ -273,9 +277,9 @@ qualified relationships and conservative resolution, accepting partial coverage 
 
 ## Fixed-income vocabulary extension — 21 December 2026
 
-The initial version under review includes additional fixed-income concepts so future securities
-and portfolios can use the same graph identities. This addition is a vocabulary extension with
-synthetic fixtures. The measured IWDA audit and its source coverage remain specific to the equity
+The draft core includes basic bonds, money-market securities, fixed-income funds, sovereign
+issuers and common debt terms. Detailed contract terms, specialized securities and derivatives
+are available in an optional module. Both have synthetic fixtures. The measured IWDA audit and its source coverage remain specific to the equity
 snapshot. The following references establish the conceptual distinctions for later fixed-income
 source investigation.
 
@@ -304,8 +308,10 @@ source investigation.
 
 Selected FIBO mappings have been extended after checking the matching classes in the 2026Q3
 release of Bonds, TradedShortTermDebt, MortgageBackedSecurities and FuturesAndForwards. Use the
-[fixed-income module](../ttl/fixed-income.ttl) and the [synthetic example](../ttl/examples/synthetic-fixed-income.ttl)
-for the initial contract semantics. A future ingestion task must test source-level bond identifiers,
+[core fixed-income module](../ttl/fixed-income.ttl) and its
+[synthetic example](../ttl/examples/synthetic-fixed-income.ttl) for common instrument semantics.
+The [optional fixed-income module](../ttl/extensions/fixed-income.ttl) and its
+[extended example](../ttl/extensions/examples/synthetic-fixed-income.ttl) cover richer contract terms. A future ingestion task must test source-level bond identifiers,
 terms, dates, currency, structured debt and issuer mapping coverage and establish applicable data
 rights. No additional licensed datasets or live instrument observations were retrieved for this
 extension.

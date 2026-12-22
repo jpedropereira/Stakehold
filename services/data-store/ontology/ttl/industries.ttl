@@ -51,7 +51,7 @@ kg:broaderIndustry
 
 kg:classifiedAs
     a owl:ObjectProperty ;
-    rdfs:domain kg:EconomicCompany ;
+    rdfs:domain kg:Company ;
     rdfs:range kg:Industry ;
     rdfs:label "classified as"@en ;
     kg:requiresAssertion true .

@@ -147,21 +147,13 @@ ex:WorldFund
     a kg:Fund ;
     rdfs:label "iShares Core MSCI World subfund" .
 
-ex:WorldFundPortfolio
-    a kg:FundPortfolio ;
-    rdfs:label "MSCI World fund portfolio" .
-
 ex:WorldFundIssuer
     a kg:LegalEntity ;
     rdfs:label "iShares III plc" .
 
-ex:AlphabetIssuer
-    a kg:LegalEntity ;
-    rdfs:label "Alphabet Inc., legal issuer" .
-
 ex:Alphabet
-    a kg:EconomicCompany ;
-    rdfs:label "Alphabet, economic company" .
+    a kg:Company, kg:LegalEntity ;
+    rdfs:label "Alphabet Inc." .
 
 ex:AlphabetClassA
     a kg:EquitySecurity ;
@@ -349,15 +341,6 @@ ex:IwdaClassFund
     kg:assertionStatus kg:Accepted ;
     prov:wasDerivedFrom ex:IwdaProductEvidence .
 
-ex:WorldFund kg:hasPortfolio ex:WorldFundPortfolio .
-ex:IwdaPortfolio
-    a kg:RelationshipAssertion ;
-    rdf:subject ex:WorldFund ;
-    rdf:predicate kg:hasPortfolio ;
-    rdf:object ex:WorldFundPortfolio ;
-    kg:assertionStatus kg:Accepted ;
-    prov:wasDerivedFrom ex:IwdaProductEvidence .
-
 ex:WorldFund kg:baseCurrency ex:USD .
 ex:IwdaBase
     a kg:RelationshipAssertion ;
@@ -376,24 +359,6 @@ ex:IwdaIssuer
     kg:assertionStatus kg:Accepted ;
     prov:wasDerivedFrom ex:IwdaProductEvidence .
 
-ex:AlphabetClassA kg:issuedBy ex:AlphabetIssuer .
-ex:AlphabetALegal
-    a kg:RelationshipAssertion ;
-    rdf:subject ex:AlphabetClassA ;
-    rdf:predicate kg:issuedBy ;
-    rdf:object ex:AlphabetIssuer ;
-    kg:assertionStatus kg:Accepted ;
-    prov:wasDerivedFrom ex:AlphabetEvidence, ex:GleifEvidence .
-
-ex:AlphabetClassC kg:issuedBy ex:AlphabetIssuer .
-ex:AlphabetCLegal
-    a kg:RelationshipAssertion ;
-    rdf:subject ex:AlphabetClassC ;
-    rdf:predicate kg:issuedBy ;
-    rdf:object ex:AlphabetIssuer ;
-    kg:assertionStatus kg:Accepted ;
-    prov:wasDerivedFrom ex:AlphabetEvidence, ex:GleifEvidence .
-
 ex:AlphabetClassA kg:equityIn ex:Alphabet .
 ex:AlphabetAEquity
     a kg:RelationshipAssertion ;
@@ -401,7 +366,7 @@ ex:AlphabetAEquity
     rdf:predicate kg:equityIn ;
     rdf:object ex:Alphabet ;
     kg:assertionStatus kg:Accepted ;
-    prov:wasDerivedFrom ex:AlphabetEvidence .
+    prov:wasDerivedFrom ex:AlphabetEvidence, ex:GleifEvidence .
 
 ex:AlphabetClassC kg:equityIn ex:Alphabet .
 ex:AlphabetCEquity
@@ -410,21 +375,12 @@ ex:AlphabetCEquity
     rdf:predicate kg:equityIn ;
     rdf:object ex:Alphabet ;
     kg:assertionStatus kg:Accepted ;
-    prov:wasDerivedFrom ex:AlphabetEvidence .
+    prov:wasDerivedFrom ex:AlphabetEvidence, ex:GleifEvidence .
 
-ex:AlphabetIssuer kg:legalEntityOf ex:Alphabet .
-ex:AlphabetCompany
-    a kg:RelationshipAssertion ;
-    rdf:subject ex:AlphabetIssuer ;
-    rdf:predicate kg:legalEntityOf ;
-    rdf:object ex:Alphabet ;
-    kg:assertionStatus kg:Accepted ;
-    prov:wasDerivedFrom ex:AlphabetEvidence .
-
-ex:AlphabetIssuer kg:domiciledIn ex:UnitedStates .
+ex:Alphabet kg:domiciledIn ex:UnitedStates .
 ex:AlphabetDomicile
     a kg:RelationshipAssertion ;
-    rdf:subject ex:AlphabetIssuer ;
+    rdf:subject ex:Alphabet ;
     rdf:predicate kg:domiciledIn ;
     rdf:object ex:UnitedStates ;
     kg:assertionStatus kg:Accepted ;
@@ -697,12 +653,12 @@ ex:AlphabetLei
     kg:identifierValue "5493006MHB84DD0ZWV18" ;
     kg:identifierScope "global" .
 
-ex:AlphabetLei kg:identifies ex:AlphabetIssuer .
+ex:AlphabetLei kg:identifies ex:Alphabet .
 ex:AlphabetLeiAssignment
     a kg:RelationshipAssertion ;
     rdf:subject ex:AlphabetLei ;
     rdf:predicate kg:identifies ;
-    rdf:object ex:AlphabetIssuer ;
+    rdf:object ex:Alphabet ;
     kg:assertionStatus kg:Accepted ;
     prov:wasDerivedFrom ex:GleifEvidence .
 
@@ -712,12 +668,12 @@ ex:AlphabetCik
     kg:identifierValue "0001652044" ;
     kg:identifierScope "SEC" .
 
-ex:AlphabetCik kg:identifies ex:AlphabetIssuer .
+ex:AlphabetCik kg:identifies ex:Alphabet .
 ex:AlphabetCikAssignment
     a kg:RelationshipAssertion ;
     rdf:subject ex:AlphabetCik ;
     rdf:predicate kg:identifies ;
-    rdf:object ex:AlphabetIssuer ;
+    rdf:object ex:Alphabet ;
     kg:assertionStatus kg:Accepted ;
     prov:wasDerivedFrom ex:AlphabetEvidence .
 
@@ -781,7 +737,7 @@ ex:GoogListing
     kg:onVenue ex:Nasdaq ;
     kg:tradingCurrency ex:USD .
 
-ex:AlphabetName kg:aliasOf ex:AlphabetIssuer .
+ex:AlphabetName kg:aliasOf ex:Alphabet .
 ex:GooglLists
     a kg:RelationshipAssertion ;
     rdf:subject ex:GooglListing ;
@@ -834,7 +790,7 @@ ex:AlphabetNameAssertion
     a kg:RelationshipAssertion ;
     rdf:subject ex:AlphabetName ;
     rdf:predicate kg:aliasOf ;
-    rdf:object ex:AlphabetIssuer ;
+    rdf:object ex:Alphabet ;
     kg:assertionStatus kg:Accepted ;
     prov:wasDerivedFrom ex:AlphabetEvidence .
 
