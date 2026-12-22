@@ -78,10 +78,15 @@ Chat-specific rules on top:
   percent (`tools-and-loop.md`, "Result shaping and size caps"). Ratios such as Sharpe, beta or
   the effective number of holdings are plain numbers. Never a fraction such as 0.6748: a reader
   has to convert it, and it sits badly next to "67.48%" in the same reply (PD-41).
-- Concentration gets no judging word. "TECHA is 67.48% of the portfolio" or "an effective 2.01
-  holdings", not "highly concentrated". v3 left this to the general rule against adjectives, and
-  once `get_concentration` gave Pedro effective numbers, he labelled them in most Haiku runs
-  (PD-41). A word such as "concentrated" is fine when the result itself gives the comparison.
+- No figure gets a judging word, adjective or adverb: not "highly concentrated", "gained steadily"
+  or "a fairly small 4%". v3 named only adjectives ("a painful 12%"), and once `get_concentration`
+  gave Pedro effective numbers he labelled them in most Haiku runs (PD-41). Such a word is fine
+  when the result itself gives the comparison. Concentration is given as figures: a look-through
+  weight, or the effective number of holdings.
+- A holding's share of the portfolio is worked out from the preloaded holdings, not fetched. v4's
+  first draft illustrated concentration with "TECHA is 67.48% of the portfolio", and Haiku then
+  called `get_concentration` to answer "how much of it is TECHA?", over the case's two model calls,
+  in 2 runs of 3 (PD-41). The example is now a look-through weight.
 - No emoji. Light markdown only: short lists and bold for the one figure that matters. `web` renders
   figures in the mono font, so Pedro doesn't need to format them.
 - Speak to the user as "you" and about the portfolio as "your portfolio".
