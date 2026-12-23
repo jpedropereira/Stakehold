@@ -43,7 +43,7 @@ def test_the_example_reads_euro_area_hicp_from_the_ecoicop2_dataset():
     current = by_code[("eurostat", "prc_hicp_minr", "EA")]
     assert current.enabled is True
     assert current.source_code == "prc_hicp_minr"
-    assert current.filters == {"geo": ["EA20"], "unit": ["RCH_A"], "coicop18": ["TOTAL"]}
+    assert current.filters == {"geo": ["EA21"], "unit": ["RCH_A"], "coicop18": ["TOTAL"]}
     assert (current.indicator_type, current.frequency, current.measure) == (
         "inflation",
         "monthly",
@@ -53,6 +53,20 @@ def test_the_example_reads_euro_area_hicp_from_the_ecoicop2_dataset():
     frozen = by_code[("eurostat", "prc_hicp_manr", "EA")]
     assert frozen.enabled is False
     assert frozen.filters == {"geo": ["EA20"], "unit": ["RCH_A"], "coicop": ["CP00"]}
+
+
+def test_every_enabled_euro_area_example_series_reads_ea21():
+    """EA is our alias for Eurostat's EA21 aggregate (Bulgaria joined on 1 January 2026). Only the
+    disabled prc_hicp_manr keeps EA20, the slice its stored history came from."""
+    catalogue = load_macro_series(
+        Path(__file__).resolve().parents[3] / "config/macro_series.yaml.example"
+    )
+    euro_area = [s for s in catalogue if s.source == "eurostat" and s.region == "EA"]
+    assert {s.indicator_code: (s.enabled, s.filters["geo"]) for s in euro_area} == {
+        "prc_hicp_minr": (True, ["EA21"]),
+        "namq_10_gdp": (True, ["EA21"]),
+        "prc_hicp_manr": (False, ["EA20"]),
+    }
 
 
 @pytest.mark.parametrize("measure", ["yoy_pct", "level_pct"])

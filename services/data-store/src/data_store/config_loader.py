@@ -32,6 +32,12 @@ _MACRO_CATEGORIES = {
     "yield",
 }
 _MACRO_FREQUENCIES = {"monthly", "quarterly"}
+# EA is our stable region code for Eurostat's fixed-composition euro-area aggregate. Since Bulgaria
+# joined on 1 January 2026 that is EA21: une_rt_m publishes nothing else, and ei_bssi_m_r2 froze
+# EA20 at December 2025. A disabled entry may keep EA20, the slice its stored history came from
+# (prc_hicp_manr has no EA21); it is never fetched, so it can't go stale. See docs/schema.md.
+_EURO_AREA_GEO = "EA21"
+_EURO_AREA_DISABLED_GEOS = ("EA20", "EA21")
 # `fund` is a mutual fund: priced like an ETF, but yfinance reports it as its own type.
 VALID_ASSET_TYPES = {"equity", "etf", "commodity", "crypto", "etc", "fund"}
 _CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$")
@@ -282,11 +288,7 @@ def load_macro_series(path: Path) -> list[MacroSeriesConfig]:
         if entry["source"] == "fred" and filters:
             raise ConfigError(f"{context}: FRED series do not support filters")
         if entry["source"] == "eurostat":
-            expected_geo = "EA20" if entry["region"] == "EA" else entry["region"]
-            if filters.get("geo") != [expected_geo]:
-                raise ConfigError(
-                    f"{context}: filters.geo must be [{expected_geo}] for region {entry['region']}"
-                )
+            _check_eurostat_geo(context, entry["region"], filters, entry.get("enabled", True))
 
         config = MacroSeriesConfig(**entry)
         identity = (config.source, config.indicator_code, config.region)
@@ -314,6 +316,23 @@ def load_ticker_resolution(path: Path) -> TickerResolution:
         exchange_suffixes=_parse_exchange_suffixes(data, path),
         ticker_overrides=_parse_ticker_overrides(data),
     )
+
+
+def _check_eurostat_geo(context: str, region: str, filters: dict, enabled: bool) -> None:
+    """A Eurostat series' geo filter must be its region's code: EA21 for EA, or EA20 too when
+    the entry is disabled."""
+    if region != "EA":
+        allowed = (region,)
+    elif enabled:
+        allowed = (_EURO_AREA_GEO,)
+    else:
+        allowed = _EURO_AREA_DISABLED_GEOS
+    if filters.get("geo") not in [[geo] for geo in allowed]:
+        expected = " or ".join(f"[{geo}]" for geo in allowed)
+        qualifier = " (a disabled entry)" if region == "EA" and not enabled else ""
+        raise ConfigError(
+            f"{context}: filters.geo must be {expected} for region {region}{qualifier}"
+        )
 
 
 def _read_yaml_mapping(path: Path) -> dict:

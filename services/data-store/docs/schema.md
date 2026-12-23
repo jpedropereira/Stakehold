@@ -537,7 +537,7 @@ derived counterpart, one series per raw series, each labelled with its `measure`
 |---------------------|-----------------|-------|
 | `source`            | `VARCHAR(20)`   | Part of PK. `'fred'` / `'eurostat'`. |
 | `indicator_code`    | `VARCHAR(50)`   | Part of PK. Stable series identifier declared in the catalogue, e.g. `CPIAUCSL`, `GDPC1`, `prc_hicp_minr`. Distinct filtered slices of a dataset use distinct identifiers. |
-| `region`            | `VARCHAR(10)`   | Part of PK. `'US'` (the configured FRED region), `'EA'` (our own alias for Eurostat's euro-area aggregate geo code, currently `EA20`), or a country's Eurostat geo code (`'DE'`, `'FR'`, ... — not always the ISO2 code; Greece is `'EL'`). |
+| `region`            | `VARCHAR(10)`   | Part of PK. `'US'` (the configured FRED region), `'EA'` (our own alias for Eurostat's euro-area aggregate geo code, `EA21` since Bulgaria joined on 1 January 2026; see below), or a country's Eurostat geo code (`'DE'`, `'FR'`, ... — not always the ISO2 code; Greece is `'EL'`). |
 | `observation_date`  | `DATE`          | Part of PK. Period-start convention (month start / quarter start) for both sources. |
 | `indicator_type`    | `VARCHAR(20)`   | Not part of PK — descriptive, like `raw_market_data.asset_type`. Categories include `'inflation'`, `'growth'`, `'labour'`, `'sentiment'`, `'expectations'`, `'policy_rate'` and `'yield'`. Names the *concept* the series feeds, not the shape of this row's `value` — `GDPC1` is tagged `'growth'` even though the stored value is a level, not a rate; `unit` is what tells a reader that. |
 | `frequency`         | `VARCHAR(10)`   | `'monthly'` / `'quarterly'`. |
@@ -568,6 +568,24 @@ An existing stored series identity represents a fixed provider series and filter
 A changed provider code or filter definition requires a new `indicator_code`. Preserve the old
 catalogue entry with `enabled: false` to retain its calculated history. Upserts under the old
 identity would otherwise preserve older observations outside the new series' coverage.
+The one exception is a new slice that restates every date the old one had: one re-ingest then
+overwrites every stored row, so nothing of the old slice survives.
+
+**`EA` means `EA21`.** Bulgaria joined the euro on 1 January 2026, and Eurostat is moving its
+fixed-composition euro-area aggregate from `EA20` to `EA21`. `une_rt_m` publishes only `EA21`,
+and `ei_bssi_m_r2` froze `EA20` at December 2025, so an `EA20` series can fail or stop updating
+without an error. The loader therefore requires `geo: [EA21]` for an enabled `EA` series. A
+disabled one may keep `EA20`, the slice its stored history came from: `prc_hicp_manr` has no
+`EA21` slice, and a disabled entry is never fetched, so it can't go stale.
+
+`prc_hicp_minr` and `namq_10_gdp` kept their `indicator_code`s through the switch, under the
+exception above. For both, `EA21` covers exactly the dates `EA20` did (from 2000-12 and
+1996-Q1). Against `EA20` it is identical in 278 of 312 months for headline HICP, 283 of 312 for
+core HICP and 114 of 123 quarters for GDP, and never more than 0.1 point apart (one rounding
+step at Eurostat's one decimal). The integration test
+`test_moving_a_series_from_ea20_to_ea21_under_its_code_leaves_no_ea20_rows` pins the overwrite.
+`EA21` is preferred to Eurostat's changing-composition `EA` because a long-run chart should
+cover one set of countries throughout.
 
 **Loading strategy: true upsert** (`INSERT ... ON CONFLICT (source, indicator_code, region,
 observation_date) DO UPDATE`), same rationale as `raw_market_data`: FRED and Eurostat both

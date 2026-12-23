@@ -248,8 +248,8 @@ lets a third provider share it.
 `config_loader.load_macro_series` validates the catalogue before either macro job opens a
 database connection. Entries select the provider, source code, stored indicator code, region,
 category, frequency, raw unit, filters, an optional enabled flag and calculation treatment.
-Eurostat's geo filter must match the configured region (the aggregate region EA maps to EA20),
-preventing a mismatched geo selection from being stored under another region. The stored indicator code
+Eurostat's geo filter must match the configured region (the aggregate region EA maps to EA21,
+or EA20 too for a disabled entry; see `schema.md`), preventing a mismatched geo selection from being stored under another region. The stored indicator code
 can differ from the provider's dataset code, allowing multiple filtered series from one
 Eurostat dataset to coexist under the existing database key.
 
