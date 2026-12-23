@@ -31,6 +31,7 @@ from agent.tools.shaping import (
     left_out_of_mix,
     no_priced_holdings,
     not_included,
+    percent,
     section_failure,
 )
 from pydantic import BaseModel, ConfigDict, Field
@@ -51,6 +52,23 @@ _FIGURES = (
 )
 _RELATIVE = ("beta", "correlation", "tracking_error", "information_ratio")
 _HOLDING_COLUMNS = ("ticker", "weight", "volatility", "mcr", "pcr", "corr_with_portfolio")
+# What portfolio sends as fractions, sent in percent (shaping.UNITS). The rest are ratios: Sharpe,
+# Sortino, Calmar, beta, the correlations, the information and diversification ratios.
+_PERCENT_FIGURES = frozenset(
+    {
+        "cumulative_return",
+        "cagr",
+        "volatility",
+        "downside_deviation",
+        "max_drawdown",
+        "var_95",
+        "cvar_95",
+        "var_99",
+        "cvar_99",
+        "tracking_error",
+    }
+)
+_PERCENT_HOLDING_COLUMNS = frozenset({"weight", "volatility", "mcr", "pcr"})
 # Each section's own deadline. The runner cancels a tool past LoopPolicy.tool_timeout_seconds
 # (20 s) and the tool then returns nothing, while a request to portfolio may take up to 25 s
 # (settings.http_timeout_seconds). So a stalled section gives up first, with 5 s left to return
@@ -203,7 +221,7 @@ def _ex_ante(
             "limited_by": list(window.limited_by),
         },
         "rf_available": ante.rf_available,
-        "volatility": _optional_figure(ante.sigma_p),
+        "volatility": _optional_figure(ante.sigma_p, in_percent=True),
         "diversification_ratio": _optional_figure(ante.diversification_ratio),
         "effective_n": ante.effective_n,
         "constant_weight": _series(ante.constant_weight),
@@ -222,7 +240,13 @@ def _holding_rows(ante: ExAnteRisk | None) -> list[list[Any]]:
         return []
     # Heaviest first, so the lightest are the ones the cap drops.
     holdings = sorted(ante.holdings, key=lambda h: (-h.weight, h.ticker))
-    return [[getattr(h, c) for c in _HOLDING_COLUMNS] for h in holdings]
+    return [
+        [
+            percent(getattr(h, c)) if c in _PERCENT_HOLDING_COLUMNS else getattr(h, c)
+            for c in _HOLDING_COLUMNS
+        ]
+        for h in holdings
+    ]
 
 
 def _window(w: ExPostWindow) -> dict[str, Any]:
@@ -232,13 +256,19 @@ def _window(w: ExPostWindow) -> dict[str, Any]:
         "end": jsonable(w.end),
         "covered": w.covered,
         **_series(w),
-        "relative": {name: _figure(getattr(w.relative, name)) for name in _RELATIVE},
+        "relative": {
+            name: _figure(getattr(w.relative, name), in_percent=name in _PERCENT_FIGURES)
+            for name in _RELATIVE
+        },
     }
 
 
 def _series(s: SeriesRisk) -> dict[str, Any]:
     return {
-        "figures": {name: _figure(getattr(s, name)) for name in _FIGURES},
+        "figures": {
+            name: _figure(getattr(s, name), in_percent=name in _PERCENT_FIGURES)
+            for name in _FIGURES
+        },
         "drawdown": {
             "peak_date": jsonable(s.peak_date),
             "trough_date": jsonable(s.trough_date),
@@ -248,17 +278,23 @@ def _series(s: SeriesRisk) -> dict[str, Any]:
     }
 
 
-def _optional_figure(f: RiskFigure | None) -> dict[str, Any] | None:
-    return None if f is None else _figure(f)
+def _optional_figure(f: RiskFigure | None, *, in_percent: bool = False) -> dict[str, Any] | None:
+    return None if f is None else _figure(f, in_percent=in_percent)
 
 
-def _figure(f: RiskFigure) -> dict[str, Any]:
+def _figure(f: RiskFigure, *, in_percent: bool) -> dict[str, Any]:
     # Only what Pedro needs to describe the figure: empty flags and absent reasons are left out.
-    figure: dict[str, Any] = {"value": f.value, "n_obs": f.n_obs}
+    # A standard error is in its figure's unit, so it's scaled with it.
+    scale = percent if in_percent else _as_sent
+    figure: dict[str, Any] = {"value": scale(f.value), "n_obs": f.n_obs}
     if f.flags:
         figure["flags"] = list(f.flags)
     if f.reason is not None:
         figure["reason"] = f.reason
     if f.standard_error is not None:
-        figure["standard_error"] = f.standard_error
+        figure["standard_error"] = scale(f.standard_error)
     return figure
+
+
+def _as_sent(value: float | None) -> float | None:
+    return value

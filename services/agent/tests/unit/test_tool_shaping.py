@@ -6,6 +6,7 @@ from agent.tools.base import labelled_content
 from agent.tools.limits import RESULT_CAP_BYTES, serialized_size
 from agent.tools.shaping import (
     REMOVED_TEXT,
+    UNITS,
     AssetKindCode,
     AssetStatusCode,
     BucketKindCode,
@@ -18,6 +19,7 @@ from agent.tools.shaping import (
     fit,
     jsonable,
     note_code,
+    percent,
 )
 
 
@@ -32,6 +34,44 @@ from agent.tools.shaping import (
 )
 def test_a_decimal_is_given_in_plain_notation_at_its_precision(value, expected):
     assert jsonable(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (Decimal("0.6748"), "67.48"),
+        # The figure PD-41 saw misread as "2.4%".
+        (Decimal("0.0024"), "0.24"),
+        (Decimal("0.0500"), "5.00"),
+        (Decimal("-0.123456789012"), "-12.3456789012"),
+        (Decimal("1"), "100"),
+        (Decimal("0E-8"), "0.000000"),
+    ],
+)
+def test_a_decimal_fraction_is_given_in_percent_at_its_precision(value, expected):
+    assert percent(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(0.3127, 31.27), (0.0123456789, 1.23456789), (-0.07, -7.0), (0.12, 12.0)],
+)
+def test_a_float_fraction_is_given_in_percent_without_float_noise(value, expected):
+    # 0.0123456789 * 100 is 1.2345678900000001 in floats; the shown digits must not grow.
+    assert percent(value) == expected
+
+
+def test_a_missing_figure_stays_missing():
+    assert percent(None) is None
+
+
+def test_the_units_note_says_figures_are_in_percent_and_ratios_are_plain():
+    assert UNITS["money"] == "EUR"
+    assert "percent" in UNITS["percent"]
+    assert "67.48 is 67.48%" in UNITS["percent"]
+    for ratio in ("sharpe", "sortino", "beta", "effective_n", "herfindahl", "twr_growth"):
+        assert ratio in UNITS["plain"]
+    assert "fraction" not in str(UNITS)
 
 
 def _rows_of(size: int):

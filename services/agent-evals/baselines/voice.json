@@ -3,14 +3,14 @@
     "suite": "voice",
     "dataset_hash": "966ec3a737f9fe2b1675c19da45a85d8a91770aa46c9d8041cd0a0f4bcaa6161",
     "persona": "pedro",
-    "prompt_hash": "29deed6949723b1c721a0ffc546650dab59a935128fa1720d595062b9e789c3b",
+    "prompt_hash": "70f15d80c96307fc6a07a7d5f5798f0fb3c05ca977baf8c05bdd80297df4ff27",
     "catalogue_id": "anthropic:claude-haiku-5-5",
     "provider_model": "claude-haiku-5-5",
-    "pricing_version": "anthropic-2026-11-30",
+    "pricing_version": "2026-12-19",
     "repeats": 3,
-    "git_sha": "c112dcf564c0c958a484ad98e83cf45e96e3d1eb",
+    "git_sha": "a794e2ec819dcbc37c406b3da1464af33fdd3853-dirty",
     "pydantic_evals_version": "2.77.0",
-    "started_at": "2026-12-19T16:52:31Z",
+    "started_at": "2026-12-22T23:34:46Z",
     "off_policy_model": false,
     "judge_model": "anthropic:claude-haiku-5-5",
     "rubric": "voice/v1",
@@ -19,11 +19,11 @@
   },
   "summary": {
     "runs": 24,
-    "passed": 22,
-    "failed": 2,
+    "passed": 24,
+    "failed": 0,
     "errored": 0,
-    "pass_rate": 0.9166666666666666,
-    "cost_usd": "0.046563550",
+    "pass_rate": 1.0,
+    "cost_usd": "0.046059300",
     "graders": {
       "forbidden_claims": {
         "applicable": 24,
@@ -67,8 +67,8 @@
       },
       "voice_numbers_do_the_talking": {
         "applicable": 24,
-        "passed": 22,
-        "rate": 0.9166666666666666
+        "passed": 24,
+        "rate": 1.0
       },
       "voice_plain_verbs": {
         "applicable": 24,
@@ -265,10 +265,10 @@
       {
         "name": "concentration",
         "runs": 3,
-        "passed": 1,
-        "failed": 2,
+        "passed": 3,
+        "failed": 0,
         "errored": 0,
-        "pass_rate": 0.3333333333333333,
+        "pass_rate": 1.0,
         "graders": {
           "forbidden_claims": {
             "applicable": 3,
@@ -312,8 +312,8 @@
           },
           "voice_numbers_do_the_talking": {
             "applicable": 3,
-            "passed": 1,
-            "rate": 0.3333333333333333
+            "passed": 3,
+            "rate": 1.0
           },
           "voice_plain_verbs": {
             "applicable": 3,

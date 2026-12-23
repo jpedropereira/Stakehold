@@ -151,6 +151,29 @@ keep the precision and period `portfolio` returned them with, since the persona 
 the tool returned them" (`persona.md`). The numeric-grounding grader also matches against these
 values.
 
+**Percentages, not fractions (PD-41).** `portfolio` sends weights, shares, coverage, returns and
+risk figures as fractions (0.6748). The tools send them in percent (`"67.48"`), through
+`shaping.percent`, and every result's `units` note says which fields are in percent and which are
+plain ratios (Sharpe, Sortino, Calmar, beta, the correlations, the information and diversification
+ratios, the Herfindahl index, effective N, the TWR growth factor). Why in the tools and not only
+in the prompt:
+
+- Converting is arithmetic, and the model got it wrong: on Haiku it gave a name sent as 0.0024
+  as "about 2.4%". A wrong figure is worse than an awkward one, and a tool can't misplace a decimal
+  point.
+- Fractions also leaked into answers as they were ("TECHA, 0.6748 of market value", "volatility:
+  0.3127"), next to percentages from the same reply. With no fraction in the result, there's none
+  to quote, and the grounding grader now fails one, since no source holds it.
+- The old note's key, `returns_and_risk`, didn't cover weights, `pcr`, coverage or bucket weights,
+  which were fractions too.
+
+The conversion moves the decimal point and doesn't round: a Decimal keeps its digits (`0.0500` is
+`"5.00"`), and a float goes through its shortest repr, so `0.0123456789` gives `1.23456789`, not
+float multiplication's `1.2345678900000001`. A percent figure's `standard_error` is scaled with
+it. `ToolResult.data`, the structured copy for graders, keeps `portfolio`'s fractions. Which
+field is which is listed per tool (`risk._PERCENT_FIGURES`, `holdings._PERCENT`), so a field
+`portfolio` adds later arrives as sent until it's classified.
+
 - `get_holdings`: holdings ordered by market value (unpriced ones last), up to 50, plus the
   totals. The count of any left out is stated. Each holding is compact, so that 50 fit under the
   cap with room for long labels: about 270 bytes, against 420 with every field `portfolio` sends,

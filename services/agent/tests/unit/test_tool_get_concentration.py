@@ -50,13 +50,15 @@ async def test_dimensions_are_a_list_with_their_heaviest_buckets(payloads, tool_
     assert sector["key"] == "sector"
     assert sector["label"] == "Sector"
     assert sector["buckets"] == [
-        {"label": "Information Technology", "weight": "0.2500"},
-        {"label": "Financials", "weight": "0.1500"},
+        {"label": "Information Technology", "weight": "25.00"},
+        {"label": "Financials", "weight": "15.00"},
     ]
     assert sector["other"] is None
+    # Shares in percent at portfolio's precision; the Herfindahl index and the effective number
+    # are not shares, so they stay as sent.
     assert sector["concentration"] == {
-        "top_shares": {"1": "0.0480", "5": "0.1630", "10": "0.2410"},
-        "known_share": "0.9900",
+        "top_shares": {"1": "4.80", "5": "16.30", "10": "24.10"},
+        "known_share": "99.00",
         "herfindahl": "0.0121",
         "effective_n": "82.6",
         "reason": None,
@@ -92,7 +94,7 @@ async def test_a_bucket_that_is_not_a_providers_label_says_what_it_is(payloads, 
     result, _ = await run(payloads, tool_ctx, look_through=look)
 
     assert result.content["dimensions"][0]["buckets"] == [
-        {"label": "unmapped: GLDX", "weight": "0.1000", "kind": "unmapped"}
+        {"label": "unmapped: GLDX", "weight": "10.00", "kind": "unmapped"}
     ]
 
 
@@ -104,8 +106,8 @@ async def test_past_ten_buckets_the_rest_are_one_other_total(payloads, tool_ctx)
 
     (country,) = result.content["dimensions"]
     assert [b["label"] for b in country["buckets"]] == [f"Country {chr(65 + i)}" for i in range(10)]
-    # 0.0400 + 0.0400 + 0.0300 + 0.0300: the four left out.
-    assert country["other"] == {"n_buckets": 4, "weight": "0.1400"}
+    # 0.0400 + 0.0400 + 0.0300 + 0.0300: the four left out, in percent.
+    assert country["other"] == {"n_buckets": 4, "weight": "14.00"}
 
 
 async def test_the_heaviest_names_come_with_their_location_and_sources(payloads, tool_ctx):
@@ -116,7 +118,7 @@ async def test_the_heaviest_names_come_with_their_location_and_sources(payloads,
         {
             "issuer": "APPLE INC",
             "location": "United States",
-            "weight": "0.0480",
+            "weight": "4.80",
             "sources": ["VWCE.DE"],
         }
     ]
@@ -148,8 +150,8 @@ async def test_holdings_are_split_by_whether_they_are_in_the_denominator(payload
     )
 
     assert result.content["holdings"] == {
-        "included": [{"ticker": "VWCE.DE", "kind": "look_through", "weight": "0.7000"}],
-        "included_unmapped": [{"ticker": "OPAQ.DE", "weight": "0.3000", "note": "no_snapshot"}],
+        "included": [{"ticker": "VWCE.DE", "kind": "look_through", "weight": "70.00"}],
+        "included_unmapped": [{"ticker": "OPAQ.DE", "weight": "30.00", "note": "no_snapshot"}],
         "left_out_by_look_through": [{"ticker": "ZZZ", "code": "not_tracked"}],
         "left_out_of_mix": [{"ticker": "ZZFUND", "code": "unpriced"}],
     }
@@ -202,13 +204,13 @@ async def test_an_issuer_held_directly_and_through_a_fund_lists_both_sources(pay
     result, _ = await run(payloads, tool_ctx, look_through=look)
 
     assert result.content["names"]["top"][0]["sources"] == ["AAPL", "VWCE.DE"]
-    assert result.content["names"]["top"][0]["weight"] == "0.2100"
+    assert result.content["names"]["top"][0]["weight"] == "21.00"
 
 
-async def test_coverage_is_passed_on(payloads, tool_ctx):
+async def test_coverage_is_given_in_percent(payloads, tool_ctx):
     result, _ = await run(payloads, tool_ctx)
 
-    assert result.content["coverage"]["look_through"] == "0.7000"
+    assert result.content["coverage"]["look_through"] == "70.00"
 
 
 async def test_provider_text_is_listed_as_untrusted(payloads, tool_ctx):

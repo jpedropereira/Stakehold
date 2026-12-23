@@ -147,9 +147,10 @@ async def test_the_return_table_is_columns_and_rows_mix_first(payloads, tool_ctx
 
     table = result.content["returns"]
     assert table["columns"] == ["ticker", "weight", *PERIODS]
-    assert table["rows"][0] == [None, "1", *["0.0500"] * 7]
-    assert table["rows"][1] == ["VWCE.DE", "0.7", *["0.0500"] * 7]
-    assert table["rows"][2] == ["AGGH.L", "0.3", *["0.0500"] * 5, None, "0.1200"]
+    # Weights and returns in percent, at portfolio's precision: 0.0500 is "5.00".
+    assert table["rows"][0] == [None, "100", *["5.00"] * 7]
+    assert table["rows"][1] == ["VWCE.DE", "70", *["5.00"] * 7]
+    assert table["rows"][2] == ["AGGH.L", "30", *["5.00"] * 5, None, "12.00"]
     assert table["omitted"] == 0
     assert result.content["end_date"] == "2026-11-27"
 

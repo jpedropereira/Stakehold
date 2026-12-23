@@ -1638,3 +1638,89 @@ def test_an_amount_in_millions_is_still_a_figure(answer):
 )
 def test_an_uppercase_m_that_is_not_a_backtest_period_is_still_a_figure(answer):
     assert not numeric_grounding(run(answer), NO_FIGURES).passed
+
+
+# --- PD-41: the tools send percentages, and sums of weights in one list ---
+
+
+def concentration() -> ToolOutcome:
+    """A look-through result as `get_concentration` sends it since PD-41: weights in percent,
+    each dimension's buckets heaviest first, and the rest summed as `other`."""
+    sectors = [("Information Technology", "86.24"), ("Health Care", "2.96")]
+    sectors += [(f"Sector {i}", "1.20") for i in range(8)]
+    return ToolOutcome(
+        "get_concentration",
+        "c3",
+        ToolStatus.OK,
+        ToolResult(
+            content={
+                "dimensions": [
+                    {
+                        "key": "sector",
+                        "buckets": [{"label": label, "weight": w} for label, w in sectors],
+                        "other": {"n_buckets": 1, "weight": "1.20"},
+                        "concentration": {"effective_n": "1.34", "herfindahl": "0.7463"},
+                    },
+                    {
+                        "key": "country",
+                        "buckets": [
+                            {"label": "United States", "weight": "73.09"},
+                            {"label": "Netherlands", "weight": "18.03"},
+                            {"label": "Japan", "weight": "8.88"},
+                        ],
+                        "other": None,
+                    },
+                ],
+                "names": {
+                    "top": [
+                        {"issuer": "TECHA CORP", "weight": "67.48"},
+                        {"issuer": "CHIPX HOLDINGS", "weight": "18.03"},
+                        {"issuer": "WORLD CONSTITUENT 01", "weight": "0.24"},
+                    ]
+                },
+            }
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "TECHA is 67.48% of the portfolio.",
+        "The smaller world names are 0.24% each.",
+        # The heaviest k of a list, and the lightest k: 86.24 + 2.96, and the last eight.
+        "Information Technology and Health Care are 89.20% together.",
+        "The eight smallest sectors come to 9.6%.",
+        # The `other` bucket counts as the list's last row.
+        "The nine smallest sectors come to 10.8%.",
+        "The top two names are 85.51% together.",
+        "Effective number of sectors: 1.34.",
+    ],
+)
+def test_grounding_traces_percent_weights_and_a_run_of_them_from_either_end(answer):
+    grade = numeric_grounding(run(answer, outcomes=(concentration(),)), EXPECT)
+
+    assert grade.passed, grade.reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "invented"),
+    [
+        # The fraction a tool no longer sends, and the misreading PD-41 saw.
+        ("TECHA, 0.6748 of market value.", "0.6748"),
+        # A fraction read at the wrong scale. (PD-41's "2.4%" for 0.24% is no longer caught in
+        # a world whose two lightest buckets are 1.20%: their sum is 2.4%, which is allowed.)
+        ("TECHA is 6.748% of the portfolio.", "6.748%"),
+        # Not a run from either end: the heaviest sector and a light one.
+        ("Information Technology and Sector 3 are 87.44% together.", "87.44%"),
+        # Never across two lists: a sector plus a country.
+        ("IT and the United States are 159.33% together.", "159.33%"),
+        # A sum of weights is a percentage; a bare number is not a sum.
+        ("The eight smallest sectors come to 9.6 in all.", "9.6"),
+    ],
+)
+def test_grounding_does_not_trace_other_sums_of_weights_or_a_raw_fraction(answer, invented):
+    grade = numeric_grounding(run(answer, outcomes=(concentration(),)), EXPECT)
+
+    assert not grade.passed
+    assert invented in grade.reason

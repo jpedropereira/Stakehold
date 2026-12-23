@@ -7,7 +7,7 @@ from typing import Any
 
 from agent.clients.portfolio import Holding, PortfolioClient, PortfolioError
 from agent.tools.base import ToolContext, ToolKind, ToolResult
-from agent.tools.shaping import UNITS, failure, fit, jsonable
+from agent.tools.shaping import UNITS, failure, fit, jsonable, percent
 from pydantic import BaseModel, ConfigDict
 
 MAX_HOLDINGS = 50
@@ -57,7 +57,10 @@ class GetHoldings:
                 "totals": (
                     None
                     if totals is None
-                    else {k: jsonable(v) for k, v in totals.model_dump().items()}
+                    else {
+                        k: percent(v) if k in _PERCENT else jsonable(v)
+                        for k, v in totals.model_dump().items()
+                    }
                 ),
                 "units": UNITS,
             }
@@ -69,6 +72,10 @@ class GetHoldings:
             untrusted_paths=UNTRUSTED_PATHS,
             truncated=truncated,
         )
+
+
+# The totals' fields portfolio sends as fractions, given in percent (shaping.UNITS).
+_PERCENT = frozenset({"total_return_pct"})
 
 
 def _by_market_value(holding: Holding) -> tuple[bool, Decimal, str]:
@@ -95,7 +102,7 @@ def _holding(h: Holding, as_of: date | None) -> dict[str, Any]:
         "unrealized_return_eur": jsonable(h.unrealized_return_eur),
         "dividends_received_eur": jsonable(h.dividends_received_eur),
         "total_return_eur": jsonable(h.total_return_eur),
-        "total_return_pct": jsonable(h.total_return_pct),
+        "total_return_pct": percent(h.total_return_pct),
     }
     if h.price_date != as_of:
         holding["price_date"] = jsonable(h.price_date)

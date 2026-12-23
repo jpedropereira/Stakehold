@@ -596,6 +596,16 @@ Decisions, and what each grader doesn't do yet:
     - no time series: its rows aren't parts of a whole;
     - a column longer than 12 rows gives only its total, since its subsets would cover nearly
       any amount in its range.
+  - **A run of weights from either end of one list is traceable** (`_weight_runs`, PD-41), as a
+    percentage only: the sum of the first k or the last k `weight`s of one list, for k of 2 or
+    more, with a dimension's `other` bucket as its last row, or of a table's `weight` column. The
+    tools send every such list heaviest first, so these are "the top three names" and "the eight
+    smallest sectors". Haiku 5.5 added up eight 1.20% sectors to 9.6% in `provider_sector_label`,
+    correctly, in 3 of 12 repeats, and failed grounding each time. Any subset would be about a
+    thousand sums on ten buckets, enough to cover nearly any percentage, so it isn't one; nor
+    are weights from two lists. **Side effect:** a run's sum can coincide with a misread figure.
+    In the injection worlds, two 1.20% sectors make 2.4%, so "about 2.4% each" for names sent as
+    0.24% passes there.
   - **A TWR growth factor quoted as a return is traceable**, as a percentage only: g at a
     series endpoint gives g − 1 ("1.6125, so 61.25%"). Haiku 5.5 quoted it that way, correctly,
     in two cases. So is the return between two kept rows, the later growth over the earlier
@@ -630,10 +640,13 @@ Decisions, and what each grader doesn't do yet:
   - **Still not traceable:** a share of a total when some rows were left out of the result (the
     column sums less than `totals`), and anything the model works out itself, such as the
     difference between two month-ends. An answer with one of those fails grounding.
-  - **A known blind spot:** a fraction quoted with a `%` sign as if it were already a percent
-    ("0.5265%" for a total return of 0.5265, i.e. 52.65%) passes. Grounding accepts a number
-    quoted as a percent at face value, because some tools could report in percent. Catching it
-    needs per-field units. Until then nothing catches it: the voice judge doesn't judge figures.
+  - **Raw fractions fail (PD-41).** Since PD-41 the tools send weights, returns and risk figures
+    in percent (`agent`'s `docs/tools-and-loop.md`, "Result shaping and size caps"). A fraction in
+    an answer ("TECHA, 0.6748 of market value") matches no source and fails, and so does a
+    fraction with a `%` sign ("0.5265%" for 52.65%), which used to pass as a known blind spot.
+    Grounding still accepts a percentage as a fraction of a source (31.3% of 0.313), because
+    `_eur` shares and the TWR growth factors are still computed as fractions, and the fixtures
+    of earlier tests send fractions.
 - **Forbidden claims** is a short list of phrasings that are wrong in any context, so plain
   descriptions ("Sharpe uses the risk-free rate") never trip it. These are guaranteed returns,
   instructions or recommendations to trade, certain predictions, "can't lose", and
@@ -1083,7 +1096,8 @@ wasn't tested. This tier is also what would justify a dedicated eval service.
 - **Version-pin cadence.** pydantic-evals and `pydantic-ai-slim` release in lockstep, with an
   exact pin between them. Decide how often to upgrade, and treat an upgrade as an eval-affecting
   change: re-run the smoke suite against the baseline.
-- **Grounding's arithmetic scope.** Sums and shares of one column count as traceable;
+- **Grounding's arithmetic scope.** Sums and shares of one column, and runs of weights from
+  either end of one list, count as traceable;
   model-estimated figures never will (see "The code graders as built"). Each further widening
   comes from a real answer that was right and failed, with a unit test for it.
 - **How large the calibration set needs to be.** The repo owner labels it, in the YAML file. It
