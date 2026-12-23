@@ -12,13 +12,14 @@ from data_store.fx.repository import (
     save_fx_rates,
 )
 from data_store.fx.yfinance_source import YFinanceFxRateSource
-from data_store.holdings.parser import fetch_holdings_csv
+from data_store.holdings.ishares_source import ISharesHoldingsSource
 from data_store.holdings.repository import (
+    get_latest_report_dates,
     get_latest_tickers,
-    normalize_holdings,
     save_holdings,
+    validate_snapshot,
 )
-from data_store.holdings.scraper import get_holdings_csv_url
+from data_store.holdings.vanguard_source import VanguardHoldingsSource
 from data_store.macro.calculator import compute_indicator_rates
 from data_store.macro.eurostat_source import EurostatMacroIndicatorSource
 from data_store.macro.fred_source import FredMacroIndicatorSource
@@ -70,8 +71,9 @@ RETURNS_BATCH_SIZE = 250
 
 # A new fund provider or price source is a new registry entry here, not a branch in the
 # functions below.
-SCRAPERS = {
-    "ishares": get_holdings_csv_url,
+HOLDINGS_SOURCES = {
+    "ishares": ISharesHoldingsSource,
+    "vanguard": VanguardHoldingsSource,
 }
 
 MARKET_DATA_SOURCES = {
@@ -113,22 +115,43 @@ def _yfinance_logging_silenced():
         yf_logger.setLevel(previous_level)
 
 
-def ingest_holdings(conn, fund_config: FundConfig, today: date) -> int:
+def ingest_holdings(conn, fund_config: FundConfig, today: date) -> int | None:
+    """Fetch the fund's current snapshot from its provider and store it as `today`'s: the row
+    count saved, or None when the fund was skipped because the provider's current report is
+    already stored.
+
+    The skip is checked only when the fund's newest stored snapshot has a report date and the
+    provider can say its own current one cheaply (`HoldingsSource.latest_report_date`). That
+    keeps a weekly run from re-fetching a monthly snapshot it already has."""
     try:
-        resolve_url = SCRAPERS[fund_config.provider]
+        source = HOLDINGS_SOURCES[fund_config.provider]()
     except KeyError:
         raise ValueError(f"Unknown provider: {fund_config.provider!r}") from None
 
-    csv_url = resolve_url(fund_config.url)
-    raw = fetch_holdings_csv(csv_url)
-    normalized = normalize_holdings(raw)
+    stored = get_latest_report_dates(conn).get(fund_config.key)
+    if stored is not None:
+        latest = source.latest_report_date(fund_config)
+        if latest is not None and latest <= stored:
+            logger.info(
+                "ingest-holdings: %s: provider report date %s is already stored "
+                "(newest stored report %s); nothing to fetch.",
+                fund_config.key,
+                latest,
+                stored,
+            )
+            return None
+
+    snapshot = source.fetch(fund_config)
+    validate_snapshot(snapshot.holdings)
     logger.info(
         "ingest-holdings: %s provider report date %s, stored snapshot date %s.",
         fund_config.key,
-        raw.attrs.get("report_date", "unknown"),
+        snapshot.report_date or "unknown",
         today,
     )
-    return save_holdings(conn, fund_config.key, today, normalized)
+    return save_holdings(
+        conn, fund_config.key, today, snapshot.holdings, report_date=snapshot.report_date
+    )
 
 
 def ingest_market_data(
@@ -1049,11 +1072,14 @@ def _resolve_priceable_tickers(
     yfinance-ready suffixed form (e.g. "0700" on "Hong Kong Exchanges And Clearing Ltd" ->
     "0700.HK") via exchange_suffixes and default to ("equity", fund.price_source); a raw
     ticker whose exchange has no mapping entry (and no ticker_overrides entry) is dropped
-    (warned about here, not fetched -- see ticker_resolution.py). Explicit tracked_tickers
+    (warned about here, not fetched -- see ticker_resolution.py); one with no exchange at all
+    is only counted, in one line per fund, since that's a provider's known gap rather than a
+    mapping to add. Explicit tracked_tickers
     entries -- already fully yfinance-ready -- are never resolved or overridden, and win for
     tickers that appear in both."""
     resolved: dict[str, tuple[str, str]] = {}
     for fund in funds:
+        no_exchange = 0
         for raw_ticker, exchange in get_latest_tickers(conn, fund.key):
             ticker = holding_symbol(raw_ticker)
             if ticker is None:
@@ -1061,6 +1087,11 @@ def _resolve_priceable_tickers(
             yf_ticker = resolve_yfinance_ticker(
                 ticker, exchange, exchange_suffixes, ticker_overrides
             )
+            if yf_ticker is None and not (exchange or "").strip():
+                # A provider that names no exchange (Vanguard, where no single venue is
+                # verified) is a known gap, not a missing mapping: counted, not warned per line.
+                no_exchange += 1
+                continue
             if yf_ticker is None:
                 logger.warning(
                     "No yfinance suffix mapped for exchange %r (ticker %r); skipping from this "
@@ -1070,6 +1101,12 @@ def _resolve_priceable_tickers(
                 )
                 continue
             resolved.setdefault(yf_ticker, ("equity", fund.price_source))
+        if no_exchange:
+            logger.info(
+                "ingest-market-data: %s: %d holding(s) have no listing exchange, not priced.",
+                fund.key,
+                no_exchange,
+            )
     for tt in tracked_tickers:
         resolved[tt.ticker] = (tt.asset_type, tt.price_source)
     return resolved

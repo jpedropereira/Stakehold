@@ -43,9 +43,11 @@ def line(ticker, name, asset_class, exchange, weight, *, currency="USD", sector=
 
 
 class FakeHoldingsRepo:
-    def __init__(self, snapshots=None):
-        """`snapshots` maps fund_key to (as_of_date, rows)."""
+    def __init__(self, snapshots=None, report_dates=None):
+        """`snapshots` maps fund_key to (as_of_date, rows); `report_dates` maps fund_key to its
+        newest snapshot's report date (None when a fund's snapshot has none)."""
         self.snapshots = snapshots or {}
+        self.report_dates = {key: None for key in self.snapshots} | (report_dates or {})
 
     def get_latest_snapshot(self, conn, fund_key):
         return self.snapshots.get(fund_key)
@@ -53,13 +55,18 @@ class FakeHoldingsRepo:
     def get_latest_as_of_dates(self, conn):
         return {key: as_of for key, (as_of, _) in self.snapshots.items()}
 
+    def get_latest_report_dates(self, conn):
+        return dict(self.report_dates)
+
 
 @pytest.fixture
 def holdings(monkeypatch):
     import data_store.read_flows as read_flows
 
-    def install(snapshots):
-        monkeypatch.setattr(read_flows, "holdings_repository", FakeHoldingsRepo(snapshots))
+    def install(snapshots, report_dates=None):
+        monkeypatch.setattr(
+            read_flows, "holdings_repository", FakeHoldingsRepo(snapshots, report_dates)
+        )
 
     return install
 
@@ -78,6 +85,7 @@ def test_lists_every_configured_fund_with_its_ticker_and_latest_snapshot(holding
                 "ticker": "IWDA.AS",
                 "enabled": True,
                 "latest_as_of_date": date(2026, 8, 30),
+                "latest_report_date": None,
             },
             # Disabled and never scraped: still listed, so a caller can say why it has nothing.
             {
@@ -86,9 +94,34 @@ def test_lists_every_configured_fund_with_its_ticker_and_latest_snapshot(holding
                 "ticker": None,
                 "enabled": False,
                 "latest_as_of_date": None,
+                "latest_report_date": None,
             },
         ]
     }
+
+
+def test_the_fund_list_gives_each_snapshots_provider_report_date(holdings):
+    # How fresh a snapshot is: the scrape date says when it was fetched, the report date which
+    # month-end it describes (Vanguard publishes monthly, weeks after the date it reports).
+    holdings({"vwce": (date(2026, 12, 22), [])}, report_dates={"vwce": date(2026, 11, 30)})
+
+    [fund] = etf_holdings_funds(None, [make_fund("vwce", ticker="VWCE.DE")])["funds"]
+
+    assert (fund["latest_as_of_date"], fund["latest_report_date"]) == (
+        date(2026, 12, 22),
+        date(2026, 11, 30),
+    )
+
+
+def test_the_latest_snapshot_carries_its_report_date(holdings):
+    holdings(
+        {"vwce": (date(2026, 12, 22), [line("AAPL", "Apple Inc", "Equity", "NASDAQ", "5")])},
+        report_dates={"vwce": date(2026, 11, 30)},
+    )
+
+    result = latest_etf_holdings(None, [make_fund("vwce")], "vwce", RESOLUTION)
+
+    assert (result["as_of_date"], result["report_date"]) == (date(2026, 12, 22), date(2026, 11, 30))
 
 
 def test_fund_list_logs_its_counts(holdings, caplog):

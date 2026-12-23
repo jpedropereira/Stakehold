@@ -728,6 +728,8 @@ def test_etf_holdings_endpoints_serve_the_latest_snapshot_end_to_end(holdings_ap
                 "ticker": "TESTIWDA.AS",
                 "enabled": True,
                 "latest_as_of_date": "2026-02-01",
+                # Saved without one, as a provider that gives none would be.
+                "latest_report_date": None,
             }
         ]
     }
@@ -747,24 +749,26 @@ def test_etf_holdings_endpoint_404s_for_a_configured_fund_never_scraped(holdings
 
 
 def test_new_funds_ingest_through_job_and_serve_latest_snapshot(monkeypatch, tmp_path):
-    from data_store import jobs, pipeline
+    from data_store import jobs
     from data_store.config_loader import load_funds
+    from data_store.holdings import ishares_source
     from data_store.holdings.parser import parse_holdings_csv
 
     example = Path(__file__).parents[2] / "config/etfs.yaml.example"
     funds = load_funds(example)
-    assert {fund.ticker for fund in funds} == {"EMIM.AS", "IUSN.DE"}
+    assert {fund.ticker for fund in funds} == {"EMIM.AS", "IUSN.DE", "VWCE.DE"}
     # Use isolated synthetic keys to exercise both public mappings without altering other tests.
-    data = (
-        example.read_text()
-        .replace("ishares_msci_em_imi", FUND + "_em")
-        .replace("ishares_msci_world_small_cap", FUND + "_small")
+    # The Vanguard example (the last entry) has its own test, below; here it would reach the
+    # real API.
+    ishares_only = example.read_text().split("  - key: vanguard_")[0]
+    data = ishares_only.replace("ishares_msci_em_imi", FUND + "_em").replace(
+        "ishares_msci_world_small_cap", FUND + "_small"
     )
     config = tmp_path / "etfs.yaml"
     config.write_text(data)
     monkeypatch.setenv("DATA_STORE_CONFIG_PATH", str(config))
     monkeypatch.setenv("INTERNAL_API_SECRET", "integration-test-secret")
-    monkeypatch.setattr(pipeline, "SCRAPERS", {"ishares": lambda url: url})
+    monkeypatch.setattr(ishares_source, "get_holdings_csv_url", lambda url: url)
     header = (
         'Fund Holdings as of,"18/Dec/2026"\n\n'
         "Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Notional Value,"
@@ -783,7 +787,7 @@ def test_new_funds_ingest_through_job_and_serve_latest_snapshot(monkeypatch, tmp
         "-,Cash,,Cash,1,1,1,1,1,, -,USD\n"
     )
     monkeypatch.setattr(
-        pipeline,
+        ishares_source,
         "fetch_holdings_csv",
         lambda url: parse_holdings_csv(em if "264659" in url else small),
     )
@@ -816,7 +820,7 @@ def test_new_funds_ingest_through_job_and_serve_latest_snapshot(monkeypatch, tmp
             ]
             # A malformed export leaves the old snapshot available and the other fund ingestible.
             monkeypatch.setattr(
-                pipeline,
+                ishares_source,
                 "fetch_holdings_csv",
                 lambda url: parse_holdings_csv(
                     em.replace("90,90,90", "90,invalid,90") if "264659" in url else small
@@ -831,7 +835,7 @@ def test_new_funds_ingest_through_job_and_serve_latest_snapshot(monkeypatch, tmp
             )
             # A value wider than the existing NUMERIC column fails COPY after DELETE.
             monkeypatch.setattr(
-                pipeline,
+                ishares_source,
                 "fetch_holdings_csv",
                 lambda url: parse_holdings_csv(
                     em.replace("90,90,90", "999999999999999999999999,90,90")
@@ -848,3 +852,109 @@ def test_new_funds_ingest_through_job_and_serve_latest_snapshot(monkeypatch, tmp
             )
         finally:
             conn.execute("DELETE FROM etf_holdings WHERE fund_key = ANY(%s)", (keys,))
+
+
+def _vanguard_item(ticker, weight, country, security_type="EQ.STOCK", name=None, effective=None):
+    return {
+        "issuerName": name or f"Synthetic {ticker}",
+        "securityLongDescription": name or f"Synthetic {ticker}",
+        "gicsSectorDescription": "Information Technology",
+        "marketValuePercentage": weight,
+        "marketValueBaseCurrency": weight * 1000,
+        "quantity": 10,
+        "ticker": ticker,
+        "securityType": security_type,
+        "bloombergIsoCountry": country,
+        "effectiveDate": effective or "2026-11-30",
+    }
+
+
+class _FakeVanguardApi:
+    """Vanguard's holdings API, answering one page with `items`; records each request's limit."""
+
+    def __init__(self, items):
+        self.items = items
+        self.limits = []
+
+    def __call__(self, payload):
+        limit = payload["variables"]["limit"]
+        self.limits.append(limit)
+        holdings = {"items": self.items[:limit], "totalHoldings": len(self.items)}
+        holdings["lastItemKey"] = None if limit >= len(self.items) else "next"
+        return {"data": {"borHoldings": [{"holdings": holdings}]}}
+
+
+def test_a_vanguard_fund_ingests_serves_and_is_skipped_until_its_report_changes(
+    monkeypatch, tmp_path
+):
+    from data_store import jobs, pipeline
+    from data_store.holdings.vanguard_source import VanguardHoldingsSource
+
+    key = FUND + "_vwce"
+    example = Path(__file__).parents[2] / "config/etfs.yaml.example"
+    config = tmp_path / "etfs.yaml"
+    config.write_text(example.read_text().replace("vanguard_ftse_all_world_acc", key))
+    monkeypatch.setenv("DATA_STORE_CONFIG_PATH", str(config))
+    monkeypatch.setenv("INTERNAL_API_SECRET", "integration-test-secret")
+    api = _FakeVanguardApi(
+        [
+            _vanguard_item("AAPL", 50.0, "US"),
+            _vanguard_item("7203", 20.0, "JP"),
+            _vanguard_item("HDFCB", 10.0, "IN"),
+            _vanguard_item("700", 9.0, "HK"),
+            _vanguard_item("USD", 1.0, "US", security_type="CRNY", name="US Dollar"),
+            _vanguard_item(None, 10.0, "CN", security_type="CT.PORTSWAP", name="TRS:China A"),
+        ]
+    )
+    monkeypatch.setitem(
+        pipeline.HOLDINGS_SOURCES,
+        "vanguard",
+        lambda: VanguardHoldingsSource(post=api, sleep=lambda seconds: None),
+    )
+    client = TestClient(create_app())
+    with _connect() as conn:
+        try:
+            first = jobs.run_ingest_holdings(fund=key)
+            assert (first["status"], first["rows_saved"], first["funds_skipped"]) == ("ok", 6, 0)
+
+            [listed] = [
+                f
+                for f in client.get("/etf-holdings", headers=AUTH).json()["funds"]
+                if f["fund_key"] == key
+            ]
+            assert (listed["ticker"], listed["latest_report_date"]) == ("VWCE.DE", "2026-11-30")
+            latest = client.get(f"/etf-holdings/{key}/latest", headers=AUTH).json()
+            assert latest["report_date"] == "2026-11-30"
+            assert [
+                (c["ticker"], c["yfinance_ticker"], c["asset_class"], c["location"], c["currency"])
+                for c in latest["constituents"]
+            ] == [
+                ("AAPL", "AAPL", "Equity", "United States", "USD"),
+                ("7203", "7203.T", "Equity", "Japan", "JPY"),
+                # A coverage gap: counted by country and currency, but not priced.
+                ("HDFCB", None, "Equity", "India", "INR"),
+                (None, None, "Swaps", "China", "CNY"),
+                ("700", "0700.HK", "Equity", "Hong Kong", "HKD"),
+                ("USD", None, "Cash", "United States", "USD"),
+            ]
+
+            # Vanguard still reports 2026-11-30: one one-line request, nothing fetched or saved.
+            api.limits.clear()
+            second = jobs.run_ingest_holdings(fund=key)
+            assert second == {
+                "status": "nothing_to_do",
+                "rows_saved": 0,
+                "funds": 1,
+                "funds_failed": 0,
+                "funds_skipped": 1,
+            }
+            assert api.limits == [1]
+
+            # A new month-end report is fetched in full.
+            api.items = [_vanguard_item("AAPL", 100.0, "US", effective="2026-12-31")]
+            third = jobs.run_ingest_holdings(fund=key)
+            assert (third["status"], third["rows_saved"]) == ("ok", 1)
+            latest = client.get(f"/etf-holdings/{key}/latest", headers=AUTH).json()
+            assert latest["report_date"] == "2026-12-31"
+        finally:
+            conn.execute("DELETE FROM etf_holdings WHERE fund_key = %s", (key,))

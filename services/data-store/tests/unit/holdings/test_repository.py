@@ -2,10 +2,13 @@ from datetime import date
 
 import pandas as pd
 import pytest
+from data_store.holdings.column_mapping import COLUMN_MAPPING
 from data_store.holdings.repository import (
+    get_latest_report_dates,
     get_latest_tickers,
     normalize_holdings,
     save_holdings,
+    validate_snapshot,
 )
 
 RAW_COLUMNS = [
@@ -354,3 +357,63 @@ def test_normalize_preserves_partially_unidentified_weighted_holdings():
     assert len(result) == 3
     assert result["weight_percent"].sum() == 100
     assert pd.isna(result.iloc[2]["weight_percent"])
+
+
+def test_save_holdings_writes_the_report_date_on_every_row():
+    conn = FakeConnection()
+    df = normalize_holdings(
+        make_raw_df(
+            [
+                ["A", "A", "Tech", "Equity", "1", "60", "1", "1", "1", "US", "NASDAQ", "USD"],
+                ["B", "B", "Tech", "Equity", "1", "40", "1", "1", "1", "US", "NASDAQ", "USD"],
+            ]
+        )
+    )
+
+    save_holdings(conn, "my_fund", date(2026, 12, 22), df, report_date=date(2026, 11, 30))
+
+    assert "report_date" in conn._cursor.copy_calls[0]
+    assert [row[-1] for row in conn._cursor.copy_rows] == [date(2026, 11, 30)] * 2
+
+
+def test_save_holdings_writes_a_null_report_date_when_the_provider_gave_none():
+    conn = FakeConnection()
+    df = normalize_holdings(
+        make_raw_df(
+            [["A", "A", "Tech", "Equity", "1", "100", "1", "1", "1", "US", "NASDAQ", "USD"]]
+        )
+    )
+
+    save_holdings(conn, "my_fund", date(2026, 12, 22), df)
+
+    assert conn._cursor.copy_rows[0][-1] is None
+
+
+def test_get_latest_report_dates_maps_each_fund_to_its_newest_snapshots_report_date():
+    conn = FakeConnection(fetch_result=[("vwce", date(2026, 11, 30)), ("iwda", None)])
+
+    assert get_latest_report_dates(conn) == {"vwce": date(2026, 11, 30), "iwda": None}
+
+
+def _snapshot(weights):
+    df = pd.DataFrame({col: [None] * len(weights) for col in COLUMN_MAPPING})
+    df["weight_percent"] = weights
+    return df
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[], [float("nan")], [0.0], [-1.0, 0.5], [float("inf")], [50.0, float("nan"), float("-inf")]],
+)
+def test_validate_snapshot_rejects_one_without_finite_positive_total_weight(weights):
+    with pytest.raises(ValueError, match="weight"):
+        validate_snapshot(_snapshot(weights))
+
+
+def test_validate_snapshot_rejects_one_missing_a_stored_column():
+    with pytest.raises(ValueError, match="exchange"):
+        validate_snapshot(_snapshot([100.0]).drop(columns=["exchange"]))
+
+
+def test_validate_snapshot_accepts_lines_without_a_weight_beside_weighted_ones():
+    validate_snapshot(_snapshot([99.0, float("nan"), 1.0]))

@@ -20,3 +20,11 @@ funds:
     ticker: IUSN.DE
     price_source: yfinance
     enabled: true
+  - key: vanguard_ftse_all_world_acc
+    display_name: "Vanguard FTSE All-World UCITS ETF (USD) Accumulating"
+    provider: vanguard
+    url: "https://www.vanguard.co.uk/professional/product/etf/equity/9679/ftse-all-world-ucits-etf-usd-accumulating"
+    isin: IE00BK5BQT80
+    ticker: VWCE.DE
+    price_source: yfinance
+    enabled: true

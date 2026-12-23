@@ -387,11 +387,13 @@ _CONSTITUENT_FIELDS = (
 
 
 def etf_holdings_funds(conn, funds: list[FundConfig]) -> dict:
-    """Every configured fund, enabled or not, with its tradeable ticker and newest snapshot date
-    (None when it has never been scraped). It is how a caller gets from a ticker it holds
+    """Every configured fund, enabled or not, with its tradeable ticker, its newest snapshot's
+    scrape date (None when it has never been scraped) and that snapshot's provider report date
+    (None when the provider gave none). It is how a caller gets from a ticker it holds
     (IWDA.AS) to the fund_key whose holdings it wants. A disabled fund is listed too: its old
     snapshot is still served, and a caller can say why it has nothing newer."""
     latest = holdings_repository.get_latest_as_of_dates(conn)
+    report_dates = holdings_repository.get_latest_report_dates(conn)
     result = [
         {
             "fund_key": fund.key,
@@ -399,6 +401,7 @@ def etf_holdings_funds(conn, funds: list[FundConfig]) -> dict:
             "ticker": fund.ticker,
             "enabled": fund.enabled,
             "latest_as_of_date": latest.get(fund.key),
+            "latest_report_date": report_dates.get(fund.key),
         }
         for fund in funds
     ]
@@ -476,6 +479,7 @@ def latest_etf_holdings(
         "fund_key": fund.key,
         "ticker": fund.ticker,
         "as_of_date": as_of_date,
+        "report_date": holdings_repository.get_latest_report_dates(conn).get(fund_key),
         "constituents": constituents,
     }
 

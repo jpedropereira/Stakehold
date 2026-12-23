@@ -136,6 +136,9 @@ class EtfHoldingsFund(BaseModel):
     enabled: bool
     # None when the fund has never been scraped.
     latest_as_of_date: date | None
+    # The provider's own as-of date for that snapshot: which date it describes, where
+    # latest_as_of_date is when it was scraped. None when the provider gave none.
+    latest_report_date: date | None
 
 
 class EtfHoldingsFundList(BaseModel):
@@ -143,7 +146,7 @@ class EtfHoldingsFundList(BaseModel):
 
 
 class EtfConstituent(BaseModel):
-    # The raw symbol iShares lists, or None for a line with none (cash, some derivatives).
+    # The raw symbol the provider lists, or None for a line with none (cash, some derivatives).
     ticker: str | None
     # What ingest prices this line as. None unless it's an equity line on a mapped exchange.
     yfinance_ticker: str | None
@@ -152,8 +155,8 @@ class EtfConstituent(BaseModel):
     asset_class: str | None
     location: str | None
     exchange: str | None
-    # iShares' "market currency", verbatim: the listing's currency (`GBP` where yfinance says
-    # `GBp`), not where the revenue comes from.
+    # The listing's currency (`GBP` where yfinance says `GBp`), not where the revenue comes
+    # from: iShares' "market currency" verbatim, or derived from Vanguard's listing country.
     currency: str | None
     # As stored, not normalised: a snapshot can sum to a little over 100.
     weight_percent: Decimal | None
@@ -162,8 +165,10 @@ class EtfConstituent(BaseModel):
 class EtfHoldings(BaseModel):
     fund_key: str
     ticker: str | None
-    # The scrape date, not the provider's own as-of date (schema.md's v1 simplification).
+    # The scrape date: when the snapshot was fetched.
     as_of_date: date
+    # The provider's own as-of date: which date the snapshot describes. None when it gave none.
+    report_date: date | None
     # Every line, heaviest first.
     constituents: list[EtfConstituent]
 

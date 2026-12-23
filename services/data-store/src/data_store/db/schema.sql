@@ -14,8 +14,14 @@ CREATE TABLE IF NOT EXISTS etf_holdings (
     location        VARCHAR(100),
     exchange        VARCHAR(100),
     currency        VARCHAR(10),
-    ingested_at     TIMESTAMPTZ  NOT NULL DEFAULT now()
+    ingested_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    report_date     DATE
 );
+
+-- The provider's own as-of date for the snapshot, beside as_of_date (the scrape date). Added
+-- after the table, so databases created before it gain it here; NULL on their older rows, as
+-- on any row whose provider gave no date that parsed.
+ALTER TABLE etf_holdings ADD COLUMN IF NOT EXISTS report_date DATE;
 
 -- Widens weight_percent on databases created before this change. NUMERIC(6,4) capped at
 -- 99.9999, so a >=100% line (a fully concentrated position, or a leveraged/derivative leg)

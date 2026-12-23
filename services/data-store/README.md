@@ -1,6 +1,6 @@
 # data-store
 
-Scrapes iShares ETF holdings, pulls daily OHLCV price history for the constituent tickers, and
+Fetches ETF holdings from iShares and Vanguard, pulls daily OHLCV price history for the constituent tickers, and
 stores both in Postgres — orchestrated by Airflow, explorable via pgAdmin.
 
 This README is the operational guide. For how the service is put together and why, see
@@ -17,12 +17,16 @@ cp services/data-store/config/etfs.yaml.example services/data-store/config/etfs.
 ```
 
 then edit it to list the funds you want to track. For an existing deployment, merge the
-new entries into its existing `funds` list. The example contains public mappings for two funds:
+new entries into its existing `funds` list. The example contains public mappings for three funds:
 
-| Fund key | ISIN | Listed ticker |
-|---|---|---|
-| `ishares_msci_em_imi` | IE00BKM4GZ66 | `EMIM.AS` |
-| `ishares_msci_world_small_cap` | IE00BF4RFH31 | `IUSN.DE` |
+| Fund key | Provider | ISIN | Listed ticker |
+|---|---|---|---|
+| `ishares_msci_em_imi` | iShares | IE00BKM4GZ66 | `EMIM.AS` |
+| `ishares_msci_world_small_cap` | iShares | IE00BF4RFH31 | `IUSN.DE` |
+| `vanguard_ftse_all_world_acc` | Vanguard | IE00BK5BQT80 | `VWCE.DE` |
+
+A Vanguard fund's `url` is its Vanguard UK product page; the port id in it (`9679` for VWCE)
+identifies the fund to Vanguard's holdings API.
 
 Use the matching entries in `tracked_tickers.yaml.example` to track the funds' own prices.
 Once the database is initialized and the deployment configuration is merged, ingest them with:
@@ -30,12 +34,14 @@ Once the database is initialized and the deployment configuration is merged, ing
 ```bash
 uv run data-store ingest-holdings --fund ishares_msci_em_imi
 uv run data-store ingest-holdings --fund ishares_msci_world_small_cap
+uv run data-store ingest-holdings --fund vanguard_ftse_all_world_acc
 uv run data-store sync-tracked-tickers
 ```
 
 The existing ticker-onboarding job brings their prices and returns into the ingested universe.
-The weekly holdings DAG updates both enabled funds. Look-through uses constituent metadata and
-weights independently of constituent price history.
+The weekly holdings DAG updates every enabled fund. A Vanguard fund is skipped, and the run says
+so, until Vanguard publishes a new month-end snapshot. Look-through uses constituent metadata
+and weights independently of constituent price history.
 
 ### KG-11 holdings validation
 
@@ -78,10 +84,40 @@ A fund's optional `ticker` is its own tradeable ticker (e.g. `IWDA.AS` for
 `ishares_msci_world`). It's how portfolio finds the holdings of a fund someone holds, through
 `GET /etf-holdings`, so set it for every fund that's held. Two funds can't share one.
 
-**Disclaimer**: data scraped from iShares product pages is subject to iShares' own terms and
-conditions. This project provides the tooling only — it is the user's responsibility to review
-and comply with those terms (including any restrictions on scraping, redistribution, or
-commercial use) for any fund URL they configure here.
+### KG-12 Vanguard holdings validation
+
+VWCE's snapshot reported for 30 November 2026 was fetched live on 22 December 2026 through the
+holdings source, and mapped and resolved with ingest's own rules:
+
+| Fund | Lines | Raw total | Equity lines | Resolved equity lines | Resolved equity weight | Unresolved equity weight |
+|---|---:|---:|---:|---:|---:|---:|
+| FTSE All-World (VWCE) | 3,929 | 100.00 | 3,596 | 2,981 | 94.83 | 4.30 |
+
+The rest, 0.87 points, is cash (0.40), a China A-share total-return swap (0.32), index futures
+(0.15) and FX forwards. The unresolved equity weight is mostly India (1.81), Sweden (0.70),
+Denmark (0.35), Singapore (0.35) and Saudi Arabia (0.32), markets whose Vanguard symbols yfinance
+doesn't use, plus lines without a ticker (French loyalty shares, Brookfield). Resolved symbols in
+each mapped market were checked against yfinance closes for the report date: divided by
+Vanguard's USD price, they give the same FX rate for every line of a market. Against IWDA's
+stored snapshot, issuer matching finds the Vanguard issuer for 92.1% of IWDA's equity weight.
+Details and the remaining gaps are in [`docs/holdings-providers.md`](docs/holdings-providers.md#vanguard).
+
+### Provider terms
+
+This project provides the tooling only. It is the user's responsibility to review and comply
+with each provider's terms for any fund URL they configure here, including any restrictions on
+scraping, redistribution or commercial use.
+
+- **iShares**: data scraped from iShares product pages is subject to iShares' own terms and
+  conditions.
+- **Vanguard**: Vanguard UK's terms of use
+  (https://www.vanguard.co.uk/professional/terms-and-conditions, read 22 December 2026) license
+  the site "solely for your personal, informational and non-commercial use", and prohibit
+  conduct that could overburden it, "including … using devices or software that provide repeated
+  automated access to this website". The source keeps its access small for that reason: one
+  one-line request to check the report date, a full fetch (about three requests, two seconds
+  apart) only when a new monthly snapshot appears, and the fetched data stays in your own
+  database.
 
 ## Tracked tickers (ETFs, ETCs, commodities, crypto, standalone stocks)
 
@@ -274,7 +310,7 @@ ingestion flows end to end:
 cd services/data-store
 docker compose up -d postgres pgadmin
 uv run data-store db init
-uv run data-store ingest-holdings              # scrapes iShares, loads etf_holdings
+uv run data-store ingest-holdings              # fetches each fund's holdings, loads etf_holdings
 uv run data-store ingest-market-data --days 7  # reads tickers from etf_holdings, loads raw_market_data
 uv run data-store calculate-returns            # rebuilds market_returns from raw_market_data
 ```

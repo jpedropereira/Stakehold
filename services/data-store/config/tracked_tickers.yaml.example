@@ -22,3 +22,8 @@ tickers:
     asset_type: etf
     price_source: yfinance
     enabled: true
+  - ticker: VWCE.DE
+    display_name: "Vanguard FTSE All-World UCITS ETF (USD) Accumulating"
+    asset_type: etf
+    price_source: yfinance
+    enabled: true

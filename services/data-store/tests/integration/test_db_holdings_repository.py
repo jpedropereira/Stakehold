@@ -8,6 +8,7 @@ import psycopg
 import pytest
 from data_store.holdings.repository import (
     get_latest_as_of_dates,
+    get_latest_report_dates,
     get_latest_snapshot,
     get_latest_tickers,
     save_holdings,
@@ -270,5 +271,25 @@ def test_get_latest_as_of_dates_gives_each_funds_newest_snapshot():
     assert {key: latest[key] for key in TEST_FUNDS} == {
         "test_fund": date(2026, 1, 8),
         "test_fund_b": date(2026, 1, 5),
+    }
+    conn.close()
+
+
+def test_get_latest_report_dates_gives_each_funds_newest_snapshots_report_date():
+    conn = _connect()
+    save_holdings(
+        conn, "test_fund", date(2026, 12, 1), make_df([AAPL]), report_date=date(2026, 10, 31)
+    )
+    save_holdings(
+        conn, "test_fund", date(2026, 12, 22), make_df([AAPL]), report_date=date(2026, 11, 30)
+    )
+    # A provider that gives no report date (or one that didn't parse) stores NULL.
+    save_holdings(conn, "test_fund_b", date(2026, 12, 22), make_df([SHEL]))
+
+    latest = get_latest_report_dates(conn)
+
+    assert {key: latest[key] for key in TEST_FUNDS} == {
+        "test_fund": date(2026, 11, 30),
+        "test_fund_b": None,
     }
     conn.close()

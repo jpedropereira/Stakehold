@@ -17,6 +17,7 @@ def test_lists_the_configured_funds(monkeypatch, client):
                     "ticker": "IWDA.AS",
                     "enabled": True,
                     "latest_as_of_date": date(2026, 8, 30),
+                    "latest_report_date": date(2026, 8, 28),
                 },
                 {
                     "fund_key": "ishares_em",
@@ -24,6 +25,7 @@ def test_lists_the_configured_funds(monkeypatch, client):
                     "ticker": None,
                     "enabled": False,
                     "latest_as_of_date": None,
+                    "latest_report_date": None,
                 },
             ]
         },
@@ -40,6 +42,7 @@ def test_lists_the_configured_funds(monkeypatch, client):
                 "ticker": "IWDA.AS",
                 "enabled": True,
                 "latest_as_of_date": "2026-08-30",
+                "latest_report_date": "2026-08-28",
             },
             {
                 "fund_key": "ishares_em",
@@ -47,6 +50,7 @@ def test_lists_the_configured_funds(monkeypatch, client):
                 "ticker": None,
                 "enabled": False,
                 "latest_as_of_date": None,
+                "latest_report_date": None,
             },
         ]
     }
@@ -62,6 +66,7 @@ def test_returns_the_latest_snapshot(monkeypatch, client):
             "fund_key": "ishares_msci_world",
             "ticker": "IWDA.AS",
             "as_of_date": date(2026, 8, 30),
+            "report_date": date(2026, 8, 28),
             "constituents": [
                 {
                     "ticker": "700",
@@ -94,10 +99,11 @@ def test_returns_the_latest_snapshot(monkeypatch, client):
     assert response.status_code == 200
     assert calls == [{"fund_key": "ishares_msci_world"}]
     body = response.json()
-    assert (body["fund_key"], body["ticker"], body["as_of_date"]) == (
+    assert (body["fund_key"], body["ticker"], body["as_of_date"], body["report_date"]) == (
         "ishares_msci_world",
         "IWDA.AS",
         "2026-08-30",
+        "2026-08-28",
     )
     assert body["constituents"][0] == {
         "ticker": "700",

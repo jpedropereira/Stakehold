@@ -130,7 +130,8 @@ def run_process_ticker_requests() -> dict[str, int | str]:
 
 
 def run_ingest_holdings(*, fund: str | None = None) -> dict[str, int | str]:
-    """Scrape and load each selected fund's holdings.
+    """Scrape and load each selected fund's holdings, skipping a fund whose provider has
+    nothing newer than the stored snapshot (`pipeline.ingest_holdings` returns None for it).
 
     Unlike the pricing flows this loops in the job rather than the pipeline, because
     `pipeline.ingest_holdings` is a per-fund primitive: one scrape, one snapshot. Run-level
@@ -144,6 +145,7 @@ def run_ingest_holdings(*, fund: str | None = None) -> dict[str, int | str]:
     try:
         total = 0
         failed = 0
+        skipped = 0
         for fund_config in funds:
             logger.info(f"ingest-holdings: scraping {fund_config.key}...")
             # Scraping drives a real browser against a third-party site -- the flakiest step
@@ -172,20 +174,27 @@ def run_ingest_holdings(*, fund: str | None = None) -> dict[str, int | str]:
                         exc_info=True,
                     )
                 continue
+            if count is None:
+                skipped += 1
+                logger.info(f"{fund_config.key}: already up to date, skipped")
+                continue
             logger.info(f"{fund_config.key}: {count} holdings rows")
             total += count
         logger.info(
             f"ingest-holdings complete: {total} row(s) across {len(funds)} fund(s), "
-            f"{failed} fund(s) failed."
+            f"{skipped} fund(s) already up to date, {failed} fund(s) failed."
         )
     finally:
         conn.close()
+    # A fund already up to date had nothing to do, so a run where every fund was is
+    # `nothing_to_do`, never `ok` -- and never mistaken for one whose every fund failed.
     return build_run_result(
-        units_total=len(funds),
+        units_total=len(funds) - skipped,
         rows_saved=total,
         failed=failed,
         funds=len(funds),
         funds_failed=failed,
+        funds_skipped=skipped,
     )
 
 

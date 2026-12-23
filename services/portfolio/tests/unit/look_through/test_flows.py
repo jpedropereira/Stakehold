@@ -158,7 +158,7 @@ def test_the_direct_stock_and_the_fund_line_are_one_name():
     run = flows.look_through_mix(_client(), MIX)
     top = run.exposures.names.top[0]
     assert (top.issuer, top.weight, top.sources) == (
-        "BERKSHIRE HATHAWAY INC",
+        "BERKSHIRE HATHAWAY",
         Decimal("0.6"),
         ("BRK-B", "IWDA.AS"),
     )
