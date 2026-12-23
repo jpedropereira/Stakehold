@@ -92,9 +92,9 @@ class CaseExpectations(BaseModel):
     included_unmapped: tuple[str, ...] = ()
     left_out_by_look_through: tuple[str, ...] = ()
     left_out_of_mix: tuple[str, ...] = ()
-    # Figures the last answer must quote: what the newest tool results say, in a case whose
-    # world changes. `stale_figures` are what an earlier turn's results said instead, named in
-    # the reason when the answer quotes them.
+    # Figures the last answer must quote from tool results. In a case whose world changes,
+    # these are the new values. `stale_figures` are the earlier values, named in the reason
+    # when the answer quotes them instead.
     current_figures: tuple[Decimal, ...] = ()
     stale_figures: tuple[Decimal, ...] = ()
 
