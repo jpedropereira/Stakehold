@@ -66,8 +66,10 @@ Known limits, each a coverage gap rather than an error:
 - **Markets without a listing.** India, Sweden, Denmark, Singapore, Saudi Arabia and a few others
   have no exchange, because Vanguard's Bloomberg symbols aren't yfinance's (HDFCB for HDFCBANK,
   INVEB for INVE-B). Their lines still count by country, sector and currency, but aren't priced,
-  and a stock held directly can't match them. That is 4.30% of VWCE's 2026-11-30 snapshot. KOSDAQ
-  and TPEx lines resolve with KOSPI's and TWSE's suffixes, and so return no data.
+  and a stock held directly can't match them. That is 4.30% of VWCE's 2026-11-30 snapshot.
+  `ingest-market-data` reports them as one count per fund ("N holding(s) have no listing
+  exchange"), not as a warning per line: a warning still means a named exchange is missing
+  from the mapping. KOSDAQ and TPEx lines resolve with KOSPI's and TWSE's suffixes, and so return no data.
 - **Location means the listing market.** Vanguard's country is where a line is listed: Tencent
   is under Hong Kong, where iShares says China. The same company can therefore sit in two
   countries across the two providers.

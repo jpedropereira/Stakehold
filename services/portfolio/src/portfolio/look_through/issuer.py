@@ -5,12 +5,13 @@ and no source gives an issuer id. The key is the name, normalised, plus the line
 location keeps apart different companies that share a name: IWDA holds an "EQT" in the US and
 another in Sweden.
 
-Normalising: upper case, "&" read as "AND", "/THE" dropped, apostrophes, full stops and commas
-removed, hyphens read as spaces; then trailing share-class words and legal forms are stripped,
-repeatedly. The legal forms are what let one issuer match across providers, which spell names
-differently: iShares writes "APPLE" and "ELI LILLY", Vanguard "Apple Inc" and "Eli Lilly & Co".
-Against IWDA's 2026-08-30 snapshot and VWCE's 2026-11-30 one, this matches the Vanguard issuer
-for 92.1% of IWDA's equity weight (31.6% before legal forms were stripped).
+Normalising: upper case, "&" read as "AND", "/THE" dropped, commas, hyphens and a full stop
+inside a word ("AMAZON.COM") read as spaces, apostrophes and other full stops ("S.A.") removed;
+then trailing share-class words and legal forms are stripped, repeatedly. The legal forms are
+what let one issuer match across providers, which spell names differently: iShares writes
+"APPLE" and "ELI LILLY", Vanguard "Apple Inc" and "Eli Lilly & Co". Against IWDA's 2026-08-30
+snapshot and VWCE's 2026-11-30 one, this matches the Vanguard issuer for 92.1% of IWDA's equity
+weight (31.6% before legal forms were stripped).
 
 **A heuristic, with known failures.**
 - A name that differs by more than its suffix doesn't match: iShares abbreviates and truncates
@@ -33,7 +34,10 @@ _SUFFIX = re.compile(
     r"|INC|INCORPORATED|CORP|CORPORATION|CO|COS|COMPANY|COMPANIES|PLC|LTD|LIMITED|LLC|LP"
     r"|SA|AG|NV|SE|ASA|AB|OYJ|SPA|A/S|AS|N|AND|THE)$"
 )
-_DROPPED = re.compile(r"['.,]")
+# A full stop between a word and more letters splits it ("AMAZON.COM" is "AMAZON COM"): the
+# key is also the names view's label. Any other full stop is an initial's and goes ("S.A.B.").
+_WORD_DOT = re.compile(r"(?<=[A-Z]{2})\.(?=[A-Z])")
+_DROPPED = re.compile(r"['.]")
 
 
 def issuer_key(name: str | None, location: str | None) -> tuple[str, str | None] | None:
@@ -41,7 +45,8 @@ def issuer_key(name: str | None, location: str | None) -> tuple[str, str | None]
     if name is None:
         return None
     normalised = name.upper().replace("&", " AND ").replace("/THE", " ")
-    normalised = " ".join(_DROPPED.sub("", normalised).replace("-", " ").split())
+    normalised = _WORD_DOT.sub(" ", normalised.replace(",", " ").replace("-", " "))
+    normalised = " ".join(_DROPPED.sub("", normalised).split())
     if not normalised:
         return None
     while True:

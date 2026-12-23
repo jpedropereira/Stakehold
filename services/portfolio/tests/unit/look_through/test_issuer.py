@@ -95,6 +95,14 @@ def test_different_issuers_keep_different_keys(a, b):
         ("L'Oreal SA", "LOREAL"),
         ("SAMSUNG ELECTRONICS-PREF", "SAMSUNG ELECTRONICS"),
         ("CLASS ACTION CORP", "CLASS ACTION"),
+        # The key is also the label the names view shows, so a dot inside a name splits it
+        # rather than fusing it ("AMAZONCOM"), while the dots of initials still go.
+        ("Amazon.com Inc", "AMAZON COM"),
+        ("AMAZON.COM INC", "AMAZON COM"),
+        ("Grupo Bimbo S.A.B. de C.V.", "GRUPO BIMBO SAB DE CV"),
+        ("Heineken N.V.", "HEINEKEN"),
+        ("U.S. Bancorp", "US BANCORP"),
+        ("Hyundai Motor Co.,Ltd", "HYUNDAI MOTOR"),
     ],
 )
 def test_legal_forms_and_punctuation_are_normalised(name, expected):

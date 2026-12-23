@@ -252,6 +252,58 @@ def test_ingest_market_data_skips_and_warns_on_unmapped_exchange(monkeypatch, ca
     assert "NO MARKET (E.G. UNLISTED)" in caplog.text
 
 
+def test_ingest_market_data_summarises_holdings_with_no_exchange_once_per_fund(monkeypatch, caplog):
+    # Vanguard leaves the exchange out where no single listing venue is verified: a known,
+    # documented gap, so one line per fund rather than a warning per holding.
+    fund = make_fund()
+    conn = object()
+    fake_source = FakeMarketDataSource()
+    save_calls = []
+
+    monkeypatch.setattr(
+        pipeline,
+        "get_latest_tickers",
+        lambda c, k: [("AAPL", "NASDAQ"), ("HDFCB", None), ("NOVOB", None), ("SCC", "  ")],
+    )
+    _patch_market_data_source(monkeypatch, fake_source, save_calls)
+
+    with caplog.at_level(logging.INFO):
+        pipeline.ingest_market_data(
+            conn, [fund], [], {"NASDAQ": None}, date(2026, 1, 1), date(2026, 1, 10)
+        )
+
+    assert save_calls == [("yfinance", "equity", ["AAPL"])]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    summaries = [r.getMessage() for r in caplog.records if "no listing exchange" in r.getMessage()]
+    assert summaries == [
+        f"ingest-market-data: {fund.key}: 3 holding(s) have no listing exchange, not priced."
+    ]
+
+
+def test_ingest_market_data_prices_an_overridden_holding_with_no_exchange(monkeypatch, caplog):
+    fund = make_fund()
+    conn = object()
+    fake_source = FakeMarketDataSource()
+    save_calls = []
+
+    monkeypatch.setattr(pipeline, "get_latest_tickers", lambda c, k: [("CICT", None)])
+    _patch_market_data_source(monkeypatch, fake_source, save_calls)
+
+    with caplog.at_level(logging.INFO):
+        pipeline.ingest_market_data(
+            conn,
+            [fund],
+            [],
+            {},
+            date(2026, 1, 1),
+            date(2026, 1, 10),
+            ticker_overrides={"CICT": "C38U.SI"},
+        )
+
+    assert save_calls == [("yfinance", "equity", ["C38U.SI"])]
+    assert "no listing exchange" not in caplog.text
+
+
 def test_ingest_market_data_prices_tracked_tickers_with_their_own_asset_type(monkeypatch):
     conn = object()
     fake_source = FakeMarketDataSource()

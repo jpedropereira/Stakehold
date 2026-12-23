@@ -1072,11 +1072,14 @@ def _resolve_priceable_tickers(
     yfinance-ready suffixed form (e.g. "0700" on "Hong Kong Exchanges And Clearing Ltd" ->
     "0700.HK") via exchange_suffixes and default to ("equity", fund.price_source); a raw
     ticker whose exchange has no mapping entry (and no ticker_overrides entry) is dropped
-    (warned about here, not fetched -- see ticker_resolution.py). Explicit tracked_tickers
+    (warned about here, not fetched -- see ticker_resolution.py); one with no exchange at all
+    is only counted, in one line per fund, since that's a provider's known gap rather than a
+    mapping to add. Explicit tracked_tickers
     entries -- already fully yfinance-ready -- are never resolved or overridden, and win for
     tickers that appear in both."""
     resolved: dict[str, tuple[str, str]] = {}
     for fund in funds:
+        no_exchange = 0
         for raw_ticker, exchange in get_latest_tickers(conn, fund.key):
             ticker = holding_symbol(raw_ticker)
             if ticker is None:
@@ -1084,6 +1087,11 @@ def _resolve_priceable_tickers(
             yf_ticker = resolve_yfinance_ticker(
                 ticker, exchange, exchange_suffixes, ticker_overrides
             )
+            if yf_ticker is None and not (exchange or "").strip():
+                # A provider that names no exchange (Vanguard, where no single venue is
+                # verified) is a known gap, not a missing mapping: counted, not warned per line.
+                no_exchange += 1
+                continue
             if yf_ticker is None:
                 logger.warning(
                     "No yfinance suffix mapped for exchange %r (ticker %r); skipping from this "
@@ -1093,6 +1101,12 @@ def _resolve_priceable_tickers(
                 )
                 continue
             resolved.setdefault(yf_ticker, ("equity", fund.price_source))
+        if no_exchange:
+            logger.info(
+                "ingest-market-data: %s: %d holding(s) have no listing exchange, not priced.",
+                fund.key,
+                no_exchange,
+            )
     for tt in tracked_tickers:
         resolved[tt.ticker] = (tt.asset_type, tt.price_source)
     return resolved
