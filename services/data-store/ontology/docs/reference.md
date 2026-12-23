@@ -60,7 +60,7 @@ flowchart LR
 | `kg:TradingVenue` | A market or exchange where instruments are traded. | London Stock Exchange |
 | `kg:Currency` | A monetary currency used for trading, valuation or hedging. | EUR, USD |
 | `kg:Fund` | An investment fund or subfund to which share classes belong. | iShares Core MSCI World subfund |
-| `kg:Index` | A published market index that a fund tracks or a derivative references. Not an instrument. | MSCI World Index |
+| `kg:Index` | A published market index that a fund tracks or a derivative references. Not an instrument. | MSCI World Index (Net) |
 
 A FuturesProduct can have many dated FuturesContract instances. A Security can have many Listing
 instances. A Gold ETC can be typed both ExchangeTradedCommodity and DebtSecurity when its legal
@@ -77,7 +77,7 @@ product structure supports both classifications.
 | `kg:baseCurrency` | Fund → Currency | Currency in which the fund expresses its base valuation. |
 | `kg:hedgedToCurrency` | FundShareClass → Currency | Identifies the currency to which that particular class is hedged, when evidenced. |
 | `kg:referenceCurrency` | FinancialInstrument → Currency | Currency in which the instrument's value is referenced, independent of a listing's quote currency. A gold ETC traded in EUR is referenced in USD. |
-| `kg:tracksIndex` | Fund → Index | The index the fund is managed to track, e.g. IWDA's fund tracks the MSCI World Index. |
+| `kg:tracksIndex` | Fund → Index | The index the fund is managed to track, e.g. IWDA's fund tracks the MSCI World Index (Net). The label names the exact variant the source gives: net and gross return versions are different series. |
 | `kg:underlyingIndex` | Derivative → Index | The index a derivative references, e.g. an equity index future. A validated futures contract has an underlying commodity or an underlying index. |
 | `kg:contractOf` | FuturesContract → FuturesProduct | Connects an individual dated contract to its product. Exactly one per validated futures contract. |
 

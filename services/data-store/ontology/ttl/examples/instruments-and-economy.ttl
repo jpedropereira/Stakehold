@@ -149,7 +149,7 @@ ex:WorldFund
 
 ex:MsciWorldIndex
     a kg:Index ;
-    rdfs:label "MSCI World Index" .
+    rdfs:label "MSCI World Index (Net)" .
 
 ex:WorldFundIssuer
     a kg:LegalEntity ;
