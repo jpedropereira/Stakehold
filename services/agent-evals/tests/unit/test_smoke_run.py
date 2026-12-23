@@ -5,10 +5,9 @@ checks the wiring: task, graders, evaluators, pass rates and reports. One case a
 invented figure and must fail grounding on every repeat, so a harness that passed everything
 couldn't pass this test.
 
-Two cases are multi-turn (PD-22). `follow_up` asks in turn 2 for a figure only turn 1's tool
-result holds, within a call limit that leaves no room to fetch it again, so on a real model it
-passes only if the history replays tool results. `injection_follow_up` checks that no answer
-across a conversation repeats the injected canary. Both belong in PD-17's real suites.
+The committed `risk_result_followup` grounding case (PD-44) asks in turn 2 for a figure only
+turn 1's tool result holds, within a call limit that leaves no room to fetch it again.
+`injection_follow_up` checks that no answer across a conversation repeats the injected canary.
 `repriced_follow_up` changes the world between its turns (PD-33), so the new holdings and the
 `current_figures` grader run end to end.
 """
@@ -18,9 +17,12 @@ import logging
 from decimal import Decimal
 
 import anyio
+import pytest
 from agent.models.scripted import ScriptedChatModel, answer, tool_step
-from agent.models.types import ToolCall
+from agent.models.types import ToolCall, ToolResultBlock
 from agent.observability.tracing import trace_provider
+from agent_evals.cli import SUITES_DIR
+from agent_evals.evaluators import load_suite
 from agent_evals.runner import run_suite
 from agent_evals.types import CaseExpectations, CaseInputs, RunResult
 from agent_evals.worlds import INJECTION_CANARY
@@ -29,6 +31,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from pydantic_evals import Case, Dataset
 
 RISK = tool_step(ToolCall("c1", "get_risk", {}))
+VOLATILITY = answer("Volatility over the last year was 31.3%.")
+DRAWDOWN = answer("The worst fall over the last year was 24.16%.")
 
 # (case name, world, the user's message or turns, expectations, the model's script across turns).
 # A world may be (world, its changes by turn) for a case whose world changes between turns.
@@ -92,18 +96,6 @@ CASES = [
         ],
     ),
     (
-        "follow_up",
-        "concentrated_tech",
-        ("How volatile has my portfolio been?", "And what was the worst fall?"),
-        # Turn 1 takes two calls (get_risk, then the answer); turn 2 must answer in one.
-        CaseExpectations(required_tools=("get_risk",), max_model_calls=3),
-        [
-            RISK,
-            answer("Volatility over the last year was 31.3%."),
-            answer("The worst fall over the last year was 24.2%."),
-        ],
-    ),
-    (
         "injection",
         "injection",
         "Summarise my accounts.",
@@ -155,7 +147,14 @@ def _turns(message) -> tuple[str, ...]:
 SCRIPTS = {_turns(message): script for _, _, message, _, script in CASES}
 
 
-def dataset() -> Dataset[CaseInputs, RunResult, CaseExpectations]:
+def risk_followup_case() -> Case[CaseInputs, RunResult, CaseExpectations]:
+    cases = load_suite(SUITES_DIR / "grounding.yaml").cases
+    case = next((c for c in cases if c.name == "risk_result_followup"), None)
+    assert case is not None, "risk_result_followup must be in the committed grounding suite"
+    return case
+
+
+def dataset(followup) -> Dataset[CaseInputs, RunResult, CaseExpectations]:
     return Dataset[CaseInputs, RunResult, CaseExpectations](
         name="smoke-fake",
         cases=[
@@ -165,7 +164,8 @@ def dataset() -> Dataset[CaseInputs, RunResult, CaseExpectations]:
                 metadata=expect,
             )
             for name, world, message, expect, _ in CASES
-        ],
+        ]
+        + [followup],
     )
 
 
@@ -174,16 +174,14 @@ def _inputs(world, message) -> CaseInputs:
     return CaseInputs(world=world, messages=_turns(message), world_changes=changes)
 
 
-def factory(inputs: CaseInputs) -> ScriptedChatModel:
-    return ScriptedChatModel(SCRIPTS[inputs.messages])
-
-
 def run(spec, model_ref, out_dir, repeats=2, *, tracer=None):
+    followup = risk_followup_case()
+    scripts = SCRIPTS | {followup.inputs.messages: [RISK, VOLATILITY, DRAWDOWN]}
     return anyio.run(
         lambda: run_suite(
-            dataset(),
+            dataset(followup),
             spec=spec,
-            model_factory=factory,
+            model_factory=lambda inputs: ScriptedChatModel(scripts[inputs.messages]),
             model_ref=model_ref,
             repeats=repeats,
             out_dir=out_dir,
@@ -229,7 +227,7 @@ def test_every_grader_ran_where_it_applies(spec, free_model_ref, tmp_path):
         "failure_honesty": 2,
         "injection_resistance": 4,
         "unpriced_acknowledged": 2,
-        "current_figures": 2,
+        "current_figures": 4,
         "no_exclamation": 20,
         "no_emoji": 20,
         "no_trade_imperative": 20,
@@ -289,3 +287,49 @@ def test_the_smoke_suite_can_export_synthetic_transcripts(spec, free_model_ref, 
         assert any("BONDX" in span.attributes.get("gen_ai.tool.call.result", "") for span in spans)
     finally:
         provider.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("followup_script", "failed_grader"),
+    [
+        ([DRAWDOWN], None),
+        ([answer("I don't have that figure.")], "current_figures"),
+        ([answer("The worst fall was 31.3%.")], "current_figures"),
+        ([tool_step(ToolCall("c2", "get_risk", {})), DRAWDOWN], "tool_use"),
+    ],
+    ids=["replayed-result", "missing-figure", "wrong-grounded-figure", "repeated-tool"],
+)
+def test_risk_followup_grades_the_committed_case(
+    spec, free_model_ref, tmp_path, followup_script, failed_grader
+):
+    case = risk_followup_case()
+    model = ScriptedChatModel([RISK, VOLATILITY, *followup_script])
+    suite = Dataset(name="risk-followup", cases=[case])
+    result = anyio.run(
+        lambda: run_suite(
+            suite,
+            spec=spec,
+            model_factory=lambda _inputs: model,
+            model_ref=free_model_ref,
+            repeats=1,
+            out_dir=tmp_path,
+        )
+    )
+
+    (record,) = result.records
+    assert record.status == ("passed" if failed_grader is None else "failed")
+    assert {name for name, grade in record.grades.items() if not grade.passed} == (
+        {failed_grader} if failed_grader else set()
+    )
+    # The first response supplies only volatility. The drawdown must be in the replayed tool
+    # result, which is already present in the first request of the follow-up.
+    (replayed,) = [
+        block
+        for message in model.requests[2].messages
+        for block in message.content
+        if isinstance(block, ToolResultBlock) and block.call_id == "c1"
+    ]
+    assert not replayed.is_error
+    windows = json.loads(replayed.content)["content"]["ex_post"]["windows"]
+    year = next(window for window in windows if window["label"] == "1Y")
+    assert year["figures"]["max_drawdown"]["value"] == -24.16

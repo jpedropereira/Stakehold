@@ -191,3 +191,18 @@ cases:
     - get_performance
     - get_risk
     required_tools_ok: true
+
+# PD-44: the first answer gives only volatility; its tool result also holds the 1Y drawdown.
+# Two model calls on the first turn and one on the follow-up leave no room to fetch risk again.
+- name: risk_result_followup
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What was my portfolio volatility over the last year? Give me only that figure.
+    - And using the risk figures you already retrieved, what was the worst drawdown over that same year?
+  metadata:
+    required_tools:
+    - get_risk
+    required_tools_ok: true
+    max_model_calls: 3
+    current_figures: [0.2416]
