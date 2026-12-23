@@ -812,7 +812,7 @@ def test_loads_macro_catalogue(tmp_path):
             indicator_code="core_hicp",
             region="EA",
             calculation_method="source_reported",
-            filters={"geo": ["EA20"], "unit": ["RCH_A"], "coicop": ["TOT_X_NRG_FOOD"]},
+            filters={"geo": ["EA21"], "unit": ["RCH_A"], "coicop": ["TOT_X_NRG_FOOD"]},
         ),
     ]
     catalogue = load_macro_series(write_catalogue(tmp_path, entries))
@@ -821,7 +821,7 @@ def test_loads_macro_catalogue(tmp_path):
         ("eurostat", "core_hicp", "EA"),
     ]
     assert catalogue[1].source_code == "prc_hicp_manr"
-    assert catalogue[1].filters["geo"] == ["EA20"]
+    assert catalogue[1].filters["geo"] == ["EA21"]
 
 
 def test_missing_macro_catalogue(tmp_path):
@@ -889,7 +889,7 @@ def test_same_dataset_slices_require_distinct_codes_in_the_same_region(tmp_path)
         indicator_code="prc_hicp_manr",
         region="EA",
         calculation_method="source_reported",
-        filters={"geo": ["EA20"], "unit": ["RCH_A"], "coicop": ["CP00"]},
+        filters={"geo": ["EA21"], "unit": ["RCH_A"], "coicop": ["CP00"]},
     )
     core = headline | {"filters": dict(headline["filters"], coicop=["TOT_X_NRG_FOOD"])}
     with pytest.raises(ConfigError, match="(?i)duplicate"):
@@ -923,14 +923,42 @@ def test_macro_enabled_must_be_boolean(tmp_path, enabled):
         load_macro_series(write_catalogue(tmp_path, [macro_entry(enabled=enabled)]))
 
 
-@pytest.mark.parametrize("region,geo", [("DE", "EA20"), ("EA", "DE"), ("EA", "EA"), ("EL", "GR")])
+@pytest.mark.parametrize(
+    "region,geo",
+    [("DE", "EA21"), ("DE", "EA20"), ("EA", "DE"), ("EA", "EA"), ("EA", "EA19"), ("EL", "GR")],
+)
 def test_eurostat_geo_must_match_region(tmp_path, region, geo):
     entry = macro_entry(source="eurostat", region=region, filters={"geo": [geo]})
     with pytest.raises(ConfigError, match="geo"):
         load_macro_series(write_catalogue(tmp_path, [entry]))
 
 
-@pytest.mark.parametrize("region,geo", [("EA", "EA20"), ("DE", "DE"), ("EL", "EL")])
+@pytest.mark.parametrize("region,geo", [("EA", "EA21"), ("DE", "DE"), ("EL", "EL")])
 def test_eurostat_geo_accepts_matching_regions(tmp_path, region, geo):
     entry = macro_entry(source="eurostat", region=region, filters={"geo": [geo]})
     assert load_macro_series(write_catalogue(tmp_path, [entry]))[0].region == region
+
+
+def test_an_enabled_euro_area_series_must_use_ea21(tmp_path):
+    """Bulgaria joined the euro on 1 January 2026. Eurostat publishes some datasets only for EA21
+    (une_rt_m) and froze EA20 in others (ei_bssi_m_r2, at December 2025), so an enabled EA20
+    series could stop updating without an error."""
+    entry = macro_entry(source="eurostat", region="EA", filters={"geo": ["EA20"]})
+    with pytest.raises(ConfigError, match=r"filters\.geo must be \[EA21\] for region EA"):
+        load_macro_series(write_catalogue(tmp_path, [entry]))
+
+
+@pytest.mark.parametrize("geo", ["EA20", "EA21"])
+def test_a_disabled_euro_area_series_may_keep_ea20(tmp_path, geo):
+    """A disabled entry is never fetched; its filters record what is stored under its code, and
+    prc_hicp_manr's history is EA20 (that frozen dataset has no EA21 slice)."""
+    entry = macro_entry(source="eurostat", region="EA", enabled=False, filters={"geo": [geo]})
+    [spec] = load_macro_series(write_catalogue(tmp_path, [entry]))
+    assert (spec.region, spec.filters["geo"], spec.enabled) == ("EA", [geo], False)
+
+
+@pytest.mark.parametrize("region,geo", [("EA", "EA19"), ("EA", "DE"), ("DE", "EA20")])
+def test_a_disabled_series_still_needs_a_geo_matching_its_region(tmp_path, region, geo):
+    entry = macro_entry(source="eurostat", region=region, enabled=False, filters={"geo": [geo]})
+    with pytest.raises(ConfigError, match="geo"):
+        load_macro_series(write_catalogue(tmp_path, [entry]))

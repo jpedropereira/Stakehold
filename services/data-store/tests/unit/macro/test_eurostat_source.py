@@ -92,8 +92,8 @@ def test_fetch_empty_catalogue_returns_empty_frame():
 def test_fetch_reshapes_both_datasets_into_long_form_rows(monkeypatch):
     fake = FakeEurostat(
         responses={
-            "prc_hicp_minr": hicp_frame([("EA20", {"2024-01": 2.8, "2024-02": 2.6})]),
-            "namq_10_gdp": gdp_frame([("EA20", {"2024-Q1": 0.7})]),
+            "prc_hicp_minr": hicp_frame([("EA21", {"2024-01": 2.8, "2024-02": 2.6})]),
+            "namq_10_gdp": gdp_frame([("EA21", {"2024-Q1": 0.7})]),
         }
     )
     source = make_source(fake, monkeypatch)
@@ -101,7 +101,7 @@ def test_fetch_reshapes_both_datasets_into_long_form_rows(monkeypatch):
     result = source.fetch(catalogue())
 
     assert set(result["indicator_code"]) == {"prc_hicp_minr", "namq_10_gdp"}
-    assert (result["region"] == "EA").all()  # mapped back from Eurostat's EA20 geo code
+    assert (result["region"] == "EA").all()  # mapped back from Eurostat's EA21 geo code
     hicp_rows = result[result["indicator_code"] == "prc_hicp_minr"].sort_values("observation_date")
     assert list(hicp_rows["observation_date"]) == [date(2024, 1, 1), date(2024, 2, 1)]
     assert list(hicp_rows["value"]) == [2.8, 2.6]
@@ -111,13 +111,13 @@ def test_fetch_reshapes_both_datasets_into_long_form_rows(monkeypatch):
     assert (gdp_rows["indicator_type"] == "growth").all()
 
 
-def test_fetch_maps_our_ea_alias_to_eurostats_ea20_geo_code(monkeypatch):
+def test_fetch_maps_our_ea_alias_to_eurostats_ea21_geo_code(monkeypatch):
     fake = FakeEurostat(responses={"prc_hicp_minr": hicp_frame([]), "namq_10_gdp": gdp_frame([])})
     source = make_source(fake, monkeypatch)
 
     source.fetch(catalogue() + region_series("DE"))
 
-    assert [filters["geo"] for _, filters in fake.calls] == [["EA20"], ["EA20"], ["DE"], ["DE"]]
+    assert [filters["geo"] for _, filters in fake.calls] == [["EA21"], ["EA21"], ["DE"], ["DE"]]
 
 
 def test_fetch_skips_a_geo_row_not_in_the_requested_regions(monkeypatch):
@@ -125,7 +125,7 @@ def test_fetch_skips_a_geo_row_not_in_the_requested_regions(monkeypatch):
     # a row for an unrequested region must never leak through as an unmapped/garbage region.
     fake = FakeEurostat(
         responses={
-            "prc_hicp_minr": hicp_frame([("EA20", {"2024-01": 2.8}), ("XX", {"2024-01": 9.9})]),
+            "prc_hicp_minr": hicp_frame([("EA21", {"2024-01": 2.8}), ("XX", {"2024-01": 9.9})]),
             "namq_10_gdp": gdp_frame([]),
         }
     )
@@ -139,7 +139,7 @@ def test_fetch_skips_a_geo_row_not_in_the_requested_regions(monkeypatch):
 def test_fetch_drops_missing_values(monkeypatch):
     fake = FakeEurostat(
         responses={
-            "prc_hicp_minr": hicp_frame([("EA20", {"2024-01": 2.8, "2024-02": float("nan")})]),
+            "prc_hicp_minr": hicp_frame([("EA21", {"2024-01": 2.8, "2024-02": float("nan")})]),
             "namq_10_gdp": gdp_frame([]),
         }
     )
@@ -164,7 +164,7 @@ def test_fetch_returns_empty_frame_when_the_api_returns_none(monkeypatch):
 def test_a_failing_dataset_does_not_cost_the_other_dataset(monkeypatch, caplog):
     caplog.set_level("WARNING")
     fake = FakeEurostat(
-        responses={"prc_hicp_minr": hicp_frame([("EA20", {"2024-01": 2.8})])},
+        responses={"prc_hicp_minr": hicp_frame([("EA21", {"2024-01": 2.8})])},
         errors={"namq_10_gdp": ValueError("boom")},
     )
     source = make_source(fake, monkeypatch)
@@ -178,7 +178,7 @@ def test_a_failing_dataset_does_not_cost_the_other_dataset(monkeypatch, caplog):
 def test_transient_error_is_retried_then_succeeds(monkeypatch):
     fake = FakeEurostat(
         responses={
-            "prc_hicp_minr": hicp_frame([("EA20", {"2024-01": 2.8})]),
+            "prc_hicp_minr": hicp_frame([("EA21", {"2024-01": 2.8})]),
             "namq_10_gdp": gdp_frame([]),
         },
         errors={"prc_hicp_minr": ValueError("Connection reset")},
@@ -199,7 +199,7 @@ def test_requested_region_missing_from_every_response_is_logged(monkeypatch, cap
     caplog.set_level("WARNING")
     fake = FakeEurostat(
         responses={
-            "prc_hicp_minr": hicp_frame([("EA20", {"2024-01": 2.8})]),
+            "prc_hicp_minr": hicp_frame([("EA21", {"2024-01": 2.8})]),
             "namq_10_gdp": gdp_frame([]),
         }
     )
@@ -250,7 +250,7 @@ def test_distinct_series_from_same_dataset_use_their_own_filters(monkeypatch):
         indicator_code="core_hicp",
         filters=dict(headline.filters, coicop18=["TOT_X_NRG_FOOD"]),
     )
-    data = hicp_frame([("EA20", {"2024-01": 2.8}), ("EA20", {"2024-01": 3.1})])
+    data = hicp_frame([("EA21", {"2024-01": 2.8}), ("EA21", {"2024-01": 3.1})])
     data.loc[1, "coicop18"] = "TOT_X_NRG_FOOD"
     fake = FakeEurostat(responses={headline.source_code: data})
     result = make_source(fake, monkeypatch).fetch([headline, core])
@@ -264,8 +264,8 @@ def test_distinct_series_from_same_dataset_use_their_own_filters(monkeypatch):
 def test_ambiguous_eurostat_slice_is_skipped_without_losing_other_series(monkeypatch, caplog):
     fake = FakeEurostat(
         responses={
-            "prc_hicp_minr": hicp_frame([("EA20", {"2024-01": 2.8}), ("EA20", {"2024-01": 3.1})]),
-            "namq_10_gdp": gdp_frame([("EA20", {"2024-Q1": 0.7})]),
+            "prc_hicp_minr": hicp_frame([("EA21", {"2024-01": 2.8}), ("EA21", {"2024-01": 3.1})]),
+            "namq_10_gdp": gdp_frame([("EA21", {"2024-Q1": 0.7})]),
         }
     )
     result = make_source(fake, monkeypatch).fetch(catalogue())

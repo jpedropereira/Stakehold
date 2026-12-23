@@ -15,7 +15,12 @@ from data_store.macro.repository import (
     save_macro_indicator_rates,
     save_raw_macro_indicators,
 )
-from data_store.macro.series import SOURCE_REPORTED, YOY_PCT_CHANGE, SeriesTreatment
+from data_store.macro.series import (
+    SOURCE_REPORTED,
+    YOY_PCT_CHANGE,
+    MacroSeriesConfig,
+    SeriesTreatment,
+)
 from data_store.pipeline import calculate_macro_indicator_rates, ingest_macro_indicators
 from shared.db.connection import apply_schema
 
@@ -531,3 +536,53 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
                 )
         conn.commit()
         conn.close()
+
+
+def test_moving_a_series_from_ea20_to_ea21_under_its_code_leaves_no_ea20_rows(monkeypatch):
+    """The EA alias moved from Eurostat's EA20 to EA21 under the same indicator codes. That is
+    safe only because EA21 restates every date EA20 had and both tables overwrite by identity
+    and date: after one re-ingest and rebuild, no EA20 figure may survive in either table."""
+    ea20 = MacroSeriesConfig(
+        source="eurostat",
+        source_code="prc_hicp_minr",
+        indicator_code="TEST",
+        region="TEST",
+        indicator_type="inflation",
+        frequency="monthly",
+        measure="yoy_pct",
+        calculation_method=SOURCE_REPORTED,
+        unit="Annual rate of change (HICP, all-items, ECOICOP ver. 2)",
+        filters={"geo": ["EA20"], "unit": ["RCH_A"], "coicop18": ["TOTAL"]},
+    )
+    ea21 = replace(ea20, filters=dict(ea20.filters, geo=["EA21"]))
+    by_geo = {
+        "EA20": {"2024-01": 2.0, "2024-02": 2.1, "2024-03": 2.2},
+        "EA21": {"2024-01": 2.1, "2024-02": 2.1, "2024-03": 2.3},
+    }
+
+    def fake_eurostat(code, *, flags, filter_pars):
+        geo = filter_pars["geo"][0]
+        metadata = {key: values[0] for key, values in filter_pars.items() if key != "geo"}
+        return pd.DataFrame([{**metadata, "geo\\TIME_PERIOD": geo, **by_geo[geo]}])
+
+    monkeypatch.setattr("data_store.macro.eurostat_source.eurostat.get_data_df", fake_eurostat)
+    conn = _connect()
+    for spec in (ea20, ea21):
+        assert ingest_macro_indicators(conn, fred_api_key=None, series=[spec])["rows_saved"] == 3
+        calculate_macro_indicator_rates(conn, series=[spec])
+
+    expected = {date(2024, 1, 1): 2.1, date(2024, 2, 1): 2.1, date(2024, 3, 1): 2.3}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT observation_date, value FROM raw_macro_indicators "
+            "WHERE source = 'eurostat' AND indicator_code = 'TEST' AND region = 'TEST'"
+        )
+        raw = {day: float(value) for day, value in cur.fetchall()}
+        cur.execute(
+            "SELECT observation_date, rate_value FROM macro_indicator_rates "
+            "WHERE source = 'eurostat' AND indicator_code = 'TEST' AND region = 'TEST'"
+        )
+        rates = {day: float(value) for day, value in cur.fetchall()}
+    conn.close()
+    assert raw == expected
+    assert rates == expected

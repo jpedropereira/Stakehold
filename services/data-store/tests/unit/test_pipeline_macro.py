@@ -18,7 +18,7 @@ def catalogue(eu_regions=("EA",)):
     )
     return [s for s in specs if s.source == "fred"] + [
         replace(
-            s, region=region, filters=dict(s.filters, geo=[region if region != "EA" else "EA20"])
+            s, region=region, filters=dict(s.filters, geo=[region if region != "EA" else "EA21"])
         )
         for region in eu_regions
         for s in specs
@@ -335,7 +335,7 @@ def test_same_eurostat_dataset_slices_reach_both_saves_as_distinct_series(monkey
         return pd.DataFrame(
             [
                 {
-                    "geo\\TIME_PERIOD": "EA20",
+                    "geo\\TIME_PERIOD": "EA21",
                     "unit": "RCH_A",
                     "coicop18": coicop,
                     "2024-01": 2.8 if coicop == "TOTAL" else 3.1,

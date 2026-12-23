@@ -428,13 +428,13 @@ Each entry specifies a provider (`source`), its `source_code`, the stable `indic
 in the database, `region`, `indicator_type`, `frequency`, `unit`, `measure` and
 `calculation_method`. An optional boolean `enabled` defaults to `true`. Eurostat entries also
 specify `filters` with a single value for each dimension. The loader requires `filters.geo`
-to match `region`, with `EA` mapped to `EA20`. A separate indicator code allows multiple
+to match `region`, with `EA` mapped to `EA21` (a disabled entry may keep `EA20`). A separate indicator code allows multiple
 measures from one dataset to coexist. Monthly and quarterly frequencies are supported.
 
 **Migrating from `macro_regions.yaml`.** Copy the new example before upgrading macro jobs. For
 each additional enabled Eurostat region in the old file, duplicate the two Eurostat entries and
 change their `region` and `filters.geo`. For example, set both to `DE` for Germany, or `EL` for
-Greece. The euro-area aggregate uses our stable region code `EA` with provider geo code `EA20`.
+Greece. The euro-area aggregate uses our stable region code `EA` with provider geo code `EA21`.
 For US-only ingestion, set `enabled: false` on the Eurostat entries. Keep the entries so
 calculation continues to apply their treatments to stored observations and the API can still
 serve their historical rates. Removing the last declaration of a stored source and indicator

@@ -1,8 +1,10 @@
 # Copy to macro_series.yaml and edit the series/regions to ingest.
 # enabled: false pauses ingestion while keeping the calculation treatment and stored history.
-# Assign a new indicator_code when changing source_code or filters for a series.
+# Assign a new indicator_code when changing source_code or filters for a series, unless the new
+# slice restates every stored date, as EA20 -> EA21 did (services/data-store/docs/schema.md).
 # indicator_code is the stable database identifier; source_code is the provider's id.
-# Eurostat filters pin one value per dimension, including geo (EA is our alias for EA20).
+# Eurostat filters pin one value per dimension, including geo (EA is our alias for EA21; only a
+# disabled entry may keep EA20).
 # FRED returns raw levels, except for already-reported rates such as unemployment.
 series:
   - source: fred
@@ -96,7 +98,7 @@ series:
     calculation_method: source_reported
     unit: "Annual rate of change (HICP, all-items, ECOICOP ver. 2)"
     filters:
-      geo: [EA20]
+      geo: [EA21]
       unit: [RCH_A]
       coicop18: [TOTAL]
 
@@ -128,7 +130,7 @@ series:
     calculation_method: source_reported
     unit: "Chain-linked volumes, % change on same quarter of previous year (seasonally and calendar adjusted)"
     filters:
-      geo: [EA20]
+      geo: [EA21]
       unit: [CLV_PCH_SM]
       na_item: [B1GQ]
       s_adj: [SCA]
