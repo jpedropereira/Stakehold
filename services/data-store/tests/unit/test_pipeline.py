@@ -253,8 +253,8 @@ def test_ingest_market_data_skips_and_warns_on_unmapped_exchange(monkeypatch, ca
 
 
 def test_ingest_market_data_summarises_holdings_with_no_exchange_once_per_fund(monkeypatch, caplog):
-    # Vanguard leaves the exchange out where no single listing venue is verified: a known,
-    # documented gap, so one line per fund rather than a warning per holding.
+    # Vanguard leaves the exchange out where no single listing venue is verified. Those holdings
+    # are skipped from pricing, so it's a warning, but one per fund rather than one per holding.
     fund = make_fund()
     conn = object()
     fake_source = FakeMarketDataSource()
@@ -273,9 +273,8 @@ def test_ingest_market_data_summarises_holdings_with_no_exchange_once_per_fund(m
         )
 
     assert save_calls == [("yfinance", "equity", ["AAPL"])]
-    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
-    summaries = [r.getMessage() for r in caplog.records if "no listing exchange" in r.getMessage()]
-    assert summaries == [
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings == [
         f"ingest-market-data: {fund.key}: 3 holding(s) have no listing exchange, not priced."
     ]
 
