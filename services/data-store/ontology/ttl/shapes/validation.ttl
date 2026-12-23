@@ -1,0 +1,659 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# Validate the explicitly loaded vocabulary and instance graph together. No remote imports or
+# inference are necessary. The marker on a property makes additional factual edge types subject
+# to the same evidence and type checks. A vocabulary test checks that the target list includes
+# every marked property, so validation only visits actual relationship subjects.
+kg:SupportedRelationshipShape
+    a sh:NodeShape ;
+    sh:targetSubjectsOf
+        kg:identifies,
+        kg:aliasOf,
+        kg:lists,
+        kg:onVenue,
+        kg:tradingCurrency,
+        kg:referenceCurrency,
+        kg:tracksIndex,
+        kg:underlyingIndex,
+        kg:shareClassOf,
+        kg:baseCurrency,
+        kg:hedgedToCurrency,
+        kg:contractOf,
+        kg:issuedBy,
+        kg:equityIn,
+        kg:domiciledIn,
+        kg:headquarteredIn,
+        kg:operatesIn,
+        kg:hasMemberCountry,
+        kg:revenueGeography,
+        kg:broaderIndustry,
+        kg:classifiedAs,
+        kg:correspondsToIndustry,
+        kg:underlyingCommodity,
+        kg:producesCommodity,
+        kg:consumesCommodity,
+        kg:hasEconomicRole,
+        kg:heldInstrument,
+        kg:geographicScope,
+        kg:measuresConcept,
+        kg:representsSovereign,
+        kg:denominatedIn,
+        kg:reportedCountry,
+        kg:reportedIndustry,
+        kg:reportedMarketCurrency ;
+    sh:sparql [
+        sh:message "A factual edge requires an accepted, sourced assertion with the same subject, predicate and object." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            SELECT $this ?path ?value WHERE {
+                $this ?path ?value . ?path kg:requiresAssertion true .
+                FILTER NOT EXISTS {
+                    ?claim a kg:RelationshipAssertion ; rdf:subject $this ; rdf:predicate ?path ;
+                        rdf:object ?value ; kg:assertionStatus kg:Accepted .
+                }
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "Factual edge subject and object must be instances of the property's declared domain and range." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            SELECT $this ?path ?value WHERE {
+                $this ?path ?value . ?path kg:requiresAssertion true .
+                FILTER (!isIRI($this) || !isIRI(?value) || EXISTS {
+                    ?path rdfs:domain ?domain .
+                    FILTER NOT EXISTS { $this rdf:type/rdfs:subClassOf* ?domain }
+                } || EXISTS {
+                    ?path rdfs:range ?range .
+                    FILTER NOT EXISTS { ?value rdf:type/rdfs:subClassOf* ?range }
+                })
+            }
+        """
+    ] .
+
+# Qualified assertion constraints
+
+kg:AssertionShape
+    a sh:NodeShape ;
+    sh:targetClass kg:RelationshipAssertion ;
+    sh:nodeKind sh:IRI ;
+    sh:property [
+        sh:path rdf:subject ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:nodeKind sh:IRI
+    ] ;
+    sh:property [
+        sh:path rdf:predicate ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:nodeKind sh:IRI
+    ] ;
+    sh:property [
+        sh:path rdf:object ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:nodeKind sh:IRI
+    ] ;
+    sh:property [
+        sh:path kg:assertionStatus ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in (kg:Accepted kg:Candidate kg:Disputed kg:Rejected)
+    ] ;
+    sh:property kg:AssertionEvidenceShape ;
+    sh:property [
+        sh:path kg:effectiveFrom ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date ;
+        sh:lessThan kg:effectiveUntil
+    ] ;
+    sh:property [
+        sh:path kg:effectiveUntil ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date
+    ] ;
+    sh:property [
+        sh:path kg:observationDate ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date
+    ] ;
+    sh:sparql [
+        sh:message "An assertion must refer to an evidence-qualified property and a direct edge must exist for accepted claims." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            SELECT $this WHERE {
+                $this rdf:subject ?s ; rdf:predicate ?p ; rdf:object ?o ; kg:assertionStatus ?status .
+                FILTER (NOT EXISTS { ?p kg:requiresAssertion true } ||
+                        (?status = kg:Accepted && NOT EXISTS { ?s ?p ?o }))
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "Assertions, including candidates, must respect the asserted property's domain and range." ;
+        sh:select """
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            SELECT $this WHERE {
+                $this rdf:subject ?s ; rdf:predicate ?p ; rdf:object ?o .
+                FILTER (EXISTS {
+                    ?p rdfs:domain ?domain .
+                    FILTER NOT EXISTS { ?s rdf:type/rdfs:subClassOf* ?domain }
+                } || EXISTS {
+                    ?p rdfs:range ?range .
+                    FILTER NOT EXISTS { ?o rdf:type/rdfs:subClassOf* ?range }
+                })
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "Commodity uses, economic roles and industry crosswalks require a stated context." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            SELECT $this WHERE {
+                $this rdf:predicate ?p .
+                FILTER (?p IN (kg:hasEconomicRole, kg:producesCommodity, kg:consumesCommodity, kg:correspondsToIndustry))
+                FILTER NOT EXISTS { $this kg:roleContext ?context . FILTER (isLiteral(?context) && STRLEN(STR(?context)) > 0) }
+            }
+        """
+    ] .
+
+kg:AssertionEvidenceShape
+    a sh:PropertyShape ;
+    sh:path prov:wasDerivedFrom ;
+    sh:minCount 1 ;
+    sh:class kg:Evidence .
+
+# Evidence constraints
+
+kg:EvidenceShape
+    a sh:NodeShape ;
+    sh:targetClass kg:Evidence ;
+    sh:nodeKind sh:IRI ;
+    sh:property [
+        sh:path kg:sourceURL ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:anyURI
+    ] ;
+    sh:property [
+        sh:path kg:sourceLocator ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1
+    ] ;
+    sh:property [
+        sh:path kg:retrievedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date
+    ] ;
+    sh:property [
+        sh:path kg:synthetic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean
+    ] .
+
+# Identity and name alias constraints
+
+kg:IdentifierShape
+    a sh:NodeShape ;
+    sh:targetClass kg:Identifier ;
+    sh:nodeKind sh:IRI ;
+    sh:property [
+        sh:path kg:scheme ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class kg:IdentifierScheme
+    ] ;
+    sh:property [
+        sh:path kg:identifierValue ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1
+    ] ;
+    sh:property [
+        sh:path kg:identifierScope ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1
+    ] ;
+    sh:sparql [
+        sh:message "An identifier scheme, scope and value combination must have one identifier node." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:scheme ?scheme ; kg:identifierValue ?value ; kg:identifierScope ?scope .
+                ?other a kg:Identifier ; kg:scheme ?scheme ; kg:identifierValue ?value ; kg:identifierScope ?scope .
+                FILTER ($this != ?other)
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "Identifier scheme must match the identified entity's grain." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            SELECT $this WHERE {
+                $this kg:scheme ?scheme ; kg:identifies ?entity .
+                FILTER (
+                    (?scheme IN (kg:LEI, kg:CIK) && NOT EXISTS { ?entity rdf:type/rdfs:subClassOf* kg:LegalEntity }) ||
+                    (?scheme = kg:ISIN && NOT EXISTS { ?entity rdf:type/rdfs:subClassOf* kg:FinancialInstrument }) ||
+                    (?scheme = kg:ShareClassFIGI && NOT EXISTS { ?entity rdf:type/rdfs:subClassOf* kg:Security }) ||
+                    (?scheme = kg:MIC && NOT EXISTS { ?entity a kg:TradingVenue }) ||
+                    (?scheme = kg:ISO3166Alpha2 && NOT EXISTS { ?entity a kg:Country })
+                )
+            }
+        """
+    ] .
+
+kg:NameAliasShape
+    a sh:NodeShape ;
+    sh:targetClass kg:NameAlias ;
+    sh:nodeKind sh:IRI ;
+    sh:property [
+        sh:path kg:aliasText ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1
+    ] ;
+    sh:property [
+        sh:path kg:aliasScope ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1
+    ] .
+
+# Instrument constraints
+
+kg:ListingShape
+    a sh:NodeShape ;
+    sh:targetClass kg:Listing ;
+    sh:nodeKind sh:IRI ;
+    sh:property kg:ListingInstrumentShape ;
+    sh:property [
+        sh:path kg:onVenue ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class kg:TradingVenue
+    ] ;
+    sh:property [
+        sh:path kg:tradingCurrency ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class kg:Currency
+    ] .
+
+kg:ListingInstrumentShape
+    a sh:PropertyShape ;
+    sh:path kg:lists ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:class kg:FinancialInstrument .
+
+kg:FutureShape
+    a sh:NodeShape ;
+    sh:targetClass kg:FuturesContract ;
+    sh:property kg:ContractMonthShape ;
+    sh:property [
+        sh:path kg:contractOf ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class kg:FuturesProduct
+    ] ;
+    sh:property [
+        sh:path kg:expirationDate ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date
+    ] ;
+    sh:sparql [
+        sh:message "A futures contract needs an underlying commodity or an underlying index." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                FILTER NOT EXISTS { $this kg:underlyingCommodity ?commodity }
+                FILTER NOT EXISTS { $this kg:underlyingIndex ?index }
+            }
+        """
+    ] .
+
+kg:ContractMonthShape
+    a sh:PropertyShape ;
+    sh:path kg:contractMonth ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:datatype xsd:gYearMonth .
+
+# Basic fixed-income terms (partial data is valid)
+
+kg:DebtSecurityShape
+    a sh:NodeShape ;
+    sh:targetClass kg:DebtSecurity ;
+    sh:property [
+        sh:path kg:denominatedIn ;
+        sh:maxCount 1 ;
+        sh:class kg:Currency
+    ] ;
+    sh:property [
+        sh:path kg:issueDate ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date
+    ] ;
+    sh:property [
+        sh:path kg:maturityDate ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date
+    ] ;
+    sh:sparql [
+        sh:message "Contractual maturity cannot precede issuance." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:issueDate ?issue ; kg:maturityDate ?maturity .
+                FILTER (?maturity < ?issue)
+            }
+        """
+    ] .
+
+# Classification constraints
+
+kg:ClassificationSchemeShape
+    a sh:NodeShape ;
+    sh:targetClass kg:ClassificationScheme ;
+    sh:property [
+        sh:path kg:schemeVersion ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] .
+
+kg:IndustryShape
+    a sh:NodeShape ;
+    sh:targetClass kg:Industry ;
+    sh:property [
+        sh:path kg:classificationCode ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] ;
+    sh:property [
+        sh:path kg:classificationScheme ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class kg:ClassificationScheme
+    ] ;
+    sh:sparql [
+        sh:message "Industry hierarchy edges must stay within the same classification scheme version." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:classificationScheme ?scheme ; kg:broaderIndustry ?broader .
+                ?broader kg:classificationScheme ?other . FILTER (?scheme != ?other)
+            }
+        """
+    ] .
+
+kg:IndustryCrosswalkShape
+    a sh:NodeShape ;
+    sh:targetSubjectsOf kg:correspondsToIndustry ;
+    sh:sparql [
+        sh:message "An industry crosswalk must connect concepts of different classification schemes." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this ?value WHERE {
+                $this kg:correspondsToIndustry ?value ; kg:classificationScheme ?scheme .
+                ?value kg:classificationScheme ?scheme .
+            }
+        """
+    ] .
+
+# Holdings constraints
+
+kg:SnapshotShape
+    a sh:NodeShape ;
+    sh:targetClass kg:HoldingSnapshot ;
+    sh:nodeKind sh:IRI ;
+    sh:property [
+        sh:path kg:reportedFor ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:or (
+            [
+                sh:class kg:Fund
+            ]
+            [
+                sh:class kg:FundShareClass
+            ]
+        )
+    ] ;
+    sh:property [
+        sh:path kg:scrapeDate ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date
+    ] ;
+    sh:property [
+        sh:path kg:reportDate ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:date
+    ] ;
+    sh:property [
+        sh:path kg:ingestedAt ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime
+    ] ;
+    sh:property [
+        sh:path prov:wasDerivedFrom ;
+        sh:minCount 1 ;
+        sh:class kg:Evidence
+    ] ;
+    sh:sparql [
+        sh:message "A holdings report date cannot be after its scrape date." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:reportDate ?report ; kg:scrapeDate ?scrape . FILTER (?report > ?scrape)
+            }
+        """
+    ] .
+
+kg:HoldingLineShape
+    a sh:NodeShape ;
+    sh:targetClass kg:HoldingLine ;
+    sh:nodeKind sh:IRI ;
+    sh:property [
+        sh:path kg:inSnapshot ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class kg:HoldingSnapshot
+    ] ;
+    sh:property [
+        sh:path kg:lineReference ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1
+    ] ;
+    sh:property [
+        sh:path kg:reportedAssetClass ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] ;
+    sh:property [
+        sh:path kg:weightPercent ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:decimal
+    ] ;
+    sh:property [
+        sh:path kg:resolutionStatus ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in (kg:Resolved kg:Ambiguous kg:Unresolved kg:NotApplicable)
+    ] ;
+    sh:property [
+        sh:path kg:heldInstrument ;
+        sh:maxCount 1 ;
+        sh:class kg:FinancialInstrument
+    ] ;
+    sh:property [
+        sh:path prov:wasDerivedFrom ;
+        sh:minCount 1 ;
+        sh:class kg:Evidence
+    ] ;
+    sh:sparql [
+        sh:message "A resolved line needs an instrument; unresolved, ambiguous and non-instrument lines must have none." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:resolutionStatus ?status .
+                FILTER ((?status = kg:Resolved && NOT EXISTS { $this kg:heldInstrument ?instrument }) ||
+                        (?status != kg:Resolved && EXISTS { $this kg:heldInstrument ?instrument }))
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "A source line reference is unique within one snapshot." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:inSnapshot ?snapshot ; kg:lineReference ?ref .
+                ?other kg:inSnapshot ?snapshot ; kg:lineReference ?ref . FILTER ($this != ?other)
+            }
+        """
+    ] .
+
+# Macro series constraints
+
+kg:MacroSeriesShape
+    a sh:NodeShape ;
+    sh:targetClass kg:MacroIndicatorSeries ;
+    sh:property [
+        sh:path kg:dataProvider ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] ;
+    sh:property [
+        sh:path kg:indicatorCode ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] ;
+    sh:property [
+        sh:path kg:providerRegion ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] ;
+    sh:property [
+        sh:path kg:providerSeriesCode ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] ;
+    sh:property [
+        sh:path kg:geographicScope ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class kg:GeographicArea
+    ] ;
+    sh:property [
+        sh:path kg:measuresConcept ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class kg:IndicatorConcept
+    ] ;
+    sh:property [
+        sh:path kg:measure ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ("yoy_pct" "level_pct" "index")
+    ] ;
+    sh:property [
+        sh:path kg:frequency ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] ;
+    sh:property [
+        sh:path kg:unit ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string
+    ] ;
+    sh:sparql [
+        sh:message "A data-store provider, code and region identify one series." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this WHERE {
+                $this kg:dataProvider ?provider ; kg:indicatorCode ?code ; kg:providerRegion ?region .
+                ?other a kg:MacroIndicatorSeries ; kg:dataProvider ?provider ; kg:indicatorCode ?code ; kg:providerRegion ?region .
+                FILTER ($this != ?other)
+            }
+        """
+    ] .
+
+# Economic mechanism constraints
+
+kg:MechanismShape
+    a sh:NodeShape ;
+    sh:targetClass kg:EconomicMechanism ;
+    sh:property kg:MechanismDriverShape ;
+    sh:property kg:MechanismTargetShape ;
+    sh:property [
+        sh:path kg:mechanismDescription ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1
+    ] ;
+    sh:property [
+        sh:path kg:mechanismContext ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1
+    ] ;
+    sh:property [
+        sh:path prov:wasDerivedFrom ;
+        sh:minCount 1 ;
+        sh:class kg:Evidence
+    ] ;
+    sh:not [
+        sh:class kg:RelationshipAssertion
+    ] .
+
+kg:MechanismDriverShape
+    a sh:PropertyShape ;
+    sh:path kg:mechanismDriver ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:nodeKind sh:IRI ;
+    sh:or ( [ sh:class kg:IndicatorConcept ] [ sh:class kg:Commodity ] ) .
+
+# Targets are limited to concepts a holding can reach, so a mechanism can be related to a portfolio.
+kg:MechanismTargetShape
+    a sh:PropertyShape ;
+    sh:path kg:mechanismTarget ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:nodeKind sh:IRI ;
+    sh:or ( [ sh:class kg:Industry ] [ sh:class kg:GeographicArea ] [ sh:class kg:Commodity ] ) .

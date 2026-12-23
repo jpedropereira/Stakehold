@@ -1,0 +1,83 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/fixed-income>
+    a owl:Ontology ;
+    rdfs:label "Fixed-income instrument kinds and basic terms"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/fixed-income> ;
+    owl:versionInfo "0.1.0" .
+
+# Instrument and issuer classes
+
+kg:Bond
+    a owl:Class ;
+    rdfs:subClassOf kg:DebtSecurity ;
+    rdfs:label "Bond"@en ;
+    rdfs:comment "A debt security with contractual repayment terms and applicable interest provisions."@en .
+
+kg:GovernmentBond
+    a owl:Class ;
+    rdfs:subClassOf kg:Bond ;
+    rdfs:label "Government bond"@en .
+
+kg:CorporateBond
+    a owl:Class ;
+    rdfs:subClassOf kg:Bond ;
+    rdfs:label "Corporate bond"@en .
+
+kg:MoneyMarketSecurity
+    a owl:Class ;
+    rdfs:subClassOf kg:DebtSecurity ;
+    rdfs:label "Money market debt security"@en ;
+    rdfs:comment "A negotiable short-term debt security traded in money markets."@en .
+
+kg:SovereignIssuer
+    a owl:Class ;
+    rdfs:subClassOf kg:LegalEntity ;
+    rdfs:label "Sovereign issuer"@en ;
+    rdfs:comment "A sovereign government or legally authorized issuing entity acting for it in the issuance of sovereign debt."@en .
+
+kg:BondFund
+    a owl:Class ;
+    rdfs:subClassOf kg:Fund ;
+    rdfs:label "Bond fund"@en ;
+    rdfs:comment "A fund with an investment mandate focused on bonds."@en .
+
+kg:MoneyMarketFund
+    a owl:Class ;
+    rdfs:subClassOf kg:Fund ;
+    rdfs:label "Money market fund"@en ;
+    rdfs:comment "A fund with an investment mandate focused on short-term liquid instruments."@en .
+
+# Relationships
+
+kg:representsSovereign
+    a owl:ObjectProperty ;
+    rdfs:domain kg:SovereignIssuer ;
+    rdfs:range kg:Country ;
+    rdfs:label "represents sovereign country in debt issuance"@en ;
+    kg:requiresAssertion true .
+
+kg:denominatedIn
+    a owl:ObjectProperty ;
+    rdfs:domain kg:DebtSecurity ;
+    rdfs:range kg:Currency ;
+    rdfs:label "debt principal denomination currency"@en ;
+    kg:requiresAssertion true .
+
+# Literal properties
+
+kg:issueDate
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:DebtSecurity ;
+    rdfs:range xsd:date ;
+    rdfs:label "debt security issue date"@en .
+
+kg:maturityDate
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:DebtSecurity ;
+    rdfs:range xsd:date ;
+    rdfs:label "contractual maturity date"@en ;
+    rdfs:comment "Scheduled final maturity when defined by the terms. Perpetual securities can have no maturity date."@en .

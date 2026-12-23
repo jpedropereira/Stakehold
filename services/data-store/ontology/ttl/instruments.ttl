@@ -1,0 +1,165 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/instruments>
+    a owl:Ontology ;
+    rdfs:label "Financial instruments"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/instruments> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+kg:FinancialInstrument
+    a owl:Class ;
+    rdfs:label "Financial instrument"@en .
+
+kg:Security
+    a owl:Class ;
+    rdfs:subClassOf kg:FinancialInstrument ;
+    rdfs:label "Security"@en .
+
+kg:EquitySecurity
+    a owl:Class ;
+    rdfs:subClassOf kg:Security ;
+    rdfs:label "Equity security"@en .
+
+kg:DebtSecurity
+    a owl:Class ;
+    rdfs:subClassOf kg:Security ;
+    rdfs:label "Debt security"@en .
+
+kg:FundShareClass
+    a owl:Class ;
+    rdfs:subClassOf kg:Security ;
+    rdfs:label "Fund share class"@en .
+
+kg:ExchangeTradedCommodity
+    a owl:Class ;
+    rdfs:subClassOf kg:Security ;
+    rdfs:label "Exchange-traded commodity"@en ;
+    rdfs:comment "Exchange-traded security providing exposure to a commodity under its product terms."@en .
+
+kg:Derivative
+    a owl:Class ;
+    rdfs:subClassOf kg:FinancialInstrument ;
+    rdfs:label "Derivative contract"@en .
+
+kg:FuturesContract
+    a owl:Class ;
+    rdfs:subClassOf kg:Derivative ;
+    rdfs:label "Dated futures contract"@en ;
+    rdfs:comment "An individual delivery-month contract, distinct from a product root or continuous series."@en .
+
+kg:FuturesProduct
+    a owl:Class ;
+    rdfs:label "Futures product specification"@en .
+
+kg:Listing
+    a owl:Class ;
+    rdfs:label "Listing"@en ;
+    rdfs:comment "A tradable instrument on a particular venue and in a specified quote currency."@en ;
+    owl:disjointWith kg:FinancialInstrument .
+
+kg:TradingVenue
+    a owl:Class ;
+    rdfs:label "Trading venue"@en .
+
+kg:Currency
+    a owl:Class ;
+    rdfs:label "Currency"@en .
+
+kg:Index
+    a owl:Class ;
+    rdfs:label "Index"@en ;
+    rdfs:comment "A published market index that a fund tracks or a derivative references. Its constituents and classifications are the index provider's data."@en ;
+    owl:disjointWith kg:FinancialInstrument .
+kg:Fund
+    a owl:Class ;
+    rdfs:label "Fund or subfund"@en ;
+    rdfs:comment "The investment vehicle or subfund to which share classes belong."@en .
+
+# Properties
+
+kg:lists
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Listing ;
+    rdfs:range kg:FinancialInstrument ;
+    rdfs:label "lists"@en ;
+    kg:requiresAssertion true .
+
+kg:onVenue
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Listing ;
+    rdfs:range kg:TradingVenue ;
+    rdfs:label "on trading venue"@en ;
+    kg:requiresAssertion true .
+
+kg:tradingCurrency
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Listing ;
+    rdfs:range kg:Currency ;
+    rdfs:label "trading currency"@en ;
+    kg:requiresAssertion true .
+
+kg:shareClassOf
+    a owl:ObjectProperty ;
+    rdfs:domain kg:FundShareClass ;
+    rdfs:range kg:Fund ;
+    rdfs:label "share class of"@en ;
+    kg:requiresAssertion true .
+
+kg:baseCurrency
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Fund ;
+    rdfs:range kg:Currency ;
+    rdfs:label "fund base currency"@en ;
+    kg:requiresAssertion true .
+
+kg:hedgedToCurrency
+    a owl:ObjectProperty ;
+    rdfs:domain kg:FundShareClass ;
+    rdfs:range kg:Currency ;
+    rdfs:label "share class hedge currency"@en ;
+    kg:requiresAssertion true .
+
+kg:referenceCurrency
+    a owl:ObjectProperty ;
+    rdfs:domain kg:FinancialInstrument ;
+    rdfs:range kg:Currency ;
+    rdfs:label "reference currency"@en ;
+    rdfs:comment "Currency in which the instrument's value is referenced, independent of a listing's quote currency, e.g. a gold ETC priced in USD."@en ;
+    kg:requiresAssertion true .
+kg:tracksIndex
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Fund ;
+    rdfs:range kg:Index ;
+    rdfs:label "tracks index"@en ;
+    kg:requiresAssertion true .
+kg:underlyingIndex
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Derivative ;
+    rdfs:range kg:Index ;
+    rdfs:label "has underlying index"@en ;
+    kg:requiresAssertion true .
+kg:contractOf
+    a owl:ObjectProperty ;
+    rdfs:domain kg:FuturesContract ;
+    rdfs:range kg:FuturesProduct ;
+    rdfs:label "contract of futures product"@en ;
+    kg:requiresAssertion true .
+
+kg:contractMonth
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:FuturesContract ;
+    rdfs:range xsd:gYearMonth ;
+    rdfs:label "contract delivery month"@en .
+
+kg:expirationDate
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:FuturesContract ;
+    rdfs:range xsd:date ;
+    rdfs:label "contract expiration date"@en .

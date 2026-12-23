@@ -5,7 +5,8 @@ stores both in Postgres — orchestrated by Airflow, explorable via pgAdmin.
 
 This README is the operational guide. For how the service is put together and why, see
 [`docs/architecture.md`](docs/architecture.md); for the tables themselves,
-[`docs/schema.md`](docs/schema.md).
+[`docs/schema.md`](docs/schema.md). The planned knowledge graph's versioned financial vocabulary,
+example graph and data-source audit are in [`ontology/`](ontology/README.md).
 
 ## Fund configuration
 

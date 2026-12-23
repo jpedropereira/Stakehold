@@ -1,0 +1,28 @@
+@prefix kg:     <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dct:    <http://purl.org/dc/terms/> .
+@prefix fin:    <https://spec.edmcouncil.org/fibo/ontology/FBC/FinancialInstruments/FinancialInstruments/> .
+@prefix lst:    <https://spec.edmcouncil.org/fibo/ontology/SEC/Securities/SecuritiesListings/> .
+@prefix civ:    <https://spec.edmcouncil.org/fibo/ontology/SEC/Funds/CollectiveInvestmentVehicles/> .
+@prefix sid:    <https://spec.edmcouncil.org/fibo/ontology/SEC/Securities/SecuritiesIdentification/> .
+@prefix bond:   <https://spec.edmcouncil.org/fibo/ontology/SEC/Debt/Bonds/> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/alignments>
+    a owl:Ontology ;
+    rdfs:label "Selected core FIBO conceptual alignments"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/alignments> ;
+    owl:versionInfo "0.1.0" ;
+    dct:source <https://spec.edmcouncil.org/fibo/ontology/master/2026Q3/> ;
+    rdfs:comment "Conceptual crosswalks against FIBO 2026Q3 (MIT), with no imported axioms or equivalence entailments."@en .
+
+kg:FinancialInstrument kg:alignedWith fin:FinancialInstrument .
+kg:Security kg:alignedWith fin:Security .
+kg:Listing kg:alignedWith lst:Listing .
+kg:lists kg:alignedWith lst:lists .
+kg:FundShareClass kg:alignedWith civ:FundShareClassUnit .
+kg:FuturesContract kg:alignedWith fin:Future .
+kg:ISIN kg:alignedWith sid:InternationalSecuritiesIdentificationNumber .
+kg:Bond kg:alignedWith bond:Bond .
+kg:GovernmentBond kg:alignedWith bond:GovernmentBond .
+kg:CorporateBond kg:alignedWith bond:CorporateBond .

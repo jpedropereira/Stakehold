@@ -1,0 +1,68 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/geography>
+    a owl:Ontology ;
+    rdfs:label "Geography"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/geography> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+kg:GeographicArea
+    a owl:Class ;
+    rdfs:label "Geographic area"@en .
+
+kg:Country
+    a owl:Class ;
+    rdfs:subClassOf kg:GeographicArea ;
+    rdfs:label "Country"@en .
+
+kg:EconomicArea
+    a owl:Class ;
+    rdfs:subClassOf kg:GeographicArea ;
+    rdfs:label "Economic area"@en ;
+    rdfs:comment "A named statistical or economic grouping with identifiable composition."@en ;
+    owl:disjointWith kg:Country .
+
+# Properties
+
+kg:domiciledIn
+    a owl:ObjectProperty ;
+    rdfs:domain kg:LegalEntity ;
+    rdfs:range kg:Country ;
+    rdfs:label "legally domiciled in"@en ;
+    rdfs:comment "Legal domicile only. It is not exposure geography: use reportedCountry, operatesIn or revenueGeography to relate an exposure to a geography."@en ;
+    kg:requiresAssertion true .
+
+kg:headquarteredIn
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Company ;
+    rdfs:range kg:Country ;
+    rdfs:label "headquartered in"@en ;
+    kg:requiresAssertion true .
+
+kg:operatesIn
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Company ;
+    rdfs:range kg:GeographicArea ;
+    rdfs:label "has business operations in"@en ;
+    kg:requiresAssertion true .
+
+kg:hasMemberCountry
+    a owl:ObjectProperty ;
+    rdfs:domain kg:EconomicArea ;
+    rdfs:range kg:Country ;
+    rdfs:label "has member country for the specified composition"@en ;
+    kg:requiresAssertion true .
+
+kg:revenueGeography
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Company ;
+    rdfs:range kg:GeographicArea ;
+    rdfs:label "reports revenue in geographic area"@en ;
+    kg:requiresAssertion true .

@@ -1,0 +1,60 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/commodities>
+    a owl:Ontology ;
+    rdfs:label "Commodities"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/commodities> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+kg:Commodity
+    a owl:Class ;
+    rdfs:label "Commodity"@en ;
+    owl:disjointWith kg:FinancialInstrument .
+
+kg:EconomicRole
+    a owl:Class ;
+    rdfs:label "Economic role"@en .
+
+# Properties
+
+kg:underlyingCommodity
+    a owl:ObjectProperty ;
+    rdfs:domain kg:FinancialInstrument ;
+    rdfs:range kg:Commodity ;
+    rdfs:label "has commodity underlying or reference exposure"@en ;
+    kg:requiresAssertion true .
+
+kg:producesCommodity
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Industry ;
+    rdfs:range kg:Commodity ;
+    rdfs:label "industry produces commodity"@en ;
+    kg:requiresAssertion true .
+
+kg:consumesCommodity
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Industry ;
+    rdfs:range kg:Commodity ;
+    rdfs:label "industry uses commodity as an input"@en ;
+    kg:requiresAssertion true .
+
+kg:hasEconomicRole
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Commodity ;
+    rdfs:range kg:EconomicRole ;
+    rdfs:label "has economic role in stated context"@en ;
+    kg:requiresAssertion true .
+
+kg:roleContext
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:RelationshipAssertion ;
+    rdfs:range xsd:string ;
+    rdfs:label "relationship context"@en ;
+    rdfs:comment "Scope or qualification needed to interpret a sourced economic role or use."@en .
