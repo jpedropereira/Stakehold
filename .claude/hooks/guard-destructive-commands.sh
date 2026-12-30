@@ -140,8 +140,9 @@ runs_sql_client() {
     && grep -qE '(^|[[:space:]])exec([[:space:]]|$)' <<<"$text"
 }
 
-# The SQL to check: the command text, plus any `-f FILE`, `--file=FILE` or `< FILE` it names that
-# can be read here, all on one line so a DELETE's WHERE on the next line still counts.
+# The SQL to check: the command text, plus any file it names that can be read here (a psql
+# `-f FILE` / `--file=FILE`, or any `< FILE`), all on one line so a DELETE's WHERE on the next
+# line still counts.
 sql_text() {
   local path
   printf '%s ' "$text"
@@ -153,7 +154,10 @@ sql_text() {
     printf ' '
   done < <(
     {
-      grep -oE '(^|[[:space:]])(-f|--file)(=|[[:space:]]*)[^[:space:];&|]+' <<<"$text" || true
+      # Only psql's own -f: other commands take -f too (docker compose -f docker-compose.yml),
+      # and reading their files as SQL made any word in them, even a comment, count.
+      { grep -oE '(^|[^[:alnum:]_-])psql([[:space:]][^;&|]*)?' <<<"$text" || true; } \
+        | { grep -oE '(^|[[:space:]])(-f|--file)(=|[[:space:]]*)[^[:space:];&|]+' || true; }
       grep -oE '(^|[^<])<[[:space:]]*[^[:space:]<;&|]+' <<<"$text" || true
     } | sed -E 's#^.*(-f|--file|<)(=|[[:space:]]*)##'
   )

@@ -266,3 +266,37 @@ def test_psql_file_with_harmless_sql_is_allowed(run_hook, tmp_path):
 def test_psql_file_the_hook_cannot_read_is_allowed(run_hook, tmp_path):
     # A known gap: a path inside a container, or one that doesn't exist, can't be checked.
     assert run_hook(f"psql -f {tmp_path / 'missing.sql'}") is None
+
+
+def test_compose_file_is_not_read_as_sql(run_hook, tmp_path):
+    # A compose file's `-f` belongs to docker, not psql: a comment in it naming TRUNCATE once made
+    # every read-only query through that stack prompt.
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text("# log_statement=mod: logs every INSERT/UPDATE/DELETE/TRUNCATE\n")
+
+    command = (
+        f"docker compose -f {compose} exec -T postgres "
+        'sh -c \'psql -U "$POSTGRES_USER" -At -c "SELECT count(*) FROM accounts;"\''
+    )
+
+    assert run_hook(command) is None
+
+
+def test_psql_file_is_still_read_when_compose_file_is_given_too(run_hook, tmp_path):
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text("services: {}\n")
+    sql = tmp_path / "reset.sql"
+    sql.write_text("TRUNCATE prices;\n")
+
+    decision = run_hook(f"docker compose -f {compose} exec -T postgres psql -f {sql}")
+
+    assert decision["permissionDecision"] == "ask"
+
+
+def test_file_option_of_a_later_command_is_not_read_as_sql(run_hook, tmp_path):
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text("# TRUNCATE is logged\n")
+
+    command = f"psql -c 'SELECT 1'; docker compose -f {compose} ps"
+
+    assert run_hook(command) is None
