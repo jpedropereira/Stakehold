@@ -177,7 +177,7 @@ def test_ingest_macro_indicators_isolates_a_failing_save():
 
     assert result["status"] == "partial"
     assert result["sources_failed"] == 1
-    assert result["rows_saved"] == 2  # both Eurostat series still landed
+    assert result["rows_saved"] == 6  # all six enabled Eurostat series still landed
 
 
 def test_ingest_macro_indicators_returns_ok_status_with_saved_row_counts():
@@ -195,7 +195,7 @@ def test_ingest_macro_indicators_returns_ok_status_with_saved_row_counts():
         result = ingest_macro_indicators(conn, fred_api_key=FRED_API_KEY, series=catalogue())
 
     assert result["status"] == "ok"
-    assert result["rows_saved"] == 20
+    assert result["rows_saved"] == 32  # 7 FRED series x 2 rows + 6 Eurostat series x 3 rows
 
 
 def test_ingest_macro_indicators_handles_empty_fetch_result_without_saving():
@@ -321,13 +321,8 @@ def test_calculate_macro_indicator_rates_reports_a_series_dropped_while_saving_a
 
 
 def test_same_eurostat_dataset_slices_reach_both_saves_as_distinct_series(monkeypatch):
-    headline = next(s for s in catalogue() if s.indicator_code == "prc_hicp_minr")
-    core = replace(
-        headline,
-        indicator_code="core_hicp",
-        filters=dict(headline.filters, coicop18=["TOT_X_NRG_FOOD"]),
-    )
-    specs = [headline, core]
+    by_code = {s.indicator_code: s for s in catalogue()}
+    specs = [by_code["prc_hicp_minr"], by_code["prc_hicp_minr_core"]]
 
     def fake_dataset(code, *, flags, filter_pars):
         assert code == "prc_hicp_minr"
@@ -351,7 +346,10 @@ def test_same_eurostat_dataset_slices_reach_both_saves_as_distinct_series(monkey
         ingest = ingest_macro_indicators(conn, fred_api_key=None, series=specs)
     assert ingest["rows_saved"] == 2
     raw = save_raw.call_args.args[1]
-    expected = {("eurostat", "prc_hicp_minr", "EA"): 2.8, ("eurostat", "core_hicp", "EA"): 3.1}
+    expected = {
+        ("eurostat", "prc_hicp_minr", "EA"): 2.8,
+        ("eurostat", "prc_hicp_minr_core", "EA"): 3.1,
+    }
     key_columns = ["source", "indicator_code", "region"]
     assert raw.set_index(key_columns)["value"].to_dict() == expected
     assert len(raw) == 2
@@ -476,3 +474,39 @@ def test_series_with_every_raw_row_rejected_is_reported_as_partial(caplog):
     assert result["status"] == "partial"
     assert result["series_failed"] == 1
     assert "PAYEMS" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "indicator_code,indicator_type,measure,value",
+    [
+        ("prc_hicp_minr_core", "inflation", "yoy_pct", 2.4),
+        ("sts_inpr_m", "growth", "yoy_pct", -0.2),
+        ("une_rt_m", "labour", "level_pct", 6.6),
+        ("ei_bssi_m_r2", "sentiment", "index", 95.8),
+    ],
+)
+def test_euro_area_series_rates_are_the_reported_values(
+    indicator_code, indicator_type, measure, value
+):
+    """Eurostat already reports each of these as the figure to show: a year-over-year rate, the
+    unemployment rate, or the sentiment index. Its rate is the stored value, unchanged."""
+    raw = pd.DataFrame(
+        [
+            ["eurostat", indicator_code, "EA", date, indicator_type, "monthly", value, "u"]
+            for date in ("2024-01-01", "2025-01-01")
+        ],
+        columns=RAW_COLUMNS,
+    )
+    with (
+        patch("data_store.pipeline.get_raw_indicators", return_value=raw),
+        patch(
+            "data_store.pipeline.save_macro_indicator_rates", return_value=SavedRates(2, 1)
+        ) as save_rates,
+    ):
+        result = calculate_macro_indicator_rates(MagicMock(), series=catalogue())
+
+    assert result["status"] == "ok"
+    rates = save_rates.call_args.args[1]
+    assert list(rates["rate_value"]) == [value, value]
+    assert set(rates["measure"]) == {measure}
+    assert set(rates["calculation_method"]) == {"source_reported"}

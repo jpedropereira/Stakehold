@@ -397,21 +397,10 @@ def test_a_failed_save_keeps_the_rates_already_stored():
     conn.close()
 
 
-@pytest.mark.parametrize("include_core_hicp", [False, True])
-def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hicp):
+def test_catalogue_ingest_and_calculate_round_trip(monkeypatch):
     catalogue = load_macro_series(
         Path(__file__).resolve().parents[2] / "config/macro_series.yaml.example"
     )
-
-    if include_core_hicp:
-        headline = next(s for s in catalogue if s.indicator_code == "prc_hicp_minr")
-        catalogue.append(
-            replace(
-                headline,
-                indicator_code="core_hicp",
-                filters=dict(headline.filters, coicop18=["TOT_X_NRG_FOOD"]),
-            )
-        )
 
     # A fresh install never ingests the disabled entries (prc_hicp_manr, frozen by Eurostat), so
     # they have no rows to calculate; only the enabled series make the round trip.
@@ -449,11 +438,11 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
         for _ in range(2):
             ingest = ingest_macro_indicators(conn, fred_api_key="test-key", series=catalogue)
             assert ingest["status"] == "ok"
-            assert ingest["rows_saved"] == 85 + int(include_core_hicp)
+            assert ingest["rows_saved"] == 89
             calculated = calculate_macro_indicator_rates(conn, series=catalogue)
             assert calculated["status"] == "ok"
             assert calculated["series_total"] == len(ingested)
-            assert calculated["rows_saved"] == 21 + int(include_core_hicp)
+            assert calculated["rows_saved"] == 25
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT source, indicator_code, region, measure, rate_value "
@@ -473,19 +462,19 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
                     if spec.indicator_code == "UNRATE"
                     else (2.5 if spec.source == "eurostat" else 10.0)
                 )
-                if spec.indicator_code == "core_hicp":
+                if spec.indicator_code == "prc_hicp_minr_core":
                     expected = 3.1
                 assert value == pytest.approx(expected)
-            if include_core_hicp:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT indicator_code, value FROM raw_macro_indicators "
-                        "WHERE source = %s AND region = %s AND observation_date = %s "
-                        "AND indicator_code IN (%s, %s)",
-                        ("eurostat", "EA", date(2024, 1, 1), "prc_hicp_minr", "core_hicp"),
-                    )
-                    raw_rows = {code: float(value) for code, value in cur.fetchall()}
-                assert raw_rows == {"prc_hicp_minr": 2.5, "core_hicp": 3.1}
+            # Headline and core HICP share a dataset and are stored side by side.
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT indicator_code, value FROM raw_macro_indicators "
+                    "WHERE source = %s AND region = %s AND observation_date = %s "
+                    "AND indicator_code IN (%s, %s)",
+                    ("eurostat", "EA", date(2024, 1, 1), "prc_hicp_minr", "prc_hicp_minr_core"),
+                )
+                raw_rows = {code: float(value) for code, value in cur.fetchall()}
+            assert raw_rows == {"prc_hicp_minr": 2.5, "prc_hicp_minr_core": 3.1}
 
         # Pause Eurostat ingestion after both sources have historical data. Existing rates
         # must still survive a complete monthly rebuild and remain successful.
@@ -508,7 +497,7 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch, include_core_hic
         calculated = calculate_macro_indicator_rates(conn, series=us_only)
         assert calculated["status"] == "ok"
         assert calculated["series_total"] == len(ingested)
-        assert calculated["rows_saved"] == 21 + int(include_core_hicp)
+        assert calculated["rows_saved"] == 25
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT source, indicator_code, region, measure, rate_value "

@@ -117,7 +117,8 @@ def test_fetch_maps_our_ea_alias_to_eurostats_ea21_geo_code(monkeypatch):
 
     source.fetch(catalogue() + region_series("DE"))
 
-    assert [filters["geo"] for _, filters in fake.calls] == [["EA21"], ["EA21"], ["DE"], ["DE"]]
+    count = len(catalogue())
+    assert [filters["geo"] for _, filters in fake.calls] == [["EA21"]] * count + [["DE"]] * count
 
 
 def test_fetch_skips_a_geo_row_not_in_the_requested_regions(monkeypatch):
@@ -188,7 +189,9 @@ def test_transient_error_is_retried_then_succeeds(monkeypatch):
 
     result = source.fetch(catalogue())
 
-    assert sum(1 for code, _ in fake.calls if code == "prc_hicp_minr") == 2  # one retry
+    # Core HICP reads the same dataset, so count only the headline slice's calls.
+    headline_calls = [f for code, f in fake.calls if f.get("coicop18") == ["TOTAL"]]
+    assert len(headline_calls) == 2  # one retry
     assert "prc_hicp_minr" in set(result["indicator_code"])
 
 
@@ -243,22 +246,85 @@ def test_parse_period_returns_none_for_garbage():
     assert _parse_period("not-a-period") is None
 
 
-def test_distinct_series_from_same_dataset_use_their_own_filters(monkeypatch):
-    headline = catalogue()[0]
-    core = replace(
-        headline,
-        indicator_code="core_hicp",
-        filters=dict(headline.filters, coicop18=["TOT_X_NRG_FOOD"]),
-    )
+def test_headline_and_core_hicp_come_from_one_dataset_as_two_series(monkeypatch):
+    by_code = {s.indicator_code: s for s in catalogue()}
+    headline, core = by_code["prc_hicp_minr"], by_code["prc_hicp_minr_core"]
+    assert headline.source_code == core.source_code == "prc_hicp_minr"
     data = hicp_frame([("EA21", {"2024-01": 2.8}), ("EA21", {"2024-01": 3.1})])
     data.loc[1, "coicop18"] = "TOT_X_NRG_FOOD"
-    fake = FakeEurostat(responses={headline.source_code: data})
+    fake = FakeEurostat(responses={"prc_hicp_minr": data})
     result = make_source(fake, monkeypatch).fetch([headline, core])
     assert dict(zip(result["indicator_code"], result["value"])) == {
         "prc_hicp_minr": 2.8,
-        "core_hicp": 3.1,
+        "prc_hicp_minr_core": 3.1,
     }
     assert [filters["coicop18"] for _, filters in fake.calls] == [["TOTAL"], ["TOT_X_NRG_FOOD"]]
+
+
+# Each dataset's dimension columns, in the order the eurostat package returns them, and the slice
+# of them each series reads, as checked against Eurostat's API on 31 December 2026.
+DATASET_DIMENSIONS = {
+    "prc_hicp_minr": ["freq", "unit", "coicop18"],
+    "sts_inpr_m": ["freq", "indic_bt", "nace_r2", "s_adj", "unit"],
+    "une_rt_m": ["freq", "s_adj", "age", "unit", "sex"],
+    "ei_bssi_m_r2": ["freq", "indic", "s_adj"],
+}
+
+
+def dataset_frame(code, rows):
+    """rows: list of ({dimension: code}, {period: value}) for the EA21 geo."""
+    dimensions = DATASET_DIMENSIONS[code]
+    periods = sorted({period for _, values in rows for period in values})
+    records = [
+        {"freq": "M", **slice_, "geo\\TIME_PERIOD": "EA21", **values} for slice_, values in rows
+    ]
+    return pd.DataFrame(records, columns=[*dimensions, "geo\\TIME_PERIOD", *periods])
+
+
+@pytest.mark.parametrize(
+    "indicator_code,source_code,slice_,indicator_type",
+    [
+        (
+            "prc_hicp_minr_core",
+            "prc_hicp_minr",
+            {"unit": "RCH_A", "coicop18": "TOT_X_NRG_FOOD"},
+            "inflation",
+        ),
+        (
+            "sts_inpr_m",
+            "sts_inpr_m",
+            {"indic_bt": "PRD", "nace_r2": "B-D", "s_adj": "CA", "unit": "PCH_SM"},
+            "growth",
+        ),
+        (
+            "une_rt_m",
+            "une_rt_m",
+            {"s_adj": "SA", "age": "TOTAL", "unit": "PC_ACT", "sex": "T"},
+            "labour",
+        ),
+        ("ei_bssi_m_r2", "ei_bssi_m_r2", {"indic": "BS-ESI-I", "s_adj": "SA"}, "sentiment"),
+    ],
+)
+def test_each_euro_area_series_reads_only_its_own_slice(
+    monkeypatch, indicator_code, source_code, slice_, indicator_type
+):
+    spec = next(s for s in catalogue() if s.indicator_code == indicator_code)
+    assert spec.source_code == source_code
+    # Next to the wanted row, one row per dimension that differs from it only in that dimension:
+    # a slice that doesn't pin every dimension would match more than one row and be skipped.
+    decoys = [({**slice_, dimension: "OTHER"}, {"2024-01": 99.0}) for dimension in slice_]
+    data = dataset_frame(source_code, [(slice_, {"2024-01": 6.5, "2024-02": 6.4}), *decoys])
+    fake = FakeEurostat(responses={source_code: data})
+
+    result = make_source(fake, monkeypatch).fetch([spec])
+
+    assert list(result["observation_date"]) == [date(2024, 1, 1), date(2024, 2, 1)]
+    assert list(result["value"]) == [6.5, 6.4]
+    assert set(result["indicator_code"]) == {indicator_code}
+    assert set(result["region"]) == {"EA"}
+    assert set(result["indicator_type"]) == {indicator_type}
+    assert set(result["frequency"]) == {"monthly"}
+    assert [filters["geo"] for _, filters in fake.calls] == [["EA21"]]
 
 
 def test_ambiguous_eurostat_slice_is_skipped_without_losing_other_series(monkeypatch, caplog):

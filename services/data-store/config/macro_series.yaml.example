@@ -102,6 +102,23 @@ series:
       unit: [RCH_A]
       coicop18: [TOTAL]
 
+  # Core HICP: all items except energy, food, alcohol and tobacco. It is a second slice of the
+  # headline dataset, so it has its own indicator_code; sharing one would overwrite the headline.
+  - source: eurostat
+    enabled: true
+    source_code: prc_hicp_minr
+    indicator_code: prc_hicp_minr_core
+    region: EA
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Annual rate of change (HICP excl. energy, food, alcohol & tobacco, ECOICOP ver. 2)"
+    filters:
+      geo: [EA21]
+      unit: [RCH_A]
+      coicop18: [TOT_X_NRG_FOOD]
+
   # Frozen by Eurostat at December 2025 and replaced by prc_hicp_minr above. Disabled rather than
   # removed, so the rates rebuild keeps treating the history already stored under this code.
   - source: eurostat
@@ -134,3 +151,56 @@ series:
       unit: [CLV_PCH_SM]
       na_item: [B1GQ]
       s_adj: [SCA]
+
+  # Industry excluding construction. Eurostat publishes the year-over-year rate only calendar
+  # adjusted (CA), not seasonally adjusted: comparing a month with the same month a year earlier
+  # already removes the seasonal pattern.
+  - source: eurostat
+    enabled: true
+    source_code: sts_inpr_m
+    indicator_code: sts_inpr_m
+    region: EA
+    indicator_type: growth
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Production in industry excl. construction, % change on same period previous year (CA)"
+    filters:
+      geo: [EA21]
+      indic_bt: [PRD]
+      nace_r2: [B-D]
+      s_adj: [CA]
+      unit: [PCH_SM]
+
+  - source: eurostat
+    enabled: true
+    source_code: une_rt_m
+    indicator_code: une_rt_m
+    region: EA
+    indicator_type: labour
+    frequency: monthly
+    measure: level_pct
+    calculation_method: source_reported
+    unit: "Percentage of the labour force, seasonally adjusted"
+    filters:
+      geo: [EA21]
+      s_adj: [SA]
+      age: [TOTAL]
+      sex: [T]
+      unit: [PC_ACT]
+
+  # The Economic Sentiment Indicator, a free stand-in for PMIs, which are proprietary.
+  - source: eurostat
+    enabled: true
+    source_code: ei_bssi_m_r2
+    indicator_code: ei_bssi_m_r2
+    region: EA
+    indicator_type: sentiment
+    frequency: monthly
+    measure: index
+    calculation_method: source_reported
+    unit: "Economic sentiment indicator, index (long-term average = 100), seasonally adjusted"
+    filters:
+      geo: [EA21]
+      indic: [BS-ESI-I]
+      s_adj: [SA]

@@ -19,8 +19,8 @@ Getting external financial data into Postgres, correctly and repeatably. Five th
   plus every enabled tracked ticker's currency, against its `base_currency`, landed in `fx_rates`. Kept separate from `raw_market_data`
   deliberately — an FX rate isn't a security's price and has no OHLC, dividends, or splits to
   carry.
-- **Macro indicators** — monthly/quarterly US inflation, growth and labour (FRED) and EU/euro-area
-  inflation and GDP growth (Eurostat), landed verbatim in `raw_macro_indicators`.
+- **Macro indicators** — monthly/quarterly US inflation, growth and labour (FRED) and euro-area
+  inflation, growth, labour and sentiment (Eurostat), landed verbatim in `raw_macro_indicators`.
 - **Daily risk-free rates** — the ECB's euro overnight rates, €STR and the discontinued EONIA,
   landed verbatim in `risk_free_rates`. They're joined into one risk-free series on read
   (`risk_free/splice.py`, served by `GET /rates/risk-free`), so each stored number can still be
@@ -30,7 +30,8 @@ Two things are derived, not fetched: **`market_returns`** — split-adjusted pri
 price/dividend/simple/log returns, rebuilt from `raw_market_data` by `calculate-returns` — and
 **`macro_indicator_rates`** — one series per raw macro series, each labelled with its
 measure, rebuilt from `raw_macro_indicators` by `calculate-macro-indicator-rates`. FRED's raw
-levels need a YoY calculation. Unemployment and Eurostat's selected rates pass through. Both
+levels need a YoY calculation. Unemployment and Eurostat's selected rates and sentiment index
+pass through. Both
 still fit the service's remit because they involve no judgment about portfolios or holdings — it's
 arithmetic on data already landed here, kept in this service so each raw table's sharp edges (the
 split-restatement behaviour below for prices; the level-vs-rate distinction for macro data) are
