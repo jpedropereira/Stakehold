@@ -47,8 +47,10 @@ dev = [
     "playwright",
     "pre-commit",
     "pycln",
+    "pyshacl>=0.40.2",
     "pytest",
     "pytest-testmon",
+    "rdflib>=7.6.0",
 ]
 
 [tool.pytest.ini_options]
