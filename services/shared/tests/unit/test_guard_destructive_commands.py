@@ -300,3 +300,25 @@ def test_file_option_of_a_later_command_is_not_read_as_sql(run_hook, tmp_path):
     command = f"psql -c 'SELECT 1'; docker compose -f {compose} ps"
 
     assert run_hook(command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "psql -c 'SELECT 1;' -f {sql}",
+        """psql -c "SELECT 'a|b'" --file={sql}""",
+        r"psql -c SELECT\; -f {sql}",
+        """docker compose -f compose.yml exec db sh -c 'psql -c "SELECT 1;" -f {sql}'""",
+        """bash -c 'psql -c "SELECT 1;" -f {sql}'""",
+    ],
+)
+def test_psql_file_after_quoted_or_escaped_separator(run_hook, tmp_path, command):
+    sql = tmp_path / "reset.sql"
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(command.format(sql=sql))["permissionDecision"] == "ask"
+
+
+def test_newline_ends_psql_command(run_hook, tmp_path):
+    compose = tmp_path / "compose.yml"
+    compose.write_text("# TRUNCATE")
+    assert run_hook(f"psql -c 'SELECT 1;'\ndocker compose -f {compose} ps") is None

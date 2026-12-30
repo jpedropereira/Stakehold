@@ -140,6 +140,17 @@ runs_sql_client() {
     && grep -qE '(^|[[:space:]])exec([[:space:]]|$)' <<<"$text"
 }
 
+# Split shell commands without executing them. Keep quoted SQL and escaped separators
+# inside their argument, and scan shell -c bodies in their own command scope.
+psql_files() {
+  if python3 -I -S "$(dirname "${BASH_SOURCE[0]}")/psql_files.py" <<<"$text"; then
+    return
+  fi
+  # Ambiguous quoting or missing Python: conservatively check every file option.
+  { grep -oE '(^|[[:space:]])(-f|--file)(=|[[:space:]]*)[^[:space:];&|]+' <<<"$text" || true; } \
+    | sed -E 's#^.*(-f|--file)=?[[:space:]]*##'
+}
+
 # The SQL to check: the command text, plus any file it names that can be read here (a psql
 # `-f FILE` / `--file=FILE`, or any `< FILE`), all on one line so a DELETE's WHERE on the next
 # line still counts.
@@ -153,13 +164,9 @@ sql_text() {
     [[ -f "$path" && -r "$path" ]] && head -c 1000000 "$path"
     printf ' '
   done < <(
-    {
-      # Only psql's own -f: other commands take -f too (docker compose -f docker-compose.yml),
-      # and reading their files as SQL made any word in them, even a comment, count.
-      { grep -oE '(^|[^[:alnum:]_-])psql([[:space:]][^;&|]*)?' <<<"$text" || true; } \
-        | { grep -oE '(^|[[:space:]])(-f|--file)(=|[[:space:]]*)[^[:space:];&|]+' || true; }
-      grep -oE '(^|[^<])<[[:space:]]*[^[:space:]<;&|]+' <<<"$text" || true
-    } | sed -E 's#^.*(-f|--file|<)(=|[[:space:]]*)##'
+    psql_files
+    { grep -oE '(^|[^<])<[[:space:]]*[^[:space:]<;&|]+' <<<"$text" || true; } \
+      | sed -E 's#^.*(-f|--file|<)(=|[[:space:]]*)##'
   )
 }
 

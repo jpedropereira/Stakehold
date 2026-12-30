@@ -324,3 +324,15 @@ def test_every_rule_is_linked_from_its_scope_guide(project_paths):
         assert f"]({rule.relative_to(scope).as_posix()})" in guide.read_text(), rule.relative_to(
             ROOT
         )
+
+
+def test_codex_psql_file_decisions(tmp_path):
+    (tmp_path / "compose.yml").write_text("# TRUNCATE")
+    (tmp_path / "reset.sql").write_text("TRUNCATE prices;")
+
+    def decision(command):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
+        return run_hook(json.dumps(payload))
+
+    assert decision("psql -c 'SELECT 1;' -f reset.sql") == "deny"
+    assert decision("docker compose -f compose.yml exec db psql -c 'SELECT 1;'") == "allow"
