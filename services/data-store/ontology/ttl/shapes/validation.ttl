@@ -244,6 +244,28 @@ kg:IdentifierShape
         """
     ] ;
     sh:sparql [
+        sh:message "An identifier cannot identify two entities over overlapping periods. Missing effective dates are unbounded." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            SELECT $this ?value WHERE {
+                $this kg:identifies ?value, ?other . FILTER (STR(?value) < STR(?other))
+                ?first a kg:RelationshipAssertion ; rdf:subject $this ; rdf:predicate kg:identifies ;
+                    rdf:object ?value ; kg:assertionStatus kg:Accepted .
+                ?second a kg:RelationshipAssertion ; rdf:subject $this ; rdf:predicate kg:identifies ;
+                    rdf:object ?other ; kg:assertionStatus kg:Accepted .
+                OPTIONAL { ?first kg:effectiveFrom ?firstFrom }
+                OPTIONAL { ?first kg:effectiveUntil ?firstUntil }
+                OPTIONAL { ?second kg:effectiveFrom ?secondFrom }
+                OPTIONAL { ?second kg:effectiveUntil ?secondUntil }
+                FILTER (!(
+                    (BOUND(?firstUntil) && BOUND(?secondFrom) && ?firstUntil <= ?secondFrom) ||
+                    (BOUND(?secondUntil) && BOUND(?firstFrom) && ?secondUntil <= ?firstFrom)
+                ))
+            }
+        """
+    ] ;
+    sh:sparql [
         sh:message "Identifier scheme must match the identified entity's grain." ;
         sh:select """
             PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
@@ -463,6 +485,24 @@ kg:SnapshotShape
         sh:path prov:wasDerivedFrom ;
         sh:minCount 1 ;
         sh:class kg:Evidence
+    ] ;
+    sh:sparql [
+        sh:message "One report per scope and date: the report date, or the scrape date when there is none. A share-class report and its fund's report cannot share a date either." ;
+        sh:select """
+            PREFIX kg: <https://github.com/jpedropereira/Stakehold/ontology#>
+            SELECT $this ?other WHERE {
+                $this kg:reportedFor ?scope ; kg:scrapeDate ?scrape .
+                OPTIONAL { $this kg:reportDate ?report }
+                BIND (COALESCE(?report, ?scrape) AS ?date)
+                ?other a kg:HoldingSnapshot ; kg:reportedFor ?otherScope ; kg:scrapeDate ?otherScrape .
+                FILTER (?other != $this)
+                OPTIONAL { ?other kg:reportDate ?otherReport }
+                FILTER (COALESCE(?otherReport, ?otherScrape) = ?date)
+                FILTER (?otherScope = ?scope ||
+                        EXISTS { ?scope kg:shareClassOf ?otherScope } ||
+                        EXISTS { ?otherScope kg:shareClassOf ?scope })
+            }
+        """
     ] ;
     sh:sparql [
         sh:message "A holdings report date cannot be after its scrape date." ;

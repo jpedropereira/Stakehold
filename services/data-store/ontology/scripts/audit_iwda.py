@@ -153,15 +153,17 @@ def outcome(row: dict, job: dict | None, cache: dict) -> str:
     data = result.get("data", [])
     if not data:
         return "no_match"
-    share_classes = {candidate.get("shareClassFIGI") for candidate in data}
-    if not share_classes - {None}:
+    # A null share-class FIGI is no candidate, so it neither adds ambiguity nor counts as one.
+    share_classes = {candidate.get("shareClassFIGI") for candidate in data} - {None}
+    if not share_classes:
         return "no_share_class"
-    if len(share_classes) != 1:
+    if len(share_classes) > 1:
         return "ambiguous"
     if any(
         normalized_name(candidate.get("name") or "") == normalized_name(row["Name"])
         and candidate.get("ticker") == row["Ticker"]
         for candidate in data
+        if candidate.get("shareClassFIGI") is not None
     ):
         return "unique_name_agrees"
     return "unique_other"

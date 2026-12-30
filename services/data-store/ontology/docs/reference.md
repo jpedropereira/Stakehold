@@ -202,7 +202,13 @@ classification of the holding line. Company domicile and industry require their 
 A directly held stock has no holding line of its own. It takes the `reportedCountry` of a fund
 line resolved to the same company, from the latest snapshot that has one, and its country is
 "unknown" otherwise. Domicile is never used as a fallback.
-Multiple reports retain their separate weights and scope. The synthetic holdings example also
+Multiple reports retain their separate weights and scope. A scope has **one report per date**:
+its report date, or its scrape date when the provider gives none. Re-scraping a report whose date
+hasn't changed must update that snapshot, not add a second one. A share-class report and its
+fund's report can't share a date either, so an exposure query that follows `shareClassOf?` never
+adds the two together. Two share classes of one fund can each report on the same date, because
+their holdings can differ (a hedged class holds currency forwards, for example). Validation
+enforces all three rules. The synthetic holdings example also
 shows an older report with 4% Alphabet and another fund with 4% Alphabet.
 
 ### Resolution statuses
@@ -443,14 +449,19 @@ relationships to remain available for review.
 
 An identical name can apply to multiple entities. The scheme, value and scope together identify
 an Identifier node. An accepted assignment connects that identifier to the appropriate entity.
-Use qualified claims to preserve any changes in assignment over time.
+Use qualified claims to preserve any changes in assignment over time. An identifier identifies
+**at most one entity at a time**: two accepted `identifies` links from one identifier must have
+effective periods that don't overlap, and a missing date counts as unbounded. So two undated links
+are invalid, which keeps a join through an LEI from merging two issuers, while a ticker reused by
+a different security after a dated end stays valid. An identifier with only candidate links, such
+as a bare ticker matching two share classes, has no accepted link at all and remains valid.
 
 ### Relationships
 
 | Property | From → To | Meaning |
 | --- | --- | --- |
 | `kg:scheme` | Identifier → IdentifierScheme | Which identification system the code belongs to. Required, exactly one. |
-| `kg:identifies` | Identifier → Resource | Assigns the identifier to the relevant instrument, listing, legal entity or other resource. The scheme determines the appropriate identity grain. |
+| `kg:identifies` | Identifier → Resource | Assigns the identifier to the relevant instrument, listing, legal entity or other resource. The scheme determines the appropriate identity grain. At most one entity at a time. |
 | `kg:aliasOf` | NameAlias → Resource | Establishes a sourced name association with an entity. |
 | `kg:assertionStatus` | RelationshipAssertion → AssertionStatus | Indicates the review outcome of a specific claim. Required, exactly one. |
 

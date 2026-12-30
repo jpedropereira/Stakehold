@@ -547,3 +547,87 @@ def test_lei_cannot_identify_a_security(example, shapes):
     example.set((EX.AlphabetLei, KG.identifies, EX.AlphabetClassA))
     example.set((EX.AlphabetLeiAssignment, RDF.object, EX.AlphabetClassA))
     assert_invalid(example, shapes, KG.IdentifierShape)
+
+
+def add_accepted(graph, claim, subject, predicate, obj, effective_from=None, effective_until=None):
+    graph.add((subject, predicate, obj))
+    for p, value in (
+        (RDF.type, KG.RelationshipAssertion),
+        (RDF.subject, subject),
+        (RDF.predicate, predicate),
+        (RDF.object, obj),
+        (KG.assertionStatus, KG.Accepted),
+        (PROV.wasDerivedFrom, EX.SyntheticEvidence),
+    ):
+        graph.add((claim, p, value))
+    if effective_from:
+        graph.add((claim, KG.effectiveFrom, Literal(effective_from, datatype=XSD.date)))
+    if effective_until:
+        graph.add((claim, KG.effectiveUntil, Literal(effective_until, datatype=XSD.date)))
+
+
+def test_identifier_cannot_identify_two_entities_at_once(example, shapes):
+    # An undated second link from Alphabet's LEI would merge two issuers' exposure.
+    add_accepted(example, EX.SecondLeiAssignment, EX.AlphabetLei, KG.identifies, EX.WorldFundIssuer)
+    assert_invalid(example, shapes, KG.IdentifierShape)
+
+
+def test_identifier_reused_in_separate_periods_is_valid(example, shapes):
+    ticker = EX.ReusedTicker
+    for p, value in (
+        (RDF.type, KG.Identifier),
+        (KG.scheme, KG.ProviderTicker),
+        (KG.identifierValue, Literal("REUSE")),
+        (KG.identifierScope, Literal("synthetic venue")),
+    ):
+        example.add((ticker, p, value))
+    add_accepted(
+        example, EX.ReusedFirst, ticker, KG.identifies, EX.AlphabetClassA, None, "2015-01-01"
+    )
+    add_accepted(
+        example, EX.ReusedSecond, ticker, KG.identifies, EX.AlphabetClassC, "2015-01-01", None
+    )
+    assert_valid(example, shapes)
+    # Overlapping by one day is two entities at once.
+    example.set((EX.ReusedSecond, KG.effectiveFrom, Literal("2014-12-31", datatype=XSD.date)))
+    assert_invalid(example, shapes, KG.IdentifierShape)
+
+
+def add_snapshot(graph, snapshot, scope, scrape, report=None):
+    graph.add((snapshot, RDF.type, KG.HoldingSnapshot))
+    graph.add((snapshot, KG.reportedFor, scope))
+    graph.add((snapshot, KG.scrapeDate, Literal(scrape, datatype=XSD.date)))
+    graph.add((snapshot, PROV.wasDerivedFrom, EX.SyntheticEvidence))
+    if report:
+        graph.add((snapshot, KG.reportDate, Literal(report, datatype=XSD.date)))
+
+
+@pytest.mark.parametrize(
+    "scope,scrape,report",
+    [
+        # A re-scrape of a report whose provider date hasn't changed.
+        (EX.WorldFund, "2025-02-02", "2025-01-30"),
+        # A share-class report alongside its fund's report for the same date.
+        (EX.IwdaShareClass, "2025-01-31", "2025-01-30"),
+        # Without a report date, the scrape date identifies the report.
+        (EX.WorldFund, "2024-12-31", None),
+    ],
+)
+def test_one_report_per_fund_and_date(example, shapes, scope, scrape, report):
+    add_snapshot(example, EX.DuplicateSnapshot, scope, scrape, report)
+    assert_invalid(example, shapes, KG.SnapshotShape)
+
+
+def test_two_share_classes_can_each_report_on_one_date(example, shapes):
+    add_accepted(
+        example,
+        EX.SecondClassFund,
+        EX.SecondOverlapShareClass,
+        KG.shareClassOf,
+        EX.ExampleOverlapFund,
+    )
+    example.add((EX.SecondOverlapShareClass, RDF.type, KG.FundShareClass))
+    add_snapshot(
+        example, EX.SecondClassSnapshot, EX.SecondOverlapShareClass, "2025-01-31", "2025-01-30"
+    )
+    assert_valid(example, shapes)

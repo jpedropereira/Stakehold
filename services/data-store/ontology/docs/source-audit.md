@@ -136,7 +136,19 @@ A single share-class candidate was available for **1,107 / 1,213 equities (91.26
 lines, 96.18% of equity weight, 88.84% of all lines, 95.89% of all reported weight)**. Strict
 name/ticker agreement covers 23.33% of equity lines and 23.96% of equity weight. The remaining
 unique candidates need review of name variants, provider ticker spelling and security-type
-semantics. Even the stricter group must be checked before being automatically promoted into
+semantics.
+
+**Correction, 31 December 2026.** The table was produced before a fix to the audit utility.
+The utility counted a null share-class FIGI as a second candidate, so a response with one real
+FIGI and one null was reported as ambiguous. It also let a null-FIGI candidate supply the
+name and ticker agreement. The cached responses were not kept, so the table was not recomputed.
+The first error could only move lines into "ambiguous", and the table has one ambiguous line,
+so unique coverage is at most one line and 0.01 percentage points higher than shown. The second
+error could only add lines to the strict-agreement row that don't belong there. That row is
+therefore at most 23.89 points (its 23.88 plus the one ambiguous line), and may be lower, until
+the audit is rerun.
+
+Even the stricter group must be checked before being automatically promoted into
 canonical identity edges. No-match, ambiguous and unqueried rows stay visible. A deliberate bad
 identifier returned a no-match warning. `TICKER EQT` unscoped gave 33 results across four
 share-class FIGIs (including US and Swedish companies). This confirms that taking the first
