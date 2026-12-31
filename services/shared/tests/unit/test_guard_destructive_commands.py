@@ -322,3 +322,25 @@ def test_newline_ends_psql_command(run_hook, tmp_path):
     compose = tmp_path / "compose.yml"
     compose.write_text("# TRUNCATE")
     assert run_hook(f"psql -c 'SELECT 1;'\ndocker compose -f {compose} ps") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("psql -f {sql}", id="plus"),
+        pytest.param("psql --file={sql}", id="long-option"),
+        pytest.param("psql -f{sql}", id="attached"),
+    ],
+)
+@pytest.mark.parametrize("name", ["reset+v2.sql", "reset:v2.sql", "reset@v2.sql", "a,b%c.sql"])
+def test_psql_file_name_with_punctuation_is_read_whole(run_hook, tmp_path, command, name):
+    sql = tmp_path / name
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(command.format(sql=sql))["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash", "dash", "zsh", "ksh", "/bin/dash"])
+def test_psql_file_inside_any_shell_c_body_is_read(run_hook, tmp_path, shell):
+    sql = tmp_path / "reset.sql"
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(f"{shell} -c 'psql -f {sql}'")["permissionDecision"] == "ask"

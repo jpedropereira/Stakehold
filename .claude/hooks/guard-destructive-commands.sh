@@ -38,7 +38,9 @@
 # container), SQL sent through Python/psycopg, `find -delete`, `git checkout -- .` and
 # `git restore .`, `git push --delete`, `gh api -X DELETE`, `ssh host '...'`, and anything reached
 # through a variable, alias, function or script. If jq is missing the hook errors, and Claude Code
-# treats a hook error as non-blocking, so it fails open.
+# treats a hook error as non-blocking, so it fails open. If python3 is missing or psql_files.py
+# can't parse the command, every `-f`/`--file` in it is read as SQL: that fails closed, so a
+# compose file's -f can prompt again.
 #
 # Tests: services/shared/tests/unit/test_guard_destructive_commands.py.
 set -euo pipefail
