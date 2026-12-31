@@ -525,7 +525,8 @@ after editing the CSV, without waiting for the next scheduled run.
 ## `raw_macro_indicators`
 
 One row per `(source, indicator_code, region, observation_date)` — US inflation, growth and labour from FRED and
-EU/euro-area inflation and GDP growth from Eurostat, landed exactly as each source returned it.
+euro-area inflation, growth, labour and sentiment from Eurostat, landed exactly as each source
+returned it.
 Deliberately a raw landing zone, the same role `raw_market_data` plays for prices: FRED's
 `CPIAUCSL`/`GDPC1` are index/level series, not rates, while Eurostat's `prc_hicp_minr`/
 `namq_10_gdp` (queried at the specific dimension slice that is already a year-over-year rate) are
@@ -536,7 +537,7 @@ derived counterpart, one series per raw series, each labelled with its `measure`
 | Column             | Type            | Notes |
 |---------------------|-----------------|-------|
 | `source`            | `VARCHAR(20)`   | Part of PK. `'fred'` / `'eurostat'`. |
-| `indicator_code`    | `VARCHAR(50)`   | Part of PK. Stable series identifier declared in the catalogue, e.g. `CPIAUCSL`, `GDPC1`, `prc_hicp_minr`. Distinct filtered slices of a dataset use distinct identifiers. |
+| `indicator_code`    | `VARCHAR(50)`   | Part of PK. Stable series identifier declared in the catalogue, e.g. `CPIAUCSL`, `GDPC1`, `prc_hicp_minr`. Distinct filtered slices of a dataset use distinct identifiers: core HICP is `prc_hicp_minr_core`, a second slice of headline HICP's dataset. |
 | `region`            | `VARCHAR(10)`   | Part of PK. `'US'` (the configured FRED region), `'EA'` (our own alias for Eurostat's euro-area aggregate geo code, `EA21` since Bulgaria joined on 1 January 2026; see below), or a country's Eurostat geo code (`'DE'`, `'FR'`, ... — not always the ISO2 code; Greece is `'EL'`). |
 | `observation_date`  | `DATE`          | Part of PK. Period-start convention (month start / quarter start) for both sources. |
 | `indicator_type`    | `VARCHAR(20)`   | Not part of PK — descriptive, like `raw_market_data.asset_type`. Categories include `'inflation'`, `'growth'`, `'labour'`, `'sentiment'`, `'expectations'`, `'policy_rate'` and `'yield'`. Names the *concept* the series feeds, not the shape of this row's `value` — `GDPC1` is tagged `'growth'` even though the stored value is a level, not a rate; `unit` is what tells a reader that. |
@@ -554,6 +555,25 @@ HICP"); GDP uses
 year"), `na_item=B1GQ` ("GDP at market prices"), and `s_adj=SCA` ("Seasonally and calendar
 adjusted"). Each spec isolates one already-YoY-comparable series per dataset; `namq_10_gdp`
 without all three pinned would also match quarter-on-quarter, non-adjusted, or non-GDP rows.
+
+The other euro-area series pin every dimension of their dataset the same way, all with
+`geo=EA21`:
+
+- **Core HICP** (`prc_hicp_minr_core`, dataset `prc_hicp_minr`): `unit=RCH_A` and
+  `coicop18=TOT_X_NRG_FOOD` ("Overall index excluding energy, food, alcohol and tobacco"). It
+  shares headline HICP's dataset, so it has its own `indicator_code`; sharing one would make the
+  two slices overwrite each other.
+- **Industrial production** (`sts_inpr_m`): `indic_bt=PRD` (production volume),
+  `nace_r2=B-D` (industry except construction), `unit=PCH_SM` (change on the same period a year
+  earlier) and `s_adj=CA` (calendar adjusted). Eurostat publishes this rate calendar adjusted
+  only, with no seasonally adjusted version: comparing a month with the same month a year earlier
+  already removes the seasonal pattern. It's stored as reported, like HICP, rather than computed
+  from the seasonally adjusted index the way FRED's `INDPRO` is.
+- **Unemployment** (`une_rt_m`): `unit=PC_ACT` (percentage of the labour force), `s_adj=SA`,
+  `age=TOTAL` and `sex=T`. Stored as a `level_pct`, like FRED's `UNRATE`.
+- **Economic Sentiment Indicator** (`ei_bssi_m_r2`): `indic=BS-ESI-I` and `s_adj=SA`. The
+  dataset has no unit dimension; the value is an index scaled to a long-term average of 100.
+  Stored as an `index`. It's a free stand-in for PMIs, which are proprietary.
 
 **`prc_hicp_manr` is frozen at December 2025.** From the January 2026 data on, Eurostat classifies
 HICP under ECOICOP version 2 for the whole series and publishes it as `prc_hicp_minr`, whose

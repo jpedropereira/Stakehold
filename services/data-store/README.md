@@ -456,7 +456,9 @@ uv run data-store calculate-macro-indicator-rates
 ```
 
 The example includes US headline and core CPI, core PCE, real GDP, industrial production,
-unemployment and payrolls from FRED, plus euro-area HICP and GDP growth from Eurostat.
+unemployment and payrolls from FRED. From Eurostat it adds euro-area headline and core HICP,
+GDP growth, industrial production, unemployment and the Economic Sentiment Indicator (a free
+stand-in for PMIs, which are proprietary).
 Ingestion requires `FRED_API_KEY` when enabled FRED entries are present (see `.env.example` and
 <https://fred.stlouisfed.org/docs/api/api_key.html>). Calculation uses the catalogue and stored
 raw observations, so it needs no provider credentials.
@@ -469,8 +471,8 @@ to match `region`, with `EA` mapped to `EA21` (a disabled entry may keep `EA20`)
 measures from one dataset to coexist. Monthly and quarterly frequencies are supported.
 
 **Migrating from `macro_regions.yaml`.** Copy the new example before upgrading macro jobs. For
-each additional enabled Eurostat region in the old file, duplicate the two Eurostat entries and
-change their `region` and `filters.geo`. For example, set both to `DE` for Germany, or `EL` for
+each additional enabled Eurostat region in the old file, duplicate the enabled Eurostat entries
+and change their `region` and `filters.geo`. For example, set both to `DE` for Germany, or `EL` for
 Greece. The euro-area aggregate uses our stable region code `EA` with provider geo code `EA21`.
 For US-only ingestion, set `enabled: false` on the Eurostat entries. Keep the entries so
 calculation continues to apply their treatments to stored observations and the API can still
@@ -487,7 +489,8 @@ series identity and date.
 `raw_macro_indicators` stores the provider observations verbatim with a unit describing each
 value. `macro_indicator_rates` stores one derived series per
 `(source, indicator_code, region)`. Price indices, output and payroll levels become YoY
-percentages, while unemployment and Eurostat's already-reported rates pass through.
+percentages, while unemployment and Eurostat's already-reported rates and sentiment index pass
+through.
 See [schema](docs/schema.md) for calculation details. Raw upserts and transactional rate rebuilds
 make both commands safe to rerun.
 

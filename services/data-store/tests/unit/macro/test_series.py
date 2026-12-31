@@ -26,7 +26,11 @@ def test_every_example_series_has_the_declared_treatment():
         ("fred", "PAYEMS"): SeriesTreatment("yoy_pct", YOY_PCT_CHANGE),
         ("eurostat", "prc_hicp_manr"): SeriesTreatment("yoy_pct", SOURCE_REPORTED),
         ("eurostat", "prc_hicp_minr"): SeriesTreatment("yoy_pct", SOURCE_REPORTED),
+        ("eurostat", "prc_hicp_minr_core"): SeriesTreatment("yoy_pct", SOURCE_REPORTED),
         ("eurostat", "namq_10_gdp"): SeriesTreatment("yoy_pct", SOURCE_REPORTED),
+        ("eurostat", "sts_inpr_m"): SeriesTreatment("yoy_pct", SOURCE_REPORTED),
+        ("eurostat", "une_rt_m"): SeriesTreatment("level_pct", SOURCE_REPORTED),
+        ("eurostat", "ei_bssi_m_r2"): SeriesTreatment("index", SOURCE_REPORTED),
     }
     assert treatments == expected
 
@@ -64,7 +68,11 @@ def test_every_enabled_euro_area_example_series_reads_ea21():
     euro_area = [s for s in catalogue if s.source == "eurostat" and s.region == "EA"]
     assert {s.indicator_code: (s.enabled, s.filters["geo"]) for s in euro_area} == {
         "prc_hicp_minr": (True, ["EA21"]),
+        "prc_hicp_minr_core": (True, ["EA21"]),
         "namq_10_gdp": (True, ["EA21"]),
+        "sts_inpr_m": (True, ["EA21"]),
+        "une_rt_m": (True, ["EA21"]),
+        "ei_bssi_m_r2": (True, ["EA21"]),
         "prc_hicp_manr": (False, ["EA20"]),
     }
 
