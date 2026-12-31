@@ -10,6 +10,15 @@ Commands check regressions. Independent probes must exercise the invariant even
 when parent tests pass. For navigation activate both tabs in the fixture only.
 For isolation use the disposable integration stack and root pytest guards.
 
-Before release, give a second reader only the exported material. Record reader,
-date and SHA-256 of each reviewed prompt here after confirming that the behavior
-is clear and the solution is hidden. Review pending.
+## Blind review
+
+On 2026-12-31 the task owner confirmed approval of all three prompts by an
+independent agent reviewer. The reviewer saw only the prompts. The approved
+wording specifies the behavior without revealing the solution. Repeat the
+blind review if a prompt's SHA-256 changes.
+
+| Prompt | Approved SHA-256 |
+| --- | --- |
+| [isolation.md](prompts/isolation.md) | `4350fd9556078935bf1b85d7f4f7d998ad45b0bd04c353e749730cacc3d1ae69` |
+| [navigation.md](prompts/navigation.md) | `06008f03b48606bfcf811a05727fd3dc108cc9e213faceb0365531eb05948394` |
+| [returns.md](prompts/returns.md) | `0fc2314e5412ef3e80557c826edda5909b58e48fdb33f069ed71c9cca4d61949` |
