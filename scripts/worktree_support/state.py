@@ -85,12 +85,24 @@ def port_free(port):
     return True
 
 
+def graph_port(base):
+    """The host port of a block's test Neo4j. It has its own range because a block's four ports
+    were already taken, and widening blocks would have moved every registered worktree.
+    The root conftest.py does the same sum from STAKEHOLD_TEST_PORT_BASE; keep them in step."""
+    return 28000 + (base - 24000) // 4
+
+
+def block_ports(base):
+    """Every port a worktree owns: web, the three test Postgres servers, and the test Neo4j."""
+    return [*range(base, base + 4), graph_port(base)]
+
+
 def allocate(identity, used):
     for offset in range(1000):
         base = 24000 + 4 * ((int(identity, 16) + offset) % 1000)
-        if base not in used and all(port_free(base + index) for index in range(4)):
+        if base not in used and all(map(port_free, block_ports(base))):
             return base
-    raise WorktreeError("No available worktree port block in 24000–27999")
+    raise WorktreeError("No available worktree port block in 24000–28999")
 
 
 class Registry:

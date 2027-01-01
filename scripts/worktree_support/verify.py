@@ -84,8 +84,8 @@ def verify_port_recovery(path, status):
     return recovered
 
 
-def verify(path):
-    worktree(path, "start")
+def verify(path, graph):
+    worktree(path, "start", *(["--graph"] if graph else []))
     before = worktree(path, "status", "--json", read=True)
     worktree(path, "setup")
     after = worktree(path, "status", "--json", read=True)
@@ -169,11 +169,12 @@ def main():
     try:
         for path in paths:
             git("worktree", "add", "--detach", str(path))
+        # One with Neo4j covers it; three would strain the CI runner's memory.
         with ThreadPoolExecutor(max_workers=3) as executor:
-            statuses = list(executor.map(verify, paths))
+            statuses = list(executor.map(verify, paths, [True, False, False]))
         assert len({status["id"] for status in statuses}) == 3
         groups = [{status["web_port"], *status["test_ports"]} for status in statuses]
-        assert len(set.union(*groups)) == 12
+        assert len(set.union(*groups)) == 15
         users = [demo_users(status["id"]) for status in statuses]
         assert [len(user_ids) for user_ids in users] == [2, 2, 2]
         assert len(set.union(*users)) == 6

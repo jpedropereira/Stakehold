@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from runtime import Runtime, execute
-from state import Checkout, Registry, WorktreeError, allocate, git, lock
+from state import Checkout, Registry, WorktreeError, allocate, block_ports, git, lock
 
 
 def parser():
@@ -23,7 +23,7 @@ def parser():
         commands.add_parser(name)
     commands.add_parser("screenshot").add_argument("--path", default="/settings/pedro")
     start = commands.add_parser("start")
-    for option in ("ingestion", "live-provider", "reallocate-ports"):
+    for option in ("ingestion", "graph", "live-provider", "reallocate-ports"):
         start.add_argument(f"--{option}", action="store_true")
     commands.add_parser("test").add_argument("suite", choices=["unit", "integration"])
     for name in ("reset", "cleanup", "remove"):
@@ -90,13 +90,18 @@ def remove_checkout(checkout):
 
 def start_options(entry):
     """The options of the last successful start, so a restart doesn't silently drop them."""
-    return {"ingestion": entry.get("ingestion", False), "live": entry.get("live_provider", False)}
+    return {
+        "ingestion": entry.get("ingestion", False),
+        "live": entry.get("live_provider", False),
+        "graph": entry.get("graph", False),
+    }
 
 
 def restart(runtime, entry):
     options = start_options(entry)
     print(
         f"Starting with ingestion={'on' if options['ingestion'] else 'off'}, "
+        f"graph={'on' if options['graph'] else 'off'}, "
         f"live provider={'on' if options['live'] else 'off'} (as last started)"
     )
     runtime.start(**options)
@@ -209,7 +214,7 @@ def run(args):
                 "state": "ready" if ready else "allocated",
                 "web_port": runtime.port,
                 "url": runtime.web_url if ready else None,
-                "test_ports": list(range(runtime.port + 1, runtime.port + 4)),
+                "test_ports": block_ports(runtime.port)[1:],
                 "artifacts": str(runtime.artifacts),
             }
             if command == "doctor":
@@ -227,11 +232,12 @@ def run(args):
                         registry, identity, entries[identity] | {"root": str(checkout.root)}
                     )
             runtime.setup()
-            runtime.start(ingestion=args.ingestion, live=args.live_provider)
+            runtime.start(ingestion=args.ingestion, live=args.live_provider, graph=args.graph)
             with registry.transaction(write=True) as entries:
                 entries[identity] |= {
                     "ingestion": args.ingestion,
                     "live_provider": args.live_provider,
+                    "graph": args.graph,
                 }
             print(runtime.web_url)
         elif command == "stop":

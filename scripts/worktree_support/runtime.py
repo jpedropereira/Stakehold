@@ -12,6 +12,8 @@ from pathlib import Path
 from state import (
     WorktreeError,
     atomic_write,
+    block_ports,
+    graph_port,
     lock,
     port_free,
     private_directory,
@@ -44,8 +46,12 @@ RUNTIME_KEYS = (
     "AIRFLOW_DB",
     "AIRFLOW_JWT",
     "AIRFLOW_ADMIN",
+    "GRAPH_DB",
 )
 TEST_SERVICES = ("data-store-postgres-test", "auth-postgres-test", "app-postgres-test")
+TEST_GRAPH_SERVICE = "data-store-neo4j-test"
+# The Compose profiles `start` turns on by option, with the services each one adds.
+PROFILES = {"ingestion": "airflow-", "graph": "neo4j"}
 
 
 def host_environment():
@@ -83,6 +89,10 @@ def execute(args, *, cwd=None, env=None, capture=False, quiet=False, timeout=900
         details = stderr_tail(error)
         raise WorktreeError(message + (":\n" + details if details else "")) from error
     return result.stdout.strip() if capture else None
+
+
+def profile_args(names):
+    return [arg for name in names for arg in ("--profile", name)]
 
 
 class Runtime:
@@ -128,6 +138,12 @@ class Runtime:
             values["AUTH_SIGNING_KEY"] = signing + "\n"
             atomic_write(path, json.dumps(values))
         values = json.loads(private_read(path))
+        # A checkout set up before a key was introduced gains it. The rest must stay as they
+        # are, since its database volumes were created with them.
+        missing = [key for key in RUNTIME_KEYS if key not in values]
+        if missing:
+            values |= {key: secrets.token_urlsafe(32) for key in missing}
+            atomic_write(path, json.dumps(values))
         if set(values) != {*RUNTIME_KEYS, "AUTH_SIGNING_KEY"}:
             raise WorktreeError("Unexpected disposable credential fields")
         return values
@@ -139,6 +155,7 @@ class Runtime:
             "STAKEHOLD_TEST_DATA_PORT": str(self.port + 1),
             "STAKEHOLD_TEST_AUTH_PORT": str(self.port + 2),
             "STAKEHOLD_TEST_APP_PORT": str(self.port + 3),
+            "STAKEHOLD_TEST_GRAPH_PORT": str(graph_port(self.port)),
             "WT_PROJECT": self.dev,
         }
         manifest = "docker-compose.test.yml" if test else "docker-compose.worktree.yml"
@@ -254,7 +271,7 @@ class Runtime:
             except WorktreeError, OSError:
                 checks[name] = False
         checks["venv"] = (self.root / ".venv/bin/python").is_file()
-        checks["ports_available"] = [port_free(self.port + offset) for offset in range(4)]
+        checks["ports_available"] = [port_free(port) for port in block_ports(self.port)]
         return checks
 
     def run(self, *args, test=False, live=False, **kwargs):
@@ -290,25 +307,35 @@ class Runtime:
         except OSError as error:
             raise WorktreeError("Web health check failed") from error
 
-    def stop_ingestion(self):
-        profile = ("--profile", "ingestion")
-        running = self.run(*profile, "ps", "--status", "running", "--services", capture=True)
-        services = [service for service in running.splitlines() if service.startswith("airflow-")]
+    def stop_unrequested(self, requested):
+        """Stop what an earlier start's option left running and this one doesn't ask for."""
+        prefixes = tuple(prefix for name, prefix in PROFILES.items() if name not in requested)
+        if not prefixes:
+            return
+        profiles = profile_args(PROFILES)
+        running = self.run(*profiles, "ps", "--status", "running", "--services", capture=True)
+        services = [service for service in running.splitlines() if service.startswith(prefixes)]
         if services:
-            self.run(*profile, "stop", *services)
+            self.run(*profiles, "stop", *services)
 
-    def start(self, *, ingestion=False, live=False):
+    def start(self, *, ingestion=False, live=False, graph=False):
         self.owned()
-        args = ["--profile", "ingestion"] if ingestion else []
+        requested = [
+            name for name, wanted in (("ingestion", ingestion), ("graph", graph)) if wanted
+        ]
+        args = profile_args(requested)
         if not self.run("ps", "-q", "--status", "running", "web", capture=True):
             if not port_free(self.port):
                 raise WorktreeError(
                     f"Web port {self.port} is occupied. Retry start --reallocate-ports"
                 )
-        if not ingestion:
-            self.stop_ingestion()
+        self.stop_unrequested(requested)
         try:
             self.run(*args, "up", "-d", "--build", "--wait", "--wait-timeout", "180", live=live)
+            if graph:
+                # Not part of `up`: `--wait` counts a job that exits as a failure unless
+                # another service depends on it, and none should depend on the graph.
+                self.run("run", "--rm", "--no-deps", "graph-init")
             self.ready()
         except WorktreeError as error:
             states = self.run(*args, "ps", "-a", "--format", "json", capture=True)
@@ -332,7 +359,7 @@ class Runtime:
 
     def down(self, *, purge=False, test=False):
         resources = self.resources(test)
-        profile = [] if test else ["--profile", "ingestion"]
+        profile = [] if test else profile_args(PROFILES)
         args = ["--volumes"] if purge else []
         self.run(*profile, "down", *args, test=test)
         if purge and resources.get("image"):
@@ -347,6 +374,7 @@ class Runtime:
                 self.run("up", "-d", "--wait", "--wait-timeout", "90", test=True)
                 for offset, service in enumerate(TEST_SERVICES, 1):
                     self.verify_binding(service, 5432, self.port + offset, test=True)
+                self.verify_binding(TEST_GRAPH_SERVICE, 7687, graph_port(self.port), test=True)
                 env["STAKEHOLD_TEST_PORT_BASE"] = str(self.port)
                 args = ["services", "-m", "integration"]
                 self._pytest(args, env)
