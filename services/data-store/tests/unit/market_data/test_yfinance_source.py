@@ -161,7 +161,7 @@ def test_fetch_retries_on_transient_error_then_succeeds(monkeypatch):
 
     fake = FakeTicker.configured({"AAPL": flaky})
     monkeypatch.setattr("data_store.market_data.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.market_data.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
 
     result = YFinanceMarketDataSource(max_retries=3).fetch(
         ["AAPL"], date(2026, 1, 1), date(2026, 1, 3)
@@ -185,7 +185,7 @@ def test_fetch_omits_ticker_after_exhausting_retries_without_raising(monkeypatch
         {"BAD": always_times_out, "GOOD": make_history_frame([date(2026, 1, 1)])}
     )
     monkeypatch.setattr("data_store.market_data.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.market_data.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
 
     with caplog.at_level("WARNING"):
         result = YFinanceMarketDataSource(max_retries=3).fetch(
@@ -206,7 +206,7 @@ def test_fetch_omits_ticker_on_non_transient_error_without_retrying(monkeypatch)
 
     fake = FakeTicker.configured({"BAD": broken, "GOOD": make_history_frame([date(2026, 1, 1)])})
     monkeypatch.setattr("data_store.market_data.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.market_data.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
 
     result = YFinanceMarketDataSource(max_retries=3).fetch(
         ["BAD", "GOOD"], date(2026, 1, 1), date(2026, 1, 3)
@@ -321,7 +321,7 @@ def test_fetch_reports_a_ticker_it_couldnt_reach_the_provider_for(monkeypatch):
         }
     )
     monkeypatch.setattr("data_store.market_data.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.market_data.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
     source = YFinanceMarketDataSource(max_retries=2)
 
     result = source.fetch(["OFFLINE", "EMPTY", "GOOD"], date(2026, 1, 1), date(2026, 1, 3))
@@ -333,7 +333,7 @@ def test_fetch_reports_a_ticker_it_couldnt_reach_the_provider_for(monkeypatch):
 def test_fetch_doesnt_count_an_unknown_symbol_as_unreachable(monkeypatch):
     fake = FakeTicker.configured({"GHOST": FakeHttpError(404)})
     monkeypatch.setattr("data_store.market_data.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.market_data.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
     source = YFinanceMarketDataSource(max_retries=2)
 
     source.fetch(["GHOST"], date(2026, 1, 1), date(2026, 1, 3))
@@ -349,7 +349,7 @@ def test_each_fetch_reports_only_its_own_unreachable_tickers(monkeypatch):
         {"OFFLINE": unreachable, "GOOD": make_history_frame([date(2026, 1, 1)])}
     )
     monkeypatch.setattr("data_store.market_data.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.market_data.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
     source = YFinanceMarketDataSource(max_retries=1)
 
     source.fetch(["OFFLINE"], date(2026, 1, 1), date(2026, 1, 3))

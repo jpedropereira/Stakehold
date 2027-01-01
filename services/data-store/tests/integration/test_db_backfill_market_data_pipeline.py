@@ -39,6 +39,7 @@ class FakeMarketDataSource:
     """No real network — proves backfill's own gap logic, not yfinance connectivity."""
 
     name = "yfinance"
+    errored = frozenset()
     unreachable = frozenset()  # never fails to reach the provider
 
     def __init__(self):

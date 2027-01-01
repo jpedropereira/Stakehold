@@ -57,6 +57,7 @@ class SplittingMarketDataSource:
     """
 
     name = "yfinance"
+    errored = frozenset()
     unreachable = frozenset()  # never fails to reach the provider
 
     def __init__(self, *, base_close=100.0):
@@ -236,6 +237,7 @@ class TwoTickerSource:
     scaling. `refresh_fails` fails TEST's full-history fetch only."""
 
     name = "yfinance"
+    errored = frozenset()
     unreachable = frozenset()
     SPLIT_DAY = date(2024, 1, 12)
 

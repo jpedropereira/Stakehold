@@ -69,6 +69,15 @@ UNBOUNDED_EARLIEST_DATE = date(1900, 1, 1)
 # backfill's default delay; not exposed as a parameter because nothing chooses it per run.
 SPLIT_REFRESH_DELAY_SECONDS = 10.0
 
+# How long a daily ingest may pause in total for the provider to start answering again (see
+# yfinance_retry.fetch_each). Fetching everything takes up to about 30 minutes and the Airflow
+# task is stopped at 1 hour, so this leaves room to finish. Backfills and ticker onboarding get no
+# allowance: they run one ticker at a time, and onboarding is retried every few minutes anyway.
+RATE_LIMIT_WAIT_BUDGET_SECONDS = 900.0
+
+# Names listed in one warning about missed tickers. A bad day has thousands.
+_MAX_NAMES_LOGGED = 20
+
 # Tickers per calculate_returns batch. Returns are purely per-ticker, so this is the unit that
 # keeps a full-table rebuild's memory bounded -- the table is 8.95M rows across 1,278 tickers,
 # far past what "one SELECT, one DataFrame" can hold comfortably in an Airflow worker.
@@ -181,7 +190,13 @@ def ingest_market_data(
     too, not just tracked_tickers entries. `ticker_overrides` is forwarded to ticker resolution
     -- see ticker_resolution.py. `catch_up_limit` lets a ticker that fell behind `start_date`
     catch up from its last stored close -- see _fetch_windows. Logs per-group progress and a
-    final summary; logging_config decides where that output lands."""
+    final summary; logging_config decides where that output lands.
+
+    The order matters, because the provider can stop answering partway: tracked tickers (the ones
+    someone follows or holds) come before fund holdings, and within each, today's rows before
+    full histories. A ticker that got no answer (`tickers_unreachable`) or an unexpected error
+    (`tickers_errored`) makes the run `partial`. One with simply no prices (`tickers_no_data`)
+    doesn't, or a few delisted holdings would fail every run."""
     resolved = _resolve_priceable_tickers(
         conn, funds, tracked_tickers, exchange_suffixes, ticker_overrides
     )
@@ -196,9 +211,16 @@ def ingest_market_data(
             tickers_unmatched=unmatched,
             groups=0,
             groups_failed=0,
+            tickers_unreachable=0,
+            tickers_errored=0,
+            tickers_no_data=0,
         )
 
-    groups = _group_by_source_and_type(resolved)
+    tracked = {t.ticker for t in tracked_tickers}
+    groups = [
+        *_group_by_source_and_type({t: v for t, v in resolved.items() if t in tracked}).items(),
+        *_group_by_source_and_type({t: v for t, v in resolved.items() if t not in tracked}).items(),
+    ]
     logger.info(
         f"ingest-market-data: resolved {len(resolved)} ticker(s) across {len(groups)} "
         "(source, asset_type) group(s)."
@@ -208,7 +230,11 @@ def ingest_market_data(
     failed = 0
     splits_refreshed = 0
     splits_refresh_failed = 0
-    for (source_name, asset_type), tickers in groups.items():
+    unreachable: set[str] = set()
+    errored: set[str] = set()
+    no_data = 0
+    sources = {}  # one per source for the whole run, so its waiting allowance covers the run
+    for (source_name, asset_type), tickers in groups:
         try:
             source_cls = MARKET_DATA_SOURCES[source_name]
         except KeyError:
@@ -216,7 +242,10 @@ def ingest_market_data(
             # identically on every rerun, so it stays fatal rather than being retried nightly.
             raise ValueError(f"Unknown market data source: {source_name!r}") from None
 
-        source = source_cls()
+        if source_name not in sources:
+            sources[source_name] = source_cls()
+            sources[source_name].wait_budget_seconds = RATE_LIMIT_WAIT_BUDGET_SECONDS
+        source = sources[source_name]
         logger.info(
             f"ingest-market-data: fetching market data for {len(tickers)} ticker(s) "
             f"(source={source_name}, asset_type={asset_type})."
@@ -225,7 +254,7 @@ def ingest_market_data(
         # schedule, and groups saved before an escaping exception are already committed -- so
         # letting it propagate turns a partial success into a wholly failed, partially written
         # run. In practice this now mostly guards save_raw_market_data -- fetch() itself already
-        # isolates failures per ticker (see YFinanceMarketDataSource._fetch_one), so a single bad
+        # isolates failures per ticker (see yfinance_retry.fetch_each), so a single bad
         # ticker no longer needs this group-level catch to avoid taking the rest of the group
         # down with it. With a catch_up_limit a group can be fetched in several windows, and each
         # window is isolated the same way: a failed catch-up must not cost today's rows.
@@ -252,9 +281,16 @@ def ingest_market_data(
             )
             continue
 
-        for window_start, window_tickers in windows:
+        # Latest start first, so full histories (the earliest) can't use up what the provider
+        # allows before today's rows are in.
+        for window_start, window_tickers in reversed(windows):
             try:
                 data = source.fetch(window_tickers, window_start, end_date)
+                # Read now: restating a split below fetches from the same source again.
+                unreachable |= source.unreachable
+                errored |= source.errored
+                answered = set(window_tickers) - source.unreachable - source.errored
+                no_data += len(answered - (set() if data.empty else set(data["ticker"])))
                 if data.empty:
                     logger.info(
                         f"ingest-market-data: no data for this group "
@@ -299,8 +335,10 @@ def ingest_market_data(
             splits_refreshed += refreshed
             splits_refresh_failed += refresh_failed
 
+    _warn_missed("ingest-market-data", "ticker", unreachable, errored)
     logger.info(
         f"ingest-market-data complete: {total} row(s) across {len(resolved)} ticker(s), "
+        f"{len(unreachable)} unreachable, {len(errored)} errored, {no_data} with no data, "
         f"{failed} group(s) failed, {splits_refreshed} post-split history refresh(es) "
         f"({splits_refresh_failed} failed, prices withheld)."
     )
@@ -309,12 +347,41 @@ def ingest_market_data(
         tickers_resolved=len(resolved),
         tickers_unmatched=unmatched,
         rows_saved=total,
-        failed=failed + unmatched + splits_refresh_failed,
+        failed=failed + unmatched + splits_refresh_failed + len(unreachable) + len(errored),
         groups=len(groups),
         groups_failed=failed,
         splits_refreshed=splits_refreshed,
         splits_refresh_failed=splits_refresh_failed,
+        tickers_unreachable=len(unreachable),
+        tickers_errored=len(errored),
+        tickers_no_data=no_data,
     )
+
+
+def _warn_missed(flow: str, kind: str, unreachable: set[str], errored: set[str]) -> None:
+    """Names what a daily ingest asked for and didn't get, and says how to fetch it now. `kind`
+    is the flow's own selector option: --ticker or --currency."""
+    for missed, reason in (
+        (unreachable, "the provider didn't answer"),
+        (errored, "an unexpected error (logged above)"),
+    ):
+        if not missed:
+            continue
+        names = sorted(missed)
+        more = len(names) - _MAX_NAMES_LOGGED
+        returns = ", then `data-store calculate-returns --ticker <name>`"
+        logger.warning(
+            "%s: %d missed, %s: %s%s. The next run fetches what they are missing; to do it now, "
+            "run `data-store %s --%s`%s.",
+            flow,
+            len(names),
+            reason,
+            ", ".join(names[:_MAX_NAMES_LOGGED]),
+            f" and {more} more" if more > 0 else "",
+            flow,
+            "ticker <name>" if kind == "ticker" else "currency <quote currency>",
+            returns if kind == "ticker" else "",
+        )
 
 
 def _fetch_windows(
@@ -658,7 +725,8 @@ def ingest_fx_rates(
     Simpler than ingest_market_data: one fixed source, no exchange resolution, no fund
     coupling, no split-restatement pass -- none of those concerns apply to FX rates.
     `catch_up_limit` lets a pair that fell behind `start_date` catch up from its last stored
-    rate -- see _fetch_windows."""
+    rate -- see _fetch_windows. A pair that got no answer or an unexpected error makes the run
+    `partial`, as in ingest_market_data."""
     pairs = _resolve_fx_pairs(currencies)
     pairs, unmatched = _apply_only_currencies(pairs, only_currencies, "ingest-fx-rates")
     if not pairs:
@@ -669,9 +737,12 @@ def ingest_fx_rates(
             failed=unmatched,
             currencies_resolved=0,
             currencies_unmatched=unmatched,
+            currencies_unreachable=0,
+            currencies_errored=0,
         )
 
     source = FX_RATE_SOURCES["yfinance"]()
+    source.wait_budget_seconds = RATE_LIMIT_WAIT_BUDGET_SECONDS
     logger.info(f"ingest-fx-rates: fetching {len(pairs)} currency pair(s) (source=yfinance).")
     windows = _fetch_windows(
         "ingest-fx-rates",
@@ -683,20 +754,35 @@ def ingest_fx_rates(
         lambda pair: f"{pair[0]}/{pair[1]}",
     )
     saved = 0
+    unreachable: set[tuple[str, str]] = set()
+    errored: set[tuple[str, str]] = set()
     for window_start, window_pairs in windows:
         data = source.fetch(window_pairs, window_start, end_date)
+        unreachable |= source.unreachable
+        errored |= source.errored
         if data.empty:
             logger.info(f"ingest-fx-rates: no data returned from {window_start}.")
             continue
         saved += save_fx_rates(conn, source.name, data)
 
-    logger.info(f"ingest-fx-rates complete: {saved} row(s) across {len(pairs)} currency pair(s).")
+    _warn_missed(
+        "ingest-fx-rates",
+        "currency",
+        {f"{base}/{quote}" for base, quote in unreachable},
+        {f"{base}/{quote}" for base, quote in errored},
+    )
+    logger.info(
+        f"ingest-fx-rates complete: {saved} row(s) across {len(pairs)} currency pair(s), "
+        f"{len(unreachable)} unreachable, {len(errored)} errored."
+    )
     return build_run_result(
         units_total=len(pairs),
         currencies_resolved=len(pairs),
         currencies_unmatched=unmatched,
         rows_saved=saved,
-        failed=unmatched,
+        failed=unmatched + len(unreachable) + len(errored),
+        currencies_unreachable=len(unreachable),
+        currencies_errored=len(errored),
     )
 
 
@@ -796,7 +882,8 @@ def backfill_fx_rates(
     stretch of history it's still missing -- same three-mode semantics as
     backfill_market_data/_backfill_window, with fx_rates as its own checkpoint via
     get_earliest_fx_dates. One pair at a time, sleeping delay_seconds after each live fetch
-    (success or failure), never after a skip."""
+    (success or failure), never after a skip. A pair that got no answer or an unexpected error
+    counts as failed, not as having no data."""
     pairs = _resolve_fx_pairs(currencies)
     pairs, unmatched = _apply_only_currencies(pairs, only_currencies, "backfill-fx-rates")
     if not pairs:
@@ -810,13 +897,14 @@ def backfill_fx_rates(
             currencies_fetched=0,
             currencies_skipped=0,
             currencies_failed=0,
+            currencies_unreachable=0,
         )
 
     source = FX_RATE_SOURCES["yfinance"]()
     floors = get_earliest_fx_dates(conn, source.name, pairs)
 
     total_rows = 0
-    processed = skipped = failed = 0
+    processed = skipped = failed = unreachable = 0
     pair_count = len(pairs)
     for base, quote in pairs:
         label = f"{base}/{quote}"
@@ -834,6 +922,14 @@ def backfill_fx_rates(
         except Exception as e:
             failed += 1
             logger.warning("backfill-fx-rates: %s failed, skipping: %s", label, e, exc_info=True)
+            time.sleep(delay_seconds)
+            processed += 1
+            continue
+
+        if missed := _missed_reason(source, (base, quote)):
+            failed += 1
+            unreachable += (base, quote) in source.unreachable
+            logger.warning("backfill-fx-rates: %s %s, skipping.", label, missed)
             time.sleep(delay_seconds)
             processed += 1
             continue
@@ -863,7 +959,8 @@ def backfill_fx_rates(
 
     logger.info(
         f"backfill-fx-rates complete: {pair_count} pair(s) "
-        f"({skipped} already covered, {failed} failed), {total_rows} rows written"
+        f"({skipped} already covered, {failed} failed ({unreachable} unreachable)), "
+        f"{total_rows} rows written"
     )
     return build_run_result(
         units_total=pair_count,
@@ -874,7 +971,18 @@ def backfill_fx_rates(
         currencies_fetched=processed - skipped - failed,
         currencies_skipped=skipped,
         currencies_failed=failed,
+        currencies_unreachable=unreachable,
     )
+
+
+def _missed_reason(source, key) -> str | None:
+    """Why the source's latest fetch has nothing for this key, when that isn't simply that the
+    provider has no data for it."""
+    if key in source.unreachable:
+        return "couldn't reach the provider"
+    if key in source.errored:
+        return "failed with an unexpected error"
+    return None
 
 
 @_yfinance_logging_silenced()
@@ -899,11 +1007,11 @@ def backfill_market_data(
     never after a skip. A ticker that fails after YFinanceMarketDataSource's internal retries is
     logged (inside the source itself) and comes back empty here rather than raising; either way
     it contributes 0 rows and the run continues. An empty frame alone can't say whether the
-    provider has no data or never answered, so the source's `unreachable` says which: an
-    unreachable ticker counts as failed (`tickers_unreachable`, and the run is `partial`), while
-    a ticker with no data -- including one the provider says doesn't exist -- does not. That
-    keeps a delisted holding from failing every run, and a network outage from passing as a
-    quiet one; ticker onboarding relies on it to tell a user which happened.
+    provider has no data or never answered, so the source's `unreachable` and `errored` say which:
+    a ticker in either counts as failed and makes the run `partial` (`tickers_unreachable` counts
+    the first), while a ticker with no data -- including one the provider says doesn't exist --
+    does not. That keeps a delisted holding from failing every run, and a network outage from
+    passing as a quiet one; ticker onboarding relies on it to tell a user which happened.
 
     `only_tickers`, when given, restricts the run to exactly those final (post-suffix-resolution)
     tickers -- e.g. "0700.HK", not the raw "0700" -- so it can target holdings-derived tickers
@@ -968,12 +1076,10 @@ def backfill_market_data(
                 processed += 1
                 continue
 
-            if ticker in source.unreachable:
+            if missed := _missed_reason(source, ticker):
                 failed += 1
-                unreachable += 1
-                logger.warning(
-                    "backfill-market-data: %s couldn't reach the provider, skipping.", ticker
-                )
+                unreachable += ticker in source.unreachable
+                logger.warning("backfill-market-data: %s %s, skipping.", ticker, missed)
                 time.sleep(delay_seconds)
                 processed += 1
                 continue

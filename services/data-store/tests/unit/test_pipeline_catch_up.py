@@ -35,6 +35,7 @@ def make_tracked_ticker(ticker, asset_type="equity"):
 
 class RecordingMarketDataSource:
     name = "yfinance"
+    errored = frozenset()
     unreachable = frozenset()
 
     def __init__(self, *, splits_on=None, fail_from=None):
@@ -94,8 +95,8 @@ def test_a_ticker_that_fell_behind_is_fetched_from_its_last_stored_close(monkeyp
     )
 
     assert fetches == [
-        (["AAPL"], date(2026, 9, 2), END),
         (["MSFT"], START, END),
+        (["AAPL"], date(2026, 9, 2), END),
     ]
     assert result["rows_saved"] == 2
     assert result["status"] == "ok"
@@ -113,8 +114,8 @@ def test_tickers_with_nothing_stored_share_one_fetch_apart_from_the_normal_windo
     )
 
     assert fetches == [
-        (["BRK-B", "NEW"], pipeline.UNBOUNDED_EARLIEST_DATE, END),
         (["AAPL"], START, END),
+        (["BRK-B", "NEW"], pipeline.UNBOUNDED_EARLIEST_DATE, END),
     ]
 
 
@@ -238,6 +239,8 @@ def make_currencies(codes=("EUR", "USD", "GBP")):
 
 class RecordingFxRateSource:
     name = "yfinance"
+    unreachable = frozenset()
+    errored = frozenset()
 
     def __init__(self):
         self.fetch_calls = []

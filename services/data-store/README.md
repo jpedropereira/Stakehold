@@ -219,6 +219,12 @@ What counts as a failure differs by flow, deliberately:
   individual step reported an error. Dividends/splits being sparse (most days, no followed
   ticker has either) doesn't change this: those are columns on a row that's there anyway, not a
   separate save that could legitimately produce nothing.
+- **`ingest_market_data` and `ingest_fx_rates` also fail when any ticker or currency pair was
+  missed**, meaning Yahoo didn't answer for it (`..._unreachable`) or something unexpected went
+  wrong (`..._errored`). Everything else is still saved, and returns are still rebuilt for it. A
+  warning names what was missed, and the next run fetches it from its last stored day. A ticker
+  Yahoo has no prices for (`tickers_no_data`) isn't a failure. When Yahoo rate-limits the run, it
+  pauses and continues, for up to 15 minutes in total.
 - **`ingest_regimes` also fails on zero rows saved, but only when the CSV had entries to save.**
   An empty `regimes.csv` is reported as `nothing_to_do`, not a false alarm; a non-empty CSV that
   silently wrote nothing is exactly the anomaly this check exists to catch.
@@ -343,6 +349,17 @@ any currently followed ticker, fund-holdings-derived or tracked; useful for a sm
 re-attempting specific tickers that previously failed. Omit it to run against everything
 followed, as before. A `--ticker` value matching nothing is logged as a warning naming it, so a
 typo doesn't quietly look like a successful run that had nothing to do.
+
+### Fetching missed tickers again
+
+When a run says tickers were missed, the next daily run fetches them. To do it sooner, wait a few
+minutes if Yahoo was rate-limiting, then name them:
+
+```bash
+uv run data-store ingest-market-data --ticker AAPL --ticker 0700.HK
+uv run data-store calculate-returns --ticker AAPL --ticker 0700.HK
+uv run data-store ingest-fx-rates --currency USD   # a missed currency pair, by quote currency
+```
 
 ### Rerunning a backfill
 

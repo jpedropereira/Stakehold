@@ -1,14 +1,11 @@
 import logging
-import random
-import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 
 import pandas as pd
 import yfinance as yf
 from data_store.currency_units import minor_unit_divisor
-from data_store.yfinance_retry import _is_transient, _is_unreachable
+from data_store.yfinance_retry import fetch_each
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +14,7 @@ logger = logging.getLogger(__name__)
 # 1.6.0's scrapers/history.py, which gates every non-YFRateLimitError exception behind
 # `YfConfig.debug.hide_exceptions`, default True). Left alone, a transient network failure and
 # "this ticker genuinely has no data" would be indistinguishable from the return value, and the
-# retry loop below would never fire. This is yfinance's own documented replacement for the
+# retries (fetch_each) would never fire. This is yfinance's own documented replacement for the
 # deprecated `raise_errors` parameter, and mirrors what yf.download() does internally for its
 # own per-ticker fetches (temporarily flips the equivalent flag for the duration of a download).
 yf.config.debug.hide_exceptions = False
@@ -99,10 +96,10 @@ class YFinanceMarketDataSource:
         self.max_retries = max_retries
         self.backoff_base_seconds = backoff_base_seconds
         self.max_workers = max_workers
-        # The tickers the latest fetch() gave up on because yfinance didn't answer. They are
-        # missing from the frame exactly as a ticker with no data is, so this is the only way a
-        # caller can tell the two apart. Replaced on every fetch().
+        # See the Protocol in base.py for these three.
         self.unreachable: set[str] = set()
+        self.errored: set[str] = set()
+        self.wait_budget_seconds = 0.0
 
     def fetch(self, tickers: list[str], start_date: date, end_date: date) -> pd.DataFrame:
         if not tickers:
@@ -110,23 +107,28 @@ class YFinanceMarketDataSource:
         if start_date > end_date:
             raise ValueError("start_date must be before end_date.")
 
+        outcome = fetch_each(
+            tickers,
+            lambda ticker: self._fetch_one(ticker, start_date, end_date),
+            describe=str,
+            max_retries=self.max_retries,
+            backoff_base_seconds=self.backoff_base_seconds,
+            max_workers=self.max_workers,
+            wait_budget_seconds=self.wait_budget_seconds,
+        )
+        self.unreachable = outcome.unreachable
+        self.errored = outcome.errored
+        self.wait_budget_seconds -= outcome.waited_seconds
+
         frames = []
         minor_units: Counter[str] = Counter()
-        self.unreachable = set()
-        with ThreadPoolExecutor(max_workers=min(self.max_workers, len(tickers))) as pool:
-            futures = {
-                pool.submit(self._fetch_one, ticker, start_date, end_date): ticker
-                for ticker in tickers
-            }
-            for future in as_completed(futures):
-                result = future.result()
-                if result is None:
-                    continue
-                frame, currency = result
-                if not frame.empty:
-                    frames.append(frame)
-                    if minor_unit_divisor(currency) != 1:
-                        minor_units[currency] += 1
+        for result in outcome.values.values():
+            if result is None or result[0].empty:
+                continue
+            frame, currency = result
+            frames.append(frame)
+            if minor_unit_divisor(currency) != 1:
+                minor_units[currency] += 1
 
         if minor_units:
             logger.info(
@@ -144,56 +146,20 @@ class YFinanceMarketDataSource:
     def _fetch_one(
         self, ticker: str, start_date: date, end_date: date
     ) -> tuple[pd.DataFrame, str | None] | None:
-        """One ticker's whole retry loop. Never raises for a data-source failure -- a
-        permanently-failing ticker (after exhausting retries, or a non-transient error) is
-        logged and simply omitted from fetch()'s result (and, if yfinance never answered,
-        recorded in `unreachable`), so one bad ticker in a group can't cost
-        every other ticker fetched alongside it. Only fetch()'s own input validation above can
-        raise out of this class.
-
-        Returns the reshaped frame with the quote currency yfinance reported for it."""
-        attempt = 0
-        while True:
-            attempt += 1
-            try:
-                yf_ticker = yf.Ticker(ticker)
-                data = yf_ticker.history(
-                    start=start_date.isoformat(),
-                    end=end_date.isoformat(),
-                    auto_adjust=False,
-                    actions=True,
-                )
-                if data.empty:
-                    return None
-                currency = _quote_currency(yf_ticker)
-                return _reshape_one(ticker, data, currency), currency
-            except Exception as e:
-                if _is_transient(e) and attempt < self.max_retries:
-                    sleep_seconds = self.backoff_base_seconds * (2 ** (attempt - 1))
-                    sleep_seconds += random.uniform(0, 0.25)
-                    logger.warning(
-                        "yfinance transient error on attempt %d/%d for %s: %s. Retrying in "
-                        "%.2fs.",
-                        attempt,
-                        self.max_retries,
-                        ticker,
-                        e,
-                        sleep_seconds,
-                    )
-                    time.sleep(sleep_seconds)
-                    continue
-                logger.warning(
-                    "yfinance: %s failed after %d attempt(s), skipping: %s",
-                    ticker,
-                    attempt,
-                    e,
-                    exc_info=True,
-                )
-                if _is_unreachable(e):
-                    # set.add from a worker thread is atomic; fetch() reads it after the pool
-                    # has finished.
-                    self.unreachable.add(ticker)
-                return None
+        """One request for one ticker: the reshaped frame with the quote currency yfinance
+        reported for it, or None if it has no rows. Raises whatever yfinance does; fetch_each
+        decides what to retry."""
+        yf_ticker = yf.Ticker(ticker)
+        data = yf_ticker.history(
+            start=start_date.isoformat(),
+            end=end_date.isoformat(),
+            auto_adjust=False,
+            actions=True,
+        )
+        if data.empty:
+            return None
+        currency = _quote_currency(yf_ticker)
+        return _reshape_one(ticker, data, currency), currency
 
 
 def _quote_currency(yf_ticker) -> str | None:

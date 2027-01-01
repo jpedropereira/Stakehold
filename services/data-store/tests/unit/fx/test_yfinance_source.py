@@ -108,7 +108,7 @@ def test_fetch_retries_on_transient_error_then_succeeds(monkeypatch):
 
     fake = FakeTicker.configured({"EURUSD=X": flaky})
     monkeypatch.setattr("data_store.fx.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.fx.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
 
     result = YFinanceFxRateSource(max_retries=3).fetch(
         [("EUR", "USD")], date(2026, 1, 1), date(2026, 1, 3)
@@ -129,7 +129,7 @@ def test_fetch_omits_pair_after_exhausting_retries_without_raising(monkeypatch, 
         {"EURXXX=X": always_times_out, "EURUSD=X": make_history_frame([date(2026, 1, 1)])}
     )
     monkeypatch.setattr("data_store.fx.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.fx.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
 
     with caplog.at_level("WARNING"):
         result = YFinanceFxRateSource(max_retries=3).fetch(
@@ -152,7 +152,7 @@ def test_fetch_omits_pair_on_non_transient_error_without_retrying(monkeypatch):
         {"EURXXX=X": broken, "EURUSD=X": make_history_frame([date(2026, 1, 1)])}
     )
     monkeypatch.setattr("data_store.fx.yfinance_source.yf.Ticker", fake)
-    monkeypatch.setattr("data_store.fx.yfinance_source.time.sleep", lambda s: None)
+    monkeypatch.setattr("data_store.yfinance_retry.time.sleep", lambda s: None)
 
     result = YFinanceFxRateSource(max_retries=3).fetch(
         [("EUR", "XXX"), ("EUR", "USD")], date(2026, 1, 1), date(2026, 1, 3)
