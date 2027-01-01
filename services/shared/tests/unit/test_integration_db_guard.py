@@ -250,6 +250,8 @@ def test_a_worktree_port_base_moves_each_test_server_to_its_own_port():
 
     port_by_server = {55432: 24009, 55434: 24010, 55435: 24011}
     for name, default in guard.TEST_DATABASE_ENV.items():
+        if name == "DATA_STORE_GRAPH_URI":  # its own range, pinned by a test below
+            continue
         if not name.endswith("DATABASE_URL"):
             assert env[name] == default
             continue
@@ -353,3 +355,70 @@ def test_a_unit_only_run_ignores_database_settings(inner, monkeypatch):
 
     assert result.ret == pytest.ExitCode.OK
     assert (inner.path / "ran.txt").exists()
+
+
+# --- check_test_graph --------------------------------------------------------
+
+_TEST_GRAPH = {
+    "DATA_STORE_GRAPH_URI": "bolt://localhost:57687",
+    "DATA_STORE_GRAPH_USER": "neo4j",
+    "DATA_STORE_GRAPH_PASSWORD": "secret",  # pragma: allowlist secret
+    "DATA_STORE_GRAPH_DATABASE": "data-store-test",
+}
+
+
+def _databases(*names):
+    return lambda environ: list(names)
+
+
+def test_accepts_the_test_graph():
+    guard = _load_guard()
+
+    assert guard.check_test_graph(_TEST_GRAPH, list_databases=_databases("data-store-test")) == []
+
+
+@pytest.mark.parametrize("database", ["neo4j", "test-data-store", "data-store-testing", ""])
+def test_refuses_a_graph_not_named_test_without_connecting(database):
+    guard = _load_guard()
+
+    def connect(environ):
+        raise AssertionError("connected to what may be a real graph")
+
+    [problem] = guard.check_test_graph(
+        _TEST_GRAPH | {"DATA_STORE_GRAPH_DATABASE": database}, list_databases=connect
+    )
+
+    assert "DATA_STORE_GRAPH_DATABASE" in problem
+
+
+@pytest.mark.parametrize("names", [("neo4j",), ("neo4j", "data-store-test")])
+def test_refuses_a_graph_server_that_holds_anything_else(names):
+    guard = _load_guard()
+
+    [problem] = guard.check_test_graph(_TEST_GRAPH, list_databases=_databases(*names))
+
+    assert "disposable" in problem
+
+
+def test_refuses_an_unreachable_graph_without_repeating_its_password():
+    guard = _load_guard()
+
+    def refuse(environ):
+        raise OSError("connection refused")
+
+    [problem] = guard.check_test_graph(_TEST_GRAPH, list_databases=refuse)
+
+    assert "reachable" in problem
+    assert "secret" not in problem
+
+
+def test_supplies_the_test_graph_and_follows_a_worktrees_port():
+    guard = _load_guard()
+    default, worktree = {}, {"STAKEHOLD_TEST_PORT_BASE": "24004"}
+
+    guard.prepare_integration_environment(default)
+    guard.prepare_integration_environment(worktree)
+
+    assert default["DATA_STORE_GRAPH_URI"] == "bolt://localhost:57687"
+    assert default["DATA_STORE_GRAPH_DATABASE"] == "data-store-test"
+    assert worktree["DATA_STORE_GRAPH_URI"] == "bolt://127.0.0.1:28001"

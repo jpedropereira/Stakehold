@@ -1,5 +1,5 @@
-# Disposable Postgres instances for the integration suite. CI starts these exact containers too
-# (.github/workflows/ci.yml), so local and CI runs use the same databases:
+# Disposable Postgres and Neo4j instances for the integration suite. CI starts these exact
+# containers too (.github/workflows/ci.yml), so local and CI runs use the same databases:
 #
 #     docker compose -f docker-compose.test.yml up -d --wait
 #     uv run pytest services -m integration
@@ -8,7 +8,7 @@
 # Never run the integration suite against the dev stack: its fixtures TRUNCATE tables, and doing
 # that against the dev databases twice wiped real users and portfolio data. Each instance here is
 # kept apart from the dev stack in three ways, and the root conftest.py refuses an integration run
-# unless the first two hold:
+# unless the first two hold (Neo4j has its own version of them, described at its service below):
 #   - database names end in `_test` (the dev databases never do);
 #   - the server runs with `stakehold.purpose=integration-test`, a setting the dev stack never sets;
 #   - its own ports (5543x, not the dev stack's 543x) and its own compose project, so it can
@@ -71,3 +71,29 @@ services:
       POSTGRES_PASSWORD: test-throwaway-admin  # pragma: allowlist secret
     ports:
       - "127.0.0.1:${STAKEHOLD_TEST_APP_PORT:-55435}:5432"
+
+  # Neo4j Community has no custom setting to mark the server with, but allows one database per
+  # server. Naming it `data-store-test` is therefore the mark: the root conftest.py refuses a
+  # server that holds any other database, as the dev one (`neo4j`) does.
+  data-store-neo4j-test:
+    image: neo4j:5.26.35-community
+    labels:
+      stakehold.worktree: "${WT_OWNER:-standalone}"
+    environment:
+      NEO4J_AUTH: neo4j/test-throwaway  # pragma: allowlist secret
+      NEO4J_initial_dbms_default__database: data-store-test
+      NEO4J_server_memory_heap_initial__size: 128m
+      NEO4J_server_memory_heap_max__size: 384m
+      NEO4J_server_memory_pagecache_size: 64m
+      NEO4J_db_tx__log_preallocate: "false"
+      NEO4J_dbms_usage__report_enabled: "false"
+    tmpfs:
+      - /data
+      - /logs
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:7474"]
+      interval: 2s
+      timeout: 5s
+      retries: 45
+    ports:
+      - "127.0.0.1:${STAKEHOLD_TEST_GRAPH_PORT:-57687}:7687"
