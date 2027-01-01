@@ -93,3 +93,11 @@ def test_replay_uses_application_settings():
         assert not re.search(rb"\b(Portfolio)?Settings\(", content), path
         if not path.endswith("/conftest.py"):
             assert b"load_settings()," in content, path
+
+
+def test_isolation_allows_required_docs():
+    """The repo's rules require these updates with any schema or architecture change."""
+    assert {
+        "services/portfolio/docs/architecture.md",
+        "services/portfolio/docs/schema.md",
+    } <= set(load_cards()["isolation"]["allowed_paths"])

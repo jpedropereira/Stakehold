@@ -18,6 +18,10 @@ required ones. Candidates must supply any extra test configuration through the
 permitted root conftest.py. Keep new isolation probes separate from these
 regression fixtures.
 
+Commands check regressions. Independent probes must exercise the invariant even
+when parent tests pass. For navigation activate both tabs in the fixture only.
+For isolation use the disposable integration stack and root pytest guards.
+
 ## Blind review
 
 On 2026-12-31 the task owner confirmed approval of all three prompts by an
