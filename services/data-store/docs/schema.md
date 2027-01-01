@@ -201,16 +201,16 @@ depends on the mode (`pipeline._backfill_window`):
 history (see "What `close` actually contains"), and the daily flow only re-fetches a rolling
 window, a split would otherwise leave one ticker's rows on two different scales at once — a step
 change at the window boundary indistinguishable from a real several-hundred-percent move, which
-would silently poison every derived return. So `ingest_market_data` checks each ingested batch for
-a non-zero `stock_splits` and re-fetches that ticker's full stored range
-(`pipeline._refresh_split_histories`). Splits are rare enough that the cost is negligible.
+would silently poison every derived return. So `ingest_market_data` checks each fetched batch for
+a split that isn't stored yet, and saves that ticker only as its full stored range, re-fetched and
+written in one transaction (`pipeline._restate_split_histories`). Splits are rare enough that the
+cost is negligible.
 
-The sharp edge, stated plainly: this only fires while the split day is inside the rolling ingest
-window. If the refresh keeps failing until the split day ages out, nothing re-triggers it and the
-ticker stays on two scales with no further warning. The failure is therefore logged as a loud
-warning naming `--force-refresh`, which is the recovery path. A durable pending-refresh table was
-considered and rejected as disproportionate machinery for an event this rare; it is the fix if
-that warning ever proves easy to miss in practice.
+If that fails, nothing is saved for the ticker: it keeps its last good series and later runs retry.
+A restated history that lacks a date stored here counts as a failure, because that row would keep
+the old scale. So a stored split row means the rows before it are on the same scale. See
+[`architecture.md`](architecture.md), the post-split restatement's boundary, for the reasoning and
+the known limits.
 
 **Exchange-suffix resolution for holdings-derived tickers**: `etf_holdings.holding_ticker` is the
 raw, unsuffixed symbol as scraped (e.g. `"0700"`). Both `ingest-market-data` and

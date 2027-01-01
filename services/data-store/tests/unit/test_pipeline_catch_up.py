@@ -69,6 +69,8 @@ def _ingest_market_data(
     monkeypatch.setattr(pipeline, "save_raw_market_data", lambda c, s, a, df: len(df))
     monkeypatch.setattr(pipeline, "get_latest_close_dates", fake_latest)
     monkeypatch.setattr(pipeline, "get_earliest_dates", lambda c, s, t: floors or {})
+    monkeypatch.setattr(pipeline, "get_split_dates", lambda c, s, t: {})
+    monkeypatch.setattr(pipeline, "get_close_dates", lambda c, s, t: set())
     monkeypatch.setattr("data_store.pipeline.time.sleep", lambda s: None)
 
     result = pipeline.ingest_market_data(

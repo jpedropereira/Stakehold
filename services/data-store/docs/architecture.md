@@ -380,7 +380,7 @@ Ten live in `pipeline.py`. Two, the tracked-ticker sync and ticker onboarding, l
 | Holdings ingest | `ingest-holdings` | weekly | provider site or API | `etf_holdings` |
 | Market data ingest | `ingest-market-data` | daily, in parallel with regimes, FX and risk-free ingest | `etf_holdings` + `tracked_tickers` (`ready` rows only) | `raw_market_data` |
 | Market data backfill | `backfill-market-data` | manual | `raw_market_data` + `tracked_tickers` (every enabled row) | `raw_market_data` |
-| Returns calculation | `calculate-returns` | daily, immediately after market data ingest succeeds (same run) | `raw_market_data` | `market_returns` |
+| Returns calculation | `calculate-returns` | daily, after market data ingest saved any prices, even if it was partial (same run) | `raw_market_data` | `market_returns` |
 | Regimes ingest | `ingest-regimes` | daily, in parallel with market data, FX and risk-free ingest | `config/regimes.csv` | `regimes` |
 | FX rates ingest | `ingest-fx-rates` | daily, in parallel with market data, regimes and risk-free ingest | `config/currencies.yaml` + `tracked_tickers` currencies | `fx_rates` |
 | FX rates backfill | `backfill-fx-rates` | manual | `fx_rates` | `fx_rates` |
@@ -411,9 +411,9 @@ came back in one.
 dividend history when that ticker splits (see [`schema.md`](schema.md), "What `close` actually
 contains"), while this flow only re-fetches a rolling window — so a split would leave one ticker's
 stored rows on two different scales, a step change indistinguishable from a real
-several-hundred-percent move. When an ingested batch contains a non-zero `stock_splits`, the flow
-therefore re-fetches that ticker's full stored range and rewrites it
-(`pipeline._refresh_split_histories`). This is the one place the daily flow issues an unbounded
+several-hundred-percent move. When a fetched batch contains a split that isn't stored yet, the flow
+therefore holds that ticker's window back, re-fetches its full stored range and saves the two as
+one rewrite (`pipeline._restate_split_histories`). This is the one place the daily flow issues an unbounded
 historical request rather than a windowed one; splits are rare enough that the cost is negligible.
 
 **Minor-unit prices are rescaled in the source, as they arrive (IQ-1).** yfinance quotes LSE, JSE
@@ -849,6 +849,14 @@ side, so a dataclass or `date` would fail to unpickle. Each DAG's final `check_r
 that value and fails the run on a partial failure, or on an "ok" run that saved nothing — the
 alert that was structurally impossible when a task could only report a shell's exit code.
 
+**In `daily_pipeline`, reporting a failure and blocking on it are separate (IQ-6).**
+`check_market_data_run` fails the run for a partial ingest but doesn't gate `calculate_returns`.
+That gate is `tickers_to_rebuild`, which asks only whether the ingest saved any rows. When the
+check was the gate, one ticker's failed split restatement left every ticker's returns stale. The
+gate skips the rebuild when nothing was saved, so an empty failed ingest can't start a full one,
+and `end` uses `none_failed` so a legitimate no-op stays green. An ingest task that crashes or
+times out still blocks the rebuild; the next run that saves prices picks up whatever it committed.
+
 A side effect worth noting: with no shell in the path, the `shlex.quote` escaping the old
 `BashOperator` needed for `--ticker` values is gone entirely, along with the injection surface it
 guarded.
@@ -931,15 +939,33 @@ currently deleted from `raw_market_data`), but worth stating plainly rather than
 rebuild" as a complete self-healing guarantee. `macro_indicator_rates` doesn't have this gap: it is
 small enough to delete and rewrite whole in one transaction.
 
-The post-split history refresh sits deliberately *outside* its group's `try`/`except`, as its own
-isolation boundary. A repair fetch failing is not the group failing: the group's own rows are
-already fetched, saved and correct, and attributing the failure to the group would misreport a
-good day's ingest as a bad one. It is counted separately (`splits_refresh_failed`) and still makes
-the run `partial`, because the ticker really is left in an inconsistent state. This is also the one
-failure the flow cannot retry indefinitely — the trigger is the split row itself, which disappears
-once it ages out of the rolling window — so the warning names the `--force-refresh` recovery path
-rather than relying on a later run to notice. A durable pending-refresh table was considered and
-rejected as disproportionate for an event this rare.
+**The post-split restatement's boundary is the ticker, and it is enforced when writing (IQ-6).** A
+ticker with a new split is saved as one whole restated history in one transaction, or not at all.
+If the refetch or the save fails, its last good series stays, the other tickers in the group are
+unaffected, and the run is `partial` (`splits_refresh_failed`). `raw_market_data` is therefore safe
+to calculate returns from at any time, whoever starts the calculation: the DAG, the CLI or
+onboarding. The alternative, saving the window first and passing the DAG a list of tickers to leave
+out of the rebuild, was rejected because the list is gone by the next run and doesn't cover the
+CLI. A durable pending-refresh table isn't needed either: a withheld ticker's last stored close
+stays before the split, so the catch-up keeps the split in the fetch window and each run retries.
+
+A split that is already stored isn't restated again, since it came with its history. Before IQ-6
+each split was refetched on every run for a week, and a rate-limited repeat blocked the whole
+rebuild for a ticker that was already correct.
+
+Known limits:
+
+- **A restated history that lacks a stored date is withheld too.** That row would keep the old
+  scale. Retrying doesn't help unless the provider returns the date again, so the ticker stays at
+  its last good prices, and the run partial, until someone resolves the rows named in the warning.
+- **The split day itself.** The ingest fetches up to yesterday. If the provider restates prices
+  before the split row enters that window, the window is saved on the new scale with no split to
+  detect, and the series is on two scales until the next run that restates it. Whether the provider
+  does this hasn't been verified.
+- **A ticker withheld for longer than the catch-up limit** (366 days) is fetched from the limit, so
+  a split older than that is no longer seen.
+- **A backfill doesn't check for a pending split.** Extending a withheld ticker's history with
+  `--earliest-date` stores older rows on the new scale until the restatement succeeds.
 
 **Transactions are per flow-step.** Each `save_*` commits, so an interrupted run leaves completed
 work durable. Combined with the loading strategies in [`schema.md`](schema.md), every flow is

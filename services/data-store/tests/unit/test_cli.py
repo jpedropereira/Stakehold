@@ -158,8 +158,8 @@ def test_backfill_market_data_passes_every_flag_through(calls):
 
 
 def test_force_refresh_is_a_flag_not_a_value(calls):
-    # The repair path for a ticker left on two price scales by a split -- see
-    # pipeline._refresh_split_histories.
+    # The repair path for a ticker already stored on two price scales -- see
+    # pipeline._backfill_window.
     cli.main(["backfill-market-data", "--ticker", "AAPL", "--force-refresh"])
 
     assert calls["run_backfill_market_data"]["force_refresh"] is True
