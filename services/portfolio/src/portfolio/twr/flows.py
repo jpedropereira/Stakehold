@@ -50,11 +50,11 @@ def compute_portfolio_twr(
     triggers a rebuild, so its weights are what the last returns rebuild stored."""
     today = today or date.today()
     snapshots = []
-    closed = set()
+    closed = {}
     for account in accounts_repository.list_by_user(conn, user_id):
         snapshots.extend(returns_repository.list_snapshots(conn, account_id=account.id))
         closed.update(
-            (position.account_id, position.canonical_ticker)
+            ((position.account_id, position.canonical_ticker), position.as_of_date)
             for position in positions_repository.list_latest_snapshots(conn, account.id)
             if position.quantity == 0
         )

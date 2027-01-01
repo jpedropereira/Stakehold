@@ -58,11 +58,11 @@ def _row(account_id, ticker, price_date, mv):
     )
 
 
-def _position(account_id, ticker, quantity):
+def _position(account_id, ticker, quantity, as_of_date=D1):
     return PositionSnapshot(
         account_id=account_id,
         canonical_ticker=ticker,
-        as_of_date=D1,
+        as_of_date=as_of_date,
         quantity=Decimal(quantity),
         average_cost_native=Decimal("100"),
         native_currency="EUR",
@@ -244,8 +244,8 @@ def test_an_empty_price_series_has_no_history(monkeypatch):
 
 
 def test_a_closed_position_is_read_from_the_latest_position_rows(monkeypatch):
-    # B's latest position is 0 and its last return row (D1) is stale at 500: after D1 it holds
-    # no weight. D2: 0.5 x 0 + 0.5 x 0.02 = 0.01. D3: A only, flat: 0.
+    # B's latest position is 0 from D2, and its last return row (D1) is stale at 500: after D2
+    # it holds no weight. D2: 0.5 x 0 + 0.5 x 0.02 = 0.01. D3: A only, flat: 0.
     d3 = date(2026, 1, 7)
     user_id = uuid.uuid4()
     _fake_repositories(
@@ -259,7 +259,7 @@ def test_a_closed_position_is_read_from_the_latest_position_rows(monkeypatch):
                 _row(1, "B", D1, "500"),
             ]
         },
-        positions={1: [_position(1, "A", "5"), _position(1, "B", "0")]},
+        positions={1: [_position(1, "A", "5"), _position(1, "B", "0", D2)]},
     )
     client = _FakeDataStoreClient(
         info={"A": EUR, "B": EUR}, prices={"A": _prices("0", "0"), "B": _prices("0.02", "0.10")}

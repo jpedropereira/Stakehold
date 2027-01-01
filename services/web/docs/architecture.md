@@ -349,8 +349,8 @@ document under `.claude/rules/architecture.md`.
   over those rows. Forward-fill makes every ticker contribute its own latest row, including a
   ticker whose prices stopped earlier, and the point's date is the newest one: the page's "Prices
   as of" date. Reusing it keeps one rule for the percentage (recomputed, never averaged). A closed
-  ticker keeps a quantity-0 latest row (its returns run through its closing date), so its
-  dividends stay in the account's total return, matching the chart. `build_holdings` joins each
+  ticker keeps a quantity-0 latest row (its returns end on the first price date on or after its
+  closing date), so its dividends stay in the account's total return, matching the chart. `build_holdings` joins each
   open position to its latest row by ticker. Quantity and average cost come from the position.
   Market value and unrealized return come from the row. Weight is a share of the summed market
   value of the holdings that *have* a row. A holding with no row yet is "waiting for prices"

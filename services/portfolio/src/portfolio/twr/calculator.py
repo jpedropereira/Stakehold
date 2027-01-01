@@ -7,9 +7,10 @@ Holdings-based, as agreed on 2026-10-20: r_t = sum_i w_(i,t-1) x r_eur,i,t.
 - **Weights.** w_(i,t-1) is ticker i's share of the EUR market value at the previous calendar
   date. Each (account, ticker) row is forward-filled first (returns/performance.forward_filled)
   and only then summed per ticker, so one ticker in two accounts can't collapse into one
-  account's row. A closed pair counts only through its last row. A sale dated on a day with no
-  price leaves that row's quantity above 0, and forward-filling it would hold a stale weight for
-  good.
+  account's row. A closed pair counts only on dates up to its closing date: its rows can't say
+  when it was sold. Its zero row lands on the next price date, which can be days later, or never
+  for a delisted ticker. Until then a forward-fill would hold the weight of units already sold,
+  and the zero row's own date would book a move made after the sale.
 - **Returns.** r_eur,i is eur_returns/calculator.py's daily EUR total return, with the dividend
   on its ex-date. Every return of ticker i dated in (t-1, t] is compounded into date t. That is
   usually one return, or none when i's exchange was shut on t, which adds 0 (R7's carry-forward)
@@ -114,16 +115,11 @@ def compute_twr(
     snapshots: Sequence[ReturnSnapshot],
     returns: Mapping[str, EurReturns],
     *,
-    closed: Collection[Key],
+    closed: Mapping[Key, date],
 ) -> TwrSeries:
     """The portfolio's daily TWR. `snapshots` are every account's return_snapshots rows,
-    `returns` each eligible ticker's EUR returns, and `closed` the (account, ticker) pairs whose
-    position is closed today."""
-    last_row = {}
-    for row in snapshots:
-        key = (row.account_id, row.canonical_ticker)
-        last_row[key] = max(last_row.get(key, row.price_date), row.price_date)
-
+    `returns` each eligible ticker's EUR returns, and `closed` the closing date of each
+    (account, ticker) pair whose position is closed now."""
     readers = {ticker: _Returns(series) for ticker, series in returns.items()}
     base_date = None
     growth = _ONE
@@ -131,10 +127,11 @@ def compute_twr(
     points: list[TwrPoint] = []
     days: list[TwrDay] = []
     previous_date = None
-    previous_values: dict[str, Decimal] = {}
+    previous_rows: Mapping[Key, ReturnSnapshot] = {}
 
     for current_date, rows in forward_filled(snapshots):
         if previous_date is not None:
+            previous_values = _values_held_into(current_date, previous_rows, readers, closed)
             total = sum(previous_values.values(), _ZERO)
             if total != _ZERO:
                 twr_return = _ZERO
@@ -160,18 +157,28 @@ def compute_twr(
                 )
                 days.append(TwrDay(current_date, frozenset(previous_values), traded))
 
-        values: dict[str, Decimal] = {}
-        for key, row in rows.items():
-            ticker = key[1]
-            if ticker not in readers or (key in closed and current_date > last_row[key]):
-                continue
-            values[ticker] = values.get(ticker, _ZERO) + row.market_value_eur
-        values = {ticker: value for ticker, value in values.items() if value != _ZERO}
-        if base_date is None and values:
+        if base_date is None and _values_held_into(current_date, rows, readers, closed):
             base_date = current_date
-        previous_date, previous_values = current_date, values
+        previous_date, previous_rows = current_date, rows
 
     return TwrSeries(base_date=base_date, points=points, n_gaps=n_gaps, days=tuple(days))
+
+
+def _values_held_into(
+    current_date: date,
+    rows: Mapping[Key, ReturnSnapshot],
+    eligible: Collection[str],
+    closed: Mapping[Key, date],
+) -> dict[str, Decimal]:
+    """Each eligible ticker's EUR market value in `rows`, summed over the accounts that hadn't
+    closed it before `current_date`. A ticker worth 0 is left out."""
+    values: dict[str, Decimal] = {}
+    for key, row in rows.items():
+        ticker = key[1]
+        if ticker not in eligible or (key in closed and closed[key] < current_date):
+            continue
+        values[ticker] = values.get(ticker, _ZERO) + row.market_value_eur
+    return {ticker: value for ticker, value in values.items() if value != _ZERO}
 
 
 def _round(value: Decimal) -> Decimal:

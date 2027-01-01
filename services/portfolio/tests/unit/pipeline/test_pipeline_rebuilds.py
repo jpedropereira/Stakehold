@@ -2,7 +2,7 @@
 fakes in conftest.py. Split out of test_pipeline.py to keep both under the repo's 64KB limit."""
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -723,7 +723,7 @@ def test_rebuild_returns_uses_todays_date_as_the_window_end_for_an_open_position
     assert end == date.today()
 
 
-def test_rebuild_returns_uses_the_closing_date_as_the_window_end_for_a_closed_position(
+def test_rebuild_returns_fetches_past_a_closed_positions_closing_date_to_today(
     repos, returns_repo, conn
 ):
     accounts_repo, transactions_repo, positions_repo = repos
@@ -744,9 +744,52 @@ def test_rebuild_returns_uses_the_closing_date_as_the_window_end_for_a_closed_po
 
     pipeline.rebuild_returns(conn, user_id=user_id, mappings=mappings, datastore_client=client)
 
+    # Closed on a Saturday: the zero row lands on the first price date on or after it, which
+    # only a fetch past the closing date can find. compute_returns stops the rows there.
     _, start, end = client.price_series_calls[0]
     assert start == date(2026, 1, 5)
-    assert end == date(2026, 1, 10)
+    assert end == date.today()
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_rebuild_returns_clears_the_rows_of_a_position_opened_after_today(
+    repos, returns_repo, conn, closed
+):
+    # A mistyped year. data-store answers 400 to a window that starts after it ends, which would
+    # fail the pair on every rebuild and keep the rows from before the edit.
+    accounts_repo, transactions_repo, positions_repo = repos
+    user_id = uuid.uuid4()
+    account = _seed_account(accounts_repo, user_id=user_id)
+    opened = date.today() + timedelta(days=365)
+    snapshots = [
+        _position_snapshot(account_id=account.id, as_of_date=opened, native_currency="USD")
+    ]
+    if closed:
+        snapshots.append(
+            _position_snapshot(
+                account_id=account.id,
+                as_of_date=opened + timedelta(days=5),
+                quantity=Decimal("0.000000"),
+                native_currency="USD",
+            )
+        )
+    positions_repo.snapshots[(account.id, "IWDA.AS")] = snapshots
+    returns_repo.snapshots[(account.id, "IWDA.AS")] = ["a row from before the edit"]
+    client = FakeDataStoreClient(price_series_errors={"IWDA.AS": RuntimeError("400")})
+
+    outcome = pipeline.rebuild_returns(
+        conn,
+        user_id=user_id,
+        mappings=TickerMappings(isin={}, symbol={}),
+        datastore_client=client,
+    )
+
+    assert outcome.failed_pairs == []
+    assert outcome.tickers_rebuilt == 1
+    assert outcome.snapshots_saved == 0
+    assert not returns_repo.snapshots.get((account.id, "IWDA.AS"))
+    assert client.price_series_calls == []
+    assert client.fx_rate_series_calls == []
 
 
 def test_rebuild_returns_resolves_dividend_transactions_via_mappings(repos, returns_repo, conn):
