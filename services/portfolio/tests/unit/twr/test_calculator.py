@@ -65,7 +65,7 @@ def _growth(series):
 
 
 def test_no_rows_means_no_series():
-    assert compute_twr([], {}, closed=set()) == TwrSeries(base_date=None, points=[], n_gaps=0)
+    assert compute_twr([], {}, closed={}) == TwrSeries(base_date=None, points=[], n_gaps=0)
 
 
 def test_two_holdings_are_weighted_by_their_previous_close_market_value():
@@ -86,7 +86,7 @@ def test_two_holdings_are_weighted_by_their_previous_close_market_value():
         "B": _eur(D1, (D2, "-0.05"), (D3, "0.05")),
     }
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert series == TwrSeries(
         base_date=D1,
@@ -105,7 +105,7 @@ def test_a_buy_mid_series_does_not_move_the_return():
     snapshots = [_row(D1, "1000"), _row(D2, "1520", quantity="15"), _row(D3, "1535.2")]
     returns = {"A": _eur(D1, (D2, "0.02"), (D3, "0.01"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _returns(series) == [(D2, _q("0.02")), (D3, _q("0.01"))]
     assert _growth(series) == [(D2, _q("1.02")), (D3, _q("1.0302"))]
@@ -127,7 +127,7 @@ def test_a_sell_only_changes_the_next_days_weights():
         "B": _eur(D1, (D2, "0.04"), (D3, "0.10")),
     }
 
-    series = compute_twr(snapshots, returns, closed={(1, "B")})
+    series = compute_twr(snapshots, returns, closed={(1, "B"): D2})
 
     assert _returns(series) == [(D2, _q("0.03")), (D3, _q("0.01"))]
     assert _growth(series) == [(D2, _q("1.03")), (D3, _q("1.0403"))]
@@ -146,7 +146,7 @@ def test_a_dividend_counts_on_its_ex_date_and_its_pay_date_shows_no_swing():
     ]
     returns = {"A": _eur(D1, (D2, "0.02"), (D3, "0"), (D4, "0"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _returns(series) == [(D2, _q("0.02")), (D3, _q("0")), (D4, _q("0"))]
     assert _growth(series)[-1] == (D4, _q("1.02"))
@@ -165,7 +165,7 @@ def test_a_full_exit_leaves_the_empty_days_out_and_the_chain_resumes_on_re_entry
     ]
     returns = {"A": _eur(D1, (D2, "0.01"), (D3, "0.03"), (D4, "0.05"), (D5, "0.02"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert series == TwrSeries(
         base_date=D1,
@@ -188,7 +188,7 @@ def test_one_ticker_in_two_accounts_is_summed_before_weighting():
     ]
     returns = {"A": _eur(D1, (D2, "0.10")), "B": _eur(D1, (D2, "0"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _returns(series) == [(D2, _q("0.05"))]
 
@@ -206,7 +206,7 @@ def test_an_fx_move_on_a_usd_holding_counts_in_eur():
     ]
     returns = {"A": _eur(D1, (D2, "0")), "U": eur_daily_returns(prices, fx)}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _returns(series) == [(D2, _q("0.05"))]
 
@@ -231,7 +231,7 @@ def test_a_holding_whose_exchange_was_closed_carries_forward_and_its_next_return
     ]
     returns = {"A": _eur(D1, (D2, "0.04"), (D3, "0")), "U": eur_daily_returns(prices, fx)}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _returns(series) == [(D2, _q("0.02")), (D3, _q(Decimal(61) / Decimal(1020)))]
 
@@ -242,7 +242,7 @@ def test_returns_between_two_calendar_dates_are_compounded_into_the_later_one():
     snapshots = [_row(D1, "1000"), _row(D3, "1210")]
     returns = {"A": _eur(D1, (D2, "0.10"), (D3, "0.10"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _returns(series) == [(D3, _q("0.21"))]
 
@@ -253,7 +253,7 @@ def test_a_null_return_on_a_held_ticker_makes_that_day_a_gap():
     snapshots = [_row(D1, "1000"), _row(D2, "1000"), _row(D3, "1010")]
     returns = {"A": _eur(D1, (D2, None), (D3, "0.01"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert series == TwrSeries(
         base_date=D1,
@@ -273,7 +273,7 @@ def test_a_null_return_on_a_ticker_not_held_at_the_previous_close_is_not_a_gap()
     ]
     returns = {"A": _eur(D1, (D2, "0"), (D3, "0.01")), "B": _eur(D1, (D2, "0"), (D3, None))}
 
-    series = compute_twr(snapshots, returns, closed={(1, "B")})
+    series = compute_twr(snapshots, returns, closed={(1, "B"): D2})
 
     assert series.n_gaps == 0
     assert _returns(series) == [(D2, _q("0")), (D3, _q("0.01"))]
@@ -290,14 +290,14 @@ def test_a_ticker_with_no_returns_is_excluded_and_the_rest_are_renormalised():
     ]
     returns = {"A": _eur(D1, (D2, "0.05"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _returns(series) == [(D2, _q("0.05"))]
 
 
 def test_a_closed_pair_whose_last_row_is_not_zero_leaves_no_stale_weight():
-    # B was sold on a day with no price row, after D1, so its last row (D1) still holds 500.
-    # Forward-filled, B would keep that weight for good. It counts through its last row only:
+    # B was sold on D2, whose price isn't stored yet, so its last row (D1) still holds 500.
+    # Forward-filled, B would keep that weight for good. It counts up to its closing date only:
     # D2: r = 0.5 x 0 + 0.5 x 0.02 = 0.01 (its last day runs close to close).
     # D3: only A is held, flat: r = 0, and B's +10% plays no part.
     snapshots = [
@@ -311,9 +311,80 @@ def test_a_closed_pair_whose_last_row_is_not_zero_leaves_no_stale_weight():
         "B": _eur(D1, (D2, "0.02"), (D3, "0.10")),
     }
 
-    series = compute_twr(snapshots, returns, closed={(1, "B")})
+    series = compute_twr(snapshots, returns, closed={(1, "B"): D2})
 
     assert _returns(series) == [(D2, _q("0.01")), (D3, _q("0"))]
+
+
+def test_a_closed_pair_holds_no_weight_between_its_sale_and_a_later_zero_row():
+    # B was sold on D2 but has no price until D4, where its zero row lands. A is priced daily.
+    # D2: both held: r = 0.5 x 0.02 + 0.5 x 0 (B has no return) = 0.01.
+    # D3 and D4: only A is held, so r = 0.02. B's +10% on D4 came after the sale.
+    snapshots = [
+        _row(D1, "500"),
+        _row(D2, "500"),
+        _row(D3, "500"),
+        _row(D4, "500"),
+        _row(D1, "500", ticker="B"),
+        _row(D4, "0", ticker="B", quantity="0"),
+    ]
+    returns = {
+        "A": _eur(D1, (D2, "0.02"), (D3, "0.02"), (D4, "0.02")),
+        "B": _eur(D1, (D4, "0.10")),
+    }
+
+    series = compute_twr(snapshots, returns, closed={(1, "B"): D2})
+
+    assert _returns(series) == [(D2, _q("0.01")), (D3, _q("0.02")), (D4, _q("0.02"))]
+    assert [day.tickers for day in series.days] == [
+        frozenset({"A", "B"}),
+        frozenset({"A"}),
+        frozenset({"A"}),
+    ]
+
+
+def test_a_sale_between_two_price_dates_leaves_out_the_move_after_it():
+    # D5 is a Friday. B is sold on the Saturday, and its zero row lands on Monday with a +10%
+    # move it wasn't held for. Monday's return is A's own 0.02.
+    saturday, monday = date(2026, 1, 10), date(2026, 1, 12)
+    snapshots = [
+        _row(D5, "500"),
+        _row(monday, "510"),
+        _row(D5, "500", ticker="B"),
+        _row(monday, "0", ticker="B", quantity="0"),
+    ]
+    returns = {"A": _eur(D5, (monday, "0.02")), "B": _eur(D5, (monday, "0.10"))}
+
+    series = compute_twr(snapshots, returns, closed={(1, "B"): saturday})
+
+    assert _returns(series) == [(monday, _q("0.02"))]
+
+
+def test_the_only_holding_sold_between_two_price_dates_gets_no_point_after_the_sale():
+    # As above with nothing else held: nothing is held into Monday, so it has no point.
+    saturday, monday = date(2026, 1, 10), date(2026, 1, 12)
+    snapshots = [_row(D4, "500"), _row(D5, "505"), _row(monday, "0", quantity="0")]
+    returns = {"A": _eur(D4, (D5, "0.01"), (monday, "0.10"))}
+
+    series = compute_twr(snapshots, returns, closed={(1, "A"): saturday})
+
+    assert _returns(series) == [(D5, _q("0.01"))]
+
+
+def test_closing_a_ticker_in_one_account_keeps_its_weight_in_another():
+    # Account 1 sells B on D2, account 2 keeps it. D3 weights: A 500/1000, B 500/1000 (account
+    # 2's row only). r = 0.5 x 0 + 0.5 x 0.10 = 0.05.
+    snapshots = [
+        *(_row(d, "500") for d in (D1, D2, D3)),
+        _row(D1, "500", ticker="B"),
+        _row(D3, "0", ticker="B", quantity="0"),
+        *(_row(d, "500", ticker="B", account=2) for d in (D1, D2, D3)),
+    ]
+    returns = {"A": _eur(D1, (D2, "0"), (D3, "0")), "B": _eur(D1, (D2, "0"), (D3, "0.10"))}
+
+    series = compute_twr(snapshots, returns, closed={(1, "B"): D2})
+
+    assert _returns(series) == [(D2, _q("0")), (D3, _q("0.05"))]
 
 
 def test_an_open_pair_without_a_row_on_a_date_carries_forward():
@@ -330,7 +401,7 @@ def test_an_open_pair_without_a_row_on_a_date_carries_forward():
         "B": _eur(D1, (D2, "0.02"), (D3, "0.10")),
     }
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _returns(series) == [(D2, _q("0.01")), (D3, _q("0.05"))]
 
@@ -357,7 +428,7 @@ def test_each_point_names_the_tickers_weighted_at_the_previous_date():
     ]
     returns = {"A": _eur(D1, (D2, "0"), (D3, "0")), "B": _eur(D1, (D2, "0"), (D3, "0"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _days(series) == [
         (D2, frozenset({"A"}), True),
@@ -382,7 +453,7 @@ def test_a_day_on_which_a_held_ticker_has_no_row_did_not_trade():
     ]
     returns = {"A": _eur(D1, (D2, "0.04"), (D3, "0")), "U": eur_daily_returns(prices, fx)}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _days(series) == [
         (D2, frozenset({"A", "U"}), False),
@@ -395,7 +466,7 @@ def test_returns_compounded_into_one_point_did_not_trade_on_it():
     snapshots = [_row(D1, "1000"), _row(D3, "1210")]
     returns = {"A": _eur(D1, (D2, "0.10"), (D3, "0.10"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _days(series) == [(D3, frozenset({"A"}), False)]
 
@@ -411,7 +482,7 @@ def test_a_ticker_not_held_at_the_previous_date_does_not_affect_trading():
     ]
     returns = {"A": _eur(D1, (D2, "0"), (D3, "0.01")), "B": _eur(D1, (D2, "0"))}
 
-    series = compute_twr(snapshots, returns, closed={(1, "B")})
+    series = compute_twr(snapshots, returns, closed={(1, "B"): D2})
 
     assert _days(series) == [
         (D2, frozenset({"A", "B"}), True),
@@ -425,7 +496,7 @@ def test_a_gap_day_still_traded():
     snapshots = [_row(D1, "1000"), _row(D2, "1000"), _row(D3, "1010")]
     returns = {"A": _eur(D1, (D2, None), (D3, "0.01"))}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _days(series) == [(D2, frozenset({"A"}), True), (D3, frozenset({"A"}), True)]
 
@@ -448,7 +519,7 @@ def test_a_held_tickers_zero_volume_flat_day_did_not_trade():
     ]
     returns = {"A": _eur(D1, (D2, "0.04"), (D3, "0")), "U": eur_daily_returns(prices, None)}
 
-    series = compute_twr(snapshots, returns, closed=set())
+    series = compute_twr(snapshots, returns, closed={})
 
     assert _days(series) == [
         (D2, frozenset({"A", "U"}), False),

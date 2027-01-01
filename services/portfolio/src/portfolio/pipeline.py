@@ -1065,7 +1065,8 @@ def rebuild_returns(
     prices are fetched from the position's first stored snapshot (always its opening date) to
     today, and `compute_returns` ends a closed position on its zero row, the first price date on
     or after its closing date. It never invents a date outside what data-store's price series
-    actually returns.
+    actually returns. A position opened after today (a mistyped date) has no window, so nothing is
+    fetched and its rows are cleared.
     """
     if account_label is not None:
         accounts = [_resolve_account(conn, user_id=user_id, account_label=account_label)]
@@ -1152,20 +1153,32 @@ def rebuild_returns(
             end = date.today()
 
             try:
-                prices = datastore_client.get_price_series(ticker, start, end)
-                currencies = {s.native_currency for s in position_snapshots} - {"EUR"}
-                fx_rates = {
-                    currency: datastore_client.get_fx_rate_series("EUR", currency, start, end)
-                    for currency in currencies
-                }
-                return_snapshots = compute_returns(
-                    account.id,
-                    ticker,
-                    position_snapshots,
-                    prices,
-                    fx_rates,
-                    dividends_by_ticker.get(ticker, []),
-                )
+                if start > end:
+                    # data-store answers 400 to a window that starts after it ends. Failing here
+                    # would keep the rows from before the date was edited.
+                    logger.warning(
+                        "rebuild-returns: account %r ticker %s -- position opens on %s, after "
+                        "today -- no return rows to compute.",
+                        account.account_label,
+                        ticker,
+                        start,
+                    )
+                    return_snapshots = []
+                else:
+                    prices = datastore_client.get_price_series(ticker, start, end)
+                    currencies = {s.native_currency for s in position_snapshots} - {"EUR"}
+                    fx_rates = {
+                        currency: datastore_client.get_fx_rate_series("EUR", currency, start, end)
+                        for currency in currencies
+                    }
+                    return_snapshots = compute_returns(
+                        account.id,
+                        ticker,
+                        position_snapshots,
+                        prices,
+                        fx_rates,
+                        dividends_by_ticker.get(ticker, []),
+                    )
                 with transaction(conn):
                     saved = returns_repository.replace_snapshots(
                         conn,

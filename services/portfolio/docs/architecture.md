@@ -427,7 +427,9 @@ bounded, not open-ended: from `position_snapshots`' first stored row (always the
 opening date) through today, open or closed. A closed position's rows end on its zero row, the
 first price date on or after its closing date, which can fall after it (see `schema.md`'s
 amendment on `return_snapshots`); `compute_returns` stops there, and never invents a date outside
-what `get_price_series` actually returns for that window. Every pair's compute-and-save (`get_price_series`, `get_fx_rate_series`
+what `get_price_series` actually returns for that window. A position whose first trade is dated
+after today has no window: nothing is fetched and its rows are cleared, because data-store rejects
+a start after the end, and a failed pair would keep the rows from before the date was edited. Every pair's compute-and-save (`get_price_series`, `get_fx_rate_series`
 per distinct non-EUR currency, `compute_returns`, `returns_repository.replace_snapshots` inside its
 own `with transaction(conn):`) is wrapped in one `try/except Exception`, deliberately *broader*
 than `rebuild_positions`' own per-pair catch (which only wraps driver-level exceptions, since

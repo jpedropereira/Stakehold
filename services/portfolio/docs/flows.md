@@ -591,7 +591,7 @@ until they are summed. It returns the summed EUR figures; see "Portfolio return 
 account's latest rows, so no calendar question arises. See "Holdings across accounts" above.
 
 `GET /returns/portfolio/twr` uses the same union calendar and keying, with one difference: a
-closed holding counts only through its last row. Like the backtest, a data-store failure doesn't
+closed holding counts only on dates up to its closing date. Like the backtest, a data-store failure doesn't
 make it a 502: the ticker is listed in `excluded`. See "Portfolio TWR" above.
 
 `GET /risk/ex-post` measures that series, so it inherits its calendar and its exclusions. A
