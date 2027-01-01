@@ -1,8 +1,8 @@
-"""GET /macro (MC-3): US and euro-area growth and inflation trends.
+"""GET /macro: US and euro-area snapshot tiles (MC-7), and growth and inflation trends (MC-3).
 
 The one page that calls data-store directly: macro series are reference data that belong to no
-user, so there's nothing for portfolio to scope (docs/architecture.md, "Talks to"). The four
-series are fetched whole and at once; the page's region and range switches work in the browser
+user, so there's nothing for portfolio to scope (docs/architecture.md, "Talks to"). The
+series are fetched whole and at once; the charts' region and range switches work in the browser
 over that one payload (docs/macro-ui.md). macro_view.py decides what the page shows.
 """
 

@@ -77,12 +77,15 @@ change.
   anything else to `DataStoreUnavailable`. `unconfigured.py` raises `DataStoreNotConfigured`.
   Only for reference data that belongs to no user (see "Key decisions" in
   [`architecture.md`](architecture.md)).
-- `api/macro.py` and `macro_view.py` (MC-3) — `GET /macro`, on its own router. It fetches the
-  four series concurrently, logs each one's outcome and a summary, and hands what each call
+- `api/macro.py` and `macro_view.py` (MC-3, tiles MC-7) — `GET /macro`, on its own router. It
+  fetches the eight series concurrently, logs each one's outcome and a summary, and hands what each call
   returned (a series or its error) to `macro_view.build_macro_page`. That pure function builds
   each chart's data island (the union of period starts, one value list per region, the 2% target
-  on inflation), the latest figure per region and a note for each region left off. See
-  [`macro-ui.md`](macro-ui.md).
+  on inflation), the latest figure per region and a note for each region left off, and the
+  snapshot tiles. See [`macro-ui.md`](macro-ui.md).
+- `macro_trend.py` (MC-7) — pure: a macro series' change over some months, matched by date, and
+  the word for it ("rising", "easing", "steady"). Apart from `macro_view.py` because the rule
+  isn't tied to the tiles.
 - `portfolio_client/{base,http_client,errors}.py` (task 11, extended tasks 12 and 17) — the
   `PortfolioClient` Protocol, its real implementation, and one error hierarchy
   (`PortfolioClientError`). The Labs and risk response parsers moved verbatim to

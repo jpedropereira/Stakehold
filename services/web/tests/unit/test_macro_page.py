@@ -1,4 +1,5 @@
-"""GET /macro (MC-3): US and euro-area growth and inflation, read from data-store.
+"""GET /macro: US and euro-area growth and inflation charts (MC-3) and the snapshot tiles (MC-7),
+read from data-store.
 
 Carries its own minimal fakes, like test_glossary_page.py: only what this one page touches. The
 page never calls portfolio, so its fake fails any call."""
@@ -68,6 +69,34 @@ def _default_series():
         ("fred", "CPIAUCSL", "US"): _series("fred", "CPIAUCSL", "US", "monthly", months),
         ("eurostat", "prc_hicp_minr", "EA"): _series(
             "eurostat", "prc_hicp_minr", "EA", "monthly", [(date(2026, 10, 1), "2.1")]
+        ),
+        # Rising over 3 months, and up 0.3 on the year.
+        ("fred", "CPILFESL", "US"): _series(
+            "fred",
+            "CPILFESL",
+            "US",
+            "monthly",
+            [(date(2025, 11, 1), "2.6"), (date(2026, 8, 1), "2.4"), (date(2026, 11, 1), "2.9")],
+        ),
+        # Steady, with no figure a year earlier.
+        ("eurostat", "prc_hicp_minr_core", "EA"): _series(
+            "eurostat",
+            "prc_hicp_minr_core",
+            "EA",
+            "monthly",
+            [(date(2026, 8, 1), "2.4"), (date(2026, 11, 1), "2.4")],
+        ),
+        # Easing.
+        ("fred", "UNRATE", "US"): _series(
+            "fred",
+            "UNRATE",
+            "US",
+            "monthly",
+            [(date(2025, 11, 1), "4.5"), (date(2026, 8, 1), "4.3"), (date(2026, 11, 1), "4.0")],
+        ),
+        # Too short to compare.
+        ("eurostat", "une_rt_m", "EA"): _series(
+            "eurostat", "une_rt_m", "EA", "monthly", [(date(2026, 10, 1), "6.6")]
         ),
     }
 
@@ -141,7 +170,7 @@ def test_anonymous_visitor_is_sent_to_login(client):
     assert fake_data_store.calls == []
 
 
-def test_fetches_the_four_series_whole(client):
+def test_fetches_each_series_whole_and_once(client):
     response, fake_data_store = _get(client)
 
     assert response.status_code == 200
@@ -186,6 +215,65 @@ def test_the_summary_gives_each_regions_latest_figure_in_mono(client):
     assert '<span class="mono">Oct 2026</span>' in html
 
 
+def _text(fragment):
+    return " ".join(re.sub(r"<[^>]+>", " ", fragment).split())
+
+
+def _snapshot(html):
+    match = re.search(r'<section id="macro-snapshot".*?</section>', html, re.S)
+    assert match, "no snapshot section"
+    return match.group(0)
+
+
+def _tiles(html):
+    """Each tile's visible text, in page order: the US four, then the euro area's."""
+    return [_text(part) for part in _snapshot(html).split('<div class="tile">')[1:]]
+
+
+def test_the_snapshot_has_a_tile_per_series_with_its_trend_period_and_release(client):
+    tiles = _tiles(_get(client)[0].text)
+
+    assert len(tiles) == 8
+    assert tiles[1] == (
+        "Core inflation 2.9% Rising +0.5 pts over 3 months +0.3 pts over 12 months "
+        "Nov 2026 · CPI, BLS"
+    )
+    assert tiles[3].startswith("Unemployment 4.0% Easing −0.3 pts over 3 months")
+    assert "Steady 0.0 pts over 3 months — over 12 months" in tiles[5]
+
+
+def test_a_tile_with_too_little_history_says_there_is_no_comparison(client):
+    tile = _tiles(_get(client)[0].text)[7]
+
+    assert tile.startswith("Unemployment 6.6% No 3-month comparison — over 3 months")
+
+
+def test_a_failed_tile_says_so_and_the_others_still_show(client):
+    client[2].results[("fred", "CPILFESL", "US")] = DataStoreUnavailable("timeout")
+
+    tiles = _tiles(_get(client)[0].text)
+
+    assert tiles[1] == "Core inflation Couldn&#39;t be loaded."
+    assert tiles[3].startswith("Unemployment 4.0%")
+
+
+def test_the_snapshot_states_its_rule_and_sets_figures_in_mono_without_gain_or_loss(client):
+    snapshot = _snapshot(_get(client)[0].text)
+
+    assert "less than 0.2 pts" in _text(snapshot)
+    assert '<span class="mono">+0.5 pts</span>' in snapshot
+    assert '<span class="mono">Nov 2026</span>' in snapshot
+    assert "gain" not in snapshot
+    assert "loss" not in snapshot
+
+
+def test_the_chart_switches_come_after_the_snapshot_they_do_not_control(client):
+    html = _get(client)[0].text
+
+    assert html.index('id="macro-snapshot"') < html.index('class="chart-controls"')
+    assert html.index('class="chart-controls"') < html.index('id="macro-growth"')
+
+
 def test_the_nav_marks_macro_current(client):
     html = _get(client)[0].text
 
@@ -227,6 +315,7 @@ def test_when_data_store_returns_nothing_each_chart_says_so_with_no_canvas(clien
     assert response.status_code == 200
     assert "No growth data yet." in response.text
     assert "No inflation data yet." in response.text
+    assert response.text.count("No data yet.") == 8
     assert "<canvas" not in response.text
 
 
@@ -239,6 +328,7 @@ def test_when_every_call_fails_each_chart_says_it_couldnt_be_loaded(client):
     assert response.status_code == 200
     assert "Growth couldn&#39;t be loaded." in response.text
     assert "Inflation couldn&#39;t be loaded." in response.text
+    assert response.text.count("Couldn&#39;t be loaded.") == 8
     assert "<canvas" not in response.text
 
 
@@ -252,6 +342,7 @@ def test_not_configured_says_the_macro_data_isnt_set_up(client):
     assert "Macro data isn't set up" in response.text
     assert "<canvas" not in response.text
     assert 'aria-label="Region"' not in response.text
+    assert 'class="tile"' not in response.text
 
 
 def test_logs_the_start_each_series_and_a_summary(client, caplog):
@@ -262,11 +353,11 @@ def test_logs_the_start_each_series_and_a_summary(client, caplog):
         _get(client)
 
     messages = [r.getMessage() for r in caplog.records if r.name == "web.api.macro"]
-    assert messages[0] == "macro: fetching 4 series."
+    assert messages[0] == "macro: fetching 8 series."
     assert "macro: fred/GDPC1/US: 2 point(s)." in messages
     assert "macro: fred/CPIAUCSL/US: no stored series." in messages
     assert any(m.startswith("macro: eurostat/namq_10_gdp/EA: failed (") for m in messages)
-    assert messages[-1] == "macro: 2 series with points, 1 with none, 1 failed."
+    assert messages[-1] == "macro: 6 series with points, 1 with none, 1 failed."
     failed = [r for r in caplog.records if "failed (" in r.getMessage()]
     assert failed[0].levelno == logging.WARNING
 

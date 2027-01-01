@@ -1,7 +1,7 @@
 # web Macro UI
 
-The `/macro` page's design decisions (MC-3): growth and inflation trends, US against the euro
-area. Split out of [`ui-architecture.md`](ui-architecture.md) from the start, as
+The `/macro` page's design decisions: a strip of snapshot tiles (MC-7), then growth and
+inflation charts (MC-3), US against the euro area. Split out of [`ui-architecture.md`](ui-architecture.md) from the start, as
 [`risk-ui.md`](risk-ui.md) and [`labs-ui.md`](labs-ui.md) were for size. It is part of the same
 document, so `.claude/rules/architecture.md` applies to it: a change to anything described here
 updates this file in the same change. The server side (the route, the data-store client) is in
@@ -9,7 +9,37 @@ updates this file in the same change. The server side (the route, the data-store
 
 ## Key decisions
 
-- **Four headline series, hard-coded.** Growth is real GDP (FRED `GDPC1` for the US, Eurostat
+- **The snapshot: eight tiles, four per region (MC-7).** Headline inflation, core inflation, GDP
+  growth and unemployment, in the same order for the US and the euro area, so the two rows
+  compare by column. Each has the latest value, a direction word, the change over 3 and over 12
+  months in points, and the period and release. The charts show the history; the tiles say where
+  it stands now. They reuse `.summary-tiles` and `.tile`.
+- **The direction is one rule: the 3-month change, and "steady" under 0.2 points.**
+  `macro_trend.py` compares the change rounded to one decimal, as the tile prints it, so the word
+  never contradicts the figure: +0.15 shows as +0.2 and reads "rising". The page states the rule.
+  - *Why 0.2.* Since 2000 the median 3-month move is about 0.1 to 0.2 points for core inflation
+    and unemployment, and 0.3 to 0.5 for headline inflation and GDP growth (dev database, January
+    2027). At 0.2 the quiet series read steady about half the time and the others about a fifth.
+  - *Rejected: a threshold per series.* It would fit each one better, but equal changes would get
+    different words and one sentence couldn't explain it.
+  - **Known limitation:** a slow drift reads "steady". Euro-area unemployment rose 0.3 points in
+    the year to October 2026, 0.1 over the last three months. The 12-month change is on the tile
+    for that reason.
+- **Changes are matched by date, never by counting points.** The series have gaps: US CPI has no
+  October 2025 figure, so no annual rate for October 2026 either. Counting back three points
+  across a gap would compare the wrong months. When the earlier period is missing, the change is
+  "—", and without a 3-month change the tile says "No 3-month comparison" in place of a
+  direction.
+- **"Release" is the publication's name, not its date.** A tile reads "Nov 2026 · CPI, BLS". The
+  period shows how far behind the figure is. data-store stores no publication dates, and showing
+  them would need a new ingest and a schema change.
+- **US core inflation is core CPI, not core PCE.** The Fed's target is set on PCE, but core CPI
+  pairs with the headline CPI tile beside it and is the closer match to core HICP.
+- **A direction is words only: no arrow and no colour.** Rising unemployment and rising growth
+  mean different things, and neither is a gain or a loss.
+- **The switches sit below the tiles,** because Region and Range change only the charts. The tiles
+  always show both regions.
+- **Four charted series, hard-coded.** Growth is real GDP (FRED `GDPC1` for the US, Eurostat
   `namq_10_gdp` for the euro area), and inflation is consumer prices (FRED `CPIAUCSL`, Eurostat
   `prc_hicp_minr`), each as the change on the same period a year earlier. `macro_view.py` names
   them. Euro-area HICP is the ECOICOP version 2 dataset: Eurostat froze the older
@@ -38,7 +68,7 @@ updates this file in the same change. The server side (the route, the data-store
   (`start=1900-01-01`) and sends it in one data island per chart. `segmented_buttons` for Region
   (Both, US, Euro area) and Range (5Y, 10Y, Max) then redraw every chart at once, as the returns
   chart's switches do. *Rejected: server links with an htmx swap (UX-10).* Each click would refetch
-  four series from data-store to show a slice of data the page already holds. The cost is that the
+  the series from data-store to show a slice of data the page already holds. The cost is that the
   URL doesn't record the choice, and the switches ship hidden, so without JS there are none. The
   range counts back from each chart's last period: 10Y is ten years of data, not of the calendar.
 - **The summary under each chart is the page without JS.** "Latest: US 2.7% (Q3 2026); Euro area
@@ -48,7 +78,10 @@ updates this file in the same change. The server side (the route, the data-store
   failed is "US growth couldn't be loaded.", and one data-store has nothing for (a 404 or no
   points) is "No euro-area growth data yet.". A chart with no line at all says one of the two
   in place of the canvas. When one region failed and the other has no data, the chart says it
-  couldn't be loaded and keeps both notes. Without data-store settings, the page shows a warning
-  banner ("Macro data isn't set up.") and no charts or switches.
-- **No new CSS.** The page reuses `.card`, `.chart-frame`, `.chart-controls`, `.segmented`,
-  `.labs-note`, `.chart-note`, `.entry-empty` and the banner macro.
+  couldn't be loaded and keeps both notes. A tile says "No data yet." or "Couldn't be loaded."
+  by the same rule, and the other tiles still show. Without data-store settings, the page shows a warning
+  banner ("Macro data isn't set up.") and no tiles, charts or switches.
+- **Little new CSS.** The page reuses `.card`, `.chart-frame`, `.chart-controls`, `.segmented`,
+  `.labs-note`, `.chart-note`, `.entry-empty`, the summary tiles and the banner macro. MC-7 adds
+  the tile's caption lines (`.tile-trend`, `.tile-note`, `.tile-source`) and the strip's headings
+  (`.macro-snapshot`), which sit on the page rather than in a card.
