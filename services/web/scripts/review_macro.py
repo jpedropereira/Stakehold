@@ -4,7 +4,8 @@ review_fakes.py is near the repo's 64KB limit.
 The series are made up but shaped like the real ones, so the charts look as they will: US growth
 and inflation from 2000, the euro area starting later (a shorter line beside the other), a
 recession-like dip below zero in growth, and inflation running above the 2% target for a stretch
-and below zero once. Deterministic, so every run shows the same page.
+and below zero once. The other four feed only the snapshot tiles (MC-7), which between them show
+all three directions and a missing comparison. Deterministic, so every run shows the same page.
 """
 
 import math
@@ -33,6 +34,26 @@ def _value(i: int, base: float, swing: float, period: float, phase: float, dips)
     return Decimal(f"{value:.1f}")
 
 
+def _snapshot_series(key, category, measure, values, last=_LAST_MONTH, missing=()):
+    """A short monthly series ending at `last`; `missing` counts months back from it to drop."""
+    from web.datastore_client.base import MacroPoint, MacroSeries
+
+    days = _periods(date(last.year - 1, last.month, 1), last, 1)
+    kept = [i for i in range(len(days)) if len(days) - 1 - i not in missing]
+    return MacroSeries(
+        source=key[0],
+        code=key[1],
+        region=key[2],
+        category=category,
+        measure=measure,
+        frequency="monthly",
+        unit="percent",
+        first_date=days[kept[0]],
+        last_date=days[-1],
+        points=tuple(MacroPoint(days[i], Decimal(values[i])) for i in kept),
+    )
+
+
 def _series(key, frequency, first, last, base, swing, period, phase, dips=()):
     from web.datastore_client.base import MacroPoint, MacroSeries
 
@@ -59,7 +80,39 @@ def review_series() -> dict:
     ea_gdp = ("eurostat", "namq_10_gdp", "EA")
     us_cpi = ("fred", "CPIAUCSL", "US")
     ea_hicp = ("eurostat", "prc_hicp_minr", "EA")
+    us_core = ("fred", "CPILFESL", "US")
+    ea_core = ("eurostat", "prc_hicp_minr_core", "EA")
+    us_jobless = ("fred", "UNRATE", "US")
+    ea_jobless = ("eurostat", "une_rt_m", "EA")
     return {
+        us_core: _snapshot_series(
+            us_core,
+            "inflation",
+            "yoy_pct",
+            "2.6 2.6 2.5 2.5 2.6 2.7 2.8 2.6 2.5 2.4 2.5 2.6 2.9".split(),
+        ),
+        ea_core: _snapshot_series(
+            ea_core,
+            "inflation",
+            "yoy_pct",
+            "2.4 2.4 2.3 2.3 2.3 2.2 2.6 2.4 2.5 2.4 2.5 2.6 2.4".split(),
+        ),
+        # Easing, with no figure a year earlier (the real series has a gap like it).
+        us_jobless: _snapshot_series(
+            us_jobless,
+            "labour",
+            "level_pct",
+            "4.4 4.5 4.4 4.3 4.4 4.3 4.3 4.3 4.3 4.3 4.2 4.2 4.0".split(),
+            missing=(12,),
+        ),
+        # No figure three months earlier, so no direction.
+        ea_jobless: _snapshot_series(
+            ea_jobless,
+            "labour",
+            "level_pct",
+            "6.3 6.3 6.3 6.3 6.4 6.4 6.4 6.4 6.4 6.5 6.5 6.5 6.6".split(),
+            missing=(3,),
+        ),
         # Dips at 2008-09 (quarters 34-40) and 2020 (quarters 80-83).
         us_gdp: _series(
             us_gdp,

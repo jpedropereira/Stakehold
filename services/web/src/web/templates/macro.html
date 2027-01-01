@@ -3,28 +3,57 @@
 {% from "partials/_segmented.html" import segmented_buttons %}
 {% block title %}Macro — Stakehold{% endblock %}
 {% block content %}
-{# /macro (MC-3): growth and inflation, US against the euro area, built by macro_view.py and drawn
-   by static/macro_chart.js from each canvas's data island. Ink lines only: US solid, euro area
+{# /macro: the snapshot tiles (MC-7), then growth and inflation (MC-3), US against the euro area.
+   Built by macro_view.py; the charts are drawn by static/macro_chart.js from each canvas's data island. Ink lines only: US solid, euro area
    dashed, the 2% target dotted. Neither a growth rate nor an inflation rate is a gain or a loss,
    and gold stays for controls (docs/macro-ui.md). The region and range switches work in the
-   browser over the whole series, so they ship hidden and the script shows them. #}
+   browser over the whole series, so they ship hidden and the script shows them. They sit below the
+   tiles, which they don't change. #}
 <section class="card card-wide" aria-labelledby="macro-title">
   <h1 id="macro-title">Macro</h1>
-  <p class="entry-subtitle">How the US and euro-area economies are growing, and how fast prices
-    are rising. Each figure is the change on the same period a year earlier, dated at the start
-    of the quarter or month it covers.</p>
+  <p class="entry-subtitle">How the US and euro-area economies are growing, how fast prices are
+    rising, and how many people are out of work. Each figure is dated by the quarter or month it
+    covers, not by when it was published.</p>
   {% if page.not_configured %}
   {% call banner("warning") %}<strong>Macro data isn't set up.</strong> This deployment has no
     connection to the market data service, so there is nothing to show.{% endcall %}
-  {% else %}
-  {% if page.charts | selectattr("payload") | list %}
-  <div class="chart-controls" hidden>
-    {{ segmented_buttons("Region", [("both", "Both"), ("US", "US"), ("EA", "Euro area")], "both", "macro-region") }}
-    {{ segmented_buttons("Range", [("5y", "5Y"), ("10y", "10Y"), ("max", "Max")], "10y", "macro-range", mono=true) }}
-  </div>
-  {% endif %}
   {% endif %}
 </section>
+
+{% if page.snapshot %}
+<section id="macro-snapshot" class="macro-snapshot" aria-labelledby="macro-snapshot-title">
+  <h2 id="macro-snapshot-title">Latest figures</h2>
+  <p class="labs-note">Inflation and growth are the change on a year earlier; unemployment is the
+    share of the labour force. Rising or easing is the move over <span class="mono">3</span> months,
+    and steady is less than <span class="mono">0.2 pts</span> either way.</p>
+  {% for group in page.snapshot %}
+  <h3 id="macro-snapshot-{{ group.region }}">{{ group.label }}</h3>
+  <div class="summary-tiles" role="group" aria-labelledby="macro-snapshot-{{ group.region }}">
+    {% for tile in group.tiles %}
+    <div class="tile">
+      <p class="tile-label">{{ tile.label }}</p>
+      {% if tile.empty_reason %}
+      <p class="tile-note">{{ tile.empty_reason }}</p>
+      {% else %}
+      <p class="tile-value"><span class="mono">{{ tile.value | pct1 }}</span></p>
+      <p class="tile-trend">{{ tile.direction | capitalize if tile.direction else "No 3-month comparison" }}</p>
+      <p class="tile-note"><span class="mono">{{ tile.change_3m | signed_points1 }}</span> over <span class="mono">3</span> months</p>
+      <p class="tile-note"><span class="mono">{{ tile.change_12m | signed_points1 }}</span> over <span class="mono">12</span> months</p>
+      <p class="tile-note tile-source"><span class="mono">{{ tile.period }}</span> · {{ tile.release }}</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if page.charts | selectattr("payload") | list %}
+<div class="chart-controls" hidden>
+  {{ segmented_buttons("Region", [("both", "Both"), ("US", "US"), ("EA", "Euro area")], "both", "macro-region") }}
+  {{ segmented_buttons("Range", [("5y", "5Y"), ("10y", "10Y"), ("max", "Max")], "10y", "macro-range", mono=true) }}
+</div>
+{% endif %}
 
 {% for chart in page.charts %}
 <section class="card card-wide" id="macro-{{ chart.key }}" aria-labelledby="macro-{{ chart.key }}-title">

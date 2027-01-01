@@ -1,5 +1,5 @@
-"""macro_view (MC-3): the /macro page's growth and inflation charts, built from what data-store
-returned for each of the four series, a series or the error its call raised."""
+"""macro_view: the /macro page's growth and inflation charts (MC-3) and its snapshot tiles (MC-7),
+built from what data-store returned for each series, a series or the error its call raised."""
 
 from datetime import date
 from decimal import Decimal
@@ -11,12 +11,16 @@ from web.datastore_client.errors import (
     MacroSeriesNotFound,
 )
 from web.macro_view import (
+    EA_CORE_HICP,
     EA_GDP,
     EA_HICP,
+    EA_UNEMPLOYMENT,
     INFLATION_TARGET,
     SERIES_KEYS,
+    US_CORE_CPI,
     US_CPI,
     US_GDP,
+    US_UNEMPLOYMENT,
     build_macro_page,
 )
 
@@ -53,15 +57,19 @@ def _chart(page, key):
     return next(chart for chart in page.charts if chart.key == key)
 
 
-def test_the_four_series_are_the_issues_headline_ones():
+def test_the_series_are_the_eight_headline_ones_each_asked_for_once():
     """Euro-area inflation is prc_hicp_minr: Eurostat froze prc_hicp_manr at December 2025 when
     HICP moved to ECOICOP version 2, so the old series would stop the line there."""
-    assert {(k.source, k.code, k.region) for k in SERIES_KEYS} == {
-        ("fred", "GDPC1", "US"),
+    assert sorted((k.source, k.code, k.region) for k in SERIES_KEYS) == [
         ("eurostat", "namq_10_gdp", "EA"),
-        ("fred", "CPIAUCSL", "US"),
         ("eurostat", "prc_hicp_minr", "EA"),
-    }
+        ("eurostat", "prc_hicp_minr_core", "EA"),
+        ("eurostat", "une_rt_m", "EA"),
+        ("fred", "CPIAUCSL", "US"),
+        ("fred", "CPILFESL", "US"),
+        ("fred", "GDPC1", "US"),
+        ("fred", "UNRATE", "US"),
+    ]
 
 
 def test_growth_comes_before_inflation():
@@ -210,3 +218,100 @@ def test_each_chart_names_its_canvas_and_data_island():
         ("macro-growth-chart", "macro-growth-data"),
         ("macro-inflation-chart", "macro-inflation-data"),
     ]
+
+
+# The snapshot tiles (MC-7).
+
+
+def _tiles(page, region):
+    group = next(group for group in page.snapshot if group.label == region)
+    return {tile.label: tile for tile in group.tiles}
+
+
+def test_the_snapshot_has_the_same_four_tiles_for_each_region():
+    page = build_macro_page(_full())
+
+    assert [(g.label, [t.label for t in g.tiles]) for g in page.snapshot] == [
+        ("US", ["Inflation", "Core inflation", "GDP growth", "Unemployment"]),
+        ("Euro area", ["Inflation", "Core inflation", "GDP growth", "Unemployment"]),
+    ]
+
+
+def test_each_tile_names_the_release_its_figure_comes_from():
+    page = build_macro_page(_full())
+
+    assert [t.release for t in _tiles(page, "US").values()] == [
+        "CPI, BLS",
+        "CPI, BLS",
+        "GDP, BEA",
+        "Employment Situation, BLS",
+    ]
+    assert [t.release for t in _tiles(page, "Euro area").values()] == [
+        "HICP, Eurostat",
+        "HICP, Eurostat",
+        "GDP, Eurostat",
+        "Unemployment, Eurostat",
+    ]
+
+
+def test_a_tile_has_the_latest_value_its_changes_direction_and_period():
+    results = _full()
+    results[US_CORE_CPI] = _series(
+        US_CORE_CPI,
+        [(date(2025, 11, 1), "2.6"), (date(2026, 8, 1), "2.4"), (date(2026, 11, 1), "2.9")],
+    )
+
+    tile = _tiles(build_macro_page(results), "US")["Core inflation"]
+
+    assert tile.value == Decimal("0.029")
+    assert tile.change_3m == Decimal("0.005")
+    assert tile.change_12m == Decimal("0.003")
+    assert tile.direction == "rising"
+    assert tile.period == "Nov 2026"
+    assert tile.empty_reason is None
+
+
+def test_a_quarterly_tile_names_its_quarter():
+    tile = _tiles(build_macro_page(_full()), "US")["GDP growth"]
+
+    assert (tile.period, tile.change_3m, tile.direction) == ("Q3 2026", Decimal("0.004"), "rising")
+
+
+def test_a_tile_with_too_little_history_keeps_its_value_without_a_direction():
+    results = _full()
+    results[EA_UNEMPLOYMENT] = _series(EA_UNEMPLOYMENT, [(date(2026, 10, 1), "6.6")])
+
+    tile = _tiles(build_macro_page(results), "Euro area")["Unemployment"]
+
+    assert tile.value == Decimal("0.066")
+    assert (tile.change_3m, tile.change_12m, tile.direction) == (None, None, None)
+    assert tile.empty_reason is None
+
+
+def test_a_tile_with_no_data_reads_differently_from_one_that_failed():
+    results = _full()
+    results[US_CORE_CPI] = MacroSeriesNotFound("x")
+    results[US_UNEMPLOYMENT] = _series(US_UNEMPLOYMENT, [])
+    results[EA_CORE_HICP] = DataStoreUnavailable("x")
+
+    page = build_macro_page(results)
+
+    us, ea = _tiles(page, "US"), _tiles(page, "Euro area")
+    assert us["Core inflation"].empty_reason == "No data yet."
+    assert us["Unemployment"].empty_reason == "No data yet."
+    assert ea["Core inflation"].empty_reason == "Couldn't be loaded."
+    assert ea["Core inflation"].value is None
+    assert us["Inflation"].value == Decimal("0.031")
+
+
+def test_a_tile_whose_series_is_missing_from_the_results_counts_as_a_failure():
+    """_full() has only the charts' four series."""
+    tile = _tiles(build_macro_page(_full()), "US")["Unemployment"]
+
+    assert tile.empty_reason == "Couldn't be loaded."
+
+
+def test_not_configured_has_no_snapshot():
+    page = build_macro_page({key: DataStoreNotConfigured("unset") for key in SERIES_KEYS})
+
+    assert page.snapshot == ()

@@ -543,7 +543,7 @@ one-time network creation. See `docs/smoke-test.md` for the full bring-up sequen
   probes it, so `agent` being slow or down costs the pages nothing (agent's
   [chat UX contract](../../agent/docs/architecture.md#chat-ux-contract-with-web)).
 - **`data-store`** (MC-3) — only for non-user reference data: `/macro` reads
-  `GET /macro/series/{source}/{code}` for its four series, carrying
+  `GET /macro/series/{source}/{code}` for its eight series, carrying
   `WEB_DATA_STORE_INTERNAL_SECRET` as `Authorization: Bearer`. Optional: with
   `WEB_DATA_STORE_API_URL` unset, `/macro` says its data isn't set up and nothing else changes.
   Everything user-scoped still reaches `data-store` through `portfolio`, as above: positions and

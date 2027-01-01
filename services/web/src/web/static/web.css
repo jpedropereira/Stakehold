@@ -1144,6 +1144,38 @@ img.logo-on-dark {
   margin-top: var(--space-1);
 }
 
+/* The macro snapshot's tiles (MC-7): a direction in words, then its changes, period and release
+   as captions. No gain or loss colour: a rate that rises is neither. */
+.macro-snapshot {
+  width: 100%;
+}
+
+/* On the page, not in a card, so .card's heading styles don't reach them. */
+.macro-snapshot h2 {
+  font: var(--text-h3);
+  margin: 0 0 var(--space-2);
+}
+
+.macro-snapshot h3 {
+  font: var(--text-h3);
+  font-size: 18px;
+  margin: var(--space-4) 0 var(--space-3);
+}
+
+.tile-trend {
+  margin: var(--space-1) 0 var(--space-2);
+}
+
+.tile-note {
+  margin: 0;
+  font: var(--text-caption);
+  color: var(--text-muted);
+}
+
+.tile-source {
+  margin-top: var(--space-2);
+}
+
 /* A table wider than its card scrolls in this box, not the page: the admin tables, tools for
    one admin read at a desk, and /portfolio and Transactions above the stack breakpoint. */
 .table-scroll {
