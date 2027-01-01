@@ -23,6 +23,11 @@ invariant = "Tab and card left edges coincide and underline clears card at both 
 command = "uv run --frozen --all-extras pytest services/web/tests/unit/test_templates.py"
 
 [isolation]
+reference_test_overlays = [
+    "services/portfolio/tests/integration/conftest.py",
+    "services/portfolio/tests/integration/test_api.py",
+    "services/web/tests/integration/test_portfolio_flow.py",
+]
 prompt_sha256 = "4350fd9556078935bf1b85d7f4f7d998ad45b0bd04c353e749730cacc3d1ae69" # pragma: allowlist secret
 pr = 213
 parent = "c497014859e0507698689b9fbd7a007e85c76fa7" # pragma: allowlist secret

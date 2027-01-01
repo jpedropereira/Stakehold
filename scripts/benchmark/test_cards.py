@@ -59,3 +59,16 @@ def test_isolation_regressions():
     command = load_cards()["isolation"]["command"].split()
     assert "services/portfolio/tests/integration" in command
     assert "services/web/tests/integration" in command
+
+
+def test_isolation_replay_fixtures():
+    cards = load_cards()
+    card = cards["isolation"]
+    assert set(card["reference_test_overlays"]) == {
+        "services/portfolio/tests/integration/conftest.py",
+        "services/portfolio/tests/integration/test_api.py",
+        "services/web/tests/integration/test_portfolio_flow.py",
+    }
+    card["reference_test_overlays"].pop()
+    with pytest.raises(ValueError, match="reference_test_overlays"):
+        validate(cards)

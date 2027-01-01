@@ -3,8 +3,17 @@
 Run `python scripts/benchmark/cards.py` from the controller repository with full
 history. TOML rejects duplicate case tables. Export only the named prompt's UTF-8
 contents and its allowed_paths array. Keep this directory outside the worker.
-The lock digest covers raw uv.lock bytes at the parent. Run each command at that
-revision with the locked Python environment and listed prerequisites.
+The lock digest covers raw uv.lock bytes at the parent. Start each replay from the parent
+with the locked Python environment and listed prerequisites. Apply the candidate
+patch in the disposable evaluator checkout. Before running the command, replace
+each path in the optional `reference_test_overlays` list with its exact contents
+from the pinned fix. Apply the same overlay to every control. Keep the overlay
+outside the worker and reject candidate edits to tests.
+
+The isolation fixtures need unrestricted setup and inspection of rows across
+owners while application requests run with restricted access. The overlay also
+supplies maintenance settings to the test clients. New isolation tests stay
+with the independent evaluator.
 
 Commands check regressions. Independent probes must exercise the invariant even
 when parent tests pass. For navigation activate both tabs in the fixture only.

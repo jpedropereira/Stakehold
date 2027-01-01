@@ -56,6 +56,13 @@ def validate(cards):
         missing = required.difference(card["allowed_paths"])
         if missing:
             raise ValueError(f"{name}: missing allowed paths {sorted(missing)}")
+        if name == "isolation":
+            modified = git("diff", "--diff-filter=M", "--name-only", parent, ref)
+            fixtures = sorted(
+                path for path in modified.decode().splitlines() if "/tests/integration/" in path
+            )
+            if card.get("reference_test_overlays") != fixtures:
+                raise ValueError("isolation: incorrect reference_test_overlays")
         diff = git("diff", parent, ref).decode()
         for line in diff.splitlines():
             if line.startswith("+") and len(line[1:].strip()) >= 24:
