@@ -1,8 +1,9 @@
 # Knowledge graph schema (Neo4j)
 
 **Status: approved by the owner on 1 January 2027** (KG-2,
-[#292](https://github.com/jpedropereira/Stakehold/issues/292)). Nothing here exists in a database
-yet: KG-3, KG-4, KG-5 and KG-7 build it. The approval includes the
+[#292](https://github.com/jpedropereira/Stakehold/issues/292)). KG-3 created
+the Neo4j constraints and indexes (`data-store graph init`). The Postgres tables and the data come
+with KG-4, KG-5 and KG-7. The approval includes the
 amendments made after review of [#384](https://github.com/jpedropereira/Stakehold/pull/384),
 confirmed on 1 January 2027. A change to this schema needs a new approval.
 
@@ -414,7 +415,7 @@ Each scope has one `Publication` node, holding its latest success. The history i
 | Neo4j | Uniqueness |
 | Check queries, after writing | No direct edge without an accepted claim, no line without a snapshot, one snapshot per report, no fund and share-class reports for the same date, hierarchy within one scheme. Counts match Postgres |
 
-KG-3 applies the constraints. KG-4 writes the publisher's checks and KG-5 the snapshot ones.
+`data-store graph init` applies the constraints and refuses a graph whose schema differs. KG-4 writes the publisher's checks and KG-5 the snapshot ones.
 
 ## Reading the graph
 

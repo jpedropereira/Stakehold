@@ -216,8 +216,8 @@ class FakeRuntime:
     def ready(self):
         raise FakeRuntime.error("not running")
 
-    def start(self, *, ingestion=False, live=False):
-        FakeRuntime.starts.append({"ingestion": ingestion, "live": live})
+    def start(self, *, ingestion=False, live=False, graph=False):
+        FakeRuntime.starts.append({"ingestion": ingestion, "live": live, "graph": graph})
 
     def run(self, *args, **kwargs):
         pass
@@ -246,12 +246,17 @@ def fake_cli(support, checkout, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "flags", [[], ["--ingestion"], ["--live-provider"], ["--ingestion", "--live-provider"]]
+    "flags",
+    [[], ["--ingestion"], ["--live-provider"], ["--graph"], ["--ingestion", "--live-provider"]],
 )
 def test_reset_and_auto_start_keep_the_last_start_options(fake_cli, flags, capsys):
     cli, invoke = fake_cli
     invoke("start", *flags)
-    expected = {"ingestion": "--ingestion" in flags, "live": "--live-provider" in flags}
+    expected = {
+        "ingestion": "--ingestion" in flags,
+        "live": "--live-provider" in flags,
+        "graph": "--graph" in flags,
+    }
     identity = cli.Checkout().identity()
 
     invoke("reset", "--confirm", identity)
@@ -264,11 +269,11 @@ def test_reset_and_auto_start_keep_the_last_start_options(fake_cli, flags, capsy
 
 def test_a_plain_start_replaces_the_recorded_options(fake_cli):
     cli, invoke = fake_cli
-    invoke("start", "--ingestion", "--live-provider")
+    invoke("start", "--ingestion", "--live-provider", "--graph")
     invoke("start")
     invoke("reset", "--confirm", cli.Checkout().identity())
 
-    assert FakeRuntime.starts[-1] == {"ingestion": False, "live": False}
+    assert FakeRuntime.starts[-1] == {"ingestion": False, "live": False, "graph": False}
 
 
 def test_acceptance_cleanup_falls_back_when_the_wrapper_fails(support, checkout, tmp_path):
@@ -350,7 +355,7 @@ def test_plain_start_stops_running_ingestion_services(support, monkeypatch):
     monkeypatch.setattr(runtime, "ready", lambda: None)
     runtime.start()
     stop = next(args for args in calls if "stop" in args)
-    assert stop == ("--profile", "ingestion", "stop", "airflow-scheduler")
+    assert stop[-2:] == ("stop", "airflow-scheduler")
     assert calls.index(stop) < next(index for index, args in enumerate(calls) if "up" in args)
 
 
@@ -443,3 +448,73 @@ def test_browser_errors_are_printed_and_not_only_saved(tmp_path, monkeypatch, ca
     printed = capsys.readouterr().err
     assert "Failed request: /settings/pedro/model" in printed
     assert "secret=1" not in printed
+
+
+def test_every_port_block_has_its_own_graph_port(support):
+    graph_port = support["state"].graph_port
+    ports = [graph_port(base) for base in range(24000, 28000, 4)]
+
+    assert len(set(ports)) == 1000
+    assert (min(ports), max(ports)) == (28000, 28999)
+
+
+def test_allocation_skips_a_block_whose_graph_port_is_taken(support, monkeypatch):
+    state = support["state"]
+    monkeypatch.setattr(state, "port_free", lambda port: port != 28000)
+
+    assert state.allocate("0" * 32, set()) == 24004
+
+
+def _credentials_runtime(support, tmp_path):
+    runtime = object.__new__(support["runtime"].Runtime)
+    runtime.directory = tmp_path
+    return runtime
+
+
+def test_credentials_saved_before_neo4j_gain_only_the_missing_one(support, tmp_path):
+    """Replacing the others would lock the worktree out of its existing database volumes."""
+    import json
+
+    runtime = _credentials_runtime(support, tmp_path)
+    created = runtime.credentials()
+    old = {key: value for key, value in created.items() if key != "GRAPH_DB"}
+    path = tmp_path / "disposable.json"
+    path.write_text(json.dumps(old))
+
+    updated = runtime.credentials()
+
+    assert {key: updated[key] for key in old} == old
+    assert updated["GRAPH_DB"]
+    assert runtime.credentials() == updated
+
+
+def test_unknown_credential_fields_are_still_refused(support, tmp_path):
+    import json
+
+    runtime = _credentials_runtime(support, tmp_path)
+    path = tmp_path / "disposable.json"
+    path.write_text(json.dumps(runtime.credentials() | {"REAL_SECRET": "x"}))
+
+    with pytest.raises(support["runtime"].WorktreeError, match="credential fields"):
+        runtime.credentials()
+
+
+@pytest.mark.parametrize("graph", [False, True])
+def test_start_runs_neo4j_and_applies_its_schema_only_when_asked(support, monkeypatch, graph):
+    runtime = object.__new__(support["runtime"].Runtime)
+    calls = []
+
+    def compose(*args, **kwargs):
+        calls.append(args)
+        if "ps" in args:
+            return "web" if args[-1] == "web" else "neo4j\nweb"
+
+    monkeypatch.setattr(runtime, "run", compose)
+    monkeypatch.setattr(runtime, "owned", lambda: None)
+    monkeypatch.setattr(runtime, "ready", lambda: None)
+    runtime.start(graph=graph)
+
+    [up] = [args for args in calls if "up" in args]
+    assert ("graph" in up) == graph
+    assert any(args[:1] == ("run",) and "graph-init" in args for args in calls) == graph
+    assert any("stop" in args and "neo4j" in args for args in calls) != graph

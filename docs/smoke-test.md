@@ -79,6 +79,9 @@ values across the two sides:
 | portfolio → data-store | `services/portfolio/.env` `INTERNAL_API_SECRET` | `services/data-store/.env` `INTERNAL_API_SECRET` |
 | web → agent | `services/web/.env` `WEB_AGENT_INTERNAL_SECRET` | `services/agent/.env` `AGENT_INTERNAL_SECRET` |
 
+`services/data-store/.env` needs `DATA_STORE_GRAPH_PASSWORD`, at least 8 characters, for Neo4j.
+Compose refuses every command for data-store without it.
+
 `services/agent/.env` has three more requirements:
 
 - `APP_POSTGRES_DB`, `APP_POSTGRES_ADMIN_USER` and `APP_POSTGRES_ADMIN_PASSWORD` must match

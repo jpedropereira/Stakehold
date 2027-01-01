@@ -20,6 +20,8 @@ x-airflow-common:
     # the CLI run from the host) with the in-network address the app postgres container is
     # reachable at from other containers on the compose network.
     DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    # Overridden for the same reason.
+    DATA_STORE_GRAPH_URI: &graph-uri bolt://neo4j:7687
     # The interpreter the DAGs run data_store jobs in, via @task.external_python. It has this
     # project's dependencies and Python 3.14; Airflow's own is 3.13 and deliberately has
     # neither. Baked in by Dockerfile.airflow.
@@ -52,7 +54,7 @@ services:
     # log_disconnections cover sessions that end without ever running a logged statement.
     # log_parameter_max_length=0 keeps the statement template in the log but drops bind-parameter
     # values, which would otherwise write ingested OHLCV/dividend data to the log in cleartext as
-    # a DETAIL line. See docs/architecture.md.
+    # a DETAIL line. See docs/deployment.md.
     command:
       - "postgres"
       - "-c"
@@ -86,10 +88,67 @@ services:
       timeout: 5s
       retries: 10
 
-  api:
-    build:
+  # The knowledge graph: a projection of Postgres, so losing this volume costs a republish and no
+  # data. Nothing else here waits for it. See docs/deployment.md, "Neo4j".
+  neo4j:
+    image: neo4j:5.26.35-community
+    container_name: data-store-neo4j
+    restart: unless-stopped
+    # No env_file: the image turns every NEO4J_* variable into server configuration, and has no
+    # use for this service's other credentials.
+    environment:
+      # Only read when the volume is first created.
+      NEO4J_AUTH: "neo4j/${DATA_STORE_GRAPH_PASSWORD:?Set DATA_STORE_GRAPH_PASSWORD in services/data-store/.env (at least 8 characters)}"
+      # Browser connects to the address the server advertises, so it must be the host's.
+      NEO4J_server_bolt_advertised__address: "localhost:${DATA_STORE_GRAPH_BOLT_PORT:-7687}"
+      NEO4J_server_memory_heap_initial__size: 128m
+      NEO4J_server_memory_heap_max__size: 384m
+      NEO4J_server_memory_pagecache_size: 64m
+      NEO4J_db_tx__log_preallocate: "false"
+      NEO4J_dbms_usage__report_enabled: "false"
+    mem_limit: 1g
+    # A clean shutdown writes a checkpoint, which the default 10 seconds can cut short.
+    stop_grace_period: 1m
+    ports:
+      # This machine only: Browser is a login page for the whole graph.
+      - "127.0.0.1:${DATA_STORE_GRAPH_BROWSER_PORT:-7474}:7474"
+      - "127.0.0.1:${DATA_STORE_GRAPH_BOLT_PORT:-7687}:7687"
+    volumes:
+      - neo4j-data:/data
+    tmpfs:
+      - /logs  # the image declares a volume here, which every recreate would leave behind
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:7474"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  # Applies the graph's constraints on every `up`, then exits. A rerun changes nothing.
+  graph-init:
+    build: &api-build
       context: ../..
       dockerfile: services/data-store/Dockerfile.api
+    image: stakehold-data-store-api:local
+    container_name: data-store-graph-init
+    command: ["uv", "run", "--frozen", "data-store", "graph", "init"]
+    env_file:
+      - .env
+    environment:
+      DATA_STORE_GRAPH_URI: *graph-uri
+    depends_on:
+      neo4j:
+        condition: service_healthy
+        # Otherwise a broken Neo4j fails the whole `up`, and with it services that don't use the
+        # graph. This job fails by itself instead, and its log says why.
+        required: false
+
+  api:
+    build: *api-build
     image: stakehold-data-store-api:local
     container_name: data-store-api
     restart: unless-stopped
@@ -227,4 +286,5 @@ services:
         condition: service_completed_successfully
 
 volumes:
+  neo4j-data:
   airflow-postgres-data:

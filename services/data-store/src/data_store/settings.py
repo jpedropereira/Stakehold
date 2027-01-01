@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -41,6 +41,12 @@ class Settings:
     # How many new tickers one user may add per rolling 24 hours (admins aren't limited). Only
     # the read API's add-ticker route uses it.
     ticker_requests_per_day: int = 10
+    # Optional for the same reason: only the graph jobs need Neo4j, and everything else must run
+    # without it. graph.connection requires the first and last of these when it connects.
+    graph_uri: str | None = None
+    graph_user: str = "neo4j"
+    graph_database: str = "neo4j"
+    graph_password: str | None = field(default=None, repr=False)
 
 
 def load_settings() -> Settings:
@@ -84,4 +90,8 @@ def load_settings() -> Settings:
         internal_api_secret=os.environ.get("INTERNAL_API_SECRET") or None,
         fred_api_key=os.environ.get("FRED_API_KEY") or None,
         ticker_requests_per_day=int(raw_limit),
+        graph_uri=os.environ.get("DATA_STORE_GRAPH_URI") or None,
+        graph_user=os.environ.get("DATA_STORE_GRAPH_USER") or "neo4j",
+        graph_database=os.environ.get("DATA_STORE_GRAPH_DATABASE") or "neo4j",
+        graph_password=os.environ.get("DATA_STORE_GRAPH_PASSWORD") or None,
     )

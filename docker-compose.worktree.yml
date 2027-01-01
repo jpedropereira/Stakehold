@@ -94,6 +94,35 @@ services:
     networks: [app-db]
     environment: {POSTGRES_DB: app, POSTGRES_USER: app_postgres_admin, POSTGRES_PASSWORD: "${APP_DB}"}
     volumes: [app:/var/lib/postgresql/data]
+  # Opt-in (`start --graph`): nothing reads the graph until KG-8, and each Neo4j takes about
+  # 470 MB. Not published on the host, like every service here but web.
+  neo4j:
+    labels: *labels
+    image: neo4j:5.26.35-community
+    profiles: [graph]
+    networks: [market-db]
+    environment:
+      NEO4J_AUTH: "neo4j/${GRAPH_DB}"
+      NEO4J_server_memory_heap_initial__size: 128m
+      NEO4J_server_memory_heap_max__size: 384m
+      NEO4J_server_memory_pagecache_size: 64m
+      NEO4J_db_tx__log_preallocate: "false"
+      NEO4J_dbms_usage__report_enabled: "false"
+    volumes: [graph:/data]
+    stop_grace_period: 1m  # the default 10 seconds kills it mid-shutdown
+    tmpfs: [/logs]
+    healthcheck:
+      <<: *health
+      test: [CMD, wget, -q, --spider, "http://127.0.0.1:7474"]
+  # `scripts/worktree start --graph` runs this once neo4j is healthy.
+  graph-init:
+    <<: *market
+    profiles: [graph-init]
+    command: [uv, run, --frozen, data-store, graph, init]
+    environment:
+      <<: *market-env
+      DATA_STORE_GRAPH_URI: bolt://neo4j:7687
+      DATA_STORE_GRAPH_PASSWORD: "${GRAPH_DB}"
   auth-init:
     <<: *auth
     command: [uv, run, --frozen, auth, db, init]
@@ -215,3 +244,4 @@ volumes:
   market: {labels: *labels}
   app: {labels: *labels}
   airflow: {labels: *labels}
+  graph: {labels: *labels}

@@ -166,13 +166,15 @@ private session for each worktree.
 
 The state root defaults to `~/.local/state/stakehold-worktrees` and respects `XDG_STATE_HOME`.
 The Git worktree administrative directory holds its installation ID. Stack ownership is also
-recorded in Docker resource labels. Port blocks use 24000–27999 to stay below the default
-ephemeral ranges on the supported hosts. The state root stores only disposable runtime credentials
+recorded in Docker resource labels. Port blocks use 24000–27999, plus one port
+each in 28000–28999 for the test Neo4j, to stay below the default ephemeral ranges on the supported
+hosts. The state root stores only disposable runtime credentials
 and private browser artifacts. Keep real development credentials outside worktrees.
 `start --live-provider` explicitly loads `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or both from the private JSON file at
 `STAKEHOLD_WORKTREE_PROVIDER_FILE`. The user creates and rotates that file. Stop and start
 with the same flag to apply a rotation. `start --ingestion` adds worktree-local Airflow services
-with DAGs initially paused. The default stack runs without live ingestion or a model key.
+with DAGs initially paused. `start --graph` adds Neo4j (about 480 MB) with its constraints applied.
+The default stack runs without live ingestion, a graph or a model key.
 
 Use `doctor --json` to check tooling, the local Docker context, and port availability.
 `status --json` shows the identity, web URL when ready, test port block, and artifact directory.
@@ -180,10 +182,10 @@ If a port is taken, use `start --reallocate-ports` to register a different block
 fails after creating containers, rerun `start` after resolving the reported failure.
 Use `stop` to release listeners while preserving the database volumes and allocation.
 `reset --confirm <id>` recreates worktree development volumes and fixtures. It, and the automatic
-start in `test-e2e` and `screenshot`, reuse the `--ingestion` and `--live-provider` choices of
-the last successful `start`, and print them. Reset validates the saved configuration before
-removing volumes. A plain `start` stops any running Airflow services and preserves their
-metadata volume.
+start in `test-e2e` and `screenshot`, reuse the `--ingestion`, `--graph` and
+`--live-provider` choices of the last successful `start`, and print them. Reset validates the saved configuration before
+removing volumes. A plain `start` stops any running Airflow services and Neo4j, and preserves
+their volumes.
 `cleanup --confirm <id>` removes the stack and releases the allocation. If Git has already
 removed a worktree, use `prune` to preview and `prune --apply` to remove its verified resources.
 Use `remove <path> --confirm <id>` from a user terminal for managed removal. It rejects dirty

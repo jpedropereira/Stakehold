@@ -16,6 +16,7 @@ dependencies = [
     "shared",
     "fredapi>=0.5.2",
     "eurostat>=1.1.1",
+    "neo4j>=6.4",
 ]
 
 [project.scripts]

@@ -16,6 +16,8 @@ integration test, this file:
    names a database ending in `_test` on a server started with
    `stakehold.purpose=integration-test`. Only `docker-compose.test.yml` starts servers with that
    setting, so neither a dev URL nor a `_test` database created on the dev server gets through.
+   Neo4j is checked in its own way (`check_test_graph`): Community has no custom settings but
+   allows one database per server, so a server holding only `data-store-test` is the test one.
 
 A unit-only run (the default, `-m 'not integration'`) is untouched: it never connects anywhere.
 
@@ -31,6 +33,7 @@ services/shared/tests/unit/test_shadowed_module_guard.py.
 """
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -66,9 +69,14 @@ TEST_DATABASE_ENV = {
     "PORTFOLIO_INTERNAL_SECRET": (
         "test-throwaway-portfolio-internal-secret"  # pragma: allowlist secret
     ),
+    "DATA_STORE_GRAPH_URI": "bolt://localhost:57687",
+    "DATA_STORE_GRAPH_USER": "neo4j",
+    "DATA_STORE_GRAPH_PASSWORD": _PASSWORD,
+    "DATA_STORE_GRAPH_DATABASE": "data-store-test",
 }
 
 TEST_DATABASE_SUFFIX = "_test"
+TEST_GRAPH_SUFFIX = "-test"  # Neo4j database names can't contain an underscore
 SERVER_PURPOSE_SETTING = "stakehold.purpose"
 SERVER_PURPOSE = "integration-test"
 
@@ -144,6 +152,45 @@ def check_test_databases(environ, *, connect=None) -> list[str]:
     return problems
 
 
+def _graph_databases(environ) -> list[str]:
+    from neo4j import GraphDatabase
+
+    auth = (environ["DATA_STORE_GRAPH_USER"], environ["DATA_STORE_GRAPH_PASSWORD"])
+    with GraphDatabase.driver(
+        environ["DATA_STORE_GRAPH_URI"], auth=auth, connection_timeout=5
+    ) as driver:
+        # First, because it fails at once. A query retries an absent server for 30 seconds.
+        driver.verify_connectivity()
+        records, _, _ = driver.execute_query("SHOW DATABASES YIELD name", database_="system")
+    return [record["name"] for record in records if record["name"] != "system"]
+
+
+def check_test_graph(environ, *, list_databases=_graph_databases) -> list[str]:
+    """Problems that make it unsafe to run integration tests against the configured Neo4j.
+
+    Like check_test_databases, the name comes first and nothing connects if it's wrong. Then the
+    server must hold that database and no other. A dev server holds `neo4j`, and Community can't
+    create a second database, so it can't pass whatever name it is asked for.
+    """
+    database = environ.get("DATA_STORE_GRAPH_DATABASE") or ""
+    if not database.endswith(TEST_GRAPH_SUFFIX):
+        return [
+            f"DATA_STORE_GRAPH_DATABASE is {database or '(none)'!r}, not a "
+            f"'*{TEST_GRAPH_SUFFIX}' test database."
+        ]
+    uri = environ.get("DATA_STORE_GRAPH_URI")
+    try:
+        names = list_databases(environ)
+    except Exception as exc:
+        return [f"DATA_STORE_GRAPH_URI: no test Neo4j reachable at {uri} ({type(exc).__name__})."]
+    if names != [database]:
+        return [
+            f"DATA_STORE_GRAPH_URI: {uri} is not a disposable test server "
+            f"(it holds {names}, expected only {database!r})."
+        ]
+    return []
+
+
 def _ephemeral_auth_signing_key() -> str:
     """A fresh Ed25519 PEM for auth's delegated tokens: auth refuses to start without one.
     Generated per run rather than committed, so no private key ever sits in the repo."""
@@ -170,10 +217,17 @@ def prepare_integration_environment(environ) -> None:
         base = int(worktree_base)
         if base not in range(24000, 28000, 4):
             raise ValueError("Invalid worktree integration port block")
-        ports = {55432: base + 1, 55434: base + 2, 55435: base + 3}
+        ports = {
+            55432: base + 1,
+            55434: base + 2,
+            55435: base + 3,
+            # Its own range: a worktree's block of four was already full. Must match
+            # graph_port() in scripts/worktree_support/state.py.
+            57687: 28000 + (base - 24000) // 4,
+        }
     for name, value in TEST_DATABASE_ENV.items():
         for default_port, port in ports.items():
-            value = value.replace(f"localhost:{default_port}/", f"127.0.0.1:{port}/")
+            value = re.sub(rf"localhost:{default_port}(?=/|$)", f"127.0.0.1:{port}", value)
         environ.setdefault(name, value)
     # Only when neither source is set: auth rejects both at once.
     if not environ.get("AUTH_SIGNING_KEY") and not environ.get("AUTH_SIGNING_KEY_FILE"):
@@ -215,7 +269,7 @@ def pytest_collection_finish(session):
     if not any(_is_integration(item) for item in session.items):
         return
     prepare_integration_environment(os.environ)
-    problems = check_test_databases(os.environ)
+    problems = check_test_databases(os.environ) + check_test_graph(os.environ)
     if problems:
         pytest.exit(
             "Refusing to run integration tests:\n  - "

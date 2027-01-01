@@ -23,6 +23,10 @@ def _db_init(_args: argparse.Namespace) -> int:
     return _exit_code(jobs.run_db_init())
 
 
+def _graph_init(_args: argparse.Namespace) -> int:
+    return _exit_code(jobs.run_graph_init())
+
+
 def _sync_tracked_tickers(_args: argparse.Namespace) -> int:
     result = jobs.run_sync_tracked_tickers()
     return _report(result, "tracked ticker rows")
@@ -101,6 +105,13 @@ def _build_parser() -> argparse.ArgumentParser:
     db_subparsers = db_parser.add_subparsers(dest="db_command", required=True)
     init_parser = db_subparsers.add_parser("init", help="Apply the database schema")
     init_parser.set_defaults(handler=_db_init)
+
+    graph_parser = subparsers.add_parser("graph", help="Knowledge graph (Neo4j) maintenance")
+    graph_subparsers = graph_parser.add_subparsers(dest="graph_command", required=True)
+    graph_init_parser = graph_subparsers.add_parser(
+        "init", help="Create the graph's constraints and indexes, and check they match the schema"
+    )
+    graph_init_parser.set_defaults(handler=_graph_init)
 
     sync_tracked_tickers_parser = subparsers.add_parser(
         "sync-tracked-tickers",

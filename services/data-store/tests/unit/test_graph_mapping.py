@@ -442,6 +442,10 @@ def test_indexes_target_placed_properties(mapping):
     for index in mapping["indexes"]:
         for name in index["properties"]:
             assert (index["label"], name) in placed, f"index {index['name']} on {name}"
+        props = ", ".join(f"n.{p}" for p in index["properties"])
+        assert index["cypher"] == (
+            f"CREATE INDEX {index['name']} IF NOT EXISTS FOR (n:{index['label']}) ON ({props})"
+        ), index["name"]
 
 
 # The proposal document
