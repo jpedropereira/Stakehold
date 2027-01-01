@@ -12,6 +12,10 @@ PILOTS = {
     "navigation": (313, "dd2d84c"),
     "isolation": (213, "39e03a9"),
 }
+SETTINGS_CALL = re.compile(rb"^    (return |settings = )(?:Portfolio)?Settings\(\n", re.M)
+REFERENCE_SETTING = (
+    b'        cross_user_database_url=os.environ["PORTFOLIO_CROSS_USER_DATABASE_URL"],\n'
+)
 
 
 def git(*args):
@@ -29,28 +33,36 @@ def load_cards():
     return cards
 
 
+def builds_portfolio_settings(content):
+    return b"from portfolio.settings import" in content and SETTINGS_CALL.search(content)
+
+
+def replay_fixtures(parent, fix):
+    """Parent integration tests a correct candidate could break: those the fix had to change,
+    and those that build portfolio's settings themselves, so would miss a new required field."""
+    modified = git("diff", "--diff-filter=M", "--name-only", parent, fix).decode().splitlines()
+    paths = {path for path in modified if "/tests/integration/" in path}
+    for path in git("ls-tree", "-r", "--name-only", parent, "services").decode().splitlines():
+        if "/tests/integration/" in path and path.endswith(".py"):
+            if builds_portfolio_settings(git("show", f"{parent}:{path}")):
+                paths.add(path)
+    return sorted(paths)
+
+
 def reference_tests(card):
     """Build trusted replay files on the controller after validating the manifest."""
     files = {}
     for path in card.get("reference_test_overlays", []):
         content = git("show", f"{card['fix']}:{path}")
-        if path.endswith(("test_api.py", "test_portfolio_flow.py")):
-            constructor = (
-                b"PortfolioSettings" if path.endswith("test_portfolio_flow.py") else b"Settings"
+        if builds_portfolio_settings(content):
+            content, count = SETTINGS_CALL.subn(
+                rb"    from dataclasses import replace\n\n"
+                rb"    from portfolio.settings import load_settings\n\n"
+                rb"    \1replace(\n        load_settings(),\n",
+                content.replace(REFERENCE_SETTING, b""),
             )
-            start = b"    return " + constructor + b"(\n"
-            setting = (
-                b"        cross_user_database_url=os."
-                b'environ["PORTFOLIO_CROSS_USER_DATABASE_URL"],\n'
-            )
-            if content.count(start) != 1 or content.count(setting) != 1:
+            if count != 1:
                 raise ValueError(f"Unexpected settings fixture in {path}")
-            content = content.replace(setting, b"").replace(
-                start,
-                b"    from dataclasses import replace\n"
-                b"    from portfolio.settings import load_settings\n\n"
-                b"    return replace(\n        load_settings(),\n",
-            )
         files[path] = content
     return files
 
@@ -83,11 +95,7 @@ def validate(cards):
         if missing:
             raise ValueError(f"{name}: missing allowed paths {sorted(missing)}")
         if name == "isolation":
-            modified = git("diff", "--diff-filter=M", "--name-only", parent, ref)
-            fixtures = sorted(
-                path for path in modified.decode().splitlines() if "/tests/integration/" in path
-            )
-            if card.get("reference_test_overlays") != fixtures:
+            if card.get("reference_test_overlays") != replay_fixtures(parent, ref):
                 raise ValueError("isolation: incorrect reference_test_overlays")
             reference_tests(card)
         diff = git("diff", parent, ref).decode()

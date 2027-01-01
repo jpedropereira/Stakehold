@@ -1,8 +1,9 @@
+import re
 from pathlib import Path
 
 import pytest
 
-from scripts.benchmark.cards import load_cards, validate
+from scripts.benchmark.cards import load_cards, reference_tests, validate
 
 ROOT = Path(__file__).parent
 
@@ -64,9 +65,17 @@ def test_isolation_regressions():
 def test_isolation_replay_fixtures():
     cards = load_cards()
     card = cards["isolation"]
+    portfolio = "services/portfolio/tests/integration"
     assert set(card["reference_test_overlays"]) == {
-        "services/portfolio/tests/integration/conftest.py",
-        "services/portfolio/tests/integration/test_api.py",
+        f"{portfolio}/conftest.py",
+        f"{portfolio}/test_api.py",
+        f"{portfolio}/test_delete_account.py",
+        f"{portfolio}/test_delete_transaction.py",
+        f"{portfolio}/test_ex_post_risk.py",
+        f"{portfolio}/test_holdings.py",
+        f"{portfolio}/test_portfolio_returns.py",
+        f"{portfolio}/test_portfolio_twr.py",
+        f"{portfolio}/test_update_transaction.py",
         "services/web/tests/integration/test_portfolio_flow.py",
     }
     card["reference_test_overlays"].pop()
@@ -75,11 +84,12 @@ def test_isolation_replay_fixtures():
 
 
 def test_replay_uses_application_settings():
-    from scripts.benchmark.cards import reference_tests
-
+    """A candidate may name its maintenance setting freely and may make it required, so no
+    replayed fixture may name the reference's setting or build portfolio's settings itself."""
     files = reference_tests(load_cards()["isolation"])
     for path, content in files.items():
-        assert b"CROSS_USER_DATABASE_URL" not in content
-        assert b"cross_user_database_url" not in content
-        if path.endswith(("test_api.py", "test_portfolio_flow.py")):
-            assert b"load_settings()" in content
+        compile(content, path, "exec")
+        assert b"cross_user_database_url" not in content.lower()
+        assert not re.search(rb"\b(Portfolio)?Settings\(", content), path
+        if not path.endswith("/conftest.py"):
+            assert b"load_settings()," in content, path

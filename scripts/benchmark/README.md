@@ -11,11 +11,12 @@ into the disposable replay checkout. Use the same files for every control.
 Reject candidate test edits and keep the overlay outside the worker.
 
 Isolation uses the pinned fix's privileged fixture connections for setup and
-inspection. The API and web fixtures load application settings from the guarded
-test environment and override the same test fields as the parent. This preserves
-required maintenance settings regardless of their names. Candidates must supply
-any extra test configuration through the permitted root conftest.py. Keep new
-isolation probes separate from these regression fixtures.
+inspection. Every integration fixture that builds portfolio settings loads them
+from the guarded test environment instead and overrides the same test fields as
+the parent. This preserves maintenance settings whatever their names, including
+required ones. Candidates must supply any extra test configuration through the
+permitted root conftest.py. Keep new isolation probes separate from these
+regression fixtures.
 
 ## Blind review
 
