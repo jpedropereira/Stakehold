@@ -7,9 +7,9 @@ Holdings-based, as agreed on 2026-10-20: r_t = sum_i w_(i,t-1) x r_eur,i,t.
 - **Weights.** w_(i,t-1) is ticker i's share of the EUR market value at the previous calendar
   date. Each (account, ticker) row is forward-filled first (returns/performance.forward_filled)
   and only then summed per ticker, so one ticker in two accounts can't collapse into one
-  account's row. A closed pair counts only through its last row. A sale dated on a day with no
-  price leaves that row's quantity above 0, and forward-filling it would hold a stale weight for
-  good.
+  account's row. A closed pair counts only through its last row. That's normally its zero
+  row, but until a price lands on or after the sale (never, for a delisted ticker) the last row's
+  quantity is above 0, and forward-filling it would hold a stale weight.
 - **Returns.** r_eur,i is eur_returns/calculator.py's daily EUR total return, with the dividend
   on its ex-date. Every return of ticker i dated in (t-1, t] is compounded into date t. That is
   usually one return, or none when i's exchange was shut on t, which adds 0 (R7's carry-forward)
