@@ -1,4 +1,4 @@
-# Ontology to Neo4j mapping (KG-2). Proposed: nothing executes this file yet.
+# Ontology to Neo4j mapping (KG-2), approved. Nothing executes this file yet.
 # ../../docs/graph-schema.md explains the reasons. tests/unit/test_graph_mapping.py checks it
 # against ../ttl, so an ontology change that isn't placed here fails.
 

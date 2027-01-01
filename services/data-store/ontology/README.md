@@ -4,7 +4,7 @@ The knowledge graph describes public financial instruments and economic relation
 Stakehold's portfolio look-through and Pedro. The core vocabulary is driven by the questions
 below. The [source audit](docs/source-audit.md) records the available evidence and the first
 implementation slice. Version 0.1.0 is the initial vocabulary from KG-1. The
-[graph schema](../docs/graph-schema.md) proposes how Neo4j and Postgres store it, and
+[graph schema](../docs/graph-schema.md) defines how Neo4j and Postgres store it, and
 [`neo4j/mapping.yaml`](neo4j/mapping.yaml) places every term.
 
 ## Questions the core answers
@@ -37,7 +37,7 @@ ontology/
 ├── ttl/                  Core OWL/Turtle vocabulary modules
 │   ├── examples/         Core example graphs
 │   └── shapes/           Core SHACL validation shapes
-├── neo4j/                Proposed mapping of every term to Neo4j
+├── neo4j/                Mapping of every term to Neo4j
 ├── docs/                 Human-readable vocabulary and source audit
 └── scripts/              Reproducible research utilities
 ```

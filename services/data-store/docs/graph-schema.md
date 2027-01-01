@@ -1,14 +1,15 @@
 # Knowledge graph schema (Neo4j)
 
-**Status: proposed (KG-2, [#292](https://github.com/jpedropereira/Stakehold/issues/292)), awaiting
-owner approval.** Nothing here exists in a database yet. It maps
+**Status: approved by the owner on 1 January 2027** (KG-2,
+[#292](https://github.com/jpedropereira/Stakehold/issues/292)). Nothing here exists in a database yet:
+KG-3, KG-4, KG-5 and KG-7 build it. A change to this schema needs a new approval. It maps
 [ontology 0.1.0](../ontology/README.md) to Neo4j and to the Postgres tables behind it.
 
 [`mapping.yaml`](../ontology/neo4j/mapping.yaml) is the exact, machine-readable version: every label,
 relationship, property, type and constraint. This document explains the reasons.
 `tests/unit/test_graph_mapping.py` checks the mapping against the ontology and its SHACL shapes.
 
-## What approval covers
+## What was approved
 
 1. Postgres is the system of record, and Neo4j is a projection that can be rebuilt from it.
 2. Ten new Postgres tables ([below](#postgres-tables)), created by KG-4, KG-5 and KG-7.
@@ -193,7 +194,7 @@ weight.
 
 ## Postgres tables
 
-KG-4 creates the identity and claim tables, KG-5 the holdings and publication tables, and KG-7
+KG-4 creates the identity, claim and publication tables, KG-5 the two holdings tables, and KG-7
 `kg_mechanisms`. Each adds them to [`schema.md`](schema.md) in the same change. As elsewhere in this
 service, allowed values are checked in code rather than in DDL. Every table also has `created_at`, and
 every mutable one `updated_at`, both `TIMESTAMPTZ NOT NULL DEFAULT now()`.
