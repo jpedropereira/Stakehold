@@ -27,6 +27,7 @@ class FakeSource:
     are reported in `.unreachable`; `empty_tickers` come back empty and aren't."""
 
     name = "yfinance"
+    errored = frozenset()
 
     def __init__(self, *, unreachable_tickers=(), empty_tickers=()):
         self.unreachable_tickers = set(unreachable_tickers)

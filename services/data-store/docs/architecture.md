@@ -109,7 +109,7 @@ flowchart TD
         SET["settings.py"]
         SCHEMA["db/schema.sql"]
         RESULT["run_result.py"]
-        RETRY["yfinance_retry.py<br/><i>shared transient-error classifier</i>"]
+        RETRY["yfinance_retry.py<br/><i>shared fetch loop + error classifier</i>"]
         ECB["ecb.py<br/>ECB Data Portal client"]
         PRETRY["provider_retry.py<br/><i>provider-agnostic retry loop</i>"]
         RESOLVE["ticker_resolution.py<br/><i>holding → provider ticker</i>"]
@@ -306,9 +306,10 @@ into `market_data/`: an FX rate has no OHLC, dividends, or splits, so reusing `r
 table and Protocol would mean either forcing zero-filled columns onto data that doesn't have that
 shape, or narrowing the `MarketDataSource` Protocol in a way the trade-off below already explains
 isn't free. `fx/yfinance_source.py` and `market_data/yfinance_source.py` do share one thing:
-`yfinance_retry.py`'s `_is_transient` classifier, promoted out of `market_data/_yfinance_retry.py`
-to a foundation module (not under either domain package) when `fx/` needed it too — sibling domain
-modules reaching into each other's private helpers wasn't a foundation worth building on.
+`yfinance_retry.py`, a foundation module (not under either domain package) because sibling domain
+modules reaching into each other's private helpers wasn't a foundation worth building on. It holds
+the error classifier and `fetch_each`, the thread pool and retry loop both sources run on. Each
+source only makes one request and reshapes the answer.
 
 `risk_free/` is the standard three-file shape again, for the ECB's €STR and EONIA (the inputs to
 the risk measures' risk-free rate), plus `splice.py`, the pure read-side rule that joins them
@@ -423,7 +424,8 @@ because a single `Ticker.history()` call already returns OHLCV, dividends and st
 came back in one.
 
 **Market data ingest has a second, conditional fetch.** Normally it is one fetch per
-(source, asset_type) group, or a few after an outage (see the catch-up below). But the provider retroactively rescales a ticker's *entire* price and
+(source, asset_type) group, or a few after an outage (see the catch-up below). Tracked tickers and
+fund holdings are grouped separately. But the provider retroactively rescales a ticker's *entire* price and
 dividend history when that ticker splits (see [`schema.md`](schema.md), "What `close` actually
 contains"), while this flow only re-fetches a rolling window — so a split would leave one ticker's
 stored rows on two different scales, a step change indistinguishable from a real
@@ -703,9 +705,9 @@ What follows from it:
   `yfinance_retry._is_transient` classifies an unknown symbol as *transient*. A lookup must check
   for a 404 (and for `YFTickerMissingError`) **before** asking `_is_transient`, or every typo would
   read as "Yahoo is down, try again". That check is `yfinance_retry._is_missing_symbol`, shared by
-  the lookup and the market-data source; `_is_unreachable` is "transient and not missing". The
-  market-data source still retries a 404 like a network blip (wasted calls, nothing worse), but
-  doesn't report it as unreachable, so a delisted holding stays "no data" in a backfill.
+  the lookup and `fetch_each`; `_is_unreachable` is "transient and not missing". A missing
+  symbol is an answer, so the price and FX sources neither retry it nor report it as unreachable:
+  a delisted holding is "no data" in both the daily ingest and a backfill.
 - **`instrumentType` values seen**: `EQUITY`, `ETF`, `CRYPTOCURRENCY`, `MUTUALFUND`, `FUTURE`,
   `INDEX`, `CURRENCY`. The first five can be held; an index or a currency pair can't.
 - **`currency` is per listing, and can be a minor unit.** `VOD.L` is `GBp` (pence), `VUSA.L` is
@@ -837,16 +839,42 @@ fail an entire batched `yf.download()` call. One failure never costs the work qu
 the summary reports the failure count.
 
 A ticker the source gave up on comes back as an empty frame, exactly like one with no data, so
-the source also lists the tickers it **couldn't reach the provider for** in `unreachable` (part of
-the `MarketDataSource` Protocol, replaced on every `fetch()`). `backfill_market_data` counts those
-as failed (`tickers_unreachable`, making the run `partial`), and still counts a ticker the
-provider has nothing for, including an unknown or delisted symbol, as "no data". The split is
+the source also lists the tickers it **couldn't reach the provider for** in `unreachable`, and the
+ones that hit an unexpected error in `errored` (both part of the `MarketDataSource` and
+`FxRateSource` Protocols, replaced on every `fetch()`). The daily ingests and the backfills count
+both as failed, which makes the run `partial`, and still treat a ticker the provider has nothing
+for, including an unknown or delisted symbol, as "no data" (`tickers_no_data` in
+`ingest_market_data`'s result). The daily ingests also name what was missed in one warning. The split is
 deliberate: over thousands of ETF holdings, some symbols are always missing from Yahoo, and
 failing the run for them would make it red every day, while a network outage passing as "no
-data" is exactly the silent success the run-result contract exists to prevent.
-**Known gap:** `ingest_market_data` doesn't read `unreachable` yet, so a daily ingest during an
-outage still reports those tickers as having no data. It's the next place to use it. Configuration errors are the exception: an unknown provider
-is fatal, because it will fail identically on every retry.
+data" is exactly the silent success the run-result contract exists to prevent. Configuration
+errors are the exception: an unknown provider is fatal, because it will fail identically on every
+retry.
+
+**When the provider stops answering, the daily ingests pause and continue (IQ-7).** After a burst of
+requests Yahoo refuses everything for minutes. Retrying each ticker for a few seconds put every
+attempt inside the block: on 2027-01-01 a run gave up on 2,040 rate-limited tickers. So
+`fetch_each` has two levels:
+
+- Each ticker gets 3 attempts a second or two apart, which covers a dropped connection.
+- After 10 tickers in a row with no answer, the round ends and the rest aren't tried. If that
+  happens, or any ticker was rate limited, everything still missing is tried in a new round after a
+  pause of 60, 120, then 240 seconds. A round that gets answers sets the pause back to 60.
+
+The pauses may add up to 15 minutes per run (`pipeline.RATE_LIMIT_WAIT_BUDGET_SECONDS`), because the
+Airflow task is stopped after an hour. The limit belongs to the run, not to one fetch: the ingest
+creates one source per run and grants it the allowance through `wait_budget_seconds`, and every
+fetch takes what it used off it. A source starts with none, so ticker onboarding and backfills never
+sit in a pause; onboarding runs every 5 minutes and has its own retries.
+
+The ingest also fetches in order of what it would hurt most to lose: tracked tickers, then fund
+holdings, and within each, today's rows before full histories of new tickers. Before, tracked
+tickers came last, so in all six December 2026 runs that hit a rate limit, every ETF and ETC was
+missed. The price is that one (source, asset_type) group can take two fetches.
+
+Known limits: the pause lengths are estimates from the daily logs, since Yahoo publishes no limit
+and we don't provoke one to measure it. Once the allowance is used up, a block ends the fetch and
+the remaining tickers wait for the next run, which fetches from their last stored close.
 
 **`market_returns`'s upsert never deletes.** A full rebuild self-heals any row whose inputs changed
 or whose ticker is newly followed, but a row removed from `raw_market_data` leaves an orphaned row

@@ -87,6 +87,7 @@ class FakeMarketDataSource:
     yfinance connectivity."""
 
     name = "yfinance"
+    errored = frozenset()
     unreachable = frozenset()  # never fails to reach the provider
 
     def __init__(self):

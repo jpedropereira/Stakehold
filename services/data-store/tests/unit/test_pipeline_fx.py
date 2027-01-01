@@ -24,6 +24,8 @@ def make_currencies(*, base="EUR", codes=("EUR", "USD", "GBP"), disabled=()):
 
 class FakeFxRateSource:
     name = "yfinance"
+    unreachable = frozenset()
+    errored = frozenset()
 
     def __init__(self):
         self.fetch_calls = []
@@ -163,6 +165,8 @@ def test_ingest_fx_rates_returns_zero_when_source_has_no_data(monkeypatch):
 
     class EmptySource:
         name = "yfinance"
+        unreachable = frozenset()
+        errored = frozenset()
 
         def fetch(self, pairs, start_date, end_date):
             return pd.DataFrame()
@@ -210,6 +214,8 @@ def test_ingest_result_reports_counts_and_ok_status(monkeypatch):
 
 class FakeSingleFxRateSource:
     name = "yfinance"
+    unreachable = frozenset()
+    errored = frozenset()
 
     def __init__(self, *, fail_pairs=None):
         self.fetch_calls = []

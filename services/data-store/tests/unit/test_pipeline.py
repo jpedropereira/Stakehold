@@ -34,6 +34,7 @@ def make_tracked_ticker(*, ticker, asset_type, price_source="yfinance"):
 
 class FakeMarketDataSource:
     name = "yfinance"
+    errored = frozenset()
     unreachable = frozenset()  # never fails to reach the provider
 
     def __init__(self):
@@ -341,8 +342,8 @@ def test_ingest_market_data_dedupes_ticker_in_both_holdings_and_tracked(monkeypa
     fake_source = FakeMarketDataSource()
     save_calls = []
 
-    # BABA is both a fund holding and an explicitly tracked ticker (both asset_type=equity
-    # here, so they land in the same group) -- must be fetched once, not twice.
+    # BABA is both a fund holding and an explicitly tracked ticker -- must be fetched once, not
+    # twice, and with the tracked tickers, which go first.
     monkeypatch.setattr(
         pipeline, "get_latest_tickers", lambda c, k: [("BABA", "NASDAQ"), ("AAPL", "NASDAQ")]
     )
@@ -354,8 +355,7 @@ def test_ingest_market_data_dedupes_ticker_in_both_holdings_and_tracked(monkeypa
     )
 
     assert result["rows_saved"] == 2
-    assert len(fake_source.fetch_calls) == 1
-    assert fake_source.fetch_calls[0][0] == ["AAPL", "BABA"]
+    assert [call[0] for call in fake_source.fetch_calls] == [["BABA"], ["AAPL"]]
 
 
 def test_ingest_market_data_tracked_ticker_asset_type_wins_over_holdings_default(monkeypatch):
@@ -636,6 +636,8 @@ def test_ingest_market_data_logs_no_data_distinctly(monkeypatch, caplog):
 
 class FlakyMarketDataSource:
     name = "yfinance"
+    unreachable = frozenset()
+    errored = frozenset()
 
     def __init__(self, *, fail_asset_types):
         self.fail_asset_types = fail_asset_types
@@ -846,6 +848,8 @@ class SplitAwareMarketDataSource:
     """Shaped like the real source's output, with a controllable stock_splits column."""
 
     name = "yfinance"
+    unreachable = frozenset()
+    errored = frozenset()
 
     def __init__(self, *, splits_on=None, fail_tickers=None, empty_tickers=None):
         self.splits_on = splits_on or {}
@@ -1230,6 +1234,7 @@ def test_a_split_refresh_that_cannot_be_saved_is_isolated_too(monkeypatch, caplo
 
 class FakeSingleMarketDataSource:
     name = "yfinance"
+    errored = frozenset()
     unreachable = frozenset()  # never fails to reach the provider
 
     def __init__(self, *, fail_tickers=None):
