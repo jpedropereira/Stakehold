@@ -2,14 +2,11 @@
 
 **Status: approved by the owner on 1 January 2027** (KG-2,
 [#292](https://github.com/jpedropereira/Stakehold/issues/292)). Nothing here exists in a database
-yet: KG-3, KG-4, KG-5 and KG-7 build it. A change to this schema needs a new approval.
+yet: KG-3, KG-4, KG-5 and KG-7 build it. The approval includes the
+amendments made after review of [#384](https://github.com/jpedropereira/Stakehold/pull/384),
+confirmed on 1 January 2027. A change to this schema needs a new approval.
 
-**Amended after review, awaiting the owner's confirmation:** how the published scrape is chosen,
-re-resolution after an identity decision (`kg_identity_revision`), reported versus inferred provider
-values, and observation dates on evidence.
-
-It maps
-[ontology 0.1.0](../ontology/README.md) to Neo4j and to the Postgres tables behind it.
+It maps [ontology 0.1.0](../ontology/README.md) to Neo4j and to the Postgres tables behind it.
 
 [`mapping.yaml`](../ontology/neo4j/mapping.yaml) is the exact, machine-readable version: every
 label, relationship, property, type and constraint. This document explains the reasons.
