@@ -124,7 +124,14 @@ def validate(txn: CanonicalTransaction) -> None:
     if txn.trade_datetime.tzinfo is None:
         raise InvalidTransaction("trade_datetime must be timezone-aware")
 
-    for field_name in ("native_amount", "quantity", "price", "fx_rate", "fees_native"):
+    for field_name in (
+        "native_amount",
+        "eur_amount",
+        "quantity",
+        "price",
+        "fx_rate",
+        "fees_native",
+    ):
         value = getattr(txn, field_name)
         if value is not None and not value.is_finite():
             raise InvalidTransaction(f"{field_name} must be a finite number: {value!r}")
