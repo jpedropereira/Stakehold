@@ -18,13 +18,25 @@ HEALTH_URLS=(
   http://localhost:8000/health
 )
 
+# Phoenix (agent's trace store) is optional. Its env file is what opts in: Compose refuses the
+# overlay without that file. Only its existence is checked here; its contents are never read.
+agent_tracing_configured() {
+  [[ -f "services/agent/.env.phoenix.local" ]]
+}
+
 compose() {
   local service="$1"
   shift
-  docker compose \
-    -f "services/${service}/docker-compose.yml" \
-    -f "services/${service}/docker-compose.stakehold-net.yml" \
-    "$@"
+  local files=(
+    -f "services/${service}/docker-compose.yml"
+    -f "services/${service}/docker-compose.stakehold-net.yml"
+  )
+  # Every command needs the overlay, not only `up`: recreating agent-api without it turns
+  # tracing off, and `down` without it leaves the phoenix container running.
+  if [[ "$service" == agent ]] && agent_tracing_configured; then
+    files+=(-f "services/agent/docker-compose.phoenix.yml")
+  fi
+  docker compose "${files[@]}" "$@"
 }
 
 cmd_up() {
@@ -51,6 +63,12 @@ cmd_up() {
       "'openssl genpkey -algorithm ed25519 -out services/auth/secrets/signing-key.pem'" \
       "(see docs/smoke-test.md)." >&2
     exit 1
+  fi
+
+  if agent_tracing_configured; then
+    echo "Agent tracing: on (starting Phoenix with agent)"
+  else
+    echo "Agent tracing: off (no services/agent/.env.phoenix.local)"
   fi
 
   for service in "${SERVICES[@]}"; do
