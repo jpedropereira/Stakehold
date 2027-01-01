@@ -20,6 +20,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          # Benchmark cards verify historical fixes against their parent trees.
+          fetch-depth: 0
 
       # Pinned to an exact patch, not a floating major: setup-uv moved to immutable
       # releases in v8 and no longer publishes `v10`-style tags (that ref 404s).
