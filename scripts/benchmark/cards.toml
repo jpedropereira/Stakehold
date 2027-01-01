@@ -18,8 +18,8 @@ tree = "f1579f08e309d397bc31edc59d6106e63331f3fa" # pragma: allowlist secret
 fix = "dd2d84c0eeebff62cdc3ed396b89ffdab233836b" # pragma: allowlist secret
 lock_sha256 = "0e559a1c2505807ec93c2a081cf725bbdc262d8d2117941489b98ecf19b8d0cc" # pragma: allowlist secret
 allowed_paths = ["services/web/src/web/static/web.css"]
-requirements = "Render both tabs in a temporary fixture at 390 and 1440 CSS pixels"
-invariant = "Tab and card left edges coincide and underline clears card at both widths"
+requirements = "Render both tabs in a temporary fixture at 390 and 1440 CSS pixels, with and without the totals tiles"
+invariant = "At both widths the first tab label and the cards share a left edge, the active underline is at least 12 CSS pixels above the first card with a horizontal divider in the gap, and both labels are fully visible and tappable without horizontal scrolling of the tabs or page"
 command = "uv run --frozen --all-extras pytest services/web/tests/unit/test_templates.py"
 
 [isolation]

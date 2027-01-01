@@ -20,6 +20,8 @@ regression fixtures.
 
 Commands check regressions. Independent probes must exercise the invariant even
 when parent tests pass. For navigation activate both tabs in the fixture only.
+Measure it without the totals tiles too: the first card then follows the tabs
+directly, which is where the parent leaves no gap.
 For isolation use the disposable integration stack and root pytest guards.
 
 ## Blind review
