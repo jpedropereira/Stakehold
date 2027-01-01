@@ -88,12 +88,23 @@
     <tbody role="rowgroup">
       {% for row in rows %}
       {% set holding = row.holding %}
+      {% set merged = holding.listings | length > 1 %}
       <tr role="row" class="holding-row">
-        <td role="cell"><button type="button" class="ticker-toggle mono" aria-controls="breakdown-{{ loop.index }}" aria-expanded="true" disabled>{{ ticker(holding.canonical_ticker, ticker_names, focusable=false) }}</button></td>
+        <td role="cell"><button type="button" class="ticker-toggle mono" aria-controls="breakdown-{{ loop.index }}" aria-expanded="true" disabled>{% if merged %}{{ holding.listings | join(" · ") }}{% else %}{{ ticker(holding.canonical_ticker, ticker_names, focusable=false) }}{% endif %}</button>
+          {%- if merged %}<span class="native-amount security-name">{{ ticker_names.get(holding.canonical_ticker, holding.isin) }}</span>{% endif -%}
+        </td>
         <td class="num" role="cell" data-label="Units"><span class="mono">{{ holding.quantity | qty }}</span></td>
         <td class="num" role="cell" data-label="Avg cost"><span class="mono">{{ holding.average_cost_eur | money }}</span>{{ native_line(holding, holding.average_cost_native) }}</td>
         {% if not holding.priced %}
-        <td class="num" role="cell" data-label="Market value" colspan="6"><span class="entry-empty">{{ price_notes[holding.canonical_ticker] }}</span></td>
+        <td class="num" role="cell" data-label="Market value" colspan="6"><span class="entry-empty">
+          {%- if merged -%}
+            {% for symbol in holding.listings if symbol in price_notes %}
+              <span class="mono">{{ symbol }}</span> {{ price_notes[symbol] }}{% if not loop.last %}<br>{% endif %}
+            {% endfor %}
+          {%- else -%}
+            {{ price_notes[holding.canonical_ticker] }}
+          {%- endif -%}
+        </span></td>
         {% else %}
         <td class="num" role="cell" data-label="Market value"><span class="mono">{{ holding.market_value_eur | money }}</span>{{ native_line(holding, holding.market_value_native) }}</td>
         <td class="num" role="cell" data-label="Weight"><span class="mono">{{ row.weight | share }}</span></td>
@@ -105,6 +116,7 @@
       </tr>
       <tr role="row" class="breakdown-row" id="breakdown-{{ loop.index }}">
         <td role="cell" colspan="9">
+          {% if merged %}<span class="mono native-amount">ISIN {{ holding.isin }}</span>{% endif %}
           <table class="positions-table breakdown-table stack-table" role="table">
             <thead role="rowgroup">
               <tr role="row">
@@ -119,7 +131,9 @@
             <tbody role="rowgroup">
               {% for part in holding.accounts %}
               <tr role="row">
-                <td role="cell"><a href="/accounts/holdings?account={{ part.account_label | urlencode }}">{{ part.account_label }}</a></td>
+                <td role="cell"><a href="/accounts/holdings?account={{ part.account_label | urlencode }}">{{ part.account_label }}</a>
+                  {% if merged %}<span class="mono native-amount">{{ part.canonical_ticker }}{% if part.price_date %} · {{ part.price_date | date }}{% endif %}</span>{% endif %}
+                </td>
                 <td class="num" role="cell" data-label="Units"><span class="mono">{{ part.quantity | qty }}</span></td>
                 <td class="num" role="cell" data-label="Avg cost"><span class="mono">{{ part.average_cost_native | native_money(part.native_currency) }}</span></td>
                 <td class="num" role="cell" data-label="Cost basis"><span class="mono">{{ part.cost_basis_eur | money }}</span></td>

@@ -89,7 +89,7 @@ class FakePortfolioClient:
     async def list_accounts(self, *, user_id):
         return self.list_accounts_result
 
-    async def list_holdings(self, *, user_id):
+    async def list_holdings(self, *, user_id, group_by):
         return self.holdings
 
     async def get_holdings_mix(self, *, user_id):

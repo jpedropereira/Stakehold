@@ -549,7 +549,7 @@ def fakes():
         async def delete_saved_lab(self, *, user_id, name):
             return None
 
-        async def list_holdings(self, *, user_id):
+        async def list_holdings(self, *, user_id, group_by):
             """The review holdings summed across accounts: VWCE.DE held in both accounts, AAPL
             in two currencies (so its native cells read "Mixed currencies"), and NEWCO.DE still
             waiting for prices."""
@@ -566,6 +566,8 @@ def fakes():
                     value_eur,
                     value_eur,
                     None if value_eur is None else value_eur - cost_eur,
+                    canonical_ticker=ticker,
+                    price_date=today if value_eur is not None else None,
                 )
 
             def holding(ticker, parts, currency, dividends="0"):
@@ -593,6 +595,8 @@ def fakes():
                     total_return_eur=total if priced else None,
                     total_return_pct=total / cost if priced else None,
                     accounts=tuple(parts),
+                    listings=tuple(sorted({p.canonical_ticker for p in parts})),
+                    isin="US0378331005" if ticker == "AAPL" else None,
                 )
 
             rows = (
@@ -600,7 +604,7 @@ def fakes():
                     "AAPL",
                     [
                         part("main", "AAPL", "12.5", "182.10", "USD", "1978.40"),
-                        part("pension", "AAPL", "4", "150.00", "GBP", "633.10"),
+                        part("pension", "APC.F", "4", "150.00", "EUR", "633.10"),
                     ],
                     None,
                 ),

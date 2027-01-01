@@ -547,6 +547,22 @@ def run_add_tracked_ticker(*, ticker: str, requested_by, enforce_limit: bool, so
     return {**asdict(row), "created": created}
 
 
+def run_set_isin(*, ticker: str, isin: str | None) -> bool:
+    """Record or clear an operator-verified identity on an existing listing."""
+    configure_logging()
+    logger.info("set-isin: updating %s.", ticker)
+    conn = get_connection(load_settings().database_url)
+    try:
+        updated = ticker_onboarding.set_isin(conn, ticker, isin)
+    finally:
+        conn.close()
+    if updated:
+        logger.info("set-isin: updated one listing.")
+    else:
+        logger.error("set-isin: unknown ticker %s, no rows updated.", ticker)
+    return updated
+
+
 def get_tracked_tickers(
     *,
     source: str,

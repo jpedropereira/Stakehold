@@ -76,7 +76,8 @@ class FakePortfolioClient:
             raise self.list_accounts_error
         return self.list_accounts_result
 
-    async def list_holdings(self, *, user_id):
+    async def list_holdings(self, *, user_id, group_by):
+        assert group_by == "security"
         self.calls.append(("list_holdings", user_id))
         if self.list_holdings_error:
             raise self.list_holdings_error
@@ -1128,3 +1129,39 @@ def test_the_first_run_intro_is_one_sentence(client):
     intro = re.search(r'<p class="entry-subtitle">(.*?)</p>', html, re.S).group(1)
     text = " ".join(intro.split())
     assert len([s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text) if s]) == 1, text
+
+
+def test_security_has_one_expandable_row_with_both_listings(client):
+    from dataclasses import replace
+
+    browser, auth, portfolio = client
+    _logged_in(browser, auth)
+    parts = tuple(
+        replace(_breakdown("A"), canonical_ticker=t, price_date=date(2026, 1, d))
+        for t, d in [("A.AS", 5), ("B.L", 6)]
+    )
+    row = replace(_holding("A.AS", accounts=parts), isin="IE00B4L5Y983", listings=("A.AS", "B.L"))
+    portfolio.holdings = Holdings(holdings=(row,), totals=_totals())
+    portfolio.tracked_names["A.AS"] = "Example Fund"
+    html = browser.get("/portfolio").text
+    assert html.count('class="ticker-toggle mono"') == 1
+    assert "Example Fund" in html and "IE00B4L5Y983" in html
+    assert "A.AS" in html and "B.L" in html
+    assert "2026-01-05" in html and "2026-01-06" in html
+
+
+def test_unpriced_security_names_the_missing_listing(client):
+    from dataclasses import replace
+
+    browser, auth, portfolio = client
+    _logged_in(browser, auth)
+    parts = (
+        replace(_breakdown("A"), canonical_ticker="A.AS"),
+        replace(_breakdown("B", value=None), canonical_ticker="B.L"),
+    )
+    row = replace(
+        _holding("A.AS", accounts=parts, value=None), isin="IE00B4L5Y983", listings=("A.AS", "B.L")
+    )
+    portfolio.holdings = Holdings(holdings=(row,), totals=None)
+    portfolio.tracked_statuses["B.L"] = "pending"
+    assert "B.L</span> Prices loading" in _page(browser)

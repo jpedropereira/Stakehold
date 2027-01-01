@@ -1177,6 +1177,12 @@ img.logo-on-dark {
   color: var(--text-muted);
 }
 
+.portfolio-table .security-name {
+  max-width: 20ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .portfolio-table .mono.native-amount {
   font-family: var(--font-mono);
 }
@@ -2049,6 +2055,10 @@ img.logo-on-dark {
 
   .transactions-table .eur-amount {
     flex-basis: 100%;
+  }
+
+  .portfolio-table td:first-child .native-amount {
+    text-align: left;
   }
 
   .portfolio-table .native-amount {

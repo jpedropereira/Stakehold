@@ -88,7 +88,7 @@ flowchart TD
         JOBS["jobs.py<br/><i>runnable units: config + connection + one flow</i>"]
         PIPE["pipeline.py<br/><i>the run-level write flows; currency resolution</i>"]
         READ["read_flows.py<br/><i>read-side composition: FX derivation, ticker info, ETF holdings</i>"]
-        ONB["ticker_onboarding.py<br/><i>tracked_tickers: YAML sync, onboarding</i>"]
+        ONB["ticker_onboarding.py<br/><i>tracked_tickers: YAML sync, onboarding, ISIN</i>"]
     end
 
     subgraph domain["Domain modules"]
@@ -388,7 +388,14 @@ reason not to.
 
 ## The flows
 
-Ten live in `pipeline.py`. Two, the tracked-ticker sync and ticker onboarding, live in
+Listing identity belongs with provider metadata. After `data-store db init`, use
+`data-store set-isin TICKER ISIN` for each verified yfinance listing, or
+`data-store set-isin TICKER --clear` to remove an association. A valid check digit cannot
+establish that a listing represents this share class. Verify against the issuer before assigning
+it. Neither provider names nor broker identifiers are used to guess an ISIN. YAML sync and
+onboarding preserve it, so config and requested tickers work alike.
+
+Ten flows live in `pipeline.py`. Sync, identity maintenance and onboarding live in
 `ticker_onboarding.py`. All are exposed as CLI subcommands.
 
 | Flow | Command | Cadence | Reads | Writes |
@@ -403,6 +410,7 @@ Ten live in `pipeline.py`. Two, the tracked-ticker sync and ticker onboarding, l
 | Risk-free rates ingest | `ingest-risk-free-rates` | daily, in parallel with market data, regimes and FX ingest | ECB Data Portal + `risk_free_rates` (latest date per series) | `risk_free_rates` |
 | Macro indicators ingest | `ingest-macro-indicators` | daily or monthly by frequency | ECB + FRED + Eurostat + `config/macro_series.yaml` | `raw_macro_indicators` |
 | Macro indicator rates | `calculate-macro-indicator-rates` | after either macro ingest passes its check | `raw_macro_indicators` + `config/macro_series.yaml` | `macro_indicator_rates` |
+| Listing identity | `set-isin` | manual | verified listing identifier | `tracked_tickers.isin` |
 | Tracked-ticker sync | `sync-tracked-tickers` | at the start of every market data ingest, backfill and onboarding run; also runnable on its own | `config/tracked_tickers.yaml` | `tracked_tickers` |
 | Ticker onboarding | `process-ticker-requests` | every 5 minutes, own DAG (`ticker_onboarding`) | `tracked_tickers` (due `pending` rows) | `raw_market_data`, `fx_rates`, `market_returns`, `tracked_tickers` |
 

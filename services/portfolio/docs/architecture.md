@@ -165,6 +165,7 @@ flowchart TD
     HFLOW --> POS
     HFLOW --> RET
     HFLOW --> HOLD
+    HFLOW -->|optional listing identities| DSC
     HFLOW --> PIPE
     JOBS --> SET
     JOBS --> DB
@@ -243,6 +244,13 @@ and every flow there is per account while these span all of a user's accounts. I
 `jobs.get_portfolio_returns` call it the way the other `get_*` jobs call `pipeline.py`. It
 doesn't call into `pipeline.py` at all, and nothing in `pipeline.py` imports `holdings/`.
 
+**Security grouping is a read option (IQ-2).** For `GET /holdings?group_by=security`,
+close the user connection before looking up open tickers in one data-store request.
+Missing metadata or a failed lookup leaves the affected tickers separate. Broker mappings
+choose a pricing ticker and cannot enumerate listings for a share class. Grouping after
+joining each position to its own return preserves the original currency, price and date.
+The default ticker view, mix and historical calculations remain independent of this lookup.
+
 **Portfolio owns the default holdings mix (PD-30).** `GET /holdings/mix` uses the
 same user-scoped holdings read as `GET /holdings`. Labs, Risk, and Pedro can share
 one definition of the starting weights. The mix divides by the sum of the priced
@@ -254,7 +262,7 @@ EUR values so Risk can calculate monetary figures from the same snapshot.
 `holdings/flows.py`, because it is the first read of user data that also calls data-store: it
 reads every account's `return_snapshots` (for the weights) and latest `position_snapshots` (for
 which pairs are closed), then fetches each held ticker's prices and FX through
-`eur_returns/fetch.py`. Keeping `holdings/flows.py` database-only keeps `GET /holdings` and
+`eur_returns/fetch.py`. Keeping the identity lookup optional keeps `GET /holdings` and
 `GET /returns/portfolio` working when data-store is down. User isolation is the same: accounts
 come from `accounts/repository.list_by_user`, and every row read is by one of their ids. One
 ticker's failed fetch excludes and names that ticker, never the whole series.

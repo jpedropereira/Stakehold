@@ -692,6 +692,7 @@ takes only `enabled` rows whose `status` is `ready`, and backfill every `enabled
 |-------------------|----------------|-------|
 | `ticker`          | `VARCHAR(20)`  | Provider-ready ticker, the same spelling and width as `raw_market_data.ticker`. For a requested ticker, the provider's own canonical spelling (yfinance's `history_metadata["symbol"]`), not what the user typed. |
 | `source`          | `VARCHAR(20)`  | Defaults to `'yfinance'`. Part of the PK, as on every other ticker-keyed table, so a second provider can coexist. Config rows take it from the YAML's `price_source`. |
+| `isin`            | `VARCHAR(12)`  | Optional operator-verified share-class identifier. Multiple listings may share it. The database checks uppercase format and the CLI checks the digit. Existing rows start null. |
 | `display_name`    | `VARCHAR(200)` | From the YAML, or the provider's long name (short name when the long one is missing). |
 | `asset_type`      | `VARCHAR(20)`  | One of `config_loader.VALID_ASSET_TYPES`. Validated in code, not a DB `CHECK`, so adding a type needs no DDL. |
 | `currency`        | `VARCHAR(10)`  | Nullable. The provider's currency **verbatim**, including minor units such as `GBp` (pence) — wider than a 3-letter code for that reason. Set by the lookup for a requested ticker; a config row has none until onboarding fills it. |

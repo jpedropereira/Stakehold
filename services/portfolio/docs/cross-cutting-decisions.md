@@ -90,8 +90,11 @@ account's full history into web is what UI-11 avoided as too expensive. The rule
   part of the return. Totals built from the open rows would leave them out and disagree with the
   home page, so the response carries a separate `totals` object worked out that way.
 
-*Known limits:* holdings merge only when they resolve to the same `canonical_ticker`, so two
-listings of one fund (`IWDA.AS`, `SWDA.L`) stay separate rows. The read is 2N queries for N
+With `group_by=security`, a row can span several tickers with one verified ISIN. The same
+rules apply across all open account and listing pairs. Each pair keeps its own valuation,
+so choosing a representative price or converting an entire group at one FX rate is unnecessary.
+
+*Known limits:* Unverified listings stay separate. The read is 2N queries for N
 accounts; a single query joining through `accounts` is the fix if that ever matters, as long as
 it still starts from `accounts.user_id`.
 

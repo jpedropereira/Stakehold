@@ -158,6 +158,7 @@ class TrackedTicker:
     requested_by: str | None
     requested_at: str
     ready_at: str | None
+    isin: str | None = None
 
 
 class DataStoreClient(Protocol):

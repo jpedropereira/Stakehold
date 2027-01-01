@@ -73,11 +73,13 @@ class HoldingAccount:
     market_value_native: Decimal | None
     market_value_eur: Decimal | None
     unrealized_return_eur: Decimal | None
+    canonical_ticker: str | None = None
+    price_date: date | None = None
 
 
 @dataclass(frozen=True)
 class Holding:
-    """One ticker summed across every account with an open position in it, mirroring
+    """One ticker or security summed across accounts, mirroring
     portfolio's HoldingResponse. The value fields are None unless `priced` (every account has a
     return row, so no partial sum is ever shown); the native ones are None when
     `mixed_currency`. The pcts are fractions."""
@@ -99,6 +101,8 @@ class Holding:
     total_return_eur: Decimal | None
     total_return_pct: Decimal | None
     accounts: tuple[HoldingAccount, ...]
+    isin: str | None = None
+    listings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1148,7 +1152,7 @@ class PortfolioClient(Protocol):
 
     # Every account's open positions summed per ticker, by ticker, plus totals on the home
     # page's rule. Empty (no holdings, totals None) for a user with no accounts.
-    async def list_holdings(self, *, user_id: str) -> Holdings: ...
+    async def list_holdings(self, *, user_id: str, group_by: str = "ticker") -> Holdings: ...
 
     async def get_holdings_mix(self, *, user_id: str) -> DefaultMix: ...
 

@@ -148,3 +148,36 @@ def test_get_holdings_says_plainly_when_there_are_no_open_holdings(monkeypatch, 
 
     assert result == {"holdings": [], "totals": None}
     assert "get-holdings: done, no open holdings in any account." in caplog.text
+
+
+def test_security_read_releases_connection_before_identity_lookup(monkeypatch, fake_conn):
+    from types import SimpleNamespace
+
+    from portfolio.holdings.aggregator import AccountHoldingInputs
+
+    def listing(ticker):
+        return SimpleNamespace(
+            canonical_ticker=ticker,
+            quantity=Decimal(2),
+            cost_basis_eur=Decimal(20),
+            native_currency="EUR",
+            average_cost_native=Decimal(10),
+        )
+
+    inputs = [AccountHoldingInputs("A", [listing("A.AS"), listing("B.L")], [])]
+    monkeypatch.setattr(jobs.holdings_flows, "read_inputs", lambda conn, user_id: inputs)
+
+    def lookup(*, tickers):
+        assert fake_conn.closed
+        return [SimpleNamespace(ticker=t, isin="IE00B4L5Y983") for t in tickers]
+
+    monkeypatch.setattr(
+        jobs, "HttpDataStoreClient", lambda **kw: SimpleNamespace(list_tracked_tickers=lookup)
+    )
+    settings = _settings()
+    settings.datastore_api_url = "http://stub"
+    settings.internal_api_secret = object()
+    [row] = jobs.get_holdings(user_id=uuid.uuid4(), settings=settings, group_by="security")[
+        "holdings"
+    ]
+    assert row["quantity"] == 4 and row["listings"] == ("A.AS", "B.L")

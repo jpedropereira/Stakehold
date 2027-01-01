@@ -304,7 +304,10 @@ document under `.claude/rules/architecture.md`.
   before the handler could branch, so the handler calls `require_user` itself after the redirect
   check. **Sharp edge:** overriding `require_user` in `dependency_overrides` doesn't reach this
   page; tests override `get_auth_client` instead (`test_portfolio_flow.py`).
-  The page sums nothing itself. portfolio's `GET /holdings` (PF-1) does, so it is one call
+  The page requests `GET /holdings?group_by=security`. For listings with the same verified
+  ISIN the toggle shows all tickers, and the breakdown shows each account, listing and price
+  date. Missing prices are labelled against their own ticker. Account pages retain individual
+  listings. Portfolio sums the values before web computes weights, so it is one call
   however many accounts there are, against the overview's one per account. It also calls
   `GET /accounts` and `GET /instruments/unmapped`, concurrently, each degrading on its own: the
   account list only tells "no accounts" (the first-run card) from "accounts holding nothing"

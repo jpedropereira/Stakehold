@@ -1,5 +1,5 @@
 """Pure aggregation of every account's latest position and return rows into one row per
-canonical_ticker, plus the cross-account totals.
+ticker or verified ISIN, plus the cross-account totals.
 
 No I/O, no Postgres -- holdings/flows.py reads the rows and hands them in, the same split
 returns/calculator.py and pipeline.py use. Rows are keyed on (account, ticker) until the final
@@ -7,7 +7,7 @@ merge, so the same ticker in two accounts can't collapse into one account's row 
 documented in web's aggregate_portfolio_returns). See docs/modules.md's "holdings/" note.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -45,11 +45,13 @@ class HoldingAccount:
     market_value_native: Decimal | None
     market_value_eur: Decimal | None
     unrealized_return_eur: Decimal | None
+    canonical_ticker: str | None = None
+    price_date: date | None = None
 
 
 @dataclass(frozen=True)
 class Holding:
-    """One ticker summed across every account with an open position in it.
+    """One ticker or security summed across every account with an open position in it.
 
     The value figures are None unless `priced`: every contributing account has a return row. A
     sum over only some accounts would read like a real total. The native figures are None when
@@ -74,6 +76,8 @@ class Holding:
     total_return_eur: Decimal | None
     total_return_pct: Decimal | None
     accounts: tuple[HoldingAccount, ...]
+    isin: str | None = None
+    listings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,9 +122,10 @@ def _sum(values) -> Decimal:
 
 
 def _merge(
-    ticker: str, contributions: list[tuple[str, PositionSnapshot, ReturnSnapshot | None]]
+    contributions: list[tuple[str, PositionSnapshot, ReturnSnapshot | None]], isin: str | None
 ) -> Holding:
     positions = [position for _, position, _ in contributions]
+    listings = tuple(sorted({p.canonical_ticker for p in positions}))
     returns = [row for _, _, row in contributions if row is not None]
     priced = len(returns) == len(contributions)
     quantity = _sum(p.quantity for p in positions)
@@ -151,7 +156,10 @@ def _merge(
         unrealized_return_pct = total_return_pct = None
 
     return Holding(
-        canonical_ticker=ticker,
+        # A stable display key only. Every price still comes from its own listing.
+        canonical_ticker=listings[0],
+        isin=isin,
+        listings=listings if isin else (),
         quantity=quantity,
         average_cost_eur=_per_unit(cost_basis_eur, quantity),
         cost_basis_eur=cost_basis_eur,
@@ -170,6 +178,8 @@ def _merge(
         accounts=tuple(
             HoldingAccount(
                 account_label=label,
+                canonical_ticker=position.canonical_ticker if isin else None,
+                price_date=row.price_date if isin and row else None,
                 quantity=position.quantity,
                 native_currency=position.native_currency,
                 average_cost_native=position.average_cost_native,
@@ -199,25 +209,35 @@ def _totals(per_account: Sequence[AccountHoldingInputs]) -> HoldingsTotals | Non
     )
 
 
-def aggregate_holdings(per_account: Sequence[AccountHoldingInputs]) -> HoldingsResult:
-    """One Holding per ticker with an open position (quantity != 0) in at least one account,
+def aggregate_holdings(
+    per_account: Sequence[AccountHoldingInputs], *, isins: Mapping[str, str] | None = None
+) -> HoldingsResult:
+    """One Holding per known ISIN (otherwise per ticker) with an open position,
     sorted by ticker, each with its accounts in label order; plus the totals.
 
     Only open positions feed a row: a ticker closed in A and open in B is B's alone, though A's
     closed row still counts in the totals. A negative quantity is kept, the same as web's
     filter_open_positions: it is a replay anomaly the user should see, not lose.
     """
-    by_ticker: dict[str, list[tuple[str, PositionSnapshot, ReturnSnapshot | None]]] = {}
+    groups: dict[
+        tuple[str | None, str], list[tuple[str, PositionSnapshot, ReturnSnapshot | None]]
+    ] = {}
+    isins = isins or {}
     for account in sorted(per_account, key=lambda a: a.account_label):
         latest = {row.canonical_ticker: row for row in account.returns}
-        for position in account.positions:
+        for position in sorted(account.positions, key=lambda p: p.canonical_ticker):
             if position.quantity == _ZERO:
                 continue
-            by_ticker.setdefault(position.canonical_ticker, []).append(
+            isin = isins.get(position.canonical_ticker)
+            key = (isin, "" if isin else position.canonical_ticker)
+            groups.setdefault(key, []).append(
                 (account.account_label, position, latest.get(position.canonical_ticker))
             )
 
     return HoldingsResult(
-        holdings=[_merge(ticker, by_ticker[ticker]) for ticker in sorted(by_ticker)],
+        holdings=sorted(
+            (_merge(parts, isin) for (isin, _), parts in groups.items()),
+            key=lambda h: h.canonical_ticker,
+        ),
         totals=_totals(per_account),
     )

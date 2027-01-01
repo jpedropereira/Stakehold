@@ -201,3 +201,13 @@ def test_update_errors(monkeypatch, client, error, status):
     monkeypatch.setattr(jobs, "run_update_tracked_ticker", raising(error))
 
     assert client.patch("/tracked-tickers/X", json={"retry": True}).status_code == status
+
+
+def test_listing_identity_reaches_readers(monkeypatch, client):
+    monkeypatch.setattr(
+        jobs,
+        "get_tracked_tickers",
+        lambda **kw: {"tracked_tickers": [row(isin="NL0010273215"), row(ticker="OTHER")]},
+    )
+    rows = client.get("/tracked-tickers").json()["tracked_tickers"]
+    assert [r["isin"] for r in rows] == ["NL0010273215", None]

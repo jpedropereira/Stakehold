@@ -359,3 +359,17 @@ async def test_get_holdings_mix_rejects_an_invalid_weight():
 
     with pytest.raises(PortfolioUnavailable, match="malformed portfolio response"):
         await _client(handler).get_holdings_mix(user_id=USER_ID)
+
+
+async def test_security_grouping_preserves_the_listing_details():
+    def handler(request):
+        assert request.url.params["group_by"] == "security"
+        row = _priced_iwda()
+        row.update(isin="IE00B4L5Y983", listings=["IWDA.AS", "SWDA.L"])
+        row["accounts"][1].update(canonical_ticker="SWDA.L", price_date="2026-01-05")
+        return httpx.Response(200, json={"holdings": [row], "totals": None})
+
+    [row] = (await _client(handler).list_holdings(user_id=USER_ID, group_by="security")).holdings
+    assert row.isin == "IE00B4L5Y983" and row.listings == ("IWDA.AS", "SWDA.L")
+    assert row.accounts[1].canonical_ticker == "SWDA.L"
+    assert row.accounts[1].price_date == date(2026, 1, 5)

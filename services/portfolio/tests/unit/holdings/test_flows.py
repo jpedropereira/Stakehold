@@ -202,3 +202,27 @@ def test_an_account_with_no_return_rows_yet_contributes_nothing(monkeypatch):
     result = flows.list_portfolio_returns(object(), user_id=user_id)
 
     assert [p.market_value_eur for p in result.series] == [Decimal("1000"), Decimal("1100")]
+
+
+def test_security_read_uses_one_lookup_and_falls_back_on_failure():
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from portfolio.errors import DataStoreApiError
+    from portfolio.holdings.aggregator import AccountHoldingInputs
+
+    a = _position(1, "2")
+    b = replace(a, canonical_ticker="SWDA.L")
+    inputs = [AccountHoldingInputs("first", [a, b], [])]
+    calls = []
+
+    def lookup(*, tickers):
+        calls.append(tickers)
+        if len(calls) > 1:
+            raise DataStoreApiError("offline")
+        return [SimpleNamespace(ticker=t, isin="IE00B4L5Y983") for t in tickers]
+
+    client = SimpleNamespace(list_tracked_tickers=lookup)
+    assert len(flows.security_holdings(inputs, client).holdings) == 1
+    assert calls == [["IWDA.AS", "SWDA.L"]]
+    assert len(flows.security_holdings(inputs, client).holdings) == 2

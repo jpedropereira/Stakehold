@@ -3,7 +3,7 @@ data-store/docs/read-api.md for the endpoint contract this depends on.
 """
 
 import re
-from dataclasses import fields, replace
+from dataclasses import MISSING, fields, replace
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
@@ -430,7 +430,8 @@ class HttpDataStoreClient:
             params.append(("requested_by", str(requested_by)))
         params.extend(("status", status) for status in statuses or [])
         params.extend(("ticker", ticker) for ticker in tickers or [])
-        body = self._tracked_request("GET", "/tracked-tickers", params=params)
+        # A local metadata read, with room for ticker fallback inside web's 10s budget.
+        body = self._tracked_request("GET", "/tracked-tickers", params=params, timeout=3)
         try:
             rows = body["tracked_tickers"]
             return [_parse(TrackedTicker, row, what="tracked ticker") for row in rows]
@@ -447,7 +448,9 @@ class HttpDataStoreClient:
         )
         return _parse(TrackedTicker, body, what="tracked ticker")
 
-    def _tracked_request(self, method: str, path: str, **kwargs) -> dict:
+    def _tracked_request(
+        self, method: str, path: str, *, timeout: int = _TRACKED_TICKER_TIMEOUT, **kwargs
+    ) -> dict:
         """One tracked-ticker call. A refusal the user must hear about keeps data-store's status
         code (TickerRequestRefused); anything else unexpected is a DataStoreApiError."""
         try:
@@ -455,7 +458,7 @@ class HttpDataStoreClient:
                 method,
                 f"{self._base_url}{path}",
                 headers=self._headers,
-                timeout=_TRACKED_TICKER_TIMEOUT,
+                timeout=timeout,
                 **kwargs,
             )
         except requests.RequestException as exc:
@@ -505,6 +508,12 @@ def _path(segment: str) -> str:
 
 def _parse(cls, body, *, what: str):
     try:
-        return cls(**{field.name: body[field.name] for field in fields(cls)})
+        return cls(
+            **{
+                field.name: body[field.name]
+                for field in fields(cls)
+                if field.default is MISSING or field.name in body
+            }
+        )
     except (KeyError, TypeError) as exc:
         raise DataStoreApiError(f"data-store returned a malformed {what}: {exc}") from exc

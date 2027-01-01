@@ -193,6 +193,8 @@ class HoldingAccountResponse(BaseModel):
     """One account's share of a holding. The value fields are null while that account has no
     return row for the ticker yet."""
 
+    canonical_ticker: str | None = None
+    price_date: date | None = None
     account_label: str
     quantity: Decimal
     native_currency: str
@@ -204,7 +206,7 @@ class HoldingAccountResponse(BaseModel):
 
 
 class HoldingResponse(BaseModel):
-    """One ticker summed across every account with an open position in it. The value fields are
+    """One ticker or security summed across accounts. The value fields are
     null unless `priced` (every account has a return row); the native ones are null when
     `mixed_currency`. The pcts are fractions, as in ReturnResponse."""
 
@@ -225,6 +227,8 @@ class HoldingResponse(BaseModel):
     total_return_eur: Decimal | None
     total_return_pct: Decimal | None
     accounts: list[HoldingAccountResponse]
+    isin: str | None = None
+    listings: list[str] = []
 
 
 class HoldingsTotalsResponse(BaseModel):

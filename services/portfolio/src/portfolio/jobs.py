@@ -1388,21 +1388,31 @@ def get_latest_returns(
     return [asdict(snapshot) for snapshot in returns]
 
 
-def _read_holdings(*, user_id: UUID, settings: Settings) -> HoldingsResult:
+def _read_holdings(
+    *, user_id: UUID, settings: Settings, group_by: str = "ticker"
+) -> HoldingsResult:
     conn = user_connection(settings, user_id)
     try:
-        return holdings_flows.list_holdings(conn, user_id=user_id)
+        if group_by == "ticker":
+            return holdings_flows.list_holdings(conn, user_id=user_id)
+        inputs = holdings_flows.read_inputs(conn, user_id=user_id)
     finally:
         conn.close()
+    client = None
+    if settings.datastore_api_url and settings.internal_api_secret:
+        client = _require_datastore_client(settings, command="security holdings")
+    return holdings_flows.security_holdings(inputs, client)
 
 
-def get_holdings(*, user_id: UUID, settings: Settings | None = None) -> dict:
-    """Everything this user holds, summed per ticker across all their accounts, plus the
+def get_holdings(
+    *, user_id: UUID, group_by: str = "ticker", settings: Settings | None = None
+) -> dict:
+    """Everything this user holds, grouped by ticker or security, plus the
     portfolio totals (see holdings/flows.list_holdings). Read-only: never triggers a rebuild."""
     configure_logging()
     settings = settings or load_settings()
     logger.info("get-holdings: listing holdings across accounts for user %s.", user_id)
-    result = _read_holdings(user_id=user_id, settings=settings)
+    result = _read_holdings(user_id=user_id, settings=settings, group_by=group_by)
 
     if result.holdings:
         accounts = {entry.account_label for h in result.holdings for entry in h.accounts}

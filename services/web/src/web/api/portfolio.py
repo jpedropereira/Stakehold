@@ -92,7 +92,7 @@ async def _load_portfolio_view(
     """
     calls = {
         "accounts": portfolio_client.list_accounts(user_id=user_id),
-        "holdings": portfolio_client.list_holdings(user_id=user_id),
+        "holdings": portfolio_client.list_holdings(user_id=user_id, group_by="security"),
         "unmapped instruments": portfolio_client.list_unmapped_instruments(user_id=user_id),
         "returns": portfolio_client.list_portfolio_returns(user_id=user_id),
     }
@@ -135,7 +135,13 @@ async def portfolio(
     series = () if view.returns is None else view.returns.series
     rows = [] if view.holdings is None else build_portfolio_holdings(view.holdings.holdings)
     # An unpriced holding says where its ticker's loading stands (ticker onboarding, TK-9).
-    unpriced = [r.holding.canonical_ticker for r in rows if not r.holding.priced]
+    unpriced = {
+        part.canonical_ticker or row.holding.canonical_ticker
+        for row in rows
+        if not row.holding.priced
+        for part in row.holding.accounts
+        if part.market_value_eur is None
+    }
     # One call gives both those statuses and every ticker's name (UX-2).
     tracked = await load_tracked(portfolio_client) if rows else []
     statuses = statuses_from(tracked)
