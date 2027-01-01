@@ -15,8 +15,8 @@ cost is about 3.5 seconds of startup instead of 0.3, and about 400 MB of memory 
 | Sign-off | |
 | --- | --- |
 | Reviewer | Repository owner |
-| Decision | **Pending** |
-| Date | |
+| Decision | **Approved:** the VM, on condition that QEMU runs under a separate account without Docker access |
+| Date | 2027-01-01 |
 
 ## Why a boundary is needed
 
@@ -138,5 +138,5 @@ Run it by hand. CI covers only the unit tests, because running workers there is 
 ## What would change this decision
 
 A no-go applies if any check reports `exposed` on the chosen option, or if #330 can't keep QEMU
-away from Docker and the reviewer doesn't accept that risk. The container is the fallback if KVM
+away from Docker, which is a condition of the approval. The container is the fallback if KVM
 isn't available, limited to hosts that hold no real credentials.
