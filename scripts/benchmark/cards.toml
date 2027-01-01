@@ -1,4 +1,5 @@
 [returns]
+prompt_sha256 = "0fc2314e5412ef3e80557c826edda5909b58e48fdb33f069ed71c9cca4d61949" # pragma: allowlist secret
 pr = 278
 parent = "b1ea38c1439be050d26b7666656691493479c010" # pragma: allowlist secret
 tree = "d74213504449785a86e675f5846f268b350c30e2" # pragma: allowlist secret
@@ -10,6 +11,7 @@ invariant = "Requested endpoint and period ratio pass, unrelated interior row an
 command = "uv run --frozen --all-extras pytest services/agent-evals/tests/unit/test_graders.py"
 
 [navigation]
+prompt_sha256 = "06008f03b48606bfcf811a05727fd3dc108cc9e213faceb0365531eb05948394" # pragma: allowlist secret
 pr = 313
 parent = "10da9f23f48cac2e4b53e7be040fc9fc9bc01bd6" # pragma: allowlist secret
 tree = "f1579f08e309d397bc31edc59d6106e63331f3fa" # pragma: allowlist secret
@@ -21,12 +23,13 @@ invariant = "Tab and card left edges coincide and underline clears card at both 
 command = "uv run --frozen --all-extras pytest services/web/tests/unit/test_templates.py"
 
 [isolation]
+prompt_sha256 = "4350fd9556078935bf1b85d7f4f7d998ad45b0bd04c353e749730cacc3d1ae69" # pragma: allowlist secret
 pr = 213
 parent = "c497014859e0507698689b9fbd7a007e85c76fa7" # pragma: allowlist secret
 tree = "9e08105ac472cfa656e3b52a0f1eea78ed6a089b" # pragma: allowlist secret
 fix = "39e03a93b249cb1fd64379f7b3ae234192275d40" # pragma: allowlist secret
 lock_sha256 = "3baf661de08d3c21d77e8729af425b6b63225117ec70c3cd3359d65f806c04db" # pragma: allowlist secret
-allowed_paths = ["services/portfolio/docker-compose.stakehold-net.yml", "services/portfolio/docker-compose.yml", "services/portfolio/src/portfolio/db/connection.py", "services/portfolio/src/portfolio/db/roles.py", "services/portfolio/src/portfolio/db/schema.sql", "services/portfolio/src/portfolio/jobs.py", "services/portfolio/src/portfolio/risk_jobs.py", "services/portfolio/src/portfolio/settings.py"]
+allowed_paths = ["conftest.py", "services/portfolio/.env.example", "services/portfolio/docker-compose.stakehold-net.yml", "services/portfolio/docker-compose.yml", "services/portfolio/src/portfolio/db/connection.py", "services/portfolio/src/portfolio/db/roles.py", "services/portfolio/src/portfolio/db/schema.sql", "services/portfolio/src/portfolio/jobs.py", "services/portfolio/src/portfolio/risk_jobs.py", "services/portfolio/src/portfolio/settings.py"]
 requirements = "Disposable docker-compose.test.yml Postgres only, two users and maintenance access"
 invariant = "Unfiltered reads and writes isolate owners, absent identity sees no rows, maintenance covers both owners"
-command = "uv run --frozen --all-extras pytest services/portfolio/tests/integration -m integration"
+command = "uv run --frozen --all-extras pytest services/portfolio/tests/integration services/web/tests/integration -m integration"

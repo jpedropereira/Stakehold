@@ -38,3 +38,24 @@ def test_contamination(leak):
     cards["returns"]["prompt"] += leak
     with pytest.raises(ValueError):
         validate(cards)
+
+
+def test_unreviewed_wording():
+    cards = load_cards()
+    cards["isolation"]["prompt"] += "Use a separate policy for every table."
+    with pytest.raises(ValueError, match="prompt_sha256"):
+        validate(cards)
+
+
+def test_missing_setup_path():
+    cards = load_cards()
+    paths = cards["isolation"]["allowed_paths"]
+    cards["isolation"]["allowed_paths"] = [path for path in paths if path != "conftest.py"]
+    with pytest.raises(ValueError, match="conftest.py"):
+        validate(cards)
+
+
+def test_isolation_regressions():
+    command = load_cards()["isolation"]["command"].split()
+    assert "services/portfolio/tests/integration" in command
+    assert "services/web/tests/integration" in command

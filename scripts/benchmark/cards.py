@@ -23,9 +23,9 @@ def revision(ref):
 
 
 def load_cards():
-    cards = tomllib.loads((ROOT / "cards.toml").read_text())
+    cards = tomllib.loads((ROOT / "cards.toml").read_text(encoding="utf-8"))
     for name in PILOTS:
-        cards[name]["prompt"] = (ROOT / "prompts" / f"{name}.md").read_text()
+        cards[name]["prompt"] = (ROOT / "prompts" / f"{name}.md").read_bytes().decode("utf-8")
     return cards
 
 
@@ -47,6 +47,15 @@ def validate(cards):
         for field in ("allowed_paths", "requirements", "command", "invariant", "prompt"):
             if not card.get(field):
                 raise ValueError(f"{name}: missing {field}")
+        changed = git("diff", "--name-only", parent, ref).decode().splitlines()
+        required = {
+            path
+            for path in changed
+            if not {"tests", "docs", "baselines"}.intersection(Path(path).parts)
+        }
+        missing = required.difference(card["allowed_paths"])
+        if missing:
+            raise ValueError(f"{name}: missing allowed paths {sorted(missing)}")
         diff = git("diff", parent, ref).decode()
         for line in diff.splitlines():
             if line.startswith("+") and len(line[1:].strip()) >= 24:
@@ -60,6 +69,11 @@ def validate(cards):
             fragment in prompt for fragment in forbidden
         ):
             raise ValueError(f"{name}: solution reference")
+        raw = (ROOT / "prompts" / f"{name}.md").read_bytes()
+        if raw.decode("utf-8") != prompt or hashlib.sha256(raw).hexdigest() != card.get(
+            "prompt_sha256"
+        ):
+            raise ValueError(f"{name}: incorrect prompt_sha256")
 
 
 if __name__ == "__main__":
