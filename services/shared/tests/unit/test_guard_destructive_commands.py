@@ -266,3 +266,132 @@ def test_psql_file_with_harmless_sql_is_allowed(run_hook, tmp_path):
 def test_psql_file_the_hook_cannot_read_is_allowed(run_hook, tmp_path):
     # A known gap: a path inside a container, or one that doesn't exist, can't be checked.
     assert run_hook(f"psql -f {tmp_path / 'missing.sql'}") is None
+
+
+def test_compose_file_is_not_read_as_sql(run_hook, tmp_path):
+    # A compose file's `-f` belongs to docker, not psql: a comment in it naming TRUNCATE once made
+    # every read-only query through that stack prompt.
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text("# log_statement=mod: logs every INSERT/UPDATE/DELETE/TRUNCATE\n")
+
+    command = (
+        f"docker compose -f {compose} exec -T postgres "
+        'sh -c \'psql -U "$POSTGRES_USER" -At -c "SELECT count(*) FROM accounts;"\''
+    )
+
+    assert run_hook(command) is None
+
+
+def test_psql_file_is_still_read_when_compose_file_is_given_too(run_hook, tmp_path):
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text("services: {}\n")
+    sql = tmp_path / "reset.sql"
+    sql.write_text("TRUNCATE prices;\n")
+
+    decision = run_hook(f"docker compose -f {compose} exec -T postgres psql -f {sql}")
+
+    assert decision["permissionDecision"] == "ask"
+
+
+def test_file_option_of_a_later_command_is_not_read_as_sql(run_hook, tmp_path):
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text("# TRUNCATE is logged\n")
+
+    command = f"psql -c 'SELECT 1'; docker compose -f {compose} ps"
+
+    assert run_hook(command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "psql -c 'SELECT 1;' -f {sql}",
+        """psql -c "SELECT 'a|b'" --file={sql}""",
+        r"psql -c SELECT\; -f {sql}",
+        """docker compose -f compose.yml exec db sh -c 'psql -c "SELECT 1;" -f {sql}'""",
+        """bash -c 'psql -c "SELECT 1;" -f {sql}'""",
+    ],
+)
+def test_psql_file_after_quoted_or_escaped_separator(run_hook, tmp_path, command):
+    sql = tmp_path / "reset.sql"
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(command.format(sql=sql))["permissionDecision"] == "ask"
+
+
+def test_newline_ends_psql_command(run_hook, tmp_path):
+    compose = tmp_path / "compose.yml"
+    compose.write_text("# TRUNCATE")
+    assert run_hook(f"psql -c 'SELECT 1;'\ndocker compose -f {compose} ps") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("psql -f {sql}", id="plus"),
+        pytest.param("psql --file={sql}", id="long-option"),
+        pytest.param("psql -f{sql}", id="attached"),
+    ],
+)
+@pytest.mark.parametrize("name", ["reset+v2.sql", "reset:v2.sql", "reset@v2.sql", "a,b%c.sql"])
+def test_psql_file_name_with_punctuation_is_read_whole(run_hook, tmp_path, command, name):
+    sql = tmp_path / name
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(command.format(sql=sql))["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash", "dash", "zsh", "ksh", "/bin/dash"])
+def test_psql_file_inside_any_shell_c_body_is_read(run_hook, tmp_path, shell):
+    sql = tmp_path / "reset.sql"
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(f"{shell} -c 'psql -f {sql}'")["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "psql -d db 2>&1 -f {sql}",
+        "psql &>out.log -f {sql}",
+        "psql >|out.log -f {sql}",
+        "(psql -q -f {sql} )",
+        "echo $(psql -f {sql} )",
+        "echo `psql -f {sql} `",
+        "psql -p $(cat port | head -1) -f {sql}",
+        "psql -h `cat h || echo x` -f {sql}",
+        "bash -e -c 'psql -f {sql}'",
+        "bash -ce 'psql -f {sql}'",
+        "bash -o pipefail -c 'psql -f {sql}'",
+        "eval 'psql -f {sql}'",
+        "su postgres -c 'psql -f {sql}'",
+        "docker compose run --entrypoint=psql db -f {sql}",
+        "docker compose -f compose.yml run --entrypoint=psql db -f {sql}",
+    ],
+)
+def test_psql_file_is_read_in_any_shell_form(run_hook, tmp_path, command):
+    sql = tmp_path / "reset.sql"
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(command.format(sql=sql))["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker-compose -f {compose} exec db psql -c 'SELECT 1'",
+        "docker compose -f {compose} -f {compose} exec db psql -c 'SELECT 1'",
+        "docker compose --file={compose} exec db psql -c 'SELECT 1'",
+        "docker compose -p stack --env-file dev.env -f {compose} exec db psql -c 'SELECT 1'",
+        "docker compose --dry-run -f {compose} exec db psql -c 'SELECT 1'",
+        "docker compose \\\n  -f {compose} \\\n  exec db psql -c 'SELECT 1'",
+        "# it's a check\ndocker compose -f {compose} exec db psql -c 'SELECT 1'",
+    ],
+)
+def test_compose_file_option_forms_are_not_read_as_sql(run_hook, tmp_path, command):
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text("# TRUNCATE is logged\n")
+    assert run_hook(command.format(compose=compose)) is None
+
+
+@pytest.mark.parametrize("command", ["psql -f {sql}", "psql --file={sql}", "psql < {sql}"])
+def test_psql_file_name_containing_dash_f_is_read_whole(run_hook, tmp_path, command):
+    sql = tmp_path / "db-fixtures.sql"
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(command.format(sql=sql))["permissionDecision"] == "ask"

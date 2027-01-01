@@ -140,8 +140,22 @@ runs_sql_client() {
     && grep -qE '(^|[[:space:]])exec([[:space:]]|$)' <<<"$text"
 }
 
+# Prints the command with the `-f FILE` / `--file=FILE` options of `docker compose` itself (the
+# ones before its subcommand) removed: those name compose files, not SQL.
+without_compose_files() {
+  local word='[^[:space:];&|<>()`]+'
+  local separator='(=|[[:space:]]+)'
+  local valued='-p|--project-name|--project-directory|--env-file|--profile|--ansi|--progress|--parallel'
+  local option="[[:space:]]+((${valued})${separator}${word}|--[a-z-]+)"
+  local compose="(docker([[:space:]]+|-)compose(${option})*)"
+  sed -E -e ':again' -e "s#${compose}[[:space:]]+(-f|--file)${separator}${word}#\1#" -e 'tagain' \
+    <<<"$text"
+}
+
 # The SQL to check: the command text, plus any `-f FILE`, `--file=FILE` or `< FILE` it names that
-# can be read here, all on one line so a DELETE's WHERE on the next line still counts.
+# can be read here, all on one line so a DELETE's WHERE on the next line still counts. Every
+# `-f` counts except docker compose's own: working out which belong to psql would mean parsing
+# the shell, and each form the parser missed would run unchecked.
 sql_text() {
   local path
   printf '%s ' "$text"
@@ -152,10 +166,13 @@ sql_text() {
     [[ -f "$path" && -r "$path" ]] && head -c 1000000 "$path"
     printf ' '
   done < <(
-    {
-      grep -oE '(^|[[:space:]])(-f|--file)(=|[[:space:]]*)[^[:space:];&|]+' <<<"$text" || true
-      grep -oE '(^|[^<])<[[:space:]]*[^[:space:]<;&|]+' <<<"$text" || true
-    } | sed -E 's#^.*(-f|--file|<)(=|[[:space:]]*)##'
+    # Each sed strips only the option at the start of the match, so a name such as
+    # db-fixtures.sql isn't cut at its own "-f".
+    { grep -oE '(^|[[:space:]])(-f|--file)(=|[[:space:]]*)[^[:space:];&|]+' \
+      <<<"$(without_compose_files)" || true; } \
+      | sed -E 's#^[[:space:]]*(-f|--file)(=|[[:space:]]*)##'
+    { grep -oE '(^|[^<])<[[:space:]]*[^[:space:]<;&|]+' <<<"$text" || true; } \
+      | sed -E 's#^[^<]?<[[:space:]]*##'
   )
 }
 
