@@ -9,7 +9,7 @@ possible improvements. It's a uv workspace containing five services plus two lib
 
 - `services/data-store/` — the `data_store` package. Implemented: scrapes iShares ETF holdings
   (Playwright + CSV), ingests daily OHLCV and dividend events from yfinance into Postgres, exposes
-  a `data-store` CLI, and is orchestrated by Airflow DAGs running in a custom image. Has its own
+  a `data-store` CLI, sets up the Neo4j knowledge graph's schema (`graph init`; no data yet), and is orchestrated by Airflow DAGs running in a custom image. Has its own
   scoped rules under `services/data-store/.claude/rules/`.
 - `services/portfolio/` — the `portfolio` package. Implemented: records transactions across
   brokerage accounts per user, derives positions, returns and risk figures, and serves them over an
@@ -95,10 +95,10 @@ newer, no npm packages). The `js-tests` pre-commit hook runs them when a static 
 node --test services/web/tests/js/
 ```
 
-Integration tests hit a real Postgres (they cover `COPY` upserts, `ON CONFLICT` behaviour and
+Integration tests hit a real Postgres, and Neo4j for the graph (they cover `COPY` upserts, `ON CONFLICT` behaviour and
 schema-migration idempotency — the parts a fake can't cover). Their fixtures **truncate tables**,
 so they run only against the disposable test databases in `docker-compose.test.yml`. Those are
-in memory, on ports 5543x, and can run alongside the dev stack:
+in memory, on ports 5543x and 57687, and can run alongside the dev stack:
 
 ```bash
 docker compose -f docker-compose.test.yml up -d --wait
@@ -108,7 +108,8 @@ uv run --frozen --all-extras pytest services -m integration
 **Never point integration tests at the dev stack's databases.** That twice wiped real users and
 portfolio data. The root `conftest.py` enforces it: it supplies the test databases' URLs, and it
 aborts any run that selects an integration test unless every `*DATABASE_URL` names a `*_test`
-database on a server started with `stakehold.purpose=integration-test`. It also turns off dotenv
+database on a server started with `stakehold.purpose=integration-test`, and Neo4j holds only a
+`*-test` database. It also turns off dotenv
 loading for the run, so no service's dev settings can leak in. Never add a `load_dotenv` call or
 a fallback database URL to a test.
 

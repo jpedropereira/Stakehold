@@ -58,7 +58,15 @@ The [source audit](../ontology/docs/source-audit.md) records measured identity-r
 provider limitations and the first implementation slice. OWL/Turtle and offline SHACL tests
 provide a versioned contract for the vocabulary. The [graph schema](graph-schema.md) is the
 approved design for storing it (KG-2): Postgres is the system of record, and Neo4j a projection
-rebuilt from it, so losing Neo4j loses no facts. Neither the `kg_*` tables nor Neo4j exists yet.
+rebuilt from it, so losing Neo4j loses no facts. The `kg_*` tables don't exist yet.
+
+Neo4j does (KG-3), holding only its constraints and indexes. `graph/` connects to it
+(`connection.py`) and applies them (`schema.py`), read from the ontology's
+[`mapping.yaml`](../ontology/neo4j/mapping.yaml) so that the approved schema is the one that runs.
+`data-store graph init` is separate from `db init`, and only graph jobs may open a connection to
+Neo4j: prices, holdings and the read API must work while it is down. How it is run and rebuilt
+is in [`deployment.md`](deployment.md#neo4j).
+
 The ontology and research utility are repository development artifacts supporting the future
 graph implementation alongside the Postgres data store.
 Portfolio will own user-specific positions and exposure arithmetic, and the graph will supply
@@ -92,6 +100,7 @@ flowchart TD
         MACRO["macro/<br/>fred_source · eurostat_source · ecb_source · repository · calculator"]
         RF["risk_free/<br/>ecb_source · repository · splice"]
         TRK["tracked_tickers/<br/>yfinance_source (lookup) · repository"]
+        GRAPH["graph/<br/>connection · schema"]
     end
 
     subgraph found["Foundation"]
@@ -112,6 +121,7 @@ flowchart TD
     end
 
     PG[("Postgres")]
+    NEO[("Neo4j")]
     EXT(["External: iShares, Vanguard, yfinance"])
     EXT2(["External: FRED, Eurostat, ECB"])
 
@@ -127,6 +137,9 @@ flowchart TD
     JOBS --> SET
     JOBS --> DB
     JOBS --> SCHEMA
+    JOBS --> GRAPH
+    GRAPH --> SET
+    GRAPH --> NEO
     PIPE --> HOLD
     PIPE --> MKT
     PIPE --> FX
@@ -725,7 +738,7 @@ Configuration files include personal choices and shared reference data:
 | `config/macro_series.yaml` | no — gitignored | Required catalogue for macro jobs; controls provider, series and region selection and calculation treatment |
 
 `.example` templates are committed for each of the gitignored YAML files. Paths are environment-overridable via
-`settings.py`, which is also where `DATABASE_URL` comes from — no credential is ever read from a
+`settings.py`, which is also where `DATABASE_URL` and the optional `DATA_STORE_GRAPH_*` come from — no credential is ever read from a
 config file or hardcoded.
 
 **The FX universe is `currencies.yaml` widened by tracked tickers' currencies.** A ticker

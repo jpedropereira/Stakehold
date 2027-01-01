@@ -6,7 +6,8 @@ How the service's containers, databases and images fit together. Split out of
 The [linked worktree workflow](../../../docs/contributor-harnesses.md#isolated-worktrees)
 uses the existing service image in a worktree-owned Compose project. Each worktree has its own Postgres instance with synthetic market history loaded through
 the normal repositories. The optional Airflow profile uses a separate metadata database
-and starts with DAGs paused.
+and starts with DAGs paused. Neo4j is optional there too (`start --graph`): nothing reads the
+graph yet, and each worktree's server takes about 480 MB.
 
 ```mermaid
 flowchart TB
@@ -21,12 +22,15 @@ flowchart TB
         AFDB[("airflow-postgres<br/><i>Airflow's own metadata</i>")]
         APPDB[("postgres<br/><i>the data</i>")]
         PGA["pgadmin"]
+        GINIT["graph-init<br/><i>one-shot: data-store graph init</i>"]
+        NEO[("neo4j<br/><i>the knowledge graph,<br/>rebuilt from the data</i>")]
     end
     CALLER(["portfolio"])
 
     AFAPI & SCHED & DAGP & TRIG --> AFDB
     SCHED -->|"@task.external_python:<br/>jobs.run_* in /opt/stakehold/.venv"| APPDB
     PGA --> APPDB
+    GINIT -->|"constraints, indexes"| NEO
     READAPI -->|"jobs.get_*"| APPDB
     CALLER -->|"HTTPS + bearer token"| READAPI
 ```
@@ -74,6 +78,65 @@ alert that was structurally impossible when a task could only report a shell's e
 A side effect worth noting: with no shell in the path, the `shlex.quote` escaping the old
 `BashOperator` needed for `--ticker` values is gone entirely, along with the injection surface it
 guarded.
+
+## Neo4j
+
+Neo4j holds the knowledge graph described in [`graph-schema.md`](graph-schema.md). It is a
+projection of Postgres, and that decides how it is run: nothing waits for it, nothing backs it up,
+and the repair for any damage is to rebuild it. So far it holds only its constraints and indexes;
+the publisher that fills it arrives with KG-4 and KG-5.
+
+**Edition and version.** Community, so one standard database per server and uniqueness constraints
+only. 5.26 is the long-term support line, pinned to an exact patch so that an upgrade is a
+reviewed change.
+
+**Failure stays inside the graph.** The DAGs, the read API and every other CLI command never
+connect to Neo4j. Its settings are optional and checked only when a graph job connects.
+`graph-init` waits for a healthy Neo4j with `required: false`: without that, a broken Neo4j would
+make `docker compose up` fail, and `scripts/stack.sh` would stop before portfolio and web. Instead
+the job fails alone. The cost is that `up` succeeds with a broken graph, so look at the job when
+the graph matters:
+
+```bash
+docker logs data-store-graph-init
+```
+
+**The password is required by Compose.** `DATA_STORE_GRAPH_PASSWORD` has no default, because a
+default in a public repository is no password. Without it, every Compose command for this service
+stops and names the variable. Neo4j reads it only when its volume is first created, so changing it
+later locks `graph init` out until the graph is rebuilt. The prefix is `DATA_STORE_GRAPH_` because
+the Neo4j image turns every `NEO4J_*` variable into server configuration. The container gets no
+`env_file` either, since it has no use for this service's other credentials.
+
+**Who can reach it.** Browser (<http://localhost:7474>, user `neo4j`) and Bolt are published on
+127.0.0.1 only, and the container stays off `stakehold-net`. Readers will go through the read API
+(KG-8), never to Neo4j directly.
+
+**Memory.** A 384 MB heap and a 64 MB page cache use about 480 MB while empty, against 1.1 GB with
+looser settings. The container is capped at 1 GB. These sizes haven't been tried with real
+holdings; revisit them in KG-5.
+
+**`data-store graph init`** applies the constraints and indexes in
+[`mapping.yaml`](../ontology/neo4j/mapping.yaml), and Compose runs it on every `up`. Run it again at
+any time: it creates what is missing and otherwise reports nothing to do. `IF NOT EXISTS` also
+succeeds when a constraint of the same name has a *different* definition, so the command compares
+what exists with the mapping and refuses a graph that differs, before creating anything.
+
+### Rebuild
+
+For a schema that `graph init` refuses, a changed password or damaged data. It deletes only the
+projection. Check the volume's name before removing it: `postgres` beside it is not disposable.
+
+```bash
+cd services/data-store
+docker compose rm --stop --force neo4j graph-init
+docker volume ls --filter name=neo4j-data     # expect data-store_neo4j-data
+docker volume rm data-store_neo4j-data
+docker compose up -d neo4j graph-init
+```
+
+Then republish from Postgres. That command arrives with the publisher; until then the graph has no
+data to lose.
 
 ## Build-time vs. runtime
 

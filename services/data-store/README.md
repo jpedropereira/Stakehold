@@ -302,6 +302,20 @@ To explore the data, register a server in pgAdmin:
 `etf_holdings` and `raw_market_data` then show up under
 `data-store → Databases → <your db> → Schemas → public → Tables`.
 
+## Knowledge graph (Neo4j)
+
+Set `DATA_STORE_GRAPH_PASSWORD` in `.env` (at least 8 characters) before running any Compose
+command here; Compose stops without it. The stack then starts Neo4j and creates the graph's
+constraints and indexes. To run that step by hand, also set `DATA_STORE_GRAPH_URI`:
+
+```bash
+uv run data-store graph init
+```
+
+It is safe to repeat. Neo4j Browser is at <http://localhost:7474>, on this machine only: log in as
+`neo4j` with that password. The graph has no data yet. To change the password or rebuild the
+graph, see [`docs/deployment.md`](docs/deployment.md#neo4j).
+
 ## Running ingestion via the CLI
 
 With Postgres up and the schema applied, and `config/etfs.yaml` set up (see above), run the
@@ -624,5 +638,6 @@ They run against the disposable `data_store_test` database from the repo root's
 `docker-compose.test.yml`, never this service's own `postgres` container. The tests delete rows
 (all of `regimes`, plus test tickers in `raw_market_data` and `market_returns`), and the root
 `conftest.py` refuses to start an integration run against any other database. They apply the
-schema themselves, so the empty test database needs no seeding step. CI starts the same compose
+schema themselves, so the empty test database needs no seeding step. The graph tests wipe Neo4j,
+and use the same file's `data-store-neo4j-test`. CI starts the same compose
 file, so they can't quietly rot into "passes on the machine of whoever started the database".
