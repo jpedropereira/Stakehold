@@ -5,19 +5,17 @@ history. TOML rejects duplicate case tables. Export only the named prompt's UTF-
 contents and its allowed_paths array. Keep this directory outside the worker.
 The lock digest covers raw uv.lock bytes at the parent. Start each replay from the parent
 with the locked Python environment and listed prerequisites. Apply the candidate
-patch in the disposable evaluator checkout. Before running the command, replace
-each path in the optional `reference_test_overlays` list with its exact contents
-from the pinned fix. Apply the same overlay to every control. Keep the overlay
-outside the worker and reject candidate edits to tests.
+patch in the disposable evaluator checkout. Before running the command, install
+the path-to-bytes mapping from `cards.reference_tests(card)` on the controller
+into the disposable replay checkout. Use the same files for every control.
+Reject candidate test edits and keep the overlay outside the worker.
 
-The isolation fixtures need unrestricted setup and inspection of rows across
-owners while application requests run with restricted access. The overlay also
-supplies maintenance settings to the test clients. New isolation tests stay
-with the independent evaluator.
-
-Commands check regressions. Independent probes must exercise the invariant even
-when parent tests pass. For navigation activate both tabs in the fixture only.
-For isolation use the disposable integration stack and root pytest guards.
+Isolation uses the pinned fix's privileged fixture connections for setup and
+inspection. The API and web fixtures load application settings from the guarded
+test environment and override the same test fields as the parent. This preserves
+required maintenance settings regardless of their names. Candidates must supply
+any extra test configuration through the permitted root conftest.py. Keep new
+isolation probes separate from these regression fixtures.
 
 ## Blind review
 

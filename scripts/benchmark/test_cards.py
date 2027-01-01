@@ -72,3 +72,14 @@ def test_isolation_replay_fixtures():
     card["reference_test_overlays"].pop()
     with pytest.raises(ValueError, match="reference_test_overlays"):
         validate(cards)
+
+
+def test_replay_uses_application_settings():
+    from scripts.benchmark.cards import reference_tests
+
+    files = reference_tests(load_cards()["isolation"])
+    for path, content in files.items():
+        assert b"CROSS_USER_DATABASE_URL" not in content
+        assert b"cross_user_database_url" not in content
+        if path.endswith(("test_api.py", "test_portfolio_flow.py")):
+            assert b"load_settings()" in content

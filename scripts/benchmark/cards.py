@@ -29,6 +29,32 @@ def load_cards():
     return cards
 
 
+def reference_tests(card):
+    """Build trusted replay files on the controller after validating the manifest."""
+    files = {}
+    for path in card.get("reference_test_overlays", []):
+        content = git("show", f"{card['fix']}:{path}")
+        if path.endswith(("test_api.py", "test_portfolio_flow.py")):
+            constructor = (
+                b"PortfolioSettings" if path.endswith("test_portfolio_flow.py") else b"Settings"
+            )
+            start = b"    return " + constructor + b"(\n"
+            setting = (
+                b"        cross_user_database_url=os."
+                b'environ["PORTFOLIO_CROSS_USER_DATABASE_URL"],\n'
+            )
+            if content.count(start) != 1 or content.count(setting) != 1:
+                raise ValueError(f"Unexpected settings fixture in {path}")
+            content = content.replace(setting, b"").replace(
+                start,
+                b"    from dataclasses import replace\n"
+                b"    from portfolio.settings import load_settings\n\n"
+                b"    return replace(\n        load_settings(),\n",
+            )
+        files[path] = content
+    return files
+
+
 def validate(cards):
     forbidden = set()
     for name, (pr, ref) in PILOTS.items():
@@ -63,6 +89,7 @@ def validate(cards):
             )
             if card.get("reference_test_overlays") != fixtures:
                 raise ValueError("isolation: incorrect reference_test_overlays")
+            reference_tests(card)
         diff = git("diff", parent, ref).decode()
         for line in diff.splitlines():
             if line.startswith("+") and len(line[1:].strip()) >= 24:
