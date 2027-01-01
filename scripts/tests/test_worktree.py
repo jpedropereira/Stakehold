@@ -383,3 +383,63 @@ def test_worktree_live_provider_accepts_either_or_both(support, monkeypatch, tmp
     assert {key: env[key] for key in providers} == providers
     _, env = runtime.compose()
     assert not set(providers) & env.keys()
+
+
+class FailingPage:
+    """A browser page that only records listeners, so a scenario can report through them."""
+
+    def __init__(self):
+        self.listeners = {}
+
+    def on(self, event, listener):
+        self.listeners[event] = listener
+
+
+class FakePlaywright:
+    """Just enough of sync_playwright() for browser.run() to collect and report errors."""
+
+    def __enter__(self):
+        self.chromium = self
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def launch(self):
+        return self
+
+    def new_context(self, **_):
+        return self
+
+    def route(self, *_):
+        pass
+
+    def new_page(self):
+        return FailingPage()
+
+    def close(self):
+        pass
+
+
+def test_browser_errors_are_printed_and_not_only_saved(tmp_path, monkeypatch, capsys):
+    import importlib.util
+    from types import SimpleNamespace
+
+    spec = importlib.util.spec_from_file_location(
+        "worktree_browser", WORKTREE.parent / "worktree_support/browser.py"
+    )
+    browser = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(browser)
+    base = "http://127.0.0.1:1"
+    failed = SimpleNamespace(url=base + "/settings/pedro/model?secret=1")
+    monkeypatch.setattr(browser, "sync_playwright", FakePlaywright)
+    monkeypatch.setattr(
+        browser, "exercise", lambda page, _: page.listeners["requestfailed"](failed)
+    )
+
+    with pytest.raises(SystemExit):
+        browser.run(base, tmp_path, "test-e2e", "/settings/pedro")
+
+    printed = capsys.readouterr().err
+    assert "Failed request: /settings/pedro/model" in printed
+    assert "secret=1" not in printed
