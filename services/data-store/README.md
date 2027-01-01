@@ -354,8 +354,8 @@ uv run data-store ingest-market-data --ticker AAPL
 uv run data-store calculate-returns --ticker AAPL
 ```
 
-**If the warning says the restated history has no row for a stored date, retrying won't help** until
-Yahoo returns that date again. Don't use `--force-refresh` here: it only adds and overwrites rows, so
+**If the warning says the restated history has no usable row for a stored date, retrying won't help**
+until Yahoo corrects that date. Don't use `--force-refresh` here: it only adds and overwrites rows, so
 the old-scale rows would stay beside the new ones. Check the dates the warning names and decide
 what to do with those rows first.
 

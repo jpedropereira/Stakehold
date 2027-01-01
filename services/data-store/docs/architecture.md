@@ -961,8 +961,9 @@ rebuild for a ticker that was already correct.
 
 Known limits:
 
-- **A restated history that lacks a stored date is withheld too.** That row would keep the old
-  scale. Retrying doesn't help unless the provider returns the date again, so the ticker stays at
+- **A restated history that can't replace every stored row is withheld too**: a stored date is
+  missing from it, or has a value too large for its column, which the save would drop. That row
+  would keep the old scale. Retrying doesn't help unless the provider corrects it, so the ticker stays at
   its last good prices, and the run partial, until someone resolves the rows named in the warning.
 - **The split day itself.** The ingest fetches up to yesterday. If the provider restates prices
   before the split row enters that window, the window is saved on the new scale with no split to

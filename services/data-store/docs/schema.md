@@ -207,8 +207,8 @@ written in one transaction (`pipeline._restate_split_histories`). Splits are rar
 cost is negligible.
 
 If that fails, nothing is saved for the ticker: it keeps its last good series and later runs retry.
-A restated history that lacks a date stored here counts as a failure, because that row would keep
-the old scale. So a stored split row means the rows before it are on the same scale. See
+A restated history with no usable row for a date stored here counts as a failure, because the
+stored row would keep the old scale. So a stored split row means the rows before it are on the same scale. See
 [`architecture.md`](architecture.md), the post-split restatement's boundary, for the reasoning and
 the known limits.
 

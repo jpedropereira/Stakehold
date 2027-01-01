@@ -36,6 +36,7 @@ from data_store.market_data.repository import (
     get_earliest_dates,
     get_latest_close_dates,
     get_split_dates,
+    out_of_range_dates,
     save_raw_market_data,
 )
 from data_store.market_data.yfinance_source import YFinanceMarketDataSource
@@ -434,8 +435,8 @@ def _tickers_to_restate(conn, source_name: str, data, window_start: date) -> dic
     }
 
 
-class _StoredDatesMissing(ValueError):
-    """The provider's restated history lacks dates we have stored."""
+class _StoredRowsNotReplaced(ValueError):
+    """The provider's restated history can't replace every row we have stored."""
 
 
 def _restate_split_histories(
@@ -472,21 +473,21 @@ def _restate_split_histories(
             data = source.fetch([ticker], floor, end_date)
             if data.empty:
                 raise ValueError("source returned no rows for the full history")
-            missing = sorted(stored_dates - set(data["price_date"]))
+            missing = sorted(stored_dates - (set(data["price_date"]) - out_of_range_dates(data)))
             if missing:
-                raise _StoredDatesMissing(
-                    f"the restated history has no row for {len(missing)} stored date(s): "
+                raise _StoredRowsNotReplaced(
+                    f"the restated history has no usable row for {len(missing)} stored date(s): "
                     + ", ".join(str(day) for day in missing[:10])
                     + (", ..." if len(missing) > 10 else "")
                 )
             saved = save_raw_market_data(conn, source.name, asset_type, data)
-        except _StoredDatesMissing as e:
+        except _StoredRowsNotReplaced as e:
             failed += 1
             logger.warning(
                 "ingest-market-data: %s split but its stored history could NOT be restated: %s. "
                 "Those rows would keep the pre-split scale, so nothing was saved and %s stays at "
-                "its last good prices (%s). Retrying won't help until the provider returns those "
-                "dates or the stored rows are resolved by hand; do not run "
+                "its last good prices (%s). Retrying won't help until the provider returns usable "
+                "rows for those dates or the stored rows are resolved by hand; do not run "
                 "backfill-market-data --force-refresh for it, which would save the mixed history.",
                 ticker,
                 e,

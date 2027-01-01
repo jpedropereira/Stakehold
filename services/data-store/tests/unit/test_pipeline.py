@@ -1157,6 +1157,46 @@ def test_a_restated_history_missing_a_stored_date_is_withheld(monkeypatch, caplo
     assert "do not run backfill-market-data --force-refresh" in caplog.text
 
 
+class UnstorableRowSource(SplitAwareMarketDataSource):
+    """The restated history has every date, but one adj_close is too large for its column."""
+
+    def fetch(self, tickers, start_date, end_date):
+        data = super().fetch(tickers, start_date, end_date)
+        data["adj_close"] = 1e15 if start_date < date(2026, 1, 1) else 25.0
+        return data
+
+
+def test_a_restated_row_that_cannot_be_stored_withholds_the_ticker(monkeypatch, caplog):
+    # The save drops such a row and commits the rest, so the stored one would keep the old scale.
+    caplog.set_level(logging.WARNING)
+    source = UnstorableRowSource(splits_on={"AAPL": 4.0})
+    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
+
+    result, save_calls = _run_ingest_with_splits(
+        monkeypatch,
+        source,
+        tracked,
+        floors={"AAPL": date(1980, 12, 12)},
+        stored_dates={"AAPL": {date(1980, 12, 12)}},
+    )
+
+    assert save_calls == []
+    assert result["splits_refresh_failed"] == 1
+    assert "1980-12-12" in caplog.text
+
+
+def test_a_restated_row_that_was_never_stored_does_not_withhold_the_ticker(monkeypatch):
+    # Nothing on the old scale is left behind, and the provider may never fix a garbage value.
+    source = UnstorableRowSource(splits_on={"AAPL": 4.0})
+    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
+
+    result, _ = _run_ingest_with_splits(
+        monkeypatch, source, tracked, floors={"AAPL": date(1980, 12, 12)}
+    )
+
+    assert result["splits_refreshed"] == 1
+
+
 def test_a_split_refresh_that_cannot_be_saved_is_isolated_too(monkeypatch, caplog):
     caplog.set_level(logging.WARNING)
     source = SplitAwareMarketDataSource(splits_on={"AAPL": 4.0, "NVDA": 10.0})

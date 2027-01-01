@@ -243,6 +243,7 @@ class TwoTickerSource:
         self.has_split = False
         self.refresh_fails = False
         self.omit_dates = set()
+        self.unstorable_dates = set()
 
     def fetch(self, tickers, start_date, end_date):
         if self.refresh_fails and start_date == date(2024, 1, 1):
@@ -255,7 +256,8 @@ class TwoTickerSource:
                     continue
                 close = (100.0 + (day - date(2024, 1, 1)).days) / (4.0 if splits else 1.0)
                 ratio = 4.0 if splits and day == self.SPLIT_DAY else 0.0
-                rows.append([ticker, day] + [close] * 5 + [1000, 0.0, ratio])
+                adj_close = 1e15 if day in self.unstorable_dates else close
+                rows.append([ticker, day] + [close] * 4 + [adj_close, 1000, 0.0, ratio])
         return pd.DataFrame(
             rows,
             columns=[
@@ -379,11 +381,14 @@ def test_a_refresh_still_recovers_after_the_split_day_left_the_rolling_window(sp
     assert all(abs(row[3]) < Decimal("0.02") for row in published[1:])
 
 
-def test_a_refresh_missing_a_stored_date_leaves_the_last_good_series(split_pending):
+@pytest.mark.parametrize("problem", ["omit_dates", "unstorable_dates"])
+def test_a_refresh_that_cannot_replace_a_stored_row_leaves_the_last_good_series(
+    split_pending, problem
+):
     conn, source = split_pending
     last_good = _published(conn, "TEST")
     source.refresh_fails = False
-    source.omit_dates = {date(2024, 1, 5)}
+    setattr(source, problem, {date(2024, 1, 5)})
 
     result = _ingest(conn, date(2024, 1, 14))
     pipeline.calculate_returns(conn)

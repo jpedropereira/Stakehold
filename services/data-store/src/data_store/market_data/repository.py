@@ -98,6 +98,16 @@ def save_raw_market_data(conn, source: str, asset_type: str, df: pd.DataFrame) -
     return written
 
 
+def out_of_range_dates(df: pd.DataFrame) -> set[date]:
+    """The price_dates save_raw_market_data would drop because a value doesn't fit its column, for
+    a caller that can't accept a partial save."""
+    dropped = pd.Series(False, index=df.index)
+    for column, bound in _NUMERIC_BOUNDS.items():
+        if column in df.columns:
+            dropped |= pd.to_numeric(df[column]).abs() >= bound
+    return set(df.loc[dropped, "price_date"])
+
+
 def _cast_value(column: str, value):
     if pd.isna(value):
         return None
