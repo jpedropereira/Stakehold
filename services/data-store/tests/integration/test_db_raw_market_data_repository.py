@@ -6,8 +6,10 @@ import pandas as pd
 import psycopg
 import pytest
 from data_store.market_data.repository import (
+    get_close_dates,
     get_earliest_dates,
     get_latest_close_dates,
+    get_split_dates,
     save_raw_market_data,
 )
 from shared.db.connection import apply_schema
@@ -256,6 +258,36 @@ def test_get_latest_close_dates_skips_rows_without_a_close():
 
     assert yfinance_result == {"TEST": date(2026, 9, 2)}
     assert other_result == {"TEST": date(2026, 9, 10)}
+    conn.close()
+
+
+def test_split_and_close_dates_are_read_per_ticker_and_source():
+    conn = _connect()
+    save_raw_market_data(
+        conn,
+        "yfinance",
+        "equity",
+        make_df(
+            [
+                ["TEST", date(2026, 9, 1), 10.0, 11.0, 9.0, 10.5, 10.5, 1000, 0.0, 0.0],
+                ["TEST", date(2026, 9, 2), 10.0, 11.0, 9.0, 10.5, 10.5, 1000, 0.0, 4.0],
+                ["TEST", date(2026, 9, 3), 10.0, 11.0, 9.0, None, None, 400, 0.0, 0.0],
+                ["TEST", date(2026, 9, 4), 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0],
+            ]
+        ),
+    )
+    save_raw_market_data(
+        conn,
+        "other_source",
+        "equity",
+        make_df([["TEST", date(2026, 9, 10), 10.0, 11.0, 9.0, 10.5, 10.5, 1000, 0.0, 2.0]]),
+    )
+
+    assert get_split_dates(conn, "yfinance", ["TEST", "NEVER_INSERTED"]) == {
+        "TEST": {date(2026, 9, 2)}
+    }
+    # Rows with no usable close carry no price scale, and returns never use them.
+    assert get_close_dates(conn, "yfinance", "TEST") == {date(2026, 9, 1), date(2026, 9, 2)}
     conn.close()
 
 

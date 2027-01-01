@@ -9,6 +9,7 @@ from common import (
     check_run,
     ingest_macro_indicators,
     requested_tickers,
+    tickers_to_rebuild,
 )
 
 assert_interpreter_available()
@@ -54,7 +55,7 @@ with DAG(
     description=(
         "Daily data refresh: ingests regimes, market data, FX, risk-free and macro rates in "
         "parallel (unrelated sources, no dependency between them), then rebuilds market_returns "
-        "once market data ingest succeeds."
+        "for whatever prices market data ingest saved, even if some tickers failed."
     ),
     schedule="@daily",
     start_date=datetime(2024, 1, 1),
@@ -77,7 +78,9 @@ with DAG(
     },
 ) as dag:
     start = EmptyOperator(task_id="start")
-    end = EmptyOperator(task_id="end")
+    # none_failed, not the default all_success: a run with nothing to price skips the returns
+    # branch, and that legitimate no-op must not skip the end of the run too.
+    end = EmptyOperator(task_id="end", trigger_rule="none_failed")
 
     # Bind start to the *head* of each branch explicitly. Writing this as
     # `start >> check_run(ingest_market_data(requested_tickers())) >> end` looks equivalent but
@@ -90,7 +93,7 @@ with DAG(
     risk_free_result = ingest_risk_free_rates()
 
     market_data_result = ingest_market_data(tickers)
-    returns_result = calculate_returns(tickers)
+    returns_result = calculate_returns(tickers_to_rebuild(market_data_result, tickers))
 
     # Each branch gets its own check_run task_id -- left to auto-suffix (check_run, check_run__1,
     # check_run__2) it would still work, but the UI wouldn't tell you which branch failed.
@@ -115,12 +118,12 @@ with DAG(
     start >> fx_rates_result
     start >> risk_free_result
 
-    # Returns is gated on market-data-ingest's *check* succeeding, not just the raw task
-    # finishing -- an "ok" run that saved zero rows must not unlock a returns rebuild any more
-    # than a raised exception would. Regimes and FX rates have no bearing on this: unrelated
-    # sources, so no edge from either into the returns branch.
-    checked_market_data >> returns_result
-
+    # Returns is gated on prices having been saved (tickers_to_rebuild), not on
+    # check_market_data_run: one ticker's failure must not leave every other ticker's returns
+    # stale. That check goes straight to end instead, so a partial ingest still fails the run.
+    # Regimes and FX rates have no bearing on this: unrelated sources, so no edge from either into
+    # the returns branch.
+    checked_market_data >> end
     checked_regimes >> end
     checked_returns >> end
     checked_fx_rates >> end

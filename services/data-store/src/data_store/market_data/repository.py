@@ -98,6 +98,16 @@ def save_raw_market_data(conn, source: str, asset_type: str, df: pd.DataFrame) -
     return written
 
 
+def out_of_range_dates(df: pd.DataFrame) -> set[date]:
+    """The price_dates save_raw_market_data would drop because a value doesn't fit its column, for
+    a caller that can't accept a partial save."""
+    dropped = pd.Series(False, index=df.index)
+    for column, bound in _NUMERIC_BOUNDS.items():
+        if column in df.columns:
+            dropped |= pd.to_numeric(df[column]).abs() >= bound
+    return set(df.loc[dropped, "price_date"])
+
+
 def _cast_value(column: str, value):
     if pd.isna(value):
         return None
@@ -151,3 +161,39 @@ def get_earliest_dates(conn, source: str, tickers: list[str]) -> dict[str, date]
             (source, tickers),
         )
         return {row[0]: row[1] for row in cur.fetchall()}
+
+
+def get_split_dates(conn, source: str, tickers: list[str]) -> dict[str, set[date]]:
+    """{ticker: every stored price_date that recorded a split} for tickers with at least one.
+    The daily ingest stores a split row only together with the history restated for it, so a split
+    found here needs no further restatement."""
+    if not tickers:
+        return {}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT ticker, price_date
+            FROM raw_market_data
+            WHERE source = %s AND ticker = ANY(%s) AND stock_splits <> 0
+            """,
+            (source, tickers),
+        )
+        dates: dict[str, set[date]] = {}
+        for ticker, price_date in cur.fetchall():
+            dates.setdefault(ticker, set()).add(price_date)
+        return dates
+
+
+def get_close_dates(conn, source: str, ticker: str) -> set[date]:
+    """Every stored price_date with a usable close for one ticker, i.e. every row that carries a
+    price scale. A missing or non-positive close is left out: returns never use those rows."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT price_date
+            FROM raw_market_data
+            WHERE source = %s AND ticker = %s AND close > 0
+            """,
+            (source, ticker),
+        )
+        return {row[0] for row in cur.fetchall()}

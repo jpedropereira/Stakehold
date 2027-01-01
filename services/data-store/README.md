@@ -192,10 +192,11 @@ on after the 3rd attempt turns the run red.
 `ingest-risk-free-rates` start together with no dependency between any pair of them — a
 hand-curated regimes CSV, a currency-conversion rate, an overnight interest rate, and a security's
 price have nothing to do with each other — and
-`calculate-returns` runs afterward, gated on `ingest-market-data`'s `check_run` succeeding (not
-merely finishing), since it rebuilds `market_returns` from whatever `ingest-market-data` just
-landed. It does not wait on the regimes, FX or risk-free branches, which write to unrelated
-tables.
+`calculate-returns` runs afterward if `ingest-market-data` saved any prices, since it rebuilds
+`market_returns` from whatever `ingest-market-data` just landed. A partial ingest still fails the
+run, but it doesn't hold back the returns of the tickers it did save. If nothing was saved, the
+rebuild is skipped. It does not wait on the regimes, FX or risk-free branches, which write to
+unrelated tables.
 `ingest-market-data`/`backfill_market_data` fetch prices, dividends and stock splits together in
 one pass — a single `Ticker.history()` call already returns all three, so there's no separate
 price/dividend DAG pair to keep in sync.
@@ -344,19 +345,29 @@ re-requests every ticker, so it's the slow path — expect the full multi-hour w
 ### Repairing a ticker after a split
 
 Yahoo restates a ticker's whole price and dividend history into the new scale when it splits, so
-the daily ingest re-fetches that ticker's full history automatically whenever it sees a split
-(otherwise the rows outside its rolling window would keep the old scale, and the series would read
-as a several-hundred-percent one-day move). If that automatic refresh fails, the run logs a warning
-naming the ticker — it retries only while the split day stays inside the ingest window, so act on
-it rather than waiting:
+the daily ingest re-fetches that ticker's full history when it first sees the split, and saves it
+in one go. If that fails, nothing is saved for the ticker: it stays at its last good prices, the run
+is partial, and a warning names it. Every later run retries. To retry sooner:
+
+```bash
+uv run data-store ingest-market-data --ticker AAPL
+uv run data-store calculate-returns --ticker AAPL
+```
+
+**If the warning says the restated history has no usable row for a stored date, retrying won't help**
+until Yahoo corrects that date. Don't use `--force-refresh` here: it only adds and overwrites rows, so
+the old-scale rows would stay beside the new ones. Check the dates the warning names and decide
+what to do with those rows first.
+
+`--force-refresh` is for a history that is already stored on two scales:
 
 ```bash
 uv run data-store backfill-market-data --ticker AAPL --force-refresh
 ```
 
-`--force-refresh` rewrites the ticker's whole stored range instead of only extending below its
-earliest stored date, which neither of the modes above can do. Pair it with `--ticker`; without one
-it re-requests every followed ticker's full history.
+It rewrites the ticker's whole stored range instead of only extending below its earliest stored
+date, which neither of the modes above can do. Pair it with `--ticker`; without one it re-requests
+every followed ticker's full history.
 
 ### Calculating returns
 

@@ -6,6 +6,7 @@ import pytest
 from data_store.market_data.repository import (
     _COLUMNS,
     get_earliest_dates,
+    out_of_range_dates,
     save_raw_market_data,
 )
 
@@ -267,6 +268,23 @@ def test_save_raw_market_data_keeps_a_value_just_inside_its_column_range(column,
 
     assert len(conn._cursor.copy_rows) == 1
     assert count == 1
+
+
+@pytest.mark.parametrize(
+    "column,bad_value", [("close", 1e14), ("adj_close", -1e14), ("volume", 1e19)]
+)
+def test_out_of_range_dates_names_exactly_the_rows_the_save_drops(column, bad_value):
+    good = ["AAPL", date(2026, 1, 1), 100.0, 101.0, 99.0, 100.5, 100.5, 1000, 0.0, 0.0]
+    bad = ["AAPL", date(2026, 1, 2), 100.0, 101.0, 99.0, 100.5, 100.5, 1000, 0.0, 0.0]
+    bad[_COLUMNS.index(column)] = bad_value
+    missing = ["AAPL", date(2026, 1, 3), None, None, None, None, None, None, 0.0, 0.0]
+    df = make_df([good, bad, missing])
+    conn = FakeConnection()
+
+    save_raw_market_data(conn, "yfinance", "equity", df)
+
+    assert out_of_range_dates(df) == {date(2026, 1, 2)}
+    assert {row[1] for row in conn._cursor.copy_rows} == {date(2026, 1, 1), date(2026, 1, 3)}
 
 
 def test_save_raw_market_data_rolls_back_on_failure_so_the_connection_stays_usable():

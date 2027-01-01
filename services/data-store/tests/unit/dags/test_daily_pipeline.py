@@ -52,14 +52,49 @@ def test_regimes_and_market_data_have_no_dependency_between_them(dagbag):
     assert regimes_task.task_id not in market_task.upstream_task_ids
 
 
-def test_returns_depends_on_market_data_check_not_regimes(dagbag):
+def test_returns_waits_for_saved_prices_not_for_a_fully_green_ingest(dagbag):
     dag = dagbag.dags["daily_pipeline"]
-    checked_market_data = dag.get_task("check_market_data_run")
-    returns_task = dag.get_task("calculate_returns")
-    checked_regimes = dag.get_task("check_regimes_run")
 
-    assert checked_market_data.task_id in returns_task.upstream_task_ids
-    assert checked_regimes.task_id not in returns_task.upstream_task_ids
+    # Only the gate: a partial ingest must not block the returns of the tickers it did save.
+    assert dag.get_task("calculate_returns").upstream_task_ids == {"tickers_to_rebuild"}
+    assert dag.get_task("tickers_to_rebuild").upstream_task_ids == {
+        "ingest_market_data",
+        "requested_tickers",
+    }
+
+
+def test_a_partial_ingest_still_fails_the_run(dagbag):
+    dag = dagbag.dags["daily_pipeline"]
+
+    assert "end" in dag.get_task("check_market_data_run").downstream_task_ids
+
+
+def test_a_skipped_rebuild_does_not_skip_the_end_of_the_run(dagbag):
+    dag = dagbag.dags["daily_pipeline"]
+
+    assert dag.get_task("end").trigger_rule == "none_failed"
+
+
+def _tickers_to_rebuild(dagbag, result, tickers):
+    task = dagbag.dags["daily_pipeline"].get_task("tickers_to_rebuild")
+    return task.python_callable(result, tickers)
+
+
+@pytest.mark.parametrize("status", ["ok", "partial"])
+@pytest.mark.parametrize("tickers", [[], ["AAPL", "0700.HK"]])
+def test_saved_prices_unlock_the_rebuild_for_the_requested_tickers(dagbag, status, tickers):
+    result = {"status": status, "rows_saved": 12}
+
+    assert _tickers_to_rebuild(dagbag, result, tickers) == tickers
+
+
+@pytest.mark.parametrize("status", ["ok", "partial", "nothing_to_do"])
+@pytest.mark.parametrize("tickers", [[], ["AAPL"]])
+def test_no_saved_prices_skips_the_rebuild(dagbag, status, tickers):
+    from airflow.sdk.exceptions import AirflowSkipException
+
+    with pytest.raises(AirflowSkipException):
+        _tickers_to_rebuild(dagbag, {"status": status, "rows_saved": 0}, tickers)
 
 
 def test_fx_rates_has_no_dependency_on_market_data_or_regimes(dagbag):
