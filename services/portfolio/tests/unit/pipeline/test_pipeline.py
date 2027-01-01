@@ -990,6 +990,31 @@ def test_import_cashflow_propagates_a_broker_file_error_without_committing(
     assert conn.commits == commits_before
 
 
+def test_import_cashflow_saves_nothing_when_one_parsed_row_is_invalid(repos, conn, monkeypatch):
+    _, transactions_repo, _ = repos
+    good = _cashflow_txn_factory()
+    bad = _cashflow_txn_factory(broker_transaction_ref="cashflow-2", eur_amount=Decimal("NaN"))
+    parser = FakeCashflowParser(
+        "acme", make_transactions=lambda account_id: good(account_id) + bad(account_id)
+    )
+    monkeypatch.setattr(pipeline, "CASHFLOW_PARSERS", {"acme": parser})
+    user_id = uuid.uuid4()
+    pipeline.add_account(conn, user_id=user_id, broker="acme", account_label="m")
+    commits_before = conn.commits
+
+    with pytest.raises(InvalidTransaction, match="eur_amount"):
+        pipeline.import_cashflow(
+            conn,
+            user_id=user_id,
+            account_label="m",
+            file_path=Path("f.csv"),
+            datastore_client=FakeDataStoreClient(),
+        )
+
+    assert transactions_repo.saved == []
+    assert conn.commits == commits_before
+
+
 # --- shared with test_pipeline_rebuilds.py, which keeps its own copies ---
 
 
