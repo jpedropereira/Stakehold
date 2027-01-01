@@ -29,6 +29,8 @@ from data_store.config_loader import (
     load_ticker_resolution,
     load_tracked_tickers,
 )
+from data_store.graph.connection import open_graph_driver
+from data_store.graph.schema import apply_graph_schema, load_graph_schema
 from data_store.pipeline import (
     backfill_fx_rates,
     backfill_market_data,
@@ -68,6 +70,8 @@ from shared.logging_config import configure_logging
 logger = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).parent / "db" / "schema.sql"
+# Beside the ontology it maps, and read where it stands: both images copy the service directory.
+GRAPH_MAPPING_PATH = Path(__file__).resolve().parents[2] / "ontology" / "neo4j" / "mapping.yaml"
 
 # How far back the daily ingests reach for a ticker or currency pair that fell behind their
 # rolling window, e.g. after the DAG didn't run for a while (see pipeline._fetch_windows). A
@@ -87,6 +91,23 @@ def run_db_init() -> dict[str, int | str]:
         conn.close()
     logger.info("db init: schema applied.")
     return build_run_result(units_total=1, rows_saved=0, failed=0)
+
+
+def run_graph_init() -> dict[str, int | str]:
+    """Apply the approved Neo4j constraints and indexes. Idempotent, and raises rather than
+    report success over a graph whose schema differs (see graph.schema). Separate from
+    `run_db_init`, so that Postgres can be set up while Neo4j is down."""
+    configure_logging()
+    settings = load_settings()
+    schema = load_graph_schema(GRAPH_MAPPING_PATH)
+    logger.info("graph init: checking %d constraints and indexes.", len(schema))
+    with open_graph_driver(settings) as driver:
+        created = apply_graph_schema(driver, settings.graph_database, schema)
+    if created:
+        logger.info("graph init: created %d of %d, all verified.", created, len(schema))
+    else:
+        logger.info("graph init: all %d already exist and match; nothing to do.", len(schema))
+    return build_run_result(units_total=created, rows_saved=0, failed=0, created=created)
 
 
 def run_sync_tracked_tickers() -> dict[str, int | str]:
