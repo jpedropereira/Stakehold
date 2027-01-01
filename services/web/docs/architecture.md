@@ -468,7 +468,11 @@ model.
 The same page reads Pedro's model preference and the available models with the settings read
 token. `POST /settings/pedro/model` validates CSRF and requests a `model_preference:write` token
 to save or reset the choice through `PUT /pedro/model-preference`. Each setting has its own
-form and feedback. The page shows standard input and output rates from agent's catalogue, and
+form and feedback. The “Use default” label comes from agent's `default_model_id`, including
+after a consent save reloads the page. It shows GPT-6 Luna with current cloud consent and
+OpenAI configured, otherwise Haiku 5.5. Reset sends a null preference so later consent or
+deployment changes can change the default. Choosing Haiku explicitly pins it.
+The page shows standard input and output rates from agent's catalogue, and
 a user can choose a model while AI processing is off. A lost save response is confirmed by
 reading the preference back when possible. PD-43 adds the three OpenAI model labels and shows
 only options agent reports. A saved unavailable choice remains visible as an explanation with a

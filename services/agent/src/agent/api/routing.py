@@ -7,14 +7,31 @@ eligible model otherwise. The caller reports an empty result as a typed refusal.
 
 from collections.abc import Sequence
 
-from agent.consent.domain import Policy
+from agent.consent.domain import OPENAI_CONSENT_TEXT_VERSION, ConsentChange, Policy
 from agent.models.catalogue import Catalogue, CatalogueEntry, Residency
+
+_LUNA = "openai:gpt-6-luna"
 
 _PERMITTED: dict[Policy, frozenset[Residency]] = {
     Policy.OFF: frozenset(),
     Policy.LOCAL_ONLY: frozenset({Residency.LOCAL}),
     Policy.CLOUD_ALLOWED: frozenset({Residency.LOCAL, Residency.CLOUD}),
 }
+
+
+def pedro_default(
+    models: Sequence[str], consent: ConsentChange | None, unavailable: frozenset[str]
+) -> str:
+    """Choose the default candidate from Pedro's options. Residency still gates each turn."""
+    if (
+        consent is not None
+        and consent.policy is Policy.CLOUD_ALLOWED
+        and consent.text_version == OPENAI_CONSENT_TEXT_VERSION
+        and _LUNA in models
+        and _LUNA not in unavailable
+    ):
+        return _LUNA
+    return models[0]
 
 
 def select_model(

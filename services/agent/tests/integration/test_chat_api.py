@@ -1010,6 +1010,25 @@ def openai_enabled():
 _OPENAI_MODELS = ("openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol")
 
 
+async def test_implicit_model_tracks_consent_on_each_turn(
+    client, headers, write_headers, models, openai_enabled
+):
+    conversation_id = await new_conversation(client, headers)
+    luna = _OPENAI_MODELS[0]
+    for version, expected in (("consent-v1", _HAIKU), ("consent-v2", luna), ("consent-v1", _HAIKU)):
+        await client.put(
+            "/consent",
+            headers=write_headers,
+            json={"policy": "cloud_allowed", "text_version": version},
+        )
+        state = (await client.get(_PREFERENCE_PATH, headers=headers)).json()
+        assert state["preferred_model_id"] is None
+        assert state["default_model_id"] == expected
+        models.run(answer("Pedro answered."))
+        assert events(await send(client, headers, conversation_id))[0][1]["model"] == expected
+    assert models.built == [_HAIKU, luna, _HAIKU]
+
+
 async def test_openai_choices_require_new_consent_and_route_next_turn(
     client, headers, model_write_headers, write_headers, allowed, models, openai_enabled, pg_connect
 ):
@@ -1034,18 +1053,22 @@ async def test_openai_choices_require_new_consent_and_route_next_turn(
         headers=write_headers,
         json={"policy": "cloud_allowed", "text_version": "consent-v2"},
     )
-    for choice in (*_OPENAI_MODELS, _SONNET, None):
-        assert (
-            await client.put(
-                _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": choice}
-            )
-        ).status_code == 200
+    luna = _OPENAI_MODELS[0]
+    state = (await client.get(_PREFERENCE_PATH, headers=headers)).json()
+    assert state["default_model_id"] == luna
+    for choice in (*_OPENAI_MODELS, _SONNET, _HAIKU, None):
+        response = await client.put(
+            _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": choice}
+        )
+        assert response.status_code == 200
+        assert response.json()["default_model_id"] == luna
+        assert response.json()["preferred_model_id"] == choice
         models.run(answer("Pedro answered."))
         streamed = events(await send(client, headers, conversation_id))
-        assert streamed[0][1]["model"] == (choice or _HAIKU)
+        assert streamed[0][1]["model"] == (choice or luna)
         assert streamed[-1][0] == "run_completed"
-        assert run_row(pg_connect, streamed[0][1]["run_id"])[2] == (choice or _HAIKU)
-    assert models.built == [*_OPENAI_MODELS, _SONNET, _HAIKU]
+        assert run_row(pg_connect, streamed[0][1]["run_id"])[2] == (choice or luna)
+    assert models.built == [*_OPENAI_MODELS, _SONNET, _HAIKU, luna]
     await client.put(
         _PREFERENCE_PATH, headers=model_write_headers, json={"model_id": _OPENAI_MODELS[0]}
     )
@@ -1054,7 +1077,7 @@ async def test_openai_choices_require_new_consent_and_route_next_turn(
             "/consent", headers=write_headers, json={"policy": policy, "text_version": "consent-v2"}
         )
         assert events(await send(client, headers, conversation_id))[0][0] == outcome
-        assert models.built == [*_OPENAI_MODELS, _SONNET, _HAIKU]
+        assert models.built == [*_OPENAI_MODELS, _SONNET, _HAIKU, luna]
 
 
 @pytest.mark.parametrize(

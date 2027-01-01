@@ -70,6 +70,7 @@ class FakeAgentClient:
         self.saved: list[tuple] = []
         self.preferred_model_id = None
         self.model_saved: list[tuple] = []
+        self.default_model_id = HAIKU
         self.model_options = MODEL_OPTIONS
         self.model_read_error = None
         self.model_write_error = None
@@ -103,7 +104,9 @@ class FakeAgentClient:
     async def get_model_preference(self, *, token):
         if self.model_read_error:
             raise self.model_read_error
-        return ModelPreferenceState(self.preferred_model_id, HAIKU, self.model_options)
+        return ModelPreferenceState(
+            self.preferred_model_id, self.default_model_id, self.model_options
+        )
 
     async def set_model_preference(self, *, token, model_id):
         self.model_saved.append((token, model_id))
@@ -112,7 +115,7 @@ class FakeAgentClient:
         self.preferred_model_id = model_id
         if self.model_write_error:
             raise self.model_write_error
-        return ModelPreferenceState(model_id, HAIKU, self.model_options)
+        return ModelPreferenceState(model_id, self.default_model_id, self.model_options)
 
 
 def _settings(**overrides) -> Settings:
@@ -581,6 +584,22 @@ def test_language_save_recovers_a_lost_response(client, fake_agent):
     )
     assert response.status_code == 303
     assert fake_agent.language == "pt"
+
+
+def test_luna_default_is_distinct_from_an_explicit_haiku_choice(client, fake_agent):
+    luna = "openai:gpt-6-luna"
+    fake_agent.model_options += (ModelOption(luna, Decimal("0.10"), Decimal("0.50")),)
+    fake_agent.state = ConsentState(
+        "cloud_allowed", "consent-v2", datetime(2026, 12, 1, tzinfo=UTC)
+    )
+    fake_agent.default_model_id = luna
+    assert _save_model(client, HAIKU).status_code == 303
+    html = client.get("/settings/pedro").text
+    assert "Use default (GPT-6 Luna)" in _text(html)
+    assert f'value="{HAIKU}" checked' in html
+    assert _save_model(client, "default").status_code == 303
+    assert fake_agent.model_saved[-1] == (WRITE_TOKEN, None)
+    assert 'value="default" checked' in client.get("/settings/pedro").text
 
 
 def test_openai_models_are_named_and_legacy_consent_is_explained(client, fake_agent):

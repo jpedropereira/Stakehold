@@ -27,7 +27,7 @@ from uuid import UUID
 
 import anyio
 from agent.api.deps import Caller
-from agent.api.routing import select_model
+from agent.api.routing import pedro_default, select_model
 from agent.api.sse import encode
 from agent.consent.domain import OPENAI_CONSENT_TEXT_VERSION, Policy
 from agent.consent.service import ConsentService
@@ -105,6 +105,8 @@ async def prepare(
     preferred = None
     if spec.name == "pedro" and policy is not Policy.OFF:
         preferred = await chat.model_preferences.current(user_id)
+        if preferred is None and spec.model_policy.models:
+            preferred = pedro_default(spec.model_policy.models, consent, chat.unavailable_models)
     entry = select_model(
         spec.model_policy.models, chat.catalogue, policy, preferred_model_id=preferred
     )

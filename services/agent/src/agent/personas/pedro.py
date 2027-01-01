@@ -27,7 +27,7 @@ def pedro_spec() -> AgentSpec:
         offered_tools=("get_performance", "get_risk", "get_concentration", "get_backtest"),
         # PD-4's defaults, to be tuned against the first eval baseline (PD-17).
         loop_policy=LoopPolicy(),
-        # Haiku remains the default. A user's saved choice can select another permitted model.
+        # Haiku leads for evals and fallback. The API resolves the user's cloud default.
         model_policy=ModelPolicy(
             models=(
                 "anthropic:claude-haiku-5-5",

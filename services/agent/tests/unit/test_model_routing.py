@@ -2,15 +2,18 @@
 model routing")."""
 
 import copy
+from datetime import UTC, datetime
+from uuid import UUID
 
 import pytest
 import yaml
-from agent.api.routing import select_model
-from agent.consent.domain import Policy
+from agent.api.routing import pedro_default, select_model
+from agent.consent.domain import ConsentChange, Policy
 from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, UnknownModel, parse_catalogue
 
 SONNET = "anthropic:claude-sonnet-5-5"
 HAIKU = "anthropic:claude-haiku-5-5"
+LUNA = "openai:gpt-6-luna"
 LOCAL = "local:test-model"
 
 
@@ -88,3 +91,25 @@ def test_preference_outside_the_policy_falls_back_to_first_permitted(catalogue, 
 def test_preference_cannot_override_consent(catalogue, policy, expected):
     entry = select_model((SONNET, LOCAL), catalogue, policy, preferred_model_id=SONNET)
     assert (entry.id if entry else None) == expected
+
+
+@pytest.mark.parametrize(
+    ("policy", "version", "unavailable", "expected"),
+    [
+        (None, None, (), HAIKU),
+        (Policy.OFF, "consent-v2", (), HAIKU),
+        (Policy.LOCAL_ONLY, "consent-v2", (), HAIKU),
+        (Policy.CLOUD_ALLOWED, "consent-v1", (), HAIKU),
+        (Policy.CLOUD_ALLOWED, "unknown", (), HAIKU),
+        (Policy.CLOUD_ALLOWED, "consent-v2", (LUNA,), HAIKU),
+        (Policy.CLOUD_ALLOWED, "consent-v2", (), LUNA),
+    ],
+)
+def test_pedro_default_requires_current_cloud_consent_and_available_luna(
+    policy, version, unavailable, expected
+):
+    consent = None
+    if policy is not None:
+        consent = ConsentChange(1, UUID(int=1), policy, version, datetime(2026, 1, 1, tzinfo=UTC))
+    assert pedro_default((HAIKU, LUNA), consent, frozenset(unavailable)) == expected
+    assert pedro_default((HAIKU, SONNET), consent, frozenset()) == HAIKU
