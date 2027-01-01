@@ -154,8 +154,8 @@ uv run detect-secrets audit .secrets.baseline
 ## Architecture
 
 `services/data-store/docs/architecture.md` covers that service's own layering, module
-boundaries, extension points and deployment topology — read it before changing anything
-structural there. What follows is workspace-level only.
+boundaries and extension points, and `docs/deployment.md` beside it the deployment topology. Read
+them before changing anything structural there. What follows is workspace-level only.
 
 - **uv workspace, not independent projects**: root `pyproject.toml` sets `package = false` and
   `[tool.uv.workspace] members = ["services/*"]`; every workspace package is listed as a dependency

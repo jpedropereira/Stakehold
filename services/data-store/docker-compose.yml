@@ -52,7 +52,7 @@ services:
     # log_disconnections cover sessions that end without ever running a logged statement.
     # log_parameter_max_length=0 keeps the statement template in the log but drops bind-parameter
     # values, which would otherwise write ingested OHLCV/dividend data to the log in cleartext as
-    # a DETAIL line. See docs/architecture.md.
+    # a DETAIL line. See docs/deployment.md.
     command:
       - "postgres"
       - "-c"
