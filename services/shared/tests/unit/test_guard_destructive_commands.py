@@ -344,3 +344,54 @@ def test_psql_file_inside_any_shell_c_body_is_read(run_hook, tmp_path, shell):
     sql = tmp_path / "reset.sql"
     sql.write_text("TRUNCATE prices;")
     assert run_hook(f"{shell} -c 'psql -f {sql}'")["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "psql -d db 2>&1 -f {sql}",
+        "psql &>out.log -f {sql}",
+        "psql >|out.log -f {sql}",
+        "(psql -q -f {sql} )",
+        "echo $(psql -f {sql} )",
+        "echo `psql -f {sql} `",
+        "psql -p $(cat port | head -1) -f {sql}",
+        "psql -h `cat h || echo x` -f {sql}",
+        "bash -e -c 'psql -f {sql}'",
+        "bash -ce 'psql -f {sql}'",
+        "bash -o pipefail -c 'psql -f {sql}'",
+        "eval 'psql -f {sql}'",
+        "su postgres -c 'psql -f {sql}'",
+        "docker compose run --entrypoint=psql db -f {sql}",
+        "docker compose -f compose.yml run --entrypoint=psql db -f {sql}",
+    ],
+)
+def test_psql_file_is_read_in_any_shell_form(run_hook, tmp_path, command):
+    sql = tmp_path / "reset.sql"
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(command.format(sql=sql))["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker-compose -f {compose} exec db psql -c 'SELECT 1'",
+        "docker compose -f {compose} -f {compose} exec db psql -c 'SELECT 1'",
+        "docker compose --file={compose} exec db psql -c 'SELECT 1'",
+        "docker compose -p stack --env-file dev.env -f {compose} exec db psql -c 'SELECT 1'",
+        "docker compose --dry-run -f {compose} exec db psql -c 'SELECT 1'",
+        "docker compose \\\n  -f {compose} \\\n  exec db psql -c 'SELECT 1'",
+        "# it's a check\ndocker compose -f {compose} exec db psql -c 'SELECT 1'",
+    ],
+)
+def test_compose_file_option_forms_are_not_read_as_sql(run_hook, tmp_path, command):
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text("# TRUNCATE is logged\n")
+    assert run_hook(command.format(compose=compose)) is None
+
+
+@pytest.mark.parametrize("command", ["psql -f {sql}", "psql --file={sql}", "psql < {sql}"])
+def test_psql_file_name_containing_dash_f_is_read_whole(run_hook, tmp_path, command):
+    sql = tmp_path / "db-fixtures.sql"
+    sql.write_text("TRUNCATE prices;")
+    assert run_hook(command.format(sql=sql))["permissionDecision"] == "ask"

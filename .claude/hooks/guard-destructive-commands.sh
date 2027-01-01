@@ -38,9 +38,7 @@
 # container), SQL sent through Python/psycopg, `find -delete`, `git checkout -- .` and
 # `git restore .`, `git push --delete`, `gh api -X DELETE`, `ssh host '...'`, and anything reached
 # through a variable, alias, function or script. If jq is missing the hook errors, and Claude Code
-# treats a hook error as non-blocking, so it fails open. If python3 is missing or psql_files.py
-# can't parse the command, every `-f`/`--file` in it is read as SQL: that fails closed, so a
-# compose file's -f can prompt again.
+# treats a hook error as non-blocking, so it fails open.
 #
 # Tests: services/shared/tests/unit/test_guard_destructive_commands.py.
 set -euo pipefail
@@ -142,20 +140,22 @@ runs_sql_client() {
     && grep -qE '(^|[[:space:]])exec([[:space:]]|$)' <<<"$text"
 }
 
-# Split shell commands without executing them. Keep quoted SQL and escaped separators
-# inside their argument, and scan shell -c bodies in their own command scope.
-psql_files() {
-  if python3 -I -S "$(dirname "${BASH_SOURCE[0]}")/psql_files.py" <<<"$text"; then
-    return
-  fi
-  # Ambiguous quoting or missing Python: conservatively check every file option.
-  { grep -oE '(^|[[:space:]])(-f|--file)(=|[[:space:]]*)[^[:space:];&|]+' <<<"$text" || true; } \
-    | sed -E 's#^.*(-f|--file)=?[[:space:]]*##'
+# Prints the command with the `-f FILE` / `--file=FILE` options of `docker compose` itself (the
+# ones before its subcommand) removed: those name compose files, not SQL.
+without_compose_files() {
+  local word='[^[:space:];&|<>()`]+'
+  local separator='(=|[[:space:]]+)'
+  local valued='-p|--project-name|--project-directory|--env-file|--profile|--ansi|--progress|--parallel'
+  local option="[[:space:]]+((${valued})${separator}${word}|--[a-z-]+)"
+  local compose="(docker([[:space:]]+|-)compose(${option})*)"
+  sed -E -e ':again' -e "s#${compose}[[:space:]]+(-f|--file)${separator}${word}#\1#" -e 'tagain' \
+    <<<"$text"
 }
 
-# The SQL to check: the command text, plus any file it names that can be read here (a psql
-# `-f FILE` / `--file=FILE`, or any `< FILE`), all on one line so a DELETE's WHERE on the next
-# line still counts.
+# The SQL to check: the command text, plus any `-f FILE`, `--file=FILE` or `< FILE` it names that
+# can be read here, all on one line so a DELETE's WHERE on the next line still counts. Every
+# `-f` counts except docker compose's own: working out which belong to psql would mean parsing
+# the shell, and each form the parser missed would run unchecked.
 sql_text() {
   local path
   printf '%s ' "$text"
@@ -166,9 +166,13 @@ sql_text() {
     [[ -f "$path" && -r "$path" ]] && head -c 1000000 "$path"
     printf ' '
   done < <(
-    psql_files
+    # Each sed strips only the option at the start of the match, so a name such as
+    # db-fixtures.sql isn't cut at its own "-f".
+    { grep -oE '(^|[[:space:]])(-f|--file)(=|[[:space:]]*)[^[:space:];&|]+' \
+      <<<"$(without_compose_files)" || true; } \
+      | sed -E 's#^[[:space:]]*(-f|--file)(=|[[:space:]]*)##'
     { grep -oE '(^|[^<])<[[:space:]]*[^[:space:]<;&|]+' <<<"$text" || true; } \
-      | sed -E 's#^.*(-f|--file|<)(=|[[:space:]]*)##'
+      | sed -E 's#^[^<]?<[[:space:]]*##'
   )
 }
 
