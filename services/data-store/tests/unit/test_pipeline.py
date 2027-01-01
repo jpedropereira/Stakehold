@@ -838,6 +838,8 @@ def test_ingest_result_distinguishes_nothing_to_do_from_a_failed_run(monkeypatch
 # it actually traded at). The daily ingest only re-fetches a rolling window, so without an
 # explicit refresh the rows outside that window keep the old scale and the series ends up on two
 # scales at once -- a ~4x cliff that reads as a several-hundred-percent one-day return.
+#
+# So a ticker with a new split is written only as a whole restated history, or not at all.
 
 
 class SplitAwareMarketDataSource:
@@ -867,7 +869,27 @@ class SplitAwareMarketDataSource:
         )
 
 
-def _run_ingest_with_splits(monkeypatch, source, tracked, *, floors, save=None, start=None):
+class RefreshOnlyFailure(SplitAwareMarketDataSource):
+    """The window fetch works, the full-history one doesn't: what rate limiting looks like."""
+
+    def fetch(self, tickers, start_date, end_date):
+        if start_date < date(2026, 1, 1):
+            self.fetch_calls.append((sorted(tickers), start_date, end_date))
+            raise RuntimeError("rate limited")
+        return super().fetch(tickers, start_date, end_date)
+
+
+def _run_ingest_with_splits(
+    monkeypatch,
+    source,
+    tracked,
+    *,
+    floors,
+    save=None,
+    start=None,
+    stored_splits=None,
+    stored_dates=None,
+):
     save_calls = []
 
     def fake_save(conn_arg, source_name, asset_type, df):
@@ -879,6 +901,10 @@ def _run_ingest_with_splits(monkeypatch, source, tracked, *, floors, save=None, 
     monkeypatch.setitem(pipeline.MARKET_DATA_SOURCES, "yfinance", lambda: source)
     monkeypatch.setattr(pipeline, "save_raw_market_data", fake_save)
     monkeypatch.setattr(pipeline, "get_earliest_dates", lambda c, s, t: floors)
+    monkeypatch.setattr(pipeline, "get_split_dates", lambda c, s, t: stored_splits or {})
+    monkeypatch.setattr(
+        pipeline, "get_close_dates", lambda c, s, t: (stored_dates or {}).get(t, set())
+    )
     monkeypatch.setattr("data_store.pipeline.time.sleep", lambda s: None)
 
     result = pipeline.ingest_market_data(
@@ -975,10 +1001,7 @@ def test_ingest_saves_the_refreshed_history_under_the_same_source_and_asset_type
         monkeypatch, source, tracked, floors={"BTC-USD": date(2015, 1, 1)}
     )
 
-    assert save_calls == [
-        ("yfinance", "crypto", ["BTC-USD"]),
-        ("yfinance", "crypto", ["BTC-USD"]),
-    ]
+    assert save_calls == [("yfinance", "crypto", ["BTC-USD"])]
 
 
 def test_ingest_counts_refreshed_rows_in_the_runs_total(monkeypatch):
@@ -989,8 +1012,8 @@ def test_ingest_counts_refreshed_rows_in_the_runs_total(monkeypatch):
         monkeypatch, source, tracked, floors={"AAPL": date(1980, 12, 12)}
     )
 
-    # One row from the daily window plus one from the refresh.
-    assert result["rows_saved"] == 2
+    # The refresh's row only: the daily window is part of the restated history, not saved apart.
+    assert result["rows_saved"] == 1
     assert result["splits_refreshed"] == 1
     assert result["splits_refresh_failed"] == 0
 
@@ -1012,6 +1035,8 @@ def test_ingest_sleeps_between_split_refresh_fetches(monkeypatch):
         "get_earliest_dates",
         lambda c, s, t: {"AAPL": date(1980, 12, 12), "NVDA": date(1999, 1, 22)},
     )
+    monkeypatch.setattr(pipeline, "get_split_dates", lambda c, s, t: {})
+    monkeypatch.setattr(pipeline, "get_close_dates", lambda c, s, t: set())
     monkeypatch.setattr("data_store.pipeline.time.sleep", lambda s: sleeps.append(s))
 
     pipeline.ingest_market_data(object(), [], tracked, {}, date(2026, 1, 1), date(2026, 1, 8))
@@ -1022,65 +1047,167 @@ def test_ingest_sleeps_between_split_refresh_fetches(monkeypatch):
     ]
 
 
-def test_a_failed_split_refresh_keeps_the_runs_saved_rows_and_stays_non_fatal(monkeypatch):
-    # The day's own rows are already committed and correct; losing them because a repair fetch
-    # failed would turn a good run into a bad one.
-    source = SplitAwareMarketDataSource(splits_on={"AAPL": 4.0}, fail_tickers={"AAPL"})
-    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
-
-    # The first (group) fetch must succeed and only the refresh fetch fail, so the source fails
-    # on a single-ticker fetch only.
-    class RefreshOnlyFailure(SplitAwareMarketDataSource):
-        def fetch(self, tickers, start_date, end_date):
-            if len(tickers) == 1 and start_date < date(2026, 1, 1):
-                self.fetch_calls.append((sorted(tickers), start_date, end_date))
-                raise RuntimeError("rate limited")
-            return super().fetch(tickers, start_date, end_date)
-
+def test_a_failed_split_refresh_saves_the_healthy_tickers_and_nothing_for_the_split_one(
+    monkeypatch,
+):
+    # Saving the split ticker's window without its history would leave it on two scales, which any
+    # later returns rebuild would publish.
     source = RefreshOnlyFailure(splits_on={"AAPL": 4.0})
+    tracked = [
+        make_tracked_ticker(ticker="AAPL", asset_type="equity"),
+        make_tracked_ticker(ticker="MSFT", asset_type="equity"),
+    ]
 
     result, save_calls = _run_ingest_with_splits(
         monkeypatch, source, tracked, floors={"AAPL": date(1980, 12, 12)}
     )
 
+    assert save_calls == [("yfinance", "equity", ["MSFT"])]
     assert result["rows_saved"] == 1
-    assert save_calls == [("yfinance", "equity", ["AAPL"])]
+    assert result["splits_refreshed"] == 0
     assert result["splits_refresh_failed"] == 1
     assert result["status"] == "partial"
 
 
-def test_a_failed_split_refresh_warns_that_stored_history_is_now_inconsistent(monkeypatch, caplog):
-    # This warning is the only signal that a ticker is sitting on two price scales, and the
-    # trigger disappears once the split day leaves the rolling window -- so it has to name the
-    # ticker and say plainly what is wrong, not read as a routine skip.
-    caplog.set_level(logging.WARNING)
-
-    class RefreshOnlyFailure(SplitAwareMarketDataSource):
-        def fetch(self, tickers, start_date, end_date):
-            if len(tickers) == 1 and start_date < date(2026, 1, 1):
-                self.fetch_calls.append((sorted(tickers), start_date, end_date))
-                raise RuntimeError("rate limited")
-            return super().fetch(tickers, start_date, end_date)
-
+def test_a_run_whose_only_ticker_is_withheld_reports_partial_with_zero_rows(monkeypatch):
     source = RefreshOnlyFailure(splits_on={"AAPL": 4.0})
     tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
 
-    _run_ingest_with_splits(monkeypatch, source, tracked, floors={"AAPL": date(1980, 12, 12)})
+    result, save_calls = _run_ingest_with_splits(
+        monkeypatch, source, tracked, floors={"AAPL": date(1980, 12, 12)}
+    )
+
+    assert save_calls == []
+    assert result["rows_saved"] == 0
+    assert result["status"] == "partial"
+
+
+def test_a_split_that_is_already_stored_is_not_refetched(monkeypatch):
+    # The split day stays in the rolling window for a week. Restating the history again on each of
+    # those runs costs a whole-history request, and a rate-limited one would withhold a good ticker.
+    source = RefreshOnlyFailure(splits_on={"AAPL": 4.0})
+    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
+
+    result, save_calls = _run_ingest_with_splits(
+        monkeypatch,
+        source,
+        tracked,
+        floors={"AAPL": date(1980, 12, 12)},
+        stored_splits={"AAPL": {date(2026, 1, 1)}},
+    )
+
+    assert len(source.fetch_calls) == 1
+    assert save_calls == [("yfinance", "equity", ["AAPL"])]
+    assert result["status"] == "ok"
+
+
+def test_a_second_split_is_restated_even_when_an_earlier_one_is_stored(monkeypatch):
+    source = SplitAwareMarketDataSource(splits_on={"AAPL": 4.0})
+    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
+
+    result, _ = _run_ingest_with_splits(
+        monkeypatch,
+        source,
+        tracked,
+        floors={"AAPL": date(1980, 12, 12)},
+        stored_splits={"AAPL": {date(2025, 12, 30)}},
+    )
+
+    assert result["splits_refreshed"] == 1
+
+
+def test_a_failed_split_refresh_warns_with_the_ticker_and_how_to_retry_it(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING)
+    source = RefreshOnlyFailure(splits_on={"AAPL": 4.0})
+    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
+
+    _run_ingest_with_splits(
+        monkeypatch,
+        source,
+        tracked,
+        floors={"AAPL": date(1980, 12, 12)},
+        stored_dates={"AAPL": {date(1980, 12, 12), date(2025, 12, 31)}},
+    )
 
     assert "AAPL" in caplog.text
     assert "split" in caplog.text.lower()
-    assert "--force-refresh" in caplog.text
+    assert "2025-12-31" in caplog.text  # the last good date, which is what it keeps serving
+    assert "ingest-market-data --ticker AAPL" in caplog.text
+
+
+def test_a_restated_history_missing_a_stored_date_is_withheld(monkeypatch, caplog):
+    # The missing date's stored row would keep the old scale beside the restated ones.
+    caplog.set_level(logging.WARNING)
+    source = SplitAwareMarketDataSource(splits_on={"AAPL": 4.0})
+    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
+
+    result, save_calls = _run_ingest_with_splits(
+        monkeypatch,
+        source,
+        tracked,
+        floors={"AAPL": date(1980, 12, 12)},
+        stored_dates={"AAPL": {date(1980, 12, 12), date(2005, 7, 28)}},
+    )
+
+    assert save_calls == []
+    assert result["splits_refresh_failed"] == 1
+    assert result["status"] == "partial"
+    assert "2005-07-28" in caplog.text
+    # A forced backfill only upserts, so it would save exactly the mixed history withheld here.
+    assert "do not run backfill-market-data --force-refresh" in caplog.text
+
+
+class UnstorableRowSource(SplitAwareMarketDataSource):
+    """The restated history has every date, but one adj_close is too large for its column."""
+
+    def fetch(self, tickers, start_date, end_date):
+        data = super().fetch(tickers, start_date, end_date)
+        data["adj_close"] = 1e15 if start_date < date(2026, 1, 1) else 25.0
+        return data
+
+
+def test_a_restated_row_that_cannot_be_stored_withholds_the_ticker(monkeypatch, caplog):
+    # The save drops such a row and commits the rest, so the stored one would keep the old scale.
+    caplog.set_level(logging.WARNING)
+    source = UnstorableRowSource(splits_on={"AAPL": 4.0})
+    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
+
+    result, save_calls = _run_ingest_with_splits(
+        monkeypatch,
+        source,
+        tracked,
+        floors={"AAPL": date(1980, 12, 12)},
+        stored_dates={"AAPL": {date(1980, 12, 12)}},
+    )
+
+    assert save_calls == []
+    assert result["splits_refresh_failed"] == 1
+    assert "1980-12-12" in caplog.text
+
+
+def test_a_restated_row_that_was_never_stored_does_not_withhold_the_ticker(monkeypatch):
+    # Nothing on the old scale is left behind, and the provider may never fix a garbage value.
+    source = UnstorableRowSource(splits_on={"AAPL": 4.0})
+    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
+
+    result, _ = _run_ingest_with_splits(
+        monkeypatch, source, tracked, floors={"AAPL": date(1980, 12, 12)}
+    )
+
+    assert result["splits_refreshed"] == 1
 
 
 def test_a_split_refresh_that_cannot_be_saved_is_isolated_too(monkeypatch, caplog):
     caplog.set_level(logging.WARNING)
-    source = SplitAwareMarketDataSource(splits_on={"AAPL": 4.0})
-    tracked = [make_tracked_ticker(ticker="AAPL", asset_type="equity")]
-    calls = []
+    source = SplitAwareMarketDataSource(splits_on={"AAPL": 4.0, "NVDA": 10.0})
+    tracked = [
+        make_tracked_ticker(ticker="AAPL", asset_type="equity"),
+        make_tracked_ticker(ticker="MSFT", asset_type="equity"),
+        make_tracked_ticker(ticker="NVDA", asset_type="equity"),
+    ]
 
-    def exploding_second_save(df):
-        calls.append(df)
-        if len(calls) > 1:
+    def save(df):
+        if "AAPL" in set(df["ticker"]):
             raise RuntimeError("numeric field overflow")
         return len(df)
 
@@ -1088,11 +1215,12 @@ def test_a_split_refresh_that_cannot_be_saved_is_isolated_too(monkeypatch, caplo
         monkeypatch,
         source,
         tracked,
-        floors={"AAPL": date(1980, 12, 12)},
-        save=exploding_second_save,
+        floors={"AAPL": date(1980, 12, 12), "NVDA": date(1999, 1, 22)},
+        save=save,
     )
 
-    assert result["rows_saved"] == 1
+    assert result["rows_saved"] == 2
+    assert result["splits_refreshed"] == 1
     assert result["splits_refresh_failed"] == 1
     assert "AAPL" in caplog.text
 

@@ -75,6 +75,14 @@ side, so a dataclass or `date` would fail to unpickle. Each DAG's final `check_r
 that value and fails the run on a partial failure, or on an "ok" run that saved nothing — the
 alert that was structurally impossible when a task could only report a shell's exit code.
 
+**In `daily_pipeline`, reporting a failure and blocking on it are separate (IQ-6).**
+`check_market_data_run` fails the run for a partial ingest but doesn't gate `calculate_returns`.
+That gate is `tickers_to_rebuild`, which asks only whether the ingest saved any rows. When the
+check was the gate, one ticker's failed split restatement left every ticker's returns stale. The
+gate skips the rebuild when nothing was saved, so an empty failed ingest can't start a full one,
+and `end` uses `none_failed` so a legitimate no-op stays green. An ingest task that crashes or
+times out still blocks the rebuild; the next run that saves prices picks up whatever it committed.
+
 A side effect worth noting: with no shell in the path, the `shlex.quote` escaping the old
 `BashOperator` needed for `--ticker` values is gone entirely, along with the injection surface it
 guarded.

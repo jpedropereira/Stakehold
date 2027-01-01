@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 
 from airflow.sdk import get_current_context, task
-from airflow.sdk.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 
 # The interpreter that has this project's dependencies. Set in docker-compose.yml; the default
 # matches where Dockerfile.airflow puts the venv.
@@ -95,6 +95,24 @@ def check_run(result: dict, *, expect_rows: bool = True) -> dict:
 
     print(f"run complete: {result}")
     return result
+
+
+@task
+def tickers_to_rebuild(result: dict, tickers: list[str]) -> list[str]:
+    """Let a returns rebuild run if the market data ingest saved anything, for the same requested
+    tickers (empty means everything, as in `requested_tickers`).
+
+    Separate from `check_run`, which asks whether the ingest went *well*. A partial one still
+    saved good prices for most tickers, and an ingest never stores a history that is unsafe to
+    calculate from, so those must not wait for the ticker that failed. With nothing saved there is
+    nothing to recalculate, and the rebuild is skipped rather than failed: whether saving nothing
+    was a problem is `check_run`'s call.
+    """
+    if result["status"] == "nothing_to_do" or result["rows_saved"] == 0:
+        raise AirflowSkipException(f"no new prices, so returns are not rebuilt: {result}")
+
+    print(f"rebuilding returns for {tickers or 'every stored ticker'} after: {result}")
+    return tickers
 
 
 @task.external_python(**EXTERNAL_PYTHON_KWARGS)

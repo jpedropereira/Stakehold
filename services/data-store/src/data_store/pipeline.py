@@ -32,8 +32,11 @@ from data_store.macro.repository import (
 )
 from data_store.macro.series import MacroSeriesConfig, build_series_treatments
 from data_store.market_data.repository import (
+    get_close_dates,
     get_earliest_dates,
     get_latest_close_dates,
+    get_split_dates,
+    out_of_range_dates,
     save_raw_market_data,
 )
 from data_store.market_data.yfinance_source import YFinanceMarketDataSource
@@ -259,7 +262,14 @@ def ingest_market_data(
                     )
                     continue
 
-                saved = save_raw_market_data(conn, source.name, asset_type, data)
+                # A ticker with a new split is held back from this save: its window is on the new
+                # scale and its stored history on the old one. See _restate_split_histories.
+                to_restate = _tickers_to_restate(conn, source.name, data, window_start)
+                if to_restate:
+                    data = data[~data["ticker"].isin(to_restate)]
+                saved = (
+                    0 if data.empty else save_raw_market_data(conn, source.name, asset_type, data)
+                )
             except Exception as e:
                 failed += 1
                 logger.warning(
@@ -280,12 +290,10 @@ def ingest_market_data(
             )
             total += saved
 
-            # A split in today's data invalidates everything stored outside this window -- see
-            # _refresh_split_histories. Deliberately outside the try/except above: a repair
-            # failure must not be reported as the group having failed, since the group's own
-            # rows are saved and correct.
-            refresh_rows, refreshed, refresh_failed = _refresh_split_histories(
-                conn, source, asset_type, _tickers_with_splits(data), window_start, end_date
+            # Deliberately outside the try/except above: a restatement failing is one ticker's
+            # failure, not the group's, whose own rows are saved and correct.
+            refresh_rows, refreshed, refresh_failed = _restate_split_histories(
+                conn, source, asset_type, to_restate, end_date
             )
             total += refresh_rows
             splits_refreshed += refreshed
@@ -294,7 +302,7 @@ def ingest_market_data(
     logger.info(
         f"ingest-market-data complete: {total} row(s) across {len(resolved)} ticker(s), "
         f"{failed} group(s) failed, {splits_refreshed} post-split history refresh(es) "
-        f"({splits_refresh_failed} failed)."
+        f"({splits_refresh_failed} failed, prices withheld)."
     )
     return build_run_result(
         units_total=len(resolved),
@@ -395,86 +403,118 @@ def _fetch_windows(
     return sorted(starts.items())
 
 
-def _tickers_with_splits(data) -> list[str]:
-    """Tickers in a just-ingested frame that recorded a split, i.e. whose stored history is now
-    on the wrong scale.
+def _tickers_to_restate(conn, source_name: str, data, window_start: date) -> dict[str, date]:
+    """{ticker: earliest stored date} for each ticker in a just-fetched frame whose stored history
+    is on the wrong scale: it has a split that isn't stored yet, and rows from before the window.
+
+    A split that is already stored came with its restated history, so the days it stays in the
+    rolling window cost nothing more. A ticker with nothing stored below the window is rewritten
+    whole by the window itself.
 
     Tolerates a frame without the column at all rather than requiring it: `stock_splits` is a
     convention of the sources we have, not part of any interface a MarketDataSource must satisfy,
     and a source that doesn't report splits should ingest normally instead of raising here.
     """
     if "stock_splits" not in getattr(data, "columns", ()):
-        return []
+        return {}
     with_splits = data[data["stock_splits"].fillna(0) != 0]
-    return sorted(with_splits["ticker"].unique())
+    if with_splits.empty:
+        return {}
+
+    fetched = {
+        ticker: set(rows["price_date"]) for ticker, rows in with_splits.groupby("ticker", sort=True)
+    }
+    stored = get_split_dates(conn, source_name, list(fetched))
+    floors = get_earliest_dates(conn, source_name, list(fetched))
+    return {
+        ticker: floors[ticker]
+        for ticker, split_dates in fetched.items()
+        if split_dates - stored.get(ticker, set())
+        and floors.get(ticker) is not None
+        and floors[ticker] < window_start
+    }
 
 
-def _refresh_split_histories(
-    conn, source, asset_type: str, tickers: list[str], start_date: date, end_date: date
+class _StoredRowsNotReplaced(ValueError):
+    """The provider's restated history can't replace every row we have stored."""
+
+
+def _restate_split_histories(
+    conn, source, asset_type: str, floors: dict[str, date], end_date: date
 ) -> tuple[int, int, int]:
     """Re-fetch and rewrite the full stored history of each ticker that just split.
 
     Yahoo restates a ticker's *entire* price and dividend history into the post-split scale --
     AAPL's 2020-08-28 close reads 124.8075 against the 499.23 it actually traded at, and its
     2014-05-08 dividend reads 0.1175 against the $3.29 declared. The daily ingest only re-fetches
-    a rolling window, so the rows outside it keep the pre-split scale and the series ends up on
-    two scales at once: a step change at the window boundary that is indistinguishable from a
-    real several-hundred-percent move, and which would silently poison every derived return.
+    a rolling window, so saving that window alone would put the series on two scales at once: a
+    step change at the window boundary that is indistinguishable from a real
+    several-hundred-percent move, and which would silently poison every derived return.
 
-    Returns (rows_saved, refreshed, failed). Failures are isolated and never fatal -- the day's
-    own rows are already committed and correct, and losing them because a repair fetch failed
-    would turn a good run into a bad one.
+    So a ticker's new rows are saved only as part of its whole restated history, in one
+    transaction. If that fails, nothing is saved for it and its last good series stays, which
+    makes raw_market_data safe to calculate returns from at any time. Its last stored close then
+    stays before the split, so the catch-up (_fetch_windows) keeps the split in the fetch window
+    and every later run retries.
 
-    Sharp edge, deliberately not solved with a durable work queue: the retry only happens while
-    the split day stays inside the rolling ingest window. Once it ages out, nothing re-triggers
-    this and the ticker is left on two scales with no further warning -- which is why the failure
-    below is a warning naming `--force-refresh`, not a routine skip.
+    Returns (rows_saved, refreshed, failed). Failures are isolated per ticker and never fatal.
     """
-    if not tickers:
-        return 0, 0, 0
-
-    floors = get_earliest_dates(conn, source.name, tickers)
     rows = refreshed = failed = 0
-    for ticker in tickers:
-        floor = floors.get(ticker)
-        if floor is None or floor >= start_date:
-            # Nothing stored below the window we just re-fetched, so nothing is left on the old
-            # scale. Skipping keeps a newly-followed ticker from costing a whole-history request.
-            continue
-
+    for ticker, floor in floors.items():
         logger.info(
             "ingest-market-data: %s split -- restating its stored history from %s.",
             ticker,
             floor,
         )
+        last_good: date | str = "unknown"
         try:
+            stored_dates = get_close_dates(conn, source.name, ticker)
+            last_good = max(stored_dates, default=floor)
             data = source.fetch([ticker], floor, end_date)
             if data.empty:
                 raise ValueError("source returned no rows for the full history")
+            missing = sorted(stored_dates - (set(data["price_date"]) - out_of_range_dates(data)))
+            if missing:
+                raise _StoredRowsNotReplaced(
+                    f"the restated history has no usable row for {len(missing)} stored date(s): "
+                    + ", ".join(str(day) for day in missing[:10])
+                    + (", ..." if len(missing) > 10 else "")
+                )
             saved = save_raw_market_data(conn, source.name, asset_type, data)
+        except _StoredRowsNotReplaced as e:
+            failed += 1
+            logger.warning(
+                "ingest-market-data: %s split but its stored history could NOT be restated: %s. "
+                "Those rows would keep the pre-split scale, so nothing was saved and %s stays at "
+                "its last good prices (%s). Retrying won't help until the provider returns usable "
+                "rows for those dates or the stored rows are resolved by hand; do not run "
+                "backfill-market-data --force-refresh for it, which would save the mixed history.",
+                ticker,
+                e,
+                ticker,
+                last_good,
+            )
         except Exception as e:
             failed += 1
             logger.warning(
                 "ingest-market-data: %s split but its stored history could NOT be restated "
-                "(%s). Rows before %s are still on the pre-split scale, so this ticker's "
-                "history is inconsistent and any return derived from it will be wrong. This "
-                "retries only while the split day stays in the ingest window -- repair it with "
-                "`data-store backfill-market-data --ticker %s --force-refresh`.",
+                "(%s). Nothing was saved for it, so it stays at its last good prices (%s). The "
+                "next run retries; to retry now, run `data-store ingest-market-data --ticker %s`, "
+                "then `data-store calculate-returns --ticker %s`.",
                 ticker,
                 e,
-                start_date,
+                last_good,
+                ticker,
                 ticker,
                 exc_info=True,
             )
-            time.sleep(SPLIT_REFRESH_DELAY_SECONDS)
-            continue
-
-        rows += saved
-        refreshed += 1
-        logger.info(
-            f"ingest-market-data: {ticker} history restated -> {saved} row(s) "
-            f"({floor} to {end_date})."
-        )
+        else:
+            rows += saved
+            refreshed += 1
+            logger.info(
+                f"ingest-market-data: {ticker} history restated -> {saved} row(s) "
+                f"({floor} to {end_date})."
+            )
         time.sleep(SPLIT_REFRESH_DELAY_SECONDS)
     return rows, refreshed, failed
 
@@ -1028,8 +1068,8 @@ def _backfill_window(
     records:
 
     - `force_refresh`: rewrite the ticker's whole range, never skip. The repair path for a
-      history left on two price scales by a split the daily ingest could not restate (see
-      _refresh_split_histories). The other two modes only ever fetch *below* the earliest stored
+      history already on two price scales (the daily ingest no longer stores one, see
+      _restate_split_histories). The other two modes only ever fetch *below* the earliest stored
       date, so without this there is no supported way to rewrite rows that already exist.
 
     - `earliest_date is None` (the plain rerun): a ticker with any stored row is done. Sound
