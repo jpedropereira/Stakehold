@@ -63,7 +63,8 @@ results").
 
 ### Models
 
-Pedro defaults to Haiku 5.5. Haiku, Sonnet, Opus 5.5, GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol
+Live chat can default to Luna (PD-45). The Phoenix launcher defaults to Haiku 5.5.
+Haiku, Sonnet, Opus 5.5, GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol
 are all in his policy, so the harness
 can measure each through the same command:
 
@@ -73,8 +74,8 @@ uv run --frozen --all-extras agent-evals run --suite smoke --model anthropic:cla
 
 Use the equivalent catalogue IDs for Haiku and Sonnet, or `openai:gpt-6-luna`,
 `openai:gpt-6.1-terra`, and `openai:gpt-6.2-sol`. The calibrated voice judge still uses Anthropic. Models outside Pedro's policy require
-`--off-policy-model`, which the report records. The committed baseline refers to the default
-model, Haiku. To compare another model with the default, keep its reports and use `compare`.
+`--off-policy-model`, which the report records. The committed baselines use Haiku.
+To compare another model with Haiku, keep its reports and use `compare`.
 
 | Model | The four unjudged suites at 3 repeats, estimated |
 |---|---|

@@ -18,9 +18,11 @@ from decimal import Decimal
 
 import anyio
 import pytest
+from agent.models.catalogue import DEFAULT_CATALOGUE_PATH, load_catalogue
 from agent.models.scripted import ScriptedChatModel, answer, tool_step
 from agent.models.types import ToolCall, ToolResultBlock
 from agent.observability.tracing import trace_provider
+from agent.personas.pedro import pedro_spec
 from agent_evals.cli import SUITES_DIR
 from agent_evals.evaluators import load_suite
 from agent_evals.runner import run_suite
@@ -299,9 +301,13 @@ def test_the_smoke_suite_can_export_synthetic_transcripts(spec, free_model_ref, 
     ],
     ids=["replayed-result", "missing-figure", "wrong-grounded-figure", "repeated-tool"],
 )
+@pytest.mark.parametrize("model_id", ["anthropic:claude-haiku-5-5", "openai:gpt-6-luna"])
 def test_risk_followup_grades_the_committed_case(
-    spec, free_model_ref, tmp_path, followup_script, failed_grader
+    model_id, tmp_path, followup_script, failed_grader
 ):
+    # Exercise both production defaults with their own request budgets and a scripted model.
+    spec = pedro_spec()
+    model_ref = load_catalogue(DEFAULT_CATALOGUE_PATH).get(model_id).model_ref
     case = risk_followup_case()
     model = ScriptedChatModel([RISK, VOLATILITY, *followup_script])
     suite = Dataset(name="risk-followup", cases=[case])
@@ -310,7 +316,7 @@ def test_risk_followup_grades_the_committed_case(
             suite,
             spec=spec,
             model_factory=lambda _inputs: model,
-            model_ref=free_model_ref,
+            model_ref=model_ref,
             repeats=1,
             out_dir=tmp_path,
         )

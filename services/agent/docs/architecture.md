@@ -589,7 +589,7 @@ operator makes for them.
 - **Resolved before every run**, in the request path (built, PD-22: `api/routing.py`'s
   `select_model`). The persona's model list is filtered by the policy against each catalogue
   entry's residency class (`off`: none, `local_only`: `local`, `cloud_allowed`: both). Pedro uses
-  the saved preference if it remains eligible, then the first eligible model if it doesn't. A
+  the saved preference if eligible. With no saved choice, the API resolves the default below. A
   persona that lists no model uses the catalogue's default subject to consent. If
   nothing remains, the turn ends with a typed event and no run of the model: `consent_required`
   when the policy is `off` (no choice made counts as `off`), `no_permitted_model` (with the
@@ -604,7 +604,12 @@ operator makes for them.
   the routing already handles; `web` doesn't offer it until there's a local model. The routes
   read and write through `ConsentService` and add no logic of their own.
 - **`api/` resolves model choice.** It combines the persona policy, catalogue, consent and
-  preference. Each persistence service owns its own user-scoped transaction. Pedro's preference
+  preference. Both preference endpoints return the default for the caller even when a saved
+  choice overrides it. With cloud consent under `consent-v2` and Luna available in Pedro's
+  policy on this deployment, that default is GPT-6 Luna. Otherwise Settings shows Haiku 5.5.
+  Reset clears the saved choice so each turn follows changes to consent and availability.
+  The residency filter still excludes both cloud models under `off` and `local_only`.
+  Each persistence service owns its own user-scoped transaction. Pedro's preference
   can be set while consent is off and takes effect on the next eligible turn. A retired or
   consent-ineligible saved model falls back within the permitted list. `OPENAI_API_KEY` controls
   OpenAI availability at startup and the same availability set filters the preference API. A
@@ -658,7 +663,7 @@ and the hash can't come from different files:
 
 - he preloads `get_holdings` and is offered `get_performance` and `get_risk`;
 - he uses the PD-4 loop defaults;
-- he offers Haiku 5.5, Sonnet 5.5, Opus 5.5, GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol in that order. Haiku remains the default.
+- he offers Haiku 5.5, Sonnet 5.5, Opus 5.5, GPT-6 Luna, GPT-6.1 Terra and GPT-6.2 Sol in that order. Haiku stays first for offline evals and fallback routing.
   Sampling uses its existing defaults, with output capped by the catalogue entry.
 
 The driver resolves consent and the saved preference. The spec supplies the ordered model list.
