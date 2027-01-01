@@ -38,6 +38,9 @@ one missing folder stop its Linux sandbox from starting.
 Keep credentials outside any agent environment whose permissions or tool configuration would
 permit indirect access.
 
+These controls suit supervised sessions. Unattended benchmark runs need a stronger boundary: see
+[benchmark execution boundary](benchmark-execution-boundary.md).
+
 ## Maintain the configuration
 
 - Update project guidance in the closest `AGENTS.md` and rule text in the corresponding
