@@ -55,7 +55,9 @@ exposure geography, never legal domicile, so a fund's or issuer's domicile can't
 for economic exposure.
 The [source audit](../ontology/docs/source-audit.md) records measured identity-resolution coverage,
 provider limitations and the first implementation slice. OWL/Turtle and offline SHACL tests
-provide a versioned contract for review before designing the Neo4j persistence model in KG-2.
+provide a versioned contract for the vocabulary. The [graph schema](graph-schema.md) is the KG-2
+proposal for storing it: Postgres is the system of record, and Neo4j a projection rebuilt from it,
+so losing Neo4j loses no facts. Neither the `kg_*` tables nor Neo4j exists yet.
 The ontology and research utility are repository development artifacts supporting the future
 graph implementation alongside the Postgres data store.
 Portfolio will own user-specific positions and exposure arithmetic, and the graph will supply

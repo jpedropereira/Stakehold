@@ -1,0 +1,418 @@
+# Ontology to Neo4j mapping (KG-2). Proposed: nothing executes this file yet.
+# ../../docs/graph-schema.md explains the reasons. tests/unit/test_graph_mapping.py checks it
+# against ../ttl, so an ontology change that isn't placed here fails.
+
+ontology_version: 0.1.0
+
+# A node carries its own label and those of its rdfs:subClassOf ancestors. `key` sits on the
+# topmost label, whose uniqueness constraint then covers every subclass.
+labels:
+  kg:FinancialInstrument: {label: FinancialInstrument, key: [uid]}
+  kg:Listing: {label: Listing, key: [uid]}
+  kg:Fund: {label: Fund, key: [uid]}
+  kg:FuturesProduct: {label: FuturesProduct, key: [uid]}
+  kg:Index: {label: Index, key: [uid]}
+  kg:Organization: {label: Organization, key: [uid]}
+  kg:Commodity: {label: Commodity, key: [uid]}
+  kg:EconomicRole: {label: EconomicRole, key: [uid]}
+  kg:IndicatorConcept: {label: IndicatorConcept, key: [uid]}
+  kg:EconomicMechanism: {label: EconomicMechanism, key: [uid]}
+  kg:NameAlias: {label: NameAlias, key: [uid]}
+  kg:Evidence: {label: Evidence, key: [uid]}
+  kg:RelationshipAssertion: {label: Assertion, key: [uid]}
+  kg:TradingVenue: {label: TradingVenue, key: [mic]}
+  kg:Currency: {label: Currency, key: [code]}
+  kg:GeographicArea: {label: GeographicArea, key: [code]}
+  kg:ClassificationScheme: {label: ClassificationScheme, key: [schemeCode, schemeVersion]}
+  kg:Industry: {label: Industry, key: [schemeCode, schemeVersion, classificationCode]}
+  kg:MacroIndicatorSeries: {label: MacroIndicatorSeries, key: [dataProvider, indicatorCode, providerRegion]}
+  kg:Identifier: {label: Identifier, key: [scheme, identifierScope, identifierValue]}
+  kg:HoldingSnapshot: {label: HoldingSnapshot, key: [fundKey, scrapeDate]}
+  kg:HoldingLine: {label: HoldingLine, key: [fundKey, scrapeDate, lineReference]}
+  # Subclasses: keyed by their ancestor
+  kg:Security: {label: Security}
+  kg:EquitySecurity: {label: EquitySecurity}
+  kg:DebtSecurity: {label: DebtSecurity}
+  kg:Bond: {label: Bond}
+  kg:GovernmentBond: {label: GovernmentBond}
+  kg:CorporateBond: {label: CorporateBond}
+  kg:MoneyMarketSecurity: {label: MoneyMarketSecurity}
+  kg:FundShareClass: {label: FundShareClass}
+  kg:ExchangeTradedCommodity: {label: ExchangeTradedCommodity}
+  kg:Derivative: {label: Derivative}
+  kg:FuturesContract: {label: FuturesContract}
+  kg:BondFund: {label: BondFund}
+  kg:MoneyMarketFund: {label: MoneyMarketFund}
+  kg:Company: {label: Company}
+  kg:LegalEntity: {label: LegalEntity}
+  kg:SovereignIssuer: {label: SovereignIssuer}
+  kg:Country: {label: Country}
+  kg:EconomicArea: {label: EconomicArea}
+
+graph_only_labels:
+  Publication:
+    key: [scope]
+    reason: Records what the projection holds and when it was written. It isn't a financial concept.
+
+# Closed vocabularies stored as strings on the node that uses them, not as nodes.
+enums:
+  kg:AssertionStatus:
+    "on": Assertion
+    property: status
+    values:
+      kg:Accepted: accepted
+      kg:Candidate: candidate
+      kg:Disputed: disputed
+      kg:Rejected: rejected
+  kg:ResolutionStatus:
+    "on": HoldingLine
+    property: resolutionStatus
+    values:
+      kg:Resolved: resolved
+      kg:Ambiguous: ambiguous
+      kg:Unresolved: unresolved
+      kg:NotApplicable: not_applicable
+  kg:IdentifierScheme:
+    "on": Identifier
+    property: scheme
+    values:
+      kg:ISIN: isin
+      kg:LEI: lei
+      kg:FIGI: figi
+      kg:CompositeFIGI: composite_figi
+      kg:ShareClassFIGI: share_class_figi
+      kg:ProviderTicker: provider_ticker
+      kg:MIC: mic
+      kg:CIK: cik
+      kg:ISO3166Alpha2: iso3166_alpha2
+
+# `assertion: node` keeps every claim as an Assertion node and adds the direct edge once a claim
+# is accepted. `assertion: edge` publishes accepted claims only, qualified on the edge.
+relationships:
+  # Contested: one node per claim
+  kg:heldInstrument: {type: HELD_INSTRUMENT, from: [HoldingLine], to: [FinancialInstrument], assertion: node}
+  kg:identifies: {type: IDENTIFIES, from: [Identifier], to: any, assertion: node}
+  kg:aliasOf: {type: ALIAS_OF, from: [NameAlias], to: any, assertion: node}
+  kg:equityIn: {type: EQUITY_IN, from: [EquitySecurity], to: [Company], assertion: node}
+  kg:issuedBy: {type: ISSUED_BY, from: [Security], to: [LegalEntity], assertion: node}
+  kg:classifiedAs: {type: CLASSIFIED_AS, from: [Company], to: [Industry], assertion: node}
+  kg:correspondsToIndustry: {type: CORRESPONDS_TO_INDUSTRY, from: [Industry], to: [Industry], assertion: node}
+  # Stable: qualified on the edge
+  kg:lists: {type: LISTS, from: [Listing], to: [FinancialInstrument], assertion: edge}
+  kg:onVenue: {type: ON_VENUE, from: [Listing], to: [TradingVenue], assertion: edge}
+  kg:tradingCurrency: {type: TRADING_CURRENCY, from: [Listing], to: [Currency], assertion: edge}
+  kg:shareClassOf: {type: SHARE_CLASS_OF, from: [FundShareClass], to: [Fund], assertion: edge}
+  kg:baseCurrency: {type: BASE_CURRENCY, from: [Fund], to: [Currency], assertion: edge}
+  kg:hedgedToCurrency: {type: HEDGED_TO_CURRENCY, from: [FundShareClass], to: [Currency], assertion: edge}
+  kg:referenceCurrency: {type: REFERENCE_CURRENCY, from: [FinancialInstrument], to: [Currency], assertion: edge}
+  kg:denominatedIn: {type: DENOMINATED_IN, from: [DebtSecurity], to: [Currency], assertion: edge}
+  kg:tracksIndex: {type: TRACKS_INDEX, from: [Fund], to: [Index], assertion: edge}
+  kg:underlyingIndex: {type: UNDERLYING_INDEX, from: [Derivative], to: [Index], assertion: edge}
+  kg:contractOf: {type: CONTRACT_OF, from: [FuturesContract], to: [FuturesProduct], assertion: edge}
+  kg:underlyingCommodity: {type: UNDERLYING_COMMODITY, from: [FinancialInstrument], to: [Commodity], assertion: edge}
+  kg:producesCommodity: {type: PRODUCES_COMMODITY, from: [Industry], to: [Commodity], assertion: edge}
+  kg:consumesCommodity: {type: CONSUMES_COMMODITY, from: [Industry], to: [Commodity], assertion: edge}
+  kg:hasEconomicRole: {type: HAS_ECONOMIC_ROLE, from: [Commodity], to: [EconomicRole], assertion: edge}
+  kg:broaderIndustry: {type: BROADER_INDUSTRY, from: [Industry], to: [Industry], assertion: edge}
+  kg:domiciledIn: {type: DOMICILED_IN, from: [LegalEntity], to: [Country], assertion: edge}
+  kg:headquarteredIn: {type: HEADQUARTERED_IN, from: [Company], to: [Country], assertion: edge}
+  kg:operatesIn: {type: OPERATES_IN, from: [Company], to: [GeographicArea], assertion: edge}
+  kg:revenueGeography: {type: REVENUE_GEOGRAPHY, from: [Company], to: [GeographicArea], assertion: edge}
+  kg:hasMemberCountry: {type: HAS_MEMBER_COUNTRY, from: [EconomicArea], to: [Country], assertion: edge}
+  kg:representsSovereign: {type: REPRESENTS_SOVEREIGN, from: [SovereignIssuer], to: [Country], assertion: edge}
+  kg:geographicScope: {type: GEOGRAPHIC_SCOPE, from: [MacroIndicatorSeries], to: [GeographicArea], assertion: edge}
+  kg:measuresConcept: {type: MEASURES_CONCEPT, from: [MacroIndicatorSeries], to: [IndicatorConcept], assertion: edge}
+  kg:reportedCountry: {type: REPORTED_COUNTRY, from: [HoldingLine], to: [Country], assertion: edge}
+  kg:reportedIndustry: {type: REPORTED_INDUSTRY, from: [HoldingLine], to: [Industry], assertion: edge}
+  kg:reportedMarketCurrency: {type: REPORTED_MARKET_CURRENCY, from: [HoldingLine], to: [Currency], assertion: edge}
+  # Structural: part of a record, not a sourced claim
+  kg:inSnapshot: {type: IN_SNAPSHOT, from: [HoldingLine], to: [HoldingSnapshot]}
+  kg:reportedFor: {type: REPORTED_FOR, from: [HoldingSnapshot], to: [Fund, FundShareClass]}
+  kg:classificationScheme: {type: IN_SCHEME, from: [Industry], to: [ClassificationScheme]}
+  kg:mechanismDriver: {type: DRIVEN_BY, from: [EconomicMechanism], to: [IndicatorConcept, Commodity]}
+  kg:mechanismTarget: {type: MAY_AFFECT, from: [EconomicMechanism], to: [Industry, GeographicArea, Commodity]}
+  # Stored as an enum property
+  kg:scheme: {enum: kg:IdentifierScheme}
+  kg:assertionStatus: {enum: kg:AssertionStatus}
+  kg:resolutionStatus: {enum: kg:ResolutionStatus}
+
+# Properties on every factual edge, by the mode of its predicate.
+factual_edge_properties:
+  node: &qualifiers
+    assertionUid: {type: STRING, required: true}
+    effectiveFrom: {type: DATE, required: false}
+    effectiveUntil: {type: DATE, required: false}
+    observationDate: {type: DATE, required: false}
+    roleContext: {type: STRING, required: false}
+    matchType: {type: STRING, required: false}
+  edge:
+    <<: *qualifiers
+    status: {type: STRING, required: true}
+    evidenceUids: {type: LIST<STRING NOT NULL>, required: true}
+
+# Terms the ontology takes from RDF and PROV.
+standard:
+  rdf:subject: {type: SUBJECT, from: [Assertion], to: any}
+  rdf:object: {type: OBJECT, from: [Assertion], to: any}
+  rdf:predicate: {property: predicate, "on": [Assertion], type: STRING, required: true}
+  prov:wasDerivedFrom:
+    type: DERIVED_FROM
+    from: [Assertion, HoldingSnapshot, EconomicMechanism]
+    to: [Evidence]
+    note: A holding line's evidence is its snapshot's, reached through IN_SNAPSHOT.
+  rdfs:label:
+    property: name
+    "on":
+      - FinancialInstrument
+      - Listing
+      - Fund
+      - FuturesProduct
+      - Index
+      - Organization
+      - Commodity
+      - EconomicRole
+      - IndicatorConcept
+      - EconomicMechanism
+      - TradingVenue
+      - Currency
+      - GeographicArea
+      - ClassificationScheme
+      - Industry
+      - MacroIndicatorSeries
+    type: STRING
+    required: true
+
+# weightPercent and contractMonth are strings: Neo4j has no decimal or year-month type.
+properties:
+  kg:identifierValue: {"on": [Identifier], name: identifierValue, type: STRING, required: true}
+  kg:identifierScope: {"on": [Identifier], name: identifierScope, type: STRING, required: true}
+  kg:aliasText: {"on": [NameAlias], name: aliasText, type: STRING, required: true}
+  kg:aliasScope: {"on": [NameAlias], name: aliasScope, type: STRING, required: true}
+  kg:sourceURL: {"on": [Evidence], name: sourceURL, type: STRING, required: true}
+  kg:sourceLocator: {"on": [Evidence], name: sourceLocator, type: STRING, required: true}
+  kg:retrievedOn: {"on": [Evidence], name: retrievedOn, type: DATE, required: true}
+  kg:synthetic: {"on": [Evidence], name: synthetic, type: BOOLEAN, required: true}
+  kg:effectiveFrom: {"on": [Assertion], name: effectiveFrom, type: DATE, required: false}
+  kg:effectiveUntil: {"on": [Assertion], name: effectiveUntil, type: DATE, required: false}
+  kg:observationDate: {"on": [Assertion], name: observationDate, type: DATE, required: false}
+  kg:roleContext: {"on": [Assertion], name: roleContext, type: STRING, required: false}
+  kg:contractMonth: {"on": [FuturesContract], name: contractMonth, type: STRING, required: true}
+  kg:expirationDate: {"on": [FuturesContract], name: expirationDate, type: DATE, required: false}
+  kg:issueDate: {"on": [DebtSecurity], name: issueDate, type: DATE, required: false}
+  kg:maturityDate: {"on": [DebtSecurity], name: maturityDate, type: DATE, required: false}
+  kg:schemeVersion: {"on": [ClassificationScheme], name: schemeVersion, type: STRING, required: true}
+  kg:classificationCode: {"on": [Industry], name: classificationCode, type: STRING, required: true}
+  kg:scrapeDate: {"on": [HoldingSnapshot], name: scrapeDate, type: DATE, required: true}
+  kg:reportDate: {"on": [HoldingSnapshot], name: reportDate, type: DATE, required: false}
+  kg:ingestedAt: {"on": [HoldingSnapshot], name: ingestedAt, type: ZONED DATETIME, required: false}
+  kg:lineReference: {"on": [HoldingLine], name: lineReference, type: STRING, required: true}
+  kg:weightPercent: {"on": [HoldingLine], name: weightPercent, type: STRING, required: false}
+  kg:reportedAssetClass: {"on": [HoldingLine], name: reportedAssetClass, type: STRING, required: true}
+  kg:reportedTicker: {"on": [HoldingLine], name: reportedTicker, type: STRING, required: false}
+  kg:reportedName: {"on": [HoldingLine], name: reportedName, type: STRING, required: false}
+  kg:reportedLocation: {"on": [HoldingLine], name: reportedLocation, type: STRING, required: false}
+  kg:reportedSector: {"on": [HoldingLine], name: reportedSector, type: STRING, required: false}
+  kg:reportedExchange: {"on": [HoldingLine], name: reportedExchange, type: STRING, required: false}
+  kg:reportedCurrency: {"on": [HoldingLine], name: reportedCurrency, type: STRING, required: false}
+  kg:dataProvider: {"on": [MacroIndicatorSeries], name: dataProvider, type: STRING, required: true}
+  kg:indicatorCode: {"on": [MacroIndicatorSeries], name: indicatorCode, type: STRING, required: true}
+  kg:providerRegion: {"on": [MacroIndicatorSeries], name: providerRegion, type: STRING, required: true}
+  kg:providerSeriesCode: {"on": [MacroIndicatorSeries], name: providerSeriesCode, type: STRING, required: true}
+  kg:measure: {"on": [MacroIndicatorSeries], name: measure, type: STRING, required: true}
+  kg:frequency: {"on": [MacroIndicatorSeries], name: frequency, type: STRING, required: true}
+  kg:unit: {"on": [MacroIndicatorSeries], name: unit, type: STRING, required: true}
+  kg:providerSlice: {"on": [MacroIndicatorSeries], name: providerSlice, type: STRING, required: false}
+  kg:mechanismDescription: {"on": [EconomicMechanism], name: mechanismDescription, type: STRING, required: true}
+  kg:mechanismContext: {"on": [EconomicMechanism], name: mechanismContext, type: STRING, required: true}
+
+# Needed by the storage model, with no ontology term of their own.
+graph_only_properties:
+  - {"on": FinancialInstrument, name: uid, type: STRING, required: true}
+  - {"on": Listing, name: uid, type: STRING, required: true}
+  - {"on": Fund, name: uid, type: STRING, required: true}
+  - {"on": FuturesProduct, name: uid, type: STRING, required: true}
+  - {"on": Index, name: uid, type: STRING, required: true}
+  - {"on": Organization, name: uid, type: STRING, required: true}
+  - {"on": Commodity, name: uid, type: STRING, required: true}
+  - {"on": EconomicRole, name: uid, type: STRING, required: true}
+  - {"on": IndicatorConcept, name: uid, type: STRING, required: true}
+  - {"on": EconomicMechanism, name: uid, type: STRING, required: true}
+  - {"on": NameAlias, name: uid, type: STRING, required: true}
+  - {"on": Evidence, name: uid, type: STRING, required: true}
+  - {"on": Assertion, name: uid, type: STRING, required: true}
+  - {"on": TradingVenue, name: mic, type: STRING, required: true}
+  - {"on": Currency, name: code, type: STRING, required: true}
+  - {"on": GeographicArea, name: code, type: STRING, required: true}
+  - {"on": ClassificationScheme, name: schemeCode, type: STRING, required: true}
+  - {"on": Industry, name: schemeCode, type: STRING, required: true}
+  - {"on": Industry, name: schemeVersion, type: STRING, required: true}
+  - {"on": HoldingSnapshot, name: fundKey, type: STRING, required: true}
+  - {"on": HoldingLine, name: fundKey, type: STRING, required: true}
+  - {"on": HoldingLine, name: scrapeDate, type: DATE, required: true}
+  # exact or partial, required on CORRESPONDS_TO_INDUSTRY claims only
+  - {"on": Assertion, name: matchType, type: STRING, required: false}
+  - {"on": Publication, name: scope, type: STRING, required: true}
+  - {"on": Publication, name: ontologyVersion, type: STRING, required: true}
+  - {"on": Publication, name: publishedAt, type: ZONED DATETIME, required: true}
+  - {"on": Publication, name: sourceRows, type: INTEGER, required: true}
+  - {"on": Publication, name: publishedNodes, type: INTEGER, required: true}
+
+excluded:
+  kg:requiresAssertion: Describes the vocabulary. Each relationship's `assertion` mode records it.
+  kg:alignedWith: Documents FIBO crosswalks for readers of the ontology. No query uses it.
+
+constraints:
+  - name: financial_instrument_key
+    label: FinancialInstrument
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT financial_instrument_key IF NOT EXISTS
+      FOR (n:FinancialInstrument) REQUIRE n.uid IS UNIQUE
+  - name: listing_key
+    label: Listing
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT listing_key IF NOT EXISTS
+      FOR (n:Listing) REQUIRE n.uid IS UNIQUE
+  - name: fund_key
+    label: Fund
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT fund_key IF NOT EXISTS
+      FOR (n:Fund) REQUIRE n.uid IS UNIQUE
+  - name: futures_product_key
+    label: FuturesProduct
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT futures_product_key IF NOT EXISTS
+      FOR (n:FuturesProduct) REQUIRE n.uid IS UNIQUE
+  - name: index_key
+    label: Index
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT index_key IF NOT EXISTS
+      FOR (n:Index) REQUIRE n.uid IS UNIQUE
+  - name: organization_key
+    label: Organization
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT organization_key IF NOT EXISTS
+      FOR (n:Organization) REQUIRE n.uid IS UNIQUE
+  - name: commodity_key
+    label: Commodity
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT commodity_key IF NOT EXISTS
+      FOR (n:Commodity) REQUIRE n.uid IS UNIQUE
+  - name: economic_role_key
+    label: EconomicRole
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT economic_role_key IF NOT EXISTS
+      FOR (n:EconomicRole) REQUIRE n.uid IS UNIQUE
+  - name: indicator_concept_key
+    label: IndicatorConcept
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT indicator_concept_key IF NOT EXISTS
+      FOR (n:IndicatorConcept) REQUIRE n.uid IS UNIQUE
+  - name: economic_mechanism_key
+    label: EconomicMechanism
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT economic_mechanism_key IF NOT EXISTS
+      FOR (n:EconomicMechanism) REQUIRE n.uid IS UNIQUE
+  - name: name_alias_key
+    label: NameAlias
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT name_alias_key IF NOT EXISTS
+      FOR (n:NameAlias) REQUIRE n.uid IS UNIQUE
+  - name: evidence_key
+    label: Evidence
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT evidence_key IF NOT EXISTS
+      FOR (n:Evidence) REQUIRE n.uid IS UNIQUE
+  - name: assertion_key
+    label: Assertion
+    properties: [uid]
+    cypher: >-
+      CREATE CONSTRAINT assertion_key IF NOT EXISTS
+      FOR (n:Assertion) REQUIRE n.uid IS UNIQUE
+  - name: trading_venue_key
+    label: TradingVenue
+    properties: [mic]
+    cypher: >-
+      CREATE CONSTRAINT trading_venue_key IF NOT EXISTS
+      FOR (n:TradingVenue) REQUIRE n.mic IS UNIQUE
+  - name: currency_key
+    label: Currency
+    properties: [code]
+    cypher: >-
+      CREATE CONSTRAINT currency_key IF NOT EXISTS
+      FOR (n:Currency) REQUIRE n.code IS UNIQUE
+  - name: geographic_area_key
+    label: GeographicArea
+    properties: [code]
+    cypher: >-
+      CREATE CONSTRAINT geographic_area_key IF NOT EXISTS
+      FOR (n:GeographicArea) REQUIRE n.code IS UNIQUE
+  - name: classification_scheme_key
+    label: ClassificationScheme
+    properties: [schemeCode, schemeVersion]
+    cypher: >-
+      CREATE CONSTRAINT classification_scheme_key IF NOT EXISTS
+      FOR (n:ClassificationScheme) REQUIRE (n.schemeCode, n.schemeVersion) IS UNIQUE
+  - name: industry_key
+    label: Industry
+    properties: [schemeCode, schemeVersion, classificationCode]
+    cypher: >-
+      CREATE CONSTRAINT industry_key IF NOT EXISTS
+      FOR (n:Industry) REQUIRE (n.schemeCode, n.schemeVersion, n.classificationCode) IS UNIQUE
+  - name: macro_indicator_series_key
+    label: MacroIndicatorSeries
+    properties: [dataProvider, indicatorCode, providerRegion]
+    cypher: >-
+      CREATE CONSTRAINT macro_indicator_series_key IF NOT EXISTS
+      FOR (n:MacroIndicatorSeries) REQUIRE (n.dataProvider, n.indicatorCode, n.providerRegion) IS UNIQUE
+  - name: identifier_key
+    label: Identifier
+    properties: [scheme, identifierScope, identifierValue]
+    cypher: >-
+      CREATE CONSTRAINT identifier_key IF NOT EXISTS
+      FOR (n:Identifier) REQUIRE (n.scheme, n.identifierScope, n.identifierValue) IS UNIQUE
+  - name: holding_snapshot_key
+    label: HoldingSnapshot
+    properties: [fundKey, scrapeDate]
+    cypher: >-
+      CREATE CONSTRAINT holding_snapshot_key IF NOT EXISTS
+      FOR (n:HoldingSnapshot) REQUIRE (n.fundKey, n.scrapeDate) IS UNIQUE
+  - name: holding_line_key
+    label: HoldingLine
+    properties: [fundKey, scrapeDate, lineReference]
+    cypher: >-
+      CREATE CONSTRAINT holding_line_key IF NOT EXISTS
+      FOR (n:HoldingLine) REQUIRE (n.fundKey, n.scrapeDate, n.lineReference) IS UNIQUE
+  - name: publication_key
+    label: Publication
+    properties: [scope]
+    cypher: >-
+      CREATE CONSTRAINT publication_key IF NOT EXISTS
+      FOR (n:Publication) REQUIRE n.scope IS UNIQUE
+
+# A composite constraint's index serves only lookups on all of its properties, so the partial
+# lookups readers need get their own.
+indexes:
+  - name: holding_snapshot_fund_key
+    label: HoldingSnapshot
+    properties: [fundKey]
+    cypher: CREATE INDEX holding_snapshot_fund_key IF NOT EXISTS FOR (n:HoldingSnapshot) ON (n.fundKey)
+  - name: identifier_identifier_value
+    label: Identifier
+    properties: [identifierValue]
+    cypher: CREATE INDEX identifier_identifier_value IF NOT EXISTS FOR (n:Identifier) ON (n.identifierValue)
+  - name: assertion_predicate_status
+    label: Assertion
+    properties: [predicate, status]
+    cypher: CREATE INDEX assertion_predicate_status IF NOT EXISTS FOR (n:Assertion) ON (n.predicate, n.status)
