@@ -1,22 +1,28 @@
 # Knowledge graph schema (Neo4j)
 
 **Status: approved by the owner on 1 January 2027** (KG-2,
-[#292](https://github.com/jpedropereira/Stakehold/issues/292)). Nothing here exists in a database yet:
-KG-3, KG-4, KG-5 and KG-7 build it. A change to this schema needs a new approval. It maps
+[#292](https://github.com/jpedropereira/Stakehold/issues/292)). Nothing here exists in a database
+yet: KG-3, KG-4, KG-5 and KG-7 build it. A change to this schema needs a new approval.
+
+**Amended after review, awaiting the owner's confirmation:** how the published scrape is chosen,
+re-resolution after an identity decision (`kg_identity_revision`), reported versus inferred provider
+values, and observation dates on evidence.
+
+It maps
 [ontology 0.1.0](../ontology/README.md) to Neo4j and to the Postgres tables behind it.
 
-[`mapping.yaml`](../ontology/neo4j/mapping.yaml) is the exact, machine-readable version: every label,
-relationship, property, type and constraint. This document explains the reasons.
+[`mapping.yaml`](../ontology/neo4j/mapping.yaml) is the exact, machine-readable version: every
+label, relationship, property, type and constraint. This document explains the reasons.
 `tests/unit/test_graph_mapping.py` checks the mapping against the ontology and its SHACL shapes.
 
 ## What was approved
 
 1. Postgres is the system of record, and Neo4j is a projection that can be rebuilt from it.
-2. Ten new Postgres tables ([below](#postgres-tables)), created by KG-4, KG-5 and KG-7.
+2. Eleven new Postgres tables ([below](#postgres-tables)), created by KG-4, KG-5 and KG-7.
 3. The Neo4j labels, relationships, keys and indexes ([below](#neo4j-model)).
 4. Two ways of storing a sourced claim: as a node, or on the edge ([below](#sourced-claims)).
 5. One published snapshot per fund and report date, the newest scrape winning
-   ([below](#holdings-snapshots)).
+   ([below](#choosing-the-published-scrape)).
 6. Answers to the questions KG-1 left open ([below](#questions-left-open-by-kg-1)).
 
 ## Ownership
@@ -45,9 +51,9 @@ The alternative was to keep curated facts only in Neo4j. That needs fewer tables
 live in one unreplayable place, and the service would have two databases to back up consistently.
 
 The schema assumes **Neo4j Community**, which has uniqueness constraints and indexes. Property
-existence, property type and key constraints are
-[Enterprise only](https://neo4j.com/docs/cypher-manual/current/constraints/), so the publisher checks
-those ([Validation](#validation)).
+existence, property type and key constraints are [Enterprise
+only](https://neo4j.com/docs/cypher-manual/current/constraints/), so the publisher checks those
+([Validation](#validation)).
 
 ## Identity
 
@@ -75,14 +81,15 @@ the price tables.
 entity at a time. A `NameAlias` may be a candidate for several, and a name is never a key.
 
 **Merging duplicates:** when two entities prove to be the same, one row gets `merged_into_uid`. Its
-claims move to the survivor and affected snapshots are republished. Nothing is deleted from Postgres.
+claims move to the survivor and affected snapshots are republished. Nothing is deleted from
+Postgres.
 
 ## Neo4j model
 
 ### Labels
 
-A node carries its own label and its ancestors', so a query can ask at any level: Alphabet Class A is
-`:FinancialInstrument:Security:EquitySecurity`. Alphabet Inc. is
+A node carries its own label and its ancestors', so a query can ask at any level: Alphabet Class A
+is `:FinancialInstrument:Security:EquitySecurity`. Alphabet Inc. is
 `:Organization:Company:LegalEntity`, one node in both roles.
 
 | Key label | More specific labels |
@@ -140,13 +147,15 @@ the direct edge, so **following an edge never follows a guess**.
 **Edges**, for stable facts such as a listing's venue: the edge itself carries `status`,
 `evidenceUids` and the dates. Only accepted claims are published, so `status` is always `accepted`.
 A rejected or candidate claim of this kind is visible in Postgres only. If one of these predicates
-becomes contested, moving it to claim nodes is a mapping change and a republish, with no loss of data.
+becomes contested, moving it to claim nodes is a mapping change and a republish, with no loss of
+data.
 
-Making every claim a node would be more uniform. It would also add a node and three relationships for
-each country, sector and currency on every holding line, to describe claims that are rarely disputed.
+Making every claim a node would be more uniform. It would also add a node and three relationships
+for each country, sector and currency on every holding line, to describe claims that are rarely
+disputed.
 
-**Dates:** `effectiveUntil` is exclusive, and a missing date means unknown, not "always". Conflicting
-claims stay as separate assertions, with no automatic winner.
+**Dates:** `effectiveUntil` is exclusive, and a missing date means unknown, not "always".
+Conflicting claims stay as separate assertions, with no automatic winner.
 
 ### Constraints and indexes
 
@@ -163,12 +172,59 @@ A `HoldingSnapshot` is one scrape of one fund, keyed on `fundKey` and `scrapeDat
 `etf_holdings`. Three dates stay separate: `reportDate` (what the provider says it describes, absent
 when unknown), `scrapeDate` (`as_of_date`) and `ingestedAt`.
 
-**Only one snapshot per fund and report date is published: the newest scrape.** The ontology requires
-this, so that history and overlap queries can't count one report twice. Older scrapes of the same
-report stay in Postgres. A snapshot with no report date counts as its own report.
+Each `HoldingLine` has `etf_holdings.id` as its `lineReference`. Every line is published, cash and
+derivatives included.
 
-Each `HoldingLine` keeps the provider's text as reported, and its `lineReference` is
-`etf_holdings.id`. Every line is published, cash and derivatives included.
+### Choosing the published scrape
+
+The ontology allows one report per scope and date, so that history and overlap queries can't count a
+report twice. A **report** is therefore `(reported_for_uid, COALESCE(report_date, as_of_date))`: the
+fund or share class it covers, and its report date, or its scrape date when it has none.
+
+**Postgres picks the winner before anything is written to Neo4j**: the newest scrape of each report.
+
+```sql
+SELECT DISTINCT ON (s.reported_for_uid, COALESCE(h.report_date, s.as_of_date))
+       s.fund_key, s.as_of_date
+FROM kg_holding_snapshots s
+JOIN (SELECT DISTINCT fund_key, as_of_date, report_date FROM etf_holdings) h
+  USING (fund_key, as_of_date)
+ORDER BY s.reported_for_uid, COALESCE(h.report_date, s.as_of_date),
+         s.as_of_date DESC, s.fund_key;
+```
+
+- **Publishing a superseded scrape does nothing**, and logs that it was skipped. So neither a late
+  retry nor the order of a rebuild can replace a newer scrape with an older one.
+- **The winner is chosen before checking whether it is ready.** If it isn't
+  [resolved](#keeping-resolutions-current), the publisher refuses it and keeps what is already
+  published. It never falls back to an older scrape.
+- **A published snapshot that is no longer a winner is removed.** This covers a same-day rerun that
+  changes a scrape's report date.
+- **A fund and its share class reporting for the same date** is an error, not a contest: neither new
+  snapshot is published until the owner decides which scope is right.
+
+### Reported, normalized and inferred values
+
+`etf_holdings` stores every provider's values in the same columns, but they don't all come from the
+provider. Vanguard gives a listing country and no currency or exchange, and `vanguard_mapping.py`
+derives both. Publishing those as "reported" would credit Vanguard with our guess. `mapping.yaml`
+(`provider_fields`) gives each field's origin for each provider:
+
+| Origin | Meaning | In the graph |
+| --- | --- | --- |
+| Reported | The provider's own text. All iShares fields | The `reported*` property |
+| Normalized | The same fact in our spelling. Vanguard's asset class, sector and location | The `reported*` property, with its name listed in `normalizedFields` |
+| Inferred | Not stated by the provider. Vanguard's currency and exchange | `inferredCurrency` or `inferredExchange`. The `reported*` property and its `REPORTED_*` edge are absent |
+
+- A Vanguard line that isn't equity gets no sector, since the stored one is a constant we add.
+- Vanguard's location is the **listing** market, where iShares gives a country of its own choosing:
+  Tencent is Hong Kong in one and China in the other. Both are published as that provider's view.
+- Currency exposure for a Vanguard fund can use `inferredCurrency`, and the answer must say it is
+  inferred.
+- The resolver scopes a Vanguard ticker by its listing country, not by the inferred exchange.
+- A fund that changes provider needs a new `fund_key`, because old rows don't record theirs.
+
+### Resolution
 
 | `resolutionStatus` | When | Claims in the graph |
 | --- | --- | --- |
@@ -181,23 +237,53 @@ Each `HoldingLine` keeps the provider's text as reported, and its `lineReference
   Portfolio already does this arithmetic in `Decimal`. Cypher may use `toFloat()` to sort, not to
   produce a figure shown to a user.
 - **A missing weight is left out**, never stored as zero.
-- **A missing asset class is published as `Not reported`**, because the ontology requires the field
-  and the column is nullable.
+- **A missing asset class is published as `Unknown`**, because the ontology requires the field and
+  the column is nullable. It can mean a type Vanguard gave that we don't map.
 
 **Reviews attach to identifiers and aliases, never to lines.** A same-day rerun replaces the rows in
-`etf_holdings`, so a decision attached to a line would be lost. Instead the owner accepts, say, that a
-ticker in iShares' Nasdaq scope identifies a given security, and the resolver applies that to every
-snapshot. Country, sector and currency work the same way: iShares' `United States` is a `NameAlias` of
-the country. A single OpenFIGI candidate is not accepted automatically. KG-4 has to validate a rule
-first, since the KG-1 audit found strict agreement for only 23.88 of 99.65 points of IWDA's equity
-weight.
+`etf_holdings`, so a decision attached to a line would be lost. Instead the owner accepts, say, that
+a ticker in iShares' Nasdaq scope identifies a given security, and the resolver applies that to
+every snapshot. Country, sector and currency work the same way: iShares' `United States` is a
+`NameAlias` of the country. A single OpenFIGI candidate is not accepted automatically. KG-4 has to
+validate a rule first, since the KG-1 audit found strict agreement for only 23.88 of 99.65 points of
+IWDA's equity weight.
+
+An identifier claim applies to a snapshot only if its period covers the report date.
+
+### Keeping resolutions current
+
+Line claims are derived from two inputs, the holding rows and the accepted identities, and **either
+can change after a snapshot was resolved**. If the owner revokes a wrong ticker match, the rows
+don't change, yet every claim built on that match is now wrong. A newly accepted match is the same
+problem in reverse: lines that could now be resolved stay unresolved.
+
+So each resolution records exactly what it used:
+
+- **`resolved_revision`**: the value of `kg_identity_revision`, a counter that goes up with any
+  change to an `IDENTIFIES` or `ALIAS_OF` claim, or to a merge. A database trigger raises it in the
+  same transaction, so a decision made by hand in SQL counts too. A release that changes the
+  resolver's rules raises it as well.
+- **`resolved_ingested_at`**: the `ingested_at` of the rows it read.
+
+**The publisher requires both to equal the current values**, and otherwise refuses the snapshot.
+They are compared for equality, not order, because a rerun that began before the resolver finished
+would pass a "resolved later than ingested" test with no claims at all.
+
+A publishing run therefore re-resolves every winning snapshot that is out of date, then publishes.
+Any identity decision makes them all out of date, including those it doesn't touch. That costs some
+database work. Tracking only the affected lines would be cheaper, but would have to predict which
+unmatched lines a new claim could match, and a missed one would be silent. Snapshots whose claims
+came out the same need no rewrite, only a new `identityRevision` on their `Publication`.
+
+Until that run finishes, Neo4j still shows the old attribution. Each `Publication` carries the
+`identityRevision` it was built from, so a reader can tell that a snapshot is behind the identities.
 
 ## Postgres tables
 
-KG-4 creates the identity, claim and publication tables, KG-5 the two holdings tables, and KG-7
-`kg_mechanisms`. Each adds them to [`schema.md`](schema.md) in the same change. As elsewhere in this
-service, allowed values are checked in code rather than in DDL. Every table also has `created_at`, and
-every mutable one `updated_at`, both `TIMESTAMPTZ NOT NULL DEFAULT now()`.
+KG-4 creates the identity, claim, revision and publication tables, KG-5 the two holdings tables, and
+KG-7 `kg_mechanisms`. Each adds them to [`schema.md`](schema.md) in the same change. As elsewhere in
+this service, allowed values are checked in code rather than in DDL. Every table also has
+`created_at`, and every mutable one `updated_at`, both `TIMESTAMPTZ NOT NULL DEFAULT now()`.
 
 **`kg_entities`**: everything a claim can be about.
 
@@ -217,12 +303,13 @@ own. The cost is that Postgres doesn't check those fields; the mapping does.
 **`kg_identifiers`**: `uid` (PK, FK to `kg_entities`), `scheme VARCHAR(20)`, `scope VARCHAR(100)`,
 `value VARCHAR(100)`, all `NOT NULL`. Unique on `(scheme, scope, value)`.
 
-**`kg_name_aliases`**: `uid` (PK, FK to `kg_entities`), `alias_text TEXT`, `alias_scope VARCHAR(100)`,
-all `NOT NULL`. Unique on `(alias_scope, alias_text)`.
+**`kg_name_aliases`**: `uid` (PK, FK to `kg_entities`), `alias_text TEXT`, `alias_scope
+VARCHAR(100)`, all `NOT NULL`. Unique on `(alias_scope, alias_text)`.
 
 **`kg_evidence`**: `uid UUID` (PK), `source_url TEXT`, `source_locator TEXT`, `retrieved_on DATE`,
-`synthetic BOOLEAN DEFAULT false`, all `NOT NULL`. Unique on
-`(source_url, source_locator, retrieved_on)`.
+`synthetic BOOLEAN DEFAULT false`, all `NOT NULL`, and `observation_date DATE`, nullable: the date
+or period start the source describes. Unique on `(source_url, source_locator, retrieved_on,
+observation_date)` with `NULLS NOT DISTINCT`.
 
 **`kg_assertions`**: every claim about an entity, whatever its status.
 
@@ -233,16 +320,24 @@ all `NOT NULL`. Unique on `(alias_scope, alias_text)`.
 | `predicate` | `VARCHAR(40)` | The relationship type, such as `EQUITY_IN` |
 | `status` | `VARCHAR(10)` | `accepted`, `candidate`, `disputed` or `rejected` |
 | `effective_from`, `effective_until` | `DATE` | Nullable. `CHECK (effective_from < effective_until)` |
-| `observation_date` | `DATE` | Nullable |
-| `role_context` | `TEXT` | Required by the ontology for commodity use, economic roles and crosswalks |
+| `role_context` | `TEXT` | Nullable. Part of the claim. Required by the ontology for commodity use, economic roles and crosswalks |
 | `match_type` | `VARCHAR(10)` | `exact` or `partial`, for crosswalks |
 | `decided_by` | `VARCHAR(50)` | `review`, or the name of the rule that set the status |
 | `decision_note` | `TEXT` | Nullable. Why |
 | `decided_at` | `TIMESTAMPTZ` | When the status was last set |
 
-- Unique on `(subject_uid, predicate, object_uid, effective_from)` with `NULLS NOT DISTINCT`, so
-  ingesting the same source again updates a claim and doesn't copy it. Ingest never changes a status
-  set by `review`.
+- **A claim is what is asserted; an observation is evidence for it.** Seeing the same relationship
+  in two annual reports is one claim with two evidence rows, each with its own `observation_date`. A
+  separate claim per observation would make the owner review the same fact again every year, and
+  give one fact several edges.
+- Unique on `(subject_uid, predicate, object_uid, effective_from, role_context)` with `NULLS NOT
+  DISTINCT`. A different period or a different context is a different claim: an industry can use
+  gold for two separate purposes.
+- **Ingesting again only adds evidence.** It never deletes an evidence row, and never changes a
+  status set by `review`, so new evidence for a rejected claim doesn't reopen it. If a source later
+  supplies the start date of an undated claim, that claim gets the date and keeps its status.
+- In the graph, each `Evidence` node has its `observationDate`, and the claim's own
+  `observationDate` is the newest of them.
 - **An exclusion constraint stops an identifier from identifying two entities at once.** It covers
   accepted `IDENTIFIES` rows with the same subject and overlapping periods, and needs the
   `btree_gist` extension. It is in the database because this mistake would merge two companies'
@@ -251,6 +346,9 @@ all `NOT NULL`. Unique on `(alias_scope, alias_text)`.
 **`kg_assertion_evidence`**: `assertion_uid`, `evidence_uid`, both FKs and together the PK. The
 repository writes a claim with at least one evidence row in the same transaction.
 
+**`kg_identity_revision`**: one row, `revision BIGINT NOT NULL`. See
+[Keeping resolutions current](#keeping-resolutions-current).
+
 **`kg_holding_snapshots`**: links a scrape to what it describes.
 
 | Column | Type | Notes |
@@ -258,11 +356,8 @@ repository writes a claim with at least one evidence row in the same transaction
 | `fund_key`, `as_of_date` | `VARCHAR(50)`, `DATE` | PK, as in `etf_holdings` |
 | `reported_for_uid` | `UUID` | FK to the fund or share class |
 | `evidence_uid` | `UUID` | FK to the provider file |
-| `resolved_at` | `TIMESTAMPTZ` | When the resolver last finished this snapshot |
-
-The publisher refuses a snapshot whose `resolved_at` is null or older than its rows' `ingested_at`.
-Otherwise a rerun would publish every line as unresolved, and a skipped step would look like missing
-data.
+| `resolved_revision` | `BIGINT` | The identity revision used. Null until resolved |
+| `resolved_ingested_at` | `TIMESTAMPTZ` | The `ingested_at` of the rows used. Null until resolved |
 
 **`kg_holding_claims`**: the resolver's output for each line. It is derived, and can be recomputed.
 
@@ -283,29 +378,33 @@ Unique on `(holding_id, predicate, object_uid)`.
 
 **`kg_publications`**: one row per attempt, with `id BIGSERIAL` (PK), `scope VARCHAR(100)`,
 `ontology_version VARCHAR(20)`, `status VARCHAR(10)` (`started`, `succeeded` or `failed`),
-`source_rows INTEGER`, `published_nodes INTEGER`, `started_at`, `finished_at` and `last_error TEXT`.
+`identity_revision BIGINT`, `source_rows INTEGER`, `published_nodes INTEGER`, `started_at`,
+`finished_at` and `last_error TEXT`.
 
 ## Publication and replay
 
-There are two kinds of scope, and **each is one Neo4j transaction**, so a reader sees the old version
-or the new one, never half of each:
+There are two kinds of scope, and **each is one Neo4j transaction**, so a reader sees the old
+version or the new one, never half of each:
 
 - **`identities`**: all entities, claims and evidence. Upserts by key, then removes what Postgres no
   longer has.
-- **`snapshot|<fund>|<scrape date>`**: one fund's report. Deletes any published snapshot of the same
-  report, with its lines and their assertions, then writes the new one.
+- **`snapshot|<fund>|<scrape date>`**: one [winning scrape](#choosing-the-published-scrape). Deletes
+  any published snapshot of the same report or the same key, with its lines and their assertions,
+  then writes the winner.
 
 IWDA's 1,246 lines come to about 2,500 nodes and under 15,000 relationships, a modest transaction.
 
-- **Order:** identities first, then snapshots. Between the two, older snapshots may meet newer
-  identities. A merged entity's node stays until no published line points to it.
+- **Order:** resolve what is out of date, then publish identities, then snapshots. All three read
+  one identity revision; if it moves during the run, the remaining snapshots are refused and the
+  next run picks them up. Between the two, older snapshots may meet newer identities. A merged
+  entity's node stays until no published line points to it.
 - **Repeating is safe.** Publishing unchanged data gives the same graph, except for `publishedAt`.
 - **Failure:** Neo4j rolls back and the previous version stays. If the process dies after Neo4j
   commits, the `kg_publications` row still says `started`, and publishing again is safe.
 - **One publisher at a time**, held by a Postgres advisory lock.
-- **Rebuild:** empty Neo4j, apply the constraints, publish identities, then every snapshot. It uses
-  today's claims, so an identity resolved later also improves older snapshots. The graph shows our
-  best current reading of history, not what we believed then.
+- **Rebuild:** empty Neo4j, apply the constraints, resolve, publish identities, then every winning
+  snapshot, in any order. It uses today's claims, so an identity resolved later also improves older
+  snapshots. The graph shows our best current reading of history, not what we believed then.
 
 Each scope has one `Publication` node, holding its latest success. The history is in Postgres.
 
@@ -314,7 +413,7 @@ Each scope has one `Publication` node, holding its latest success. The history i
 | Where | What it checks |
 | --- | --- |
 | Postgres | Foreign keys, one row per identity, no overlapping identifier periods |
-| Publisher, before writing | Every node and edge against `mapping.yaml`: labels, endpoints, required properties, types. Also an identifier scheme's target (a LEI must identify a `LegalEntity`) and crosswalk rules. One failure stops the whole scope |
+| Publisher, before writing | The snapshot is the winner and its resolution is current. Every node and edge against `mapping.yaml`: labels, endpoints, required properties, types. Also an identifier scheme's target (a LEI must identify a `LegalEntity`) and crosswalk rules. One failure stops the whole scope |
 | Neo4j | Uniqueness |
 | Check queries, after writing | No direct edge without an accepted claim, no line without a snapshot, one snapshot per report, no fund and share-class reports for the same date, hierarchy within one scheme. Counts match Postgres |
 
@@ -324,15 +423,16 @@ KG-3 applies the constraints. KG-4 writes the publisher's checks and KG-5 the sn
 
 Rules for KG-8's API and every later reader:
 
-- **Report the gaps.** A weighted answer also returns the weight that is ambiguous, unresolved or not
-  applicable, and the number of lines with no weight.
+- **Report the gaps.** A weighted answer also returns the weight that is ambiguous, unresolved or
+  not applicable, and the number of lines with no weight.
 - **Return the qualifiers**: status, dates and evidence.
+- **Say what is inferred**, and when a snapshot's `identityRevision` is behind that of `identities`.
 - **No edge means "not known"**, not "no".
 - **Choose a date.** Edges from different periods can coexist, so a query filters on
   `effectiveFrom` and `effectiveUntil`. The examples below leave this out for brevity.
 
-Examples for the ontology's [questions](../ontology/README.md#questions-the-core-answers). KG-8 turns
-them into tested queries.
+Examples for the ontology's [questions](../ontology/README.md#questions-the-core-answers). KG-8
+turns them into tested queries.
 
 Companies held through a fund (also concentration and overlap, run per fund):
 
@@ -361,7 +461,8 @@ MATCH (line:HoldingLine)-[:IN_SNAPSHOT]->(:HoldingSnapshot {fundKey: $fund, scra
 OPTIONAL MATCH (line)-[:REPORTED_COUNTRY]->(country:Country)
 OPTIONAL MATCH (line)-[:REPORTED_INDUSTRY]->(industry:Industry)
 OPTIONAL MATCH (line)-[:REPORTED_MARKET_CURRENCY]->(currency:Currency)
-RETURN line.weightPercent, country.code, line.reportedLocation, industry.name, currency.code
+RETURN line.weightPercent, country.code, line.reportedLocation, industry.name, currency.code,
+       line.inferredCurrency, line.normalizedFields
 ```
 
 What an instrument tracks or is backed by:
@@ -411,9 +512,9 @@ RETURN line.reportedName, line.weightPercent, line.resolutionStatus, claim.statu
 - `etf_holdings` gains no column, and its delete-then-insert load stays as it is. The cascade to
   `kg_holding_claims` is the only new effect.
 - KG-8 adds graph endpoints beside these, and KG-9 decides how look-through moves to them.
-- `Publication.ontologyVersion` tells a reader which vocabulary it is reading. A new ontology version
-  updates `mapping.yaml` in the same change, and is followed by a rebuild rather than an in-place
-  migration.
+- `Publication.ontologyVersion` tells a reader which vocabulary it is reading. A new ontology
+  version updates `mapping.yaml` in the same change, and is followed by a rebuild rather than an
+  in-place migration.
 
 ## Questions left open by KG-1
 

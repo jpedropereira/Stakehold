@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from data_store.pipeline import HOLDINGS_SOURCES
 from rdflib import BNode, Graph, Namespace, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import OWL, RDF, RDFS, SH, XSD
@@ -348,6 +349,62 @@ def test_neo4j_types_are_ones_cypher_knows(mapping):
     known = set(NEO4J_TYPE_OF_XSD.values()) | {"INTEGER", "LIST<STRING NOT NULL>"}
     for key, entry in node_properties(mapping).items():
         assert entry["type"] in known, f"{key} has unknown type {entry['type']}"
+
+
+# Provider provenance
+
+
+def reported_line_properties(mapping):
+    return {
+        entry["name"]
+        for entry in mapping["properties"].values()
+        if entry["on"] == ["HoldingLine"] and entry["name"].startswith("reported")
+    }
+
+
+def test_every_provider_states_where_each_reported_field_comes_from(mapping):
+    assert set(mapping["provider_fields"]) == set(HOLDINGS_SOURCES)
+    for provider, fields in mapping["provider_fields"].items():
+        assert set(fields) == reported_line_properties(mapping), provider
+        for name, entry in fields.items():
+            assert entry["origin"] in {"reported", "normalized", "inferred"}, (provider, name)
+
+
+def test_an_inferred_value_has_its_own_property_or_is_left_out(mapping):
+    placed = node_properties(mapping)
+    for provider, fields in mapping["provider_fields"].items():
+        for name, entry in fields.items():
+            if entry["origin"] != "inferred":
+                assert "publish_as" not in entry, f"{provider} {name} is published as itself"
+                continue
+            target = entry["publish_as"]
+            if target is not None:
+                assert target.startswith("inferred"), f"{provider} {name} poses as {target}"
+                assert ("HoldingLine", target) in placed, target
+
+
+def test_vanguard_does_not_report_an_exchange_or_currency(mapping):
+    """`vanguard_mapping.MARKETS` derives both from the listing country."""
+    vanguard = mapping["provider_fields"]["vanguard"]
+    assert vanguard["reportedExchange"]["origin"] == "inferred"
+    assert vanguard["reportedCurrency"]["origin"] == "inferred"
+
+
+def test_reported_edges_name_the_field_that_must_not_be_inferred(mapping):
+    edges = {
+        entry["type"]: entry.get("source_field")
+        for entry in mapping["relationships"].values()
+        if entry.get("type", "").startswith("REPORTED_") and entry["from"] == ["HoldingLine"]
+    }
+    assert edges == {
+        "REPORTED_COUNTRY": "reportedLocation",
+        "REPORTED_INDUSTRY": "reportedSector",
+        "REPORTED_MARKET_CURRENCY": "reportedCurrency",
+    }
+
+
+def test_each_observation_keeps_its_date_on_its_evidence(mapping):
+    assert mapping["properties"]["kg:observationDate"]["on"] == ["Assertion", "Evidence"]
 
 
 # Keys and constraints

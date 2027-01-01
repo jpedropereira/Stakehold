@@ -122,9 +122,9 @@ relationships:
   kg:representsSovereign: {type: REPRESENTS_SOVEREIGN, from: [SovereignIssuer], to: [Country], assertion: edge}
   kg:geographicScope: {type: GEOGRAPHIC_SCOPE, from: [MacroIndicatorSeries], to: [GeographicArea], assertion: edge}
   kg:measuresConcept: {type: MEASURES_CONCEPT, from: [MacroIndicatorSeries], to: [IndicatorConcept], assertion: edge}
-  kg:reportedCountry: {type: REPORTED_COUNTRY, from: [HoldingLine], to: [Country], assertion: edge}
-  kg:reportedIndustry: {type: REPORTED_INDUSTRY, from: [HoldingLine], to: [Industry], assertion: edge}
-  kg:reportedMarketCurrency: {type: REPORTED_MARKET_CURRENCY, from: [HoldingLine], to: [Currency], assertion: edge}
+  kg:reportedCountry: {type: REPORTED_COUNTRY, from: [HoldingLine], to: [Country], assertion: edge, source_field: reportedLocation}
+  kg:reportedIndustry: {type: REPORTED_INDUSTRY, from: [HoldingLine], to: [Industry], assertion: edge, source_field: reportedSector}
+  kg:reportedMarketCurrency: {type: REPORTED_MARKET_CURRENCY, from: [HoldingLine], to: [Currency], assertion: edge, source_field: reportedCurrency}
   # Structural: part of a record, not a sourced claim
   kg:inSnapshot: {type: IN_SNAPSHOT, from: [HoldingLine], to: [HoldingSnapshot]}
   kg:reportedFor: {type: REPORTED_FOR, from: [HoldingSnapshot], to: [Fund, FundShareClass]}
@@ -194,7 +194,7 @@ properties:
   kg:synthetic: {"on": [Evidence], name: synthetic, type: BOOLEAN, required: true}
   kg:effectiveFrom: {"on": [Assertion], name: effectiveFrom, type: DATE, required: false}
   kg:effectiveUntil: {"on": [Assertion], name: effectiveUntil, type: DATE, required: false}
-  kg:observationDate: {"on": [Assertion], name: observationDate, type: DATE, required: false}
+  kg:observationDate: {"on": [Assertion, Evidence], name: observationDate, type: DATE, required: false}
   kg:roleContext: {"on": [Assertion], name: roleContext, type: STRING, required: false}
   kg:contractMonth: {"on": [FuturesContract], name: contractMonth, type: STRING, required: true}
   kg:expirationDate: {"on": [FuturesContract], name: expirationDate, type: DATE, required: false}
@@ -249,13 +249,42 @@ graph_only_properties:
   - {"on": HoldingSnapshot, name: fundKey, type: STRING, required: true}
   - {"on": HoldingLine, name: fundKey, type: STRING, required: true}
   - {"on": HoldingLine, name: scrapeDate, type: DATE, required: true}
+  # Values this service worked out from other fields, kept apart from what the provider reported.
+  - {"on": HoldingLine, name: inferredCurrency, type: STRING, required: false}
+  - {"on": HoldingLine, name: inferredExchange, type: STRING, required: false}
+  - {"on": HoldingLine, name: normalizedFields, type: LIST<STRING NOT NULL>, required: false}
   # exact or partial, required on CORRESPONDS_TO_INDUSTRY claims only
   - {"on": Assertion, name: matchType, type: STRING, required: false}
   - {"on": Publication, name: scope, type: STRING, required: true}
   - {"on": Publication, name: ontologyVersion, type: STRING, required: true}
   - {"on": Publication, name: publishedAt, type: ZONED DATETIME, required: true}
+  - {"on": Publication, name: identityRevision, type: INTEGER, required: true}
   - {"on": Publication, name: sourceRows, type: INTEGER, required: true}
   - {"on": Publication, name: publishedNodes, type: INTEGER, required: true}
+
+# Where each provider's value comes from, since etf_holdings stores them all alike.
+#   reported: the provider's own text. normalized: the same fact in our spelling, published and
+#   named in normalizedFields. inferred: not stated by the provider, so the reported property and
+#   its edge (see source_field) stay absent, and the value goes to publish_as, or nowhere if null.
+provider_fields:
+  ishares:
+    reportedTicker: {origin: reported}
+    reportedName: {origin: reported}
+    reportedAssetClass: {origin: reported}
+    reportedSector: {origin: reported}
+    reportedLocation: {origin: reported}
+    reportedExchange: {origin: reported}
+    reportedCurrency: {origin: reported}
+  vanguard:
+    reportedTicker: {origin: reported}
+    reportedName: {origin: reported}
+    reportedAssetClass: {origin: normalized, note: From Vanguard's security type}
+    reportedSector:
+      origin: normalized
+      note: One GICS label respelled. Equity lines only, as the sector of any other line is invented
+    reportedLocation: {origin: normalized, note: From the country code of the listing market}
+    reportedExchange: {origin: inferred, publish_as: inferredExchange}
+    reportedCurrency: {origin: inferred, publish_as: inferredCurrency}
 
 excluded:
   kg:requiresAssertion: Describes the vocabulary. Each relationship's `assertion` mode records it.
