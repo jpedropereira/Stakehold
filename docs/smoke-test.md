@@ -113,6 +113,11 @@ polls the health checks until all five respond (or times out after ~30s). It's a
 doesn't merge or replace any service's compose file — so the manual sequence below still works
 exactly the same and is what to fall back on when something needs diagnosing step by step.
 
+When `services/agent/.env.phoenix.local` exists, the script adds `agent`'s
+`docker-compose.phoenix.yml` to every `agent` command, so Phoenix starts and stops with the stack
+and tracing stays on. By hand, add that file yourself: running `agent`'s `up` without it recreates
+`agent-api` with tracing off. The health checks don't cover Phoenix.
+
 Run the five `docker compose ... up -d` commands under "How the services find each other" above,
 in that order, then verify:
 

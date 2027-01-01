@@ -157,6 +157,9 @@ across services — that's your own step, nothing automates it (see below). `age
 also needs an Anthropic API key for Pedro to answer, and each question costs money. Pass extra
 args through to `up`, e.g. `./scripts/stack.sh up --build` to rebuild images first.
 
+If `services/agent/.env.phoenix.local` exists, the script also runs Phoenix, which stores the
+agent's traces (see [agent observability](services/agent/docs/observability.md)).
+
 See [`docs/smoke-test.md`](docs/smoke-test.md) for what the script wraps, the one-time
 `docker network create` prerequisite, how to populate each service's `.env` with matching
 shared secrets, and the full register → login → add account → rebuild → view → ask Pedro

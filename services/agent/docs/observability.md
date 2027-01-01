@@ -357,6 +357,11 @@ docker compose -f docker-compose.yml -f docker-compose.stakehold-net.yml \
   -f docker-compose.phoenix.yml up -d phoenix
 ```
 
+Once `.env.phoenix.local` exists, `./scripts/stack.sh` adds this overlay itself for `up`, `down`
+and `ps`, and `up` prints whether tracing is on. To turn tracing off, run `./scripts/stack.sh down`
+before moving that file away: without the file, the script no longer manages the `phoenix`
+container and leaves it running.
+
 Sign in on `http://127.0.0.1:6006`, create a Phoenix system API key, then set
 `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<system-api-key>` in `services/agent/.env`.
 That one belongs there: it's the agent's own key, which `agent-api` sends with its spans. Start

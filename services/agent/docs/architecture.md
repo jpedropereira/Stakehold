@@ -1440,7 +1440,10 @@ PD-27 adds `agent` to `scripts/stack.sh` and to the [smoke test](../../../docs/s
   `docker-compose.phoenix.yml` overlay. It shares the private Compose network with `api` and
   stores spans in `app-postgres` under the dedicated `phoenix` role and schema. Its UI port is
   published on `127.0.0.1` only. During a Phoenix outage, the API keeps serving and its exporter
-  can drop spans. See
+  can drop spans. `scripts/stack.sh` adds the overlay to every `agent` command when
+  `.env.phoenix.local` exists. Without that, a plain `stack.sh up` would recreate `api` with no
+  exporter endpoint and turn tracing off silently. The file is the switch because Compose refuses
+  the overlay without it, and anyone who hasn't set Phoenix up still gets a working stack. See
   [`observability.md`](observability.md) ("Phoenix deployment and configuration").
 - **Dockerfile** built from the repo root with the multi-`COPY` of every workspace member, because
   `uv sync --frozen` resolves the whole workspace lock. Adding `agent` and `agent-evals` as

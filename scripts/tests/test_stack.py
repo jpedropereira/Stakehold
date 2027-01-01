@@ -112,6 +112,39 @@ def test_up_without_agent_env_names_the_file_and_starts_nothing(stack):
     assert compose_calls(calls, "up") == []
 
 
+PHOENIX_OVERLAY = "-f services/agent/docker-compose.phoenix.yml"
+
+
+@pytest.mark.parametrize("action", ["up", "down", "ps"])
+def test_phoenix_overlay_applies_to_agent_alone_when_its_env_file_exists(stack, action):
+    (stack.root / "services" / "agent" / ".env.phoenix.local").touch()
+
+    result, calls = stack(action)
+
+    assert result.returncode == 0, result.stderr
+    with_overlay = [call for call in calls if PHOENIX_OVERLAY in call]
+    assert compose_calls(with_overlay, action) == ["agent"]
+    # Later files win in Compose, so the optional overlay goes after stakehold-net's.
+    assert f"docker-compose.stakehold-net.yml {PHOENIX_OVERLAY} {action}" in with_overlay[0]
+
+
+@pytest.mark.parametrize("action", ["up", "down", "ps"])
+def test_phoenix_overlay_is_left_out_without_its_env_file(stack, action):
+    result, calls = stack(action)
+
+    assert result.returncode == 0, result.stderr
+    assert not any("phoenix" in call for call in calls)
+
+
+def test_up_says_whether_tracing_is_on(stack):
+    off, _ = stack("up")
+    (stack.root / "services" / "agent" / ".env.phoenix.local").touch()
+    on, _ = stack("up")
+
+    assert "Agent tracing: off" in off.stdout
+    assert "Agent tracing: on" in on.stdout
+
+
 def test_down_stops_in_reverse_order(stack):
     result, calls = stack("down")
 
