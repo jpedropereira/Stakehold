@@ -202,6 +202,7 @@ def test_list_tracked_tickers_without_filters(client, respond):
 
     assert client.list_tracked_tickers() == []
     assert captured[0][2]["params"] == []
+    assert captured[0][2]["timeout"] < 10  # Leave time to fall back within web's request budget.
 
 
 def test_update_tracked_ticker(client, respond):
@@ -233,3 +234,8 @@ class _GetResponse(FakeResponse):
 
     def raise_for_status(self):
         pass
+
+
+def test_tracked_listing_identity_is_optional(client, respond):
+    respond(200, {"tracked_tickers": [dict(ROW, isin="IE00B4L5Y983"), ROW]})
+    assert [r.isin for r in client.list_tracked_tickers()] == ["IE00B4L5Y983", None]

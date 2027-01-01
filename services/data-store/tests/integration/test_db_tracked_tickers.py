@@ -345,3 +345,17 @@ def test_set_enabled_and_reset_for_retry(conn):
 
     row = repository.get_tracked_ticker(conn, "GHOST", "yfinance")
     assert (row.enabled, row.status, row.attempts, row.last_error) == (False, "pending", 0, None)
+
+
+def test_listing_identity_survives_sync_and_can_be_cleared(conn):
+    tickers = [config_ticker("TEST.AS"), config_ticker("TEST.L")]
+    ticker_onboarding.sync_config_tickers(conn, tickers)
+    assert cli.main(["set-isin", "UNKNOWN", "IE00B4L5Y983"]) == 1
+    for ticker in tickers:
+        assert cli.main(["set-isin", ticker.ticker, "IE00B4L5Y983"]) == 0
+    ticker_onboarding.sync_config_tickers(conn, tickers)
+    conn.commit()  # Release the sync read lock before applying DDL on another connection.
+    assert cli.main(["db", "init"]) == 0
+    assert [r.isin for r in repository.get_tracked_tickers(conn)] == ["IE00B4L5Y983"] * 2
+    assert cli.main(["set-isin", "TEST.L", "--clear"]) == 0
+    assert repository.get_tracked_ticker(conn, "TEST.L", "yfinance").isin is None

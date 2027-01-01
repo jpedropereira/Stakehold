@@ -7,11 +7,15 @@ transaction read is by one of those accounts' own ids, never by user_id directly
 docs/modules.md's "holdings/" note.
 """
 
+import logging
+import re
 from dataclasses import dataclass
 from datetime import date
 from uuid import UUID
 
 from portfolio.accounts import repository as accounts_repository
+from portfolio.datastore_client.base import DataStoreClient
+from portfolio.errors import DataStoreApiError, TickerRequestRefused
 from portfolio.holdings.aggregator import (
     AccountHoldingInputs,
     HoldingsResult,
@@ -31,7 +35,11 @@ def list_holdings(conn, *, user_id: UUID) -> HoldingsResult:
     """Everything this user holds, summed per ticker across their accounts, plus the totals.
     Read-only: it never triggers a rebuild, so it shows what the last rebuild stored. A user
     with no accounts gets an empty result rather than an error."""
-    per_account = [
+    return aggregate_holdings(read_inputs(conn, user_id=user_id))
+
+
+def read_inputs(conn, *, user_id: UUID) -> list[AccountHoldingInputs]:
+    return [
         AccountHoldingInputs(
             account_label=account.account_label,
             positions=positions_repository.list_latest_snapshots(conn, account.id),
@@ -39,7 +47,26 @@ def list_holdings(conn, *, user_id: UUID) -> HoldingsResult:
         )
         for account in accounts_repository.list_by_user(conn, user_id)
     ]
-    return aggregate_holdings(per_account)
+
+
+def security_holdings(
+    inputs: list[AccountHoldingInputs], client: DataStoreClient | None
+) -> HoldingsResult:
+    """Resolve open listings in bulk after releasing the portfolio connection."""
+    tickers = sorted({p.canonical_ticker for a in inputs for p in a.positions if p.quantity})
+    if not client or not tickers:
+        return aggregate_holdings(inputs)
+    try:
+        rows = client.list_tracked_tickers(tickers=tickers)
+    except DataStoreApiError, TickerRequestRefused:
+        logging.getLogger(__name__).warning("Listing identities unavailable, grouping by ticker.")
+        return aggregate_holdings(inputs)
+    isins = {
+        r.ticker: r.isin
+        for r in rows
+        if isinstance(r.isin, str) and re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", r.isin)
+    }
+    return aggregate_holdings(inputs, isins=isins)
 
 
 def list_portfolio_returns(

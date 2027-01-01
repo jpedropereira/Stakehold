@@ -403,6 +403,12 @@ this repo.
 
 ### Holdings across accounts
 
+`group_by=ticker` is the default. With `group_by=security`, identified rows include
+`isin` and sorted `listings`. The first listing is the stable `canonical_ticker` display key.
+Each account contribution carries its own `canonical_ticker` and, when priced, `price_date`.
+An account may appear once per listing. The row date is the latest contributing date.
+Unknown identities retain the ticker response shape. Both modes compute identical totals.
+
 Everything a user holds, summed per `canonical_ticker` across all of their accounts: 120 IWDA in
 one account and 20 in another is one row of 140, with a per-account breakdown.
 `holdings/flows.list_holdings` lists the user's accounts through `accounts/repository`, reads

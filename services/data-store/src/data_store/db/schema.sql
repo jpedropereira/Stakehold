@@ -245,6 +245,10 @@ CREATE TABLE IF NOT EXISTS tracked_tickers (
     PRIMARY KEY (ticker, source)
 );
 
+-- Optional verified share-class identity. Several listings may share an ISIN.
+ALTER TABLE tracked_tickers ADD COLUMN IF NOT EXISTS isin VARCHAR(12)
+    CHECK (isin ~ '^[A-Z]{2}[A-Z0-9]{9}[0-9]$');
+
 CREATE INDEX IF NOT EXISTS idx_tracked_tickers_requested_by
     ON tracked_tickers (requested_by, requested_at);
 CREATE INDEX IF NOT EXISTS idx_tracked_tickers_in_flight

@@ -11,6 +11,7 @@ import os
 import uuid
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,6 +30,9 @@ _SECRET = "integration-test-secret"  # pragma: allowlist secret
 class StubDataStoreClient:
     def __init__(self, price_series):
         self._price_series = price_series
+
+    def list_tracked_tickers(self, *, tickers):
+        return [SimpleNamespace(ticker=t, isin=_ISIN) for t in tickers]
 
     def get_price_series(self, ticker, start, end):
         return [p for p in self._price_series.get(ticker, []) if start <= p.date <= end]
@@ -50,10 +54,11 @@ def _serve_prices(monkeypatch):
     monkeypatch.setenv("DATASTORE_API_URL", "http://stub-datastore")
     monkeypatch.setenv("INTERNAL_API_SECRET", "stub-secret")  # pragma: allowlist secret
     prices = {
+        "SECOND.DE": [PricePoint(date=date(2026, 1, 5), split_adjusted_close=Decimal("101"))],
         "IWDA.AS": [
             PricePoint(date=date(2026, 1, 5), split_adjusted_close=Decimal("95.00")),
             PricePoint(date=date(2026, 1, 6), split_adjusted_close=Decimal("100.00")),
-        ]
+        ],
     }
     monkeypatch.setattr(
         jobs,
@@ -69,7 +74,7 @@ def _add_account(user_id, label):
     )
 
 
-def _buy(user_id, label, *, ref, quantity, amount):
+def _buy(user_id, label, *, ref, quantity, amount, symbol=None):
     exit_code = cli.main(
         [
             "add-transaction",
@@ -86,9 +91,9 @@ def _buy(user_id, label, *, ref, quantity, amount):
             "--currency",
             "EUR",
             "--instrument",
-            _ISIN,
+            symbol or _ISIN,
             "--instrument-kind",
-            "ISIN",
+            "SYMBOL" if symbol else "ISIN",
             "--quantity",
             quantity,
             "--price",
@@ -139,8 +144,8 @@ def client():
     settings = Settings(
         database_url=os.environ["PORTFOLIO_DATABASE_URL"],
         admin_database_url=os.environ["APP_POSTGRES_ADMIN_DATABASE_URL"],
-        datastore_api_url=None,
-        internal_api_secret=None,
+        datastore_api_url="http://stub-datastore",
+        internal_api_secret=_SECRET,
         api_internal_secret=_SECRET,
         api_host="0.0.0.0",  # noqa
         api_port=8002,
@@ -161,6 +166,29 @@ def test_get_holdings_serves_the_combined_rows(client):
         ("IWDA.AS", Decimal("140"))
     ]
     assert Decimal(body["totals"]["total_return_eur"]) == Decimal("700")
+
+
+def test_security_view_joins_two_listings_after_pricing_each_in_one_account(client, seed_mapping):
+    seed_mapping("SYMBOL", "SECOND", "SECOND.DE", broker="acme")
+    owner = uuid.uuid4()
+    _add_account(owner, "A")
+    _buy(owner, "A", ref="a", quantity="2", amount="-190.00")
+    _buy(owner, "A", ref="b", quantity="1", amount="-95.00", symbol="SECOND")
+    headers = {"X-Internal-Secret": _SECRET}
+    params = {"user_id": str(owner)}
+    original = client.get("/holdings", params=params, headers=headers).json()
+    assert len(original["holdings"]) == 2
+    merged = client.get(
+        "/holdings", params={**params, "group_by": "security"}, headers=headers
+    ).json()
+    assert merged["totals"] == original["totals"]
+    [holding] = merged["holdings"]
+    assert holding["isin"] == _ISIN
+    assert Decimal(holding["market_value_eur"]) == 301
+    assert [(p["canonical_ticker"], p["price_date"]) for p in holding["accounts"]] == [
+        ("IWDA.AS", "2026-01-06"),
+        ("SECOND.DE", "2026-01-05"),
+    ]
 
 
 def test_get_holdings_for_a_user_with_no_accounts_is_empty(client):

@@ -292,6 +292,8 @@ def _return(item: dict) -> Return:
 
 def _holding_account(item: dict) -> HoldingAccount:
     return HoldingAccount(
+        canonical_ticker=item.get("canonical_ticker"),
+        price_date=_opt_date(item.get("price_date")),
         account_label=item["account_label"],
         quantity=Decimal(item["quantity"]),
         native_currency=item["native_currency"],
@@ -305,6 +307,8 @@ def _holding_account(item: dict) -> HoldingAccount:
 
 def _holding(item: dict) -> Holding:
     return Holding(
+        isin=item.get("isin"),
+        listings=tuple(item.get("listings", ())),
         canonical_ticker=item["canonical_ticker"],
         quantity=Decimal(item["quantity"]),
         average_cost_eur=_opt_decimal(item["average_cost_eur"]),
@@ -673,8 +677,11 @@ class HttpPortfolioClient:
             _raise_for_status(response)
         return [_return(item) for item in _json_body(response)]
 
-    async def list_holdings(self, *, user_id: str) -> Holdings:
-        response = await self._request("GET", "/holdings", params={"user_id": user_id})
+    async def list_holdings(self, *, user_id: str, group_by: str = "ticker") -> Holdings:
+        params = {"user_id": user_id}
+        if group_by != "ticker":
+            params["group_by"] = group_by
+        response = await self._request("GET", "/holdings", params=params)
         if response.status_code != 200:
             _raise_for_status(response)
         return _holdings(_json_body(response))

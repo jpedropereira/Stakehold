@@ -362,3 +362,34 @@ def test_an_empty_portfolio_has_no_holdings_and_no_totals():
 
     assert result.holdings == []
     assert result.totals is None
+
+
+def test_same_security_keeps_each_listing_valuation_and_account():
+    a = _position(1, "A.AS", "2", avg_native="10", avg_eur="10", cost="20")
+    b = _position(1, "B.L", "1", currency="GBP", avg_native="8", avg_eur="10", cost="10")
+    ra = _return(1, "A.AS", "2", value_native="24", value_eur="24", cost="20", dividends="1")
+    rb = _return(
+        1, "B.L", "1", value_native="11", value_eur="14", cost="10", price_date=date(2026, 1, 5)
+    )
+    ids = dict.fromkeys(["A.AS", "B.L"], "IE00B4L5Y983")
+    inputs = [_account("First", [b, a], [ra, rb])]
+    result = aggregate_holdings(inputs, isins=ids)
+    assert result.totals == aggregate_holdings(inputs).totals
+    [h] = result.holdings
+    assert h.isin == "IE00B4L5Y983"
+    assert h.listings == ("A.AS", "B.L")
+    assert h.quantity == 3 and h.average_cost_eur == 10
+    assert h.market_value_eur == 38 and h.total_return_eur == 9
+    assert h.total_return_pct == Decimal("0.3")
+    assert h.mixed_currency and h.market_value_native is None
+    assert [(p.canonical_ticker, p.price_date) for p in h.accounts] == [
+        ("A.AS", ra.price_date),
+        ("B.L", rb.price_date),
+    ]
+    [partial] = aggregate_holdings(
+        [_account("First", [a], [ra]), _account("Second", [b])], isins=ids
+    ).holdings
+    assert not partial.priced and partial.market_value_eur is None
+    assert partial.accounts[1].market_value_eur is None
+    assert len(aggregate_holdings(inputs, isins={"A.AS": "IE00B4L5Y983"}).holdings) == 2
+    assert len(aggregate_holdings(inputs, isins={**ids, "B.L": "US0378331005"}).holdings) == 2

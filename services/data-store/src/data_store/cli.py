@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from data_store import jobs
+from data_store import jobs, ticker_onboarding
 from data_store.run_result import STATUS_PARTIAL
 
 
@@ -25,6 +25,10 @@ def _db_init(_args: argparse.Namespace) -> int:
 
 def _graph_init(_args: argparse.Namespace) -> int:
     return _exit_code(jobs.run_graph_init())
+
+
+def _set_isin(args: argparse.Namespace) -> int:
+    return 0 if jobs.run_set_isin(ticker=args.ticker, isin=args.isin) else 1
 
 
 def _sync_tracked_tickers(_args: argparse.Namespace) -> int:
@@ -112,6 +116,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "init", help="Create the graph's constraints and indexes, and check they match the schema"
     )
     graph_init_parser.set_defaults(handler=_graph_init)
+
+    identity = subparsers.add_parser(
+        "set-isin", help="Set or clear a verified yfinance listing ISIN"
+    )
+    identity.add_argument("ticker")
+    choice = identity.add_mutually_exclusive_group(required=True)
+    choice.add_argument("isin", nargs="?", type=ticker_onboarding.validate_isin)
+    choice.add_argument("--clear", action="store_true")
+    identity.set_defaults(handler=_set_isin)
 
     sync_tracked_tickers_parser = subparsers.add_parser(
         "sync-tracked-tickers",

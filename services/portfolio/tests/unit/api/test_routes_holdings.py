@@ -85,3 +85,19 @@ def test_list_holdings_requires_a_user_id(client):
     response = client.get("/holdings")
 
     assert response.status_code == 422
+
+
+def test_security_grouping_is_opt_in(monkeypatch, client):
+    def read(**kw):
+        assert kw["group_by"] == "security"
+        row = _holding_dict()
+        row.update(isin="IE00B4L5Y983", listings=["IWDA.AS", "SWDA.L"])
+        row["accounts"][0].update(canonical_ticker="SWDA.L", price_date="2026-01-05")
+        return {"holdings": [row], "totals": None}
+
+    monkeypatch.setattr(jobs, "get_holdings", read)
+    params = {"user_id": str(uuid.uuid4()), "group_by": "security"}
+    [row] = client.get("/holdings", params=params).json()["holdings"]
+    assert row["listings"] == ["IWDA.AS", "SWDA.L"]
+    assert row["accounts"][0]["price_date"] == "2026-01-05"
+    assert client.get("/holdings", params={**params, "group_by": "name"}).status_code == 422

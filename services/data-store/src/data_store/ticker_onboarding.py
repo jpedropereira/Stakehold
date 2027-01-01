@@ -100,6 +100,26 @@ def lookup_symbol(symbol: str, source: TickerLookupSource, cache: LookupCache) -
     return result
 
 
+def validate_isin(value: str) -> str:
+    """Expand letters to 10..35 before applying the ISIN Luhn check."""
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", value):
+        raise ValueError("Expected a 12-character uppercase ISIN")
+    digits = "".join(str(int(char, 36)) for char in value)
+    total = 0
+    for index, digit in enumerate(reversed(digits)):
+        n = int(digit) * (2 if index % 2 else 1)
+        total += n if n < 10 else n - 9
+    if total % 10:
+        raise ValueError("Invalid ISIN check digit")
+    return value
+
+
+def set_isin(conn, ticker: str, isin: str | None) -> bool:
+    if isin is not None:
+        validate_isin(isin)
+    return tracked_tickers_repository.set_isin(conn, ticker, "yfinance", isin)
+
+
 def sync_config_tickers(conn, config_tickers: list[TickerConfig]) -> dict[str, int | str]:
     """Bring tracked_tickers in line with every entry in tracked_tickers.yaml, disabled ones
     included.

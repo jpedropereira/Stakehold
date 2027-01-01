@@ -117,7 +117,7 @@ class FakePortfolioClient:
             raise self.list_latest_returns_error
         return self.list_latest_returns_result
 
-    async def list_holdings(self, *, user_id):
+    async def list_holdings(self, *, user_id, group_by):
         # Only for the bare /portfolio check below; the combined page has its own tests.
         return Holdings(holdings=(), totals=None)
 

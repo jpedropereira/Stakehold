@@ -39,13 +39,14 @@ class TrackedTicker:
     requested_at: datetime
     ready_at: datetime | None
     updated_at: datetime
+    isin: str | None = None
 
 
 # Column order matches TrackedTicker's field order.
 _SELECT_ROWS = """
     SELECT ticker, source, display_name, asset_type, currency, exchange, origin, status,
            enabled, attempts, next_attempt_at, last_error, requested_by, requested_at,
-           ready_at, updated_at
+           ready_at, updated_at, isin
     FROM tracked_tickers
 """
 
@@ -206,6 +207,16 @@ def reset_stuck_backfilling(conn, *, stale_before: datetime) -> list[str]:
             (STATUS_PENDING, STATUS_BACKFILLING, stale_before),
         )
         return sorted(row[0] for row in cur.fetchall())
+
+
+def set_isin(conn, ticker: str, source: str, isin: str | None) -> bool:
+    with transaction(conn), conn.cursor() as cur:
+        cur.execute(
+            "UPDATE tracked_tickers SET isin = %s, updated_at = now() "
+            "WHERE ticker = %s AND source = %s",
+            (isin, ticker, source),
+        )
+        return cur.rowcount == 1
 
 
 def set_listing_details(

@@ -444,3 +444,29 @@ def test_ingest_risk_free_rates_reports_the_row_count_it_saved(monkeypatch, caps
     cli.main(["ingest-risk-free-rates"])
 
     assert "5 risk-free rate rows" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["IE00B4L5Y984", "IE00B4L5Y98", "ie00b4l5y983", "123456789012"])
+def test_set_isin_rejects_bad_format_or_checksum(value, monkeypatch):
+    monkeypatch.setattr(
+        cli.jobs, "run_set_isin", lambda **kw: pytest.fail("invalid write"), raising=False
+    )
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["set-isin", "TEST.AS", value])
+    assert exc.value.code == 2
+
+
+def test_set_and_clear_isin(monkeypatch):
+    writes = []
+
+    def save(**kwargs):
+        writes.append(kwargs)
+        return True
+
+    monkeypatch.setattr(cli.jobs, "run_set_isin", save, raising=False)
+    assert cli.main(["set-isin", "TEST.AS", "IE00B4L5Y983"]) == 0
+    assert cli.main(["set-isin", "TEST.AS", "--clear"]) == 0
+    assert writes == [
+        dict(ticker="TEST.AS", isin="IE00B4L5Y983"),
+        dict(ticker="TEST.AS", isin=None),
+    ]

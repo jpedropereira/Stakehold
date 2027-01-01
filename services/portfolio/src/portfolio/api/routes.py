@@ -566,12 +566,15 @@ def rebuild_positions(
 # --- holdings ---
 
 
-@delegated_read_router.get("/holdings", response_model=HoldingsResponse)
+@delegated_read_router.get(
+    "/holdings", response_model=HoldingsResponse, response_model_exclude_defaults=True
+)
 def list_holdings(
+    group_by: Literal["ticker", "security"] = "ticker",
     user_id: UUID = Depends(resolve_user_id),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    return jobs.get_holdings(user_id=user_id, settings=settings)
+    return jobs.get_holdings(user_id=user_id, settings=settings, group_by=group_by)
 
 
 @delegated_read_router.get("/holdings/mix", response_model=HoldingsMixResponse)

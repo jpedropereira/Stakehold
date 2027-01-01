@@ -207,6 +207,7 @@ class TickerLookup(BaseModel):
 
 
 class TrackedTicker(BaseModel):
+    isin: str | None = None
     ticker: str
     source: str
     display_name: str
