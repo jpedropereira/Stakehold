@@ -252,6 +252,14 @@ def test_validate_rejects_a_non_finite_native_amount():
         validate(_txn(native_amount=Decimal("NaN")))
 
 
+@pytest.mark.parametrize("eur_amount", ["NaN", "Infinity", "-Infinity"])
+def test_validate_rejects_a_non_finite_eur_amount(eur_amount):
+    # A broker plugin can read eur_amount from its own column, so a sound native_amount says
+    # nothing about it, and cost basis is built from eur_amount.
+    with pytest.raises(InvalidTransaction, match="eur_amount"):
+        validate(_txn(eur_amount=Decimal(eur_amount)))
+
+
 def test_validate_rejects_a_non_finite_quantity():
     with pytest.raises(InvalidTransaction, match="quantity"):
         validate(_txn(quantity=Decimal("NaN")))
