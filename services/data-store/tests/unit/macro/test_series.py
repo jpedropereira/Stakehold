@@ -32,6 +32,12 @@ def test_every_example_series_has_the_declared_treatment():
         ("eurostat", "une_rt_m"): SeriesTreatment("level_pct", SOURCE_REPORTED),
         ("eurostat", "ei_bssi_m_r2"): SeriesTreatment("index", SOURCE_REPORTED),
     }
+    for provider, codes in [
+        ("ecb", ["DFR", "AAA_2Y", "AAA_10Y"]),
+        ("fred", ["DFF", "DGS2", "DGS10", "T5YIE", "T5YIFR"]),
+    ]:
+        for code in codes:
+            expected[provider, code] = SeriesTreatment("level_pct", SOURCE_REPORTED)
     assert treatments == expected
 
 

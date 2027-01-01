@@ -1767,3 +1767,21 @@ def test_update_tracked_ticker_passes_the_change_through(monkeypatch, request_se
 
     assert calls == [("GHOST", "yfinance", {"enabled": None, "retry": True})]
     assert result["status"] == "pending"
+
+
+@pytest.mark.parametrize("frequencies", [("daily",), ("monthly", "quarterly")])
+def test_macro_schedule_filters_before_checking_fred_key(monkeypatch, fake_settings, frequencies):
+    specs = config_loader.load_macro_series(fake_settings.macro_series_path)
+    specs = [s for s in specs if s.source != "fred" or s.frequency not in frequencies]
+    monkeypatch.setattr(jobs, "load_settings", lambda: replace(fake_settings, fred_api_key=None))
+    monkeypatch.setattr(jobs, "load_macro_series", lambda path: specs)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    calls = []
+    monkeypatch.setattr(
+        jobs,
+        "ingest_macro_indicators",
+        lambda conn, fred_api_key, series: calls.extend(series) or flow_result(1),
+    )
+    jobs.run_ingest_macro_indicators(frequencies=frequencies)
+    assert calls == [s for s in specs if s.frequency in frequencies]
+    assert calls

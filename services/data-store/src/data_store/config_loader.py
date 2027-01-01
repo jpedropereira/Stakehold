@@ -3,7 +3,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from data_store.macro.series import MacroSeriesConfig, build_series_treatments
+from data_store.macro.series import (
+    YOY_PCT_CHANGE,
+    MacroSeriesConfig,
+    build_series_treatments,
+)
 
 _REQUIRED_FIELDS = ("key", "display_name", "provider", "url", "price_source", "enabled")
 _TICKER_REQUIRED_FIELDS = ("ticker", "display_name", "asset_type", "price_source", "enabled")
@@ -21,7 +25,7 @@ _MACRO_SERIES_FIELDS = {
     "calculation_method": 30,
     "unit": 100,
 }
-_MACRO_SOURCES = {"fred", "eurostat"}
+_MACRO_SOURCES = {"fred", "eurostat", "ecb"}
 _MACRO_CATEGORIES = {
     "inflation",
     "growth",
@@ -31,7 +35,7 @@ _MACRO_CATEGORIES = {
     "policy_rate",
     "yield",
 }
-_MACRO_FREQUENCIES = {"monthly", "quarterly"}
+_MACRO_FREQUENCIES = {"daily", "monthly", "quarterly"}
 # EA is our stable region code for Eurostat's fixed-composition euro-area aggregate. Since Bulgaria
 # joined on 1 January 2026 that is EA21: une_rt_m publishes nothing else, and ei_bssi_m_r2 froze
 # EA20 at December 2025. A disabled entry may keep EA20, the slice its stored history came from
@@ -285,6 +289,13 @@ def load_macro_series(path: Path) -> list[MacroSeriesConfig]:
             for key, values in filters.items()
         ):
             raise ConfigError(f"{context}: filters must map dimensions to single-item string lists")
+        if entry["frequency"] == "daily" and entry["calculation_method"] == YOY_PCT_CHANGE:
+            raise ConfigError(f"{context}: daily frequency does not support yoy_pct_change")
+        if entry["source"] == "ecb":
+            if filters:
+                raise ConfigError(f"{context}: ECB series do not support filters")
+            if not re.fullmatch(r"[A-Z0-9_]+(?:\.[A-Z0-9_]+)+", entry["source_code"]):
+                raise ConfigError(f"{context}: expected a dotted ECB source_code")
         if entry["source"] == "fred" and filters:
             raise ConfigError(f"{context}: FRED series do not support filters")
         if entry["source"] == "eurostat":

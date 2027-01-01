@@ -1,4 +1,5 @@
 import logging
+from contextlib import contextmanager
 from datetime import date
 from typing import NamedTuple
 
@@ -104,11 +105,22 @@ def save_raw_macro_indicators(conn, df: pd.DataFrame) -> SavedRawIndicators:
     return SavedRawIndicators(rows=written, series=series)
 
 
+@contextmanager
+def serialized_rebuild(conn):
+    """Lock before reading so a waiting rebuild sees the previous writer's latest inputs.
+
+    The save commits the replacement. Also end the transaction on an empty read or error.
+    """
+    with transaction(conn):
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(hashtext('data_store.macro_indicator_rates'))"
+            )
+        yield
+
+
 def get_raw_indicators(conn) -> pd.DataFrame:
-    """Every row in raw_macro_indicators. calculate_macro_indicator_rates always rebuilds from
-    everything stored -- the same "no config, no fetch registry" pattern
-    returns/repository.py's get_sources/get_tickers uses -- and this table is a few hundred rows
-    at most, nowhere near raw_market_data's 8.95M, so no batching is needed."""
+    """Read the entire history across all frequencies for a single rebuild."""
     with conn.cursor() as cur:
         cur.execute(f"SELECT {', '.join(_RAW_COLUMNS)} FROM raw_macro_indicators")
         rows = cur.fetchall()

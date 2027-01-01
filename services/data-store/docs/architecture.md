@@ -20,7 +20,8 @@ Getting external financial data into Postgres, correctly and repeatably. Five th
   deliberately — an FX rate isn't a security's price and has no OHLC, dividends, or splits to
   carry.
 - **Macro indicators** — monthly/quarterly US inflation, growth and labour (FRED) and euro-area
-  inflation, growth, labour and sentiment (Eurostat), landed verbatim in `raw_macro_indicators`.
+  inflation, growth, labour and sentiment (Eurostat), plus daily policy rates, yields and US
+  inflation expectations (ECB and FRED), landed in `raw_macro_indicators`.
 - **Daily risk-free rates** — the ECB's euro overnight rates, €STR and the discontinued EONIA,
   landed verbatim in `risk_free_rates`. They're joined into one risk-free series on read
   (`risk_free/splice.py`, served by `GET /rates/risk-free`), so each stored number can still be
@@ -86,7 +87,7 @@ flowchart TD
         FX["fx/<br/>yfinance_source · repository"]
         RET["returns/<br/>calculator · repository"]
         REG["regimes/<br/>loader · repository"]
-        MACRO["macro/<br/>fred_source · eurostat_source · repository · calculator"]
+        MACRO["macro/<br/>fred_source · eurostat_source · ecb_source · repository · calculator"]
         RF["risk_free/<br/>ecb_source · repository · splice"]
         TRK["tracked_tickers/<br/>yfinance_source (lookup) · repository"]
     end
@@ -98,6 +99,7 @@ flowchart TD
         SCHEMA["db/schema.sql"]
         RESULT["run_result.py"]
         RETRY["yfinance_retry.py<br/><i>shared transient-error classifier</i>"]
+        ECB["ecb.py<br/>ECB Data Portal client"]
         PRETRY["provider_retry.py<br/><i>provider-agnostic retry loop</i>"]
         RESOLVE["ticker_resolution.py<br/><i>holding → provider ticker</i>"]
         UNITS["currency_units.py<br/><i>minor → major currency unit</i>"]
@@ -147,13 +149,15 @@ flowchart TD
     MKT --> EXT
     FX --> EXT
     MACRO --> EXT2
-    RF --> EXT2
+    RF --> ECB
+    MACRO --> ECB
+    ECB --> EXT2
     TRK --> EXT
     TRK --> RETRY
     MKT --> RETRY
     FX --> RETRY
     MACRO --> PRETRY
-    RF --> PRETRY
+    ECB --> PRETRY
     HOLD --> PG
     MKT --> PG
     FX --> PG
@@ -250,19 +254,16 @@ and `repository.py` (writes the `regimes` table, and reads it for `GET /regimes`
 external provider — the only source is a hand-curated CSV in `config/`, updated manually — and
 no base Protocol.
 
-`macro/` combines both patterns seen so far, because it has both a provider-backed raw table and
-a derived one: `base.py` (the `MacroIndicatorSource` Protocol, shared by both providers),
-`fred_source.py` and `eurostat_source.py` (one `*_source.py` per provider, not one — the two
-talk to genuinely different APIs, a fixed-series pull vs. a dimension-filtered dataset query —
-and `repository.py` (raw upsert plus the read-back `get_raw_indicators` the calculator needs, and
-the rates reads behind `GET /macro/series`),
-plus `calculator.py` (pure per-series arithmetic, no I/O, mirroring `returns/calculator.py`
-exactly) and `series.py` (shared catalogue types and treatment validation used by the loader and calculator). Both `*_source.py` files
-retry through `provider_retry.py`, a foundation module. It began as `macro/retry.py`, scoped to this domain while both its callers lived here. It moved out
-when `risk_free/` needed the same loop, for the same reason `yfinance_retry.py` left
-`market_data/`: one domain importing another's helper isn't a foundation to build on. Its
-classifier knows no provider's specific errors (unlike `yfinance_retry.py`'s), which is what
-lets a third provider share it.
+`macro/` has three implementations of `MacroIndicatorSource`. FRED takes a series ID,
+Eurostat takes dimension filters and the ECB takes a dotted Data Portal key. The ECB macro
+and risk-free sources share `ecb.py` for CSV parsing, HTTP status handling and retries through
+`provider_retry.py`. Macro fetches the complete history for each key. Risk-free ingestion
+requests a date range. Keeping those policies in the adapters lets both use the same client
+without either domain importing the other.
+
+`macro/repository.py` upserts raw observations, replaces derived rates and serves the macro
+read queries. `calculator.py` performs per-series arithmetic without I/O. `series.py` defines
+the catalogue types and treatment validation shared by the loader and calculator.
 
 **The YAML catalogue declares each macro series and its treatment.**
 `config_loader.load_macro_series` validates the catalogue before either macro job opens a
@@ -299,9 +300,9 @@ the risk measures' risk-free rate), plus `splice.py`, the pure read-side rule th
 (see [`read-api.md`](read-api.md)). The splice sits in the domain package rather than in
 `read_flows.py` because the cutoff and the spread define the risk-free series. They aren't
 choices about orchestrating an HTTP read, and a pure function can be tested without faking a
-repository. It's a domain of its own rather than a third `macro/` provider,
+repository. It's a domain of its own rather than another `macro/` provider,
 because the two don't fit the same interface. `MacroIndicatorSource.fetch` takes series configurations and
-returns monthly or quarterly indicators. A risk-free series has no region, and it's fetched by
+returns observations grouped by region and indicator. A risk-free series has no region, and it's fetched by
 date range like `fx/`. Some details:
 
 - **One series per call.** `RiskFreeRateSource.fetch` takes one series, so the flow can count a
@@ -310,7 +311,7 @@ date range like `fx/`. Some details:
 - **The source declares its series and which of them are closed** (`series`, `discontinued`).
   The flow then decides what to fetch without knowing it's talking to the ECB.
 - **Retries go through `provider_retry.py`, with one change.** `requests.HTTPError` is an
-  `OSError`, so the shared classifier would retry a 404. `ecb_source.py` re-raises a 4xx other
+  `OSError`, so the shared classifier would retry a 404. `ecb.py` reports a 4xx other
   than 429 as a non-retried type. This is kept local rather than changed in the classifier,
   because changing the classifier would change how Eurostat retries, outside RK-2's scope.
   **Known sharp edge:** the `eurostat` package also uses `requests`, so a permanent 4xx from
@@ -327,7 +328,7 @@ New providers are registry entries, not new branches. All five registries live a
 HOLDINGS_SOURCES      = {"ishares": ISharesHoldingsSource, "vanguard": VanguardHoldingsSource}
 MARKET_DATA_SOURCES   = {"yfinance": YFinanceMarketDataSource}
 FX_RATE_SOURCES       = {"yfinance": YFinanceFxRateSource}
-MACRO_INDICATOR_SOURCES = {"fred": FredMacroIndicatorSource, "eurostat": EurostatMacroIndicatorSource}
+MACRO_INDICATOR_SOURCES = {"ecb": EcbMacroIndicatorSource, "fred": FredMacroIndicatorSource, "eurostat": EurostatMacroIndicatorSource}
 RISK_FREE_RATE_SOURCES  = {"ecb": EcbRiskFreeRateSource}
 ```
 
@@ -349,7 +350,7 @@ source-level fetch/save isolation keep failures from discarding other sources' s
 The pipeline compares the identities actually saved by the raw upsert with the enabled entries,
 reporting missing series in `series_failed` and logging their identities. This includes series
 whose returned values were all rejected by the repository. `sources_failed` counts sources
-with at least one failed series. A partial ingestion cannot unlock the monthly rates rebuild.
+with at least one failed series. A partial ingestion cannot unlock a rates rebuild.
 
 `RISK_FREE_RATE_SOURCES` is like `FX_RATE_SOURCES`: one entry, looked up under the literal
 `"ecb"` key, with no config choosing it. Which series to fetch is the source's own `series`, not
@@ -385,8 +386,8 @@ Ten live in `pipeline.py`. Two, the tracked-ticker sync and ticker onboarding, l
 | FX rates ingest | `ingest-fx-rates` | daily, in parallel with market data, regimes and risk-free ingest | `config/currencies.yaml` + `tracked_tickers` currencies | `fx_rates` |
 | FX rates backfill | `backfill-fx-rates` | manual | `fx_rates` | `fx_rates` |
 | Risk-free rates ingest | `ingest-risk-free-rates` | daily, in parallel with market data, regimes and FX ingest | ECB Data Portal + `risk_free_rates` (latest date per series) | `risk_free_rates` |
-| Macro indicators ingest | `ingest-macro-indicators` | monthly, own DAG | FRED + Eurostat + `config/macro_series.yaml` | `raw_macro_indicators` |
-| Macro indicator rates | `calculate-macro-indicator-rates` | monthly, immediately after macro ingest succeeds (same run) | `raw_macro_indicators` + `config/macro_series.yaml` | `macro_indicator_rates` |
+| Macro indicators ingest | `ingest-macro-indicators` | daily or monthly by frequency | ECB + FRED + Eurostat + `config/macro_series.yaml` | `raw_macro_indicators` |
+| Macro indicator rates | `calculate-macro-indicator-rates` | after either macro ingest passes its check | `raw_macro_indicators` + `config/macro_series.yaml` | `macro_indicator_rates` |
 | Tracked-ticker sync | `sync-tracked-tickers` | at the start of every market data ingest, backfill and onboarding run; also runnable on its own | `config/tracked_tickers.yaml` | `tracked_tickers` |
 | Ticker onboarding | `process-ticker-requests` | every 5 minutes, own DAG (`ticker_onboarding`) | `tracked_tickers` (due `pending` rows) | `raw_market_data`, `fx_rates`, `market_returns`, `tracked_tickers` |
 
@@ -506,14 +507,19 @@ manual-trigger counterpart, `backfill-fx-rates` (DAG `backfill_fx_rates`), mirro
 as the checkpoint via `get_earliest_fx_dates` — but without market data's split-restatement
 concern, since an FX rate has no split to restate.
 
-**Macro indicators get their own DAG (`macro_indicators`), scheduled `@monthly` rather than
-joining `daily_pipeline`.** CPI/HICP publish monthly and GDP quarterly — nothing here changes
-day to day, so a daily run would mostly re-save identical figures. `ingest-macro-indicators`
-lands `raw_macro_indicators`; `calculate-macro-indicator-rates` runs after, gated on the ingest's
-check succeeding, the same pattern as `calculate-returns` after `ingest-market-data`. No backfill
-counterpart exists: FRED and Eurostat both return a series' full available history in one call
-(unlike yfinance, there's no per-ticker rate-limit concern driving a slow, one-at-a-time backfill
-mode), so `ingest-macro-indicators` already fetches everything available each run.
+**Macro ingestion follows the frequency of each series.** An independent branch of
+`daily_pipeline` fetches daily rates, yields and inflation expectations. The monthly
+`macro_indicators` DAG fetches monthly and quarterly data. Each run refreshes the full
+history of its selected series so revisions propagate. The CLI selects all frequencies.
+The job checks for a FRED key only when the selection includes enabled FRED series.
+
+Both DAGs use the same external Python tasks. A successful `check_run` on ingestion gates
+the rebuild, and a second check verifies the rebuild. Each rebuild replaces the entire rates
+table, so it needs the complete catalogue and raw history across frequencies. The daily and
+monthly runs can coincide. A PostgreSQL transaction-scoped advisory lock serializes rebuilds
+from before the raw read through the replacement commit, including manual CLI runs. This
+prevents an older snapshot from overwriting a newer one while leaving API readers free to
+query the last committed rates.
 
 **Ticker onboarding gets its own DAG (`ticker_onboarding`), every 5 minutes, one run at a
 time.** A user who adds a ticker should wait minutes, not until tomorrow's `daily_pipeline`.
@@ -766,7 +772,7 @@ environment like the rest because it's per deployment. `load_settings` refuses a
 a non-negative integer, rather than letting the API fall back to some default.
 
 **`FRED_API_KEY`** is optional in `Settings`. `run_ingest_macro_indicators` raises
-`SettingsError` when the catalogue includes enabled FRED series and the key is missing.
+`SettingsError` when the selected frequencies include enabled FRED series and the key is missing.
 
 **`config/macro_series.yaml`** is required by macro ingestion and rate calculation, with an
 example containing seven US and two euro-area series. Both jobs fail with `ConfigError` for a

@@ -962,3 +962,16 @@ def test_a_disabled_series_still_needs_a_geo_matching_its_region(tmp_path, regio
     entry = macro_entry(source="eurostat", region=region, enabled=False, filters={"geo": [geo]})
     with pytest.raises(ConfigError, match="geo"):
         load_macro_series(write_catalogue(tmp_path, [entry]))
+
+
+@pytest.mark.parametrize("changes", [{"filters": {"geo": ["EA"]}}, {"source_code": "FM/../bad"}])
+def test_ecb_requires_one_portal_key_without_filters(tmp_path, changes):
+    entry = macro_entry(
+        source="ecb",
+        source_code="FM.D.U2.EUR.4F.KR.DFR.LEV",
+        frequency="daily",
+        measure="level_pct",
+        calculation_method="source_reported",
+    )
+    with pytest.raises(ConfigError, match=next(iter(changes))):
+        load_macro_series(write_catalogue(tmp_path, [entry | changes]))

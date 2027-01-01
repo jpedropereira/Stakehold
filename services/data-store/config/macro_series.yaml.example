@@ -204,3 +204,93 @@ series:
       geo: [EA21]
       indic: [BS-ESI-I]
       s_adj: [SA]
+
+  # Daily rates in percentage points. ECB U2 follows the changing euro area.
+
+  - source: ecb
+    enabled: true
+    source_code: FM.D.U2.EUR.4F.KR.DFR.LEV
+    indicator_code: DFR
+    region: EA
+    indicator_type: policy_rate
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: ecb
+    enabled: true
+    source_code: YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y
+    indicator_code: AAA_2Y
+    region: EA
+    indicator_type: yield
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: ecb
+    enabled: true
+    source_code: YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y
+    indicator_code: AAA_10Y
+    region: EA
+    indicator_type: yield
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: DFF
+    indicator_code: DFF
+    region: US
+    indicator_type: policy_rate
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: DGS2
+    indicator_code: DGS2
+    region: US
+    indicator_type: yield
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: DGS10
+    indicator_code: DGS10
+    region: US
+    indicator_type: yield
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: T5YIE
+    indicator_code: T5YIE
+    region: US
+    indicator_type: expectations
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: T5YIFR
+    indicator_code: T5YIFR
+    region: US
+    indicator_type: expectations
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
