@@ -163,8 +163,8 @@ def test_non_transient_error_is_not_retried(caplog):
     assert fake.calls.count("CPIAUCSL") == 1
 
 
-def test_fetches_all_seven_fred_series():
-    specs = catalogue()
+def test_fetches_all_non_daily_fred_series():
+    specs = [s for s in catalogue() if s.frequency != "daily"]
     data = pd.Series([42.0], index=pd.to_datetime(["2024-01-01"]))
     fake = FakeFred(series={s.source_code: data for s in specs})
     result = make_source(fake).fetch(specs)
@@ -179,3 +179,21 @@ def test_fetches_all_seven_fred_series():
     }
     assert dict(zip(result["indicator_code"], result["indicator_type"]))["UNRATE"] == "labour"
     assert len(fake.calls) == 7
+
+
+def test_daily_fred_series_preserve_percentages_and_skip_holidays():
+    specs = [s for s in catalogue() if s.frequency == "daily" and s.enabled]
+    expected = {
+        "DFF": "policy_rate",
+        "DGS2": "yield",
+        "DGS10": "yield",
+        "T5YIE": "expectations",
+        "T5YIFR": "expectations",
+    }
+    data = pd.Series([float("nan"), 3.25], index=pd.to_datetime(["2024-01-01", "2024-01-02"]))
+    rows = make_source(FakeFred(series={code: data for code in expected})).fetch(specs)
+    assert dict(zip(rows.indicator_code, rows.indicator_type, strict=True)) == expected
+    assert list(rows.value) == [3.25] * 5
+    assert set(rows.observation_date) == {date(2024, 1, 2)}
+    assert set(rows.region) == {"US"}
+    assert set(rows.unit) == {"percent"}

@@ -401,6 +401,7 @@ def test_catalogue_ingest_and_calculate_round_trip(monkeypatch):
     catalogue = load_macro_series(
         Path(__file__).resolve().parents[2] / "config/macro_series.yaml.example"
     )
+    catalogue = [s for s in catalogue if s.frequency != "daily"]
 
     # A fresh install never ingests the disabled entries (prc_hicp_manr, frozen by Eurostat), so
     # they have no rows to calculate; only the enabled series make the round trip.
@@ -575,3 +576,58 @@ def test_moving_a_series_from_ea20_to_ea21_under_its_code_leaves_no_ea20_rows(mo
     conn.close()
     assert raw == expected
     assert rates == expected
+
+
+def test_daily_and_monthly_rates_survive_serialized_rebuilds(monkeypatch):
+    from data_store import pipeline, read_flows
+
+    conn = _connect()
+    other = _open()
+    catalogue = load_macro_series(Path(__file__).parents[2] / "config/macro_series.yaml.example")
+    specs = [replace(s, region="TEST") for s in catalogue if s.indicator_code in {"DFR", "UNRATE"}]
+    save_raw_macro_indicators(
+        conn,
+        make_raw_df(
+            [
+                ["fred", "UNRATE", "TEST", date(2024, 1, 1), "labour", "monthly", 4, "percent"],
+                *[
+                    [
+                        "ecb",
+                        "DFR",
+                        "TEST",
+                        date(2024, 1, day),
+                        "policy_rate",
+                        "daily",
+                        -0.5,
+                        "percent",
+                    ]
+                    for day in (5, 2, 3)
+                ],
+            ]
+        ),
+    )
+
+    def compute_while_another_rebuild_attempts_to_start(raw, treatments):
+        patch.setattr(pipeline, "compute_indicator_rates", compute_indicator_rates)
+        other.execute("SET LOCAL lock_timeout = '250ms'")
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            calculate_macro_indicator_rates(other, series=specs)
+        other.rollback()
+        return compute_indicator_rates(raw, treatments)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            pipeline, "compute_indicator_rates", compute_while_another_rebuild_attempts_to_start
+        )
+        calculate_macro_indicator_rates(conn, series=specs)
+    other.execute("SET LOCAL lock_timeout = '2s'")
+    calculate_macro_indicator_rates(other, series=specs)
+    info = read_flows.macro_series_list(other)["series"]
+    assert {(s["code"], s["frequency"]) for s in info if s["region"] == "TEST"} == {
+        ("DFR", "daily"),
+        ("UNRATE", "monthly"),
+    }
+    result = read_flows.macro_series(
+        other, "ecb", "DFR", "TEST", date(2024, 1, 2), date(2024, 1, 4)
+    )
+    assert result["points"] == [{"date": date(2024, 1, d), "value": -0.5} for d in (2, 3)]

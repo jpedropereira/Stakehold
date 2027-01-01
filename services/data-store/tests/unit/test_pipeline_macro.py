@@ -7,7 +7,11 @@ import pandas as pd
 import pytest
 from data_store.config_loader import load_macro_series
 from data_store.macro.repository import SavedRates, SavedRawIndicators
-from data_store.pipeline import calculate_macro_indicator_rates, ingest_macro_indicators
+from data_store.pipeline import (
+    MACRO_INDICATOR_SOURCES,
+    calculate_macro_indicator_rates,
+    ingest_macro_indicators,
+)
 
 FRED_API_KEY = "key"  # pragma: allowlist secret
 
@@ -16,7 +20,7 @@ def catalogue(eu_regions=("EA",)):
     specs = load_macro_series(
         Path(__file__).resolve().parents[2] / "config/macro_series.yaml.example"
     )
-    return [s for s in specs if s.source == "fred"] + [
+    return [s for s in specs if s.source == "fred" and s.frequency != "daily"] + [
         replace(
             s, region=region, filters=dict(s.filters, geo=[region if region != "EA" else "EA21"])
         )
@@ -510,3 +514,24 @@ def test_euro_area_series_rates_are_the_reported_values(
     assert list(rates["rate_value"]) == [value, value]
     assert set(rates["measure"]) == {measure}
     assert set(rates["calculation_method"]) == {"source_reported"}
+
+
+def test_daily_ingest_counts_a_missing_ecb_yield_without_losing_other_series(monkeypatch):
+    specs = load_macro_series(Path(__file__).parents[2] / "config/macro_series.yaml.example")
+    daily = [s for s in specs if s.frequency == "daily"]
+
+    def fetch(self, key):
+        if key.endswith("SR_2Y"):
+            return None
+        return pd.DataFrame(
+            {"observation_date": [pd.Timestamp("2024-01-02").date()], "value": [1.5]}
+        )
+
+    monkeypatch.setattr("data_store.ecb.EcbClient.fetch", fetch)
+    fred = FakeSource("fred", df=make_raw_df())
+    monkeypatch.setitem(MACRO_INDICATOR_SOURCES, "fred", lambda **_: fred)
+    with patch("data_store.pipeline.save_raw_macro_indicators", side_effect=fake_save_raw):
+        result = ingest_macro_indicators(MagicMock(), fred_api_key=FRED_API_KEY, series=daily)
+    assert result["status"] == "partial"
+    assert result["series_failed"] == 1
+    assert result["rows_saved"] == 7

@@ -131,3 +131,19 @@ def test_risk_free_rates_check_gates_the_end_of_the_run(dagbag):
 
     assert "end" in checked_risk_free.downstream_task_ids
     assert "calculate_returns" not in checked_risk_free.downstream_task_ids
+
+
+@pytest.mark.parametrize("name", ["daily_pipeline", "macro_indicators"])
+def test_macro_rebuild_is_gated_on_successful_ingest(dagbag, name):
+    dag = dagbag.dags[name]
+    daily = name == "daily_pipeline"
+    frequencies = ["daily"] if daily else ["monthly", "quarterly"]
+    assert dag.get_task("ingest_macro_indicators").op_args[0] == frequencies
+    assert dag.get_task("ingest_macro_indicators").upstream_task_ids == (
+        {"start"} if daily else set()
+    )
+    assert dag.get_task("check_ingest_run").upstream_task_ids == {"ingest_macro_indicators"}
+    assert dag.get_task("calculate_macro_indicator_rates").upstream_task_ids == {"check_ingest_run"}
+    check = dag.get_task("check_rates_run")
+    assert check.upstream_task_ids == {"calculate_macro_indicator_rates"}
+    assert check.downstream_task_ids == ({"end"} if daily else set())

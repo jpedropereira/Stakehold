@@ -325,11 +325,15 @@ def run_ingest_risk_free_rates(*, days: int = 7) -> dict[str, int | str]:
         conn.close()
 
 
-def run_ingest_macro_indicators() -> dict[str, int | str]:
+def run_ingest_macro_indicators(
+    *, frequencies: tuple[str, ...] | None = None
+) -> dict[str, int | str]:
     """Land configured macro series in raw_macro_indicators."""
     configure_logging()
     settings = load_settings()
     series = load_macro_series(settings.macro_series_path)
+    if frequencies is not None:
+        series = [entry for entry in series if entry.frequency in frequencies]
     if (
         any(entry.enabled and entry.source == "fred" for entry in series)
         and not settings.fred_api_key

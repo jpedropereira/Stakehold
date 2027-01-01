@@ -457,7 +457,7 @@ DAG; run it manually after editing the CSV.
 
 ### Loading macro indicators (inflation, growth and labour)
 
-Both macro jobs require `config/macro_series.yaml` (gitignored). Copy the example and edit the
+Both macro jobs require `config/macro_series.yaml` (gitignored). For a new installation, copy the example and edit the
 series you want to track. Override the location with `DATA_STORE_MACRO_SERIES_PATH`.
 
 ```bash
@@ -465,6 +465,16 @@ cp services/data-store/config/macro_series.yaml.example services/data-store/conf
 uv run data-store ingest-macro-indicators
 uv run data-store calculate-macro-indicator-rates
 ```
+
+**Existing installations** can merge the eight daily entries from the example into their
+catalogue under `series`, preserving custom entries. Run the two CLI jobs above to load history.
+The CLI ingests every enabled frequency. Airflow schedules daily entries in `daily_pipeline`
+and monthly and quarterly entries in `macro_indicators`. Both rebuild all stored rates.
+
+| Region | Source | Daily indicator codes |
+| --- | --- | --- |
+| EA | ECB | Deposit facility rate `DFR`, AAA government spot yields `AAA_2Y` and `AAA_10Y` |
+| US | FRED | Effective federal funds rate `DFF`, Treasury yields `DGS2` and `DGS10`, five-year breakeven `T5YIE` and five-year forward inflation expectation starting in five years `T5YIFR` |
 
 The example includes US headline and core CPI, core PCE, real GDP, industrial production,
 unemployment and payrolls from FRED. From Eurostat it adds euro-area headline and core HICP,
@@ -479,13 +489,13 @@ in the database, `region`, `indicator_type`, `frequency`, `unit`, `measure` and
 `calculation_method`. An optional boolean `enabled` defaults to `true`. Eurostat entries also
 specify `filters` with a single value for each dimension. The loader requires `filters.geo`
 to match `region`, with `EA` mapped to `EA21` (a disabled entry may keep `EA20`). A separate indicator code allows multiple
-measures from one dataset to coexist. Monthly and quarterly frequencies are supported.
+measures from one dataset to coexist. Daily series use source-reported values.
 
 **Migrating from `macro_regions.yaml`.** Copy the new example before upgrading macro jobs. For
 each additional enabled Eurostat region in the old file, duplicate the enabled Eurostat entries
 and change their `region` and `filters.geo`. For example, set both to `DE` for Germany, or `EL` for
 Greece. The euro-area aggregate uses our stable region code `EA` with provider geo code `EA21`.
-For US-only ingestion, set `enabled: false` on the Eurostat entries. Keep the entries so
+For US-only ingestion, set `enabled: false` on Eurostat and ECB entries. Keep the entries so
 calculation continues to apply their treatments to stored observations and the API can still
 serve their historical rates. Removing the last declaration of a stored source and indicator
 code makes the next rate rebuild skip that series and report a partial result. Ingestion also
@@ -500,7 +510,7 @@ series identity and date.
 `raw_macro_indicators` stores the provider observations verbatim with a unit describing each
 value. `macro_indicator_rates` stores one derived series per
 `(source, indicator_code, region)`. Price indices, output and payroll levels become YoY
-percentages, while unemployment and Eurostat's already-reported rates and sentiment index pass
+percentages, while daily rates, unemployment and Eurostat's already-reported rates and sentiment index pass
 through.
 See [schema](docs/schema.md) for calculation details. Raw upserts and transactional rate rebuilds
 make both commands safe to rerun.

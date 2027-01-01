@@ -158,6 +158,10 @@ but `ingested_at`, ordered by `start_date, regime_id`.
 
 **Macro series are served as derived, one identity per series** (built for MC-2).
 
+- **Daily series retain their observation dates.** For example,
+  `GET /macro/series/ecb/AAA_10Y?region=EA&start=2024-01-01&end=2024-01-31` returns the
+  available observations in ascending order with `frequency=daily`, `measure=level_pct`
+  and `unit=percent`. Missing days stay absent. Use the date range to bound the response.
 - **Only `macro_indicator_rates` is served.** Each series has one shape, and `measure` says whether
   its values are a rate or a level, so a caller never has to turn CPI into inflation itself. The
   raw levels (the CPI index, GDP in dollars) stay internal until a caller needs them.

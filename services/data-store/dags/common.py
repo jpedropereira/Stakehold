@@ -113,3 +113,17 @@ def tickers_to_rebuild(result: dict, tickers: list[str]) -> list[str]:
 
     print(f"rebuilding returns for {tickers or 'every stored ticker'} after: {result}")
     return tickers
+
+
+@task.external_python(**EXTERNAL_PYTHON_KWARGS)
+def ingest_macro_indicators(frequencies: list[str]) -> dict:
+    from data_store.jobs import run_ingest_macro_indicators
+
+    return run_ingest_macro_indicators(frequencies=tuple(frequencies))
+
+
+@task.external_python(**EXTERNAL_PYTHON_KWARGS)
+def calculate_macro_indicator_rates() -> dict:
+    from data_store.jobs import run_calculate_macro_indicator_rates
+
+    return run_calculate_macro_indicator_rates()
