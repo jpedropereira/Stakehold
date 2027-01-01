@@ -14,8 +14,10 @@ _PLACEHOLDER_SYMBOLS = {"", "-"}
 
 
 # Per-exchange raw-ticker normalization applied before appending the exchange suffix.
-# yfinance's ticker syntax for a market doesn't always match the raw symbol iShares scrapes --
-# these are the specific, verified-against-real-yfinance mismatches found so far. Scoped by
+# yfinance's ticker syntax for a market doesn't always match the raw symbol a provider lists --
+# these are the specific, verified-against-real-yfinance mismatches found so far. Vanguard's
+# Bloomberg-style symbols use "/" where iShares uses "." or a space ("BRK/B", "RR/", "BT/A");
+# iShares never writes a "/", so the "/" rules below leave its symbols untouched. Scoped by
 # exact exchange name (not applied globally) so an exchange with no known quirk is never
 # touched.
 def _zero_pad_hk(raw_ticker: str) -> str:
@@ -28,7 +30,8 @@ def _normalize_london(raw_ticker: str) -> str:
     # a mid-string class-share separator (e.g. "BT.A") -- which yfinance expects as "-", same
     # as the Nordic/Toronto class-share convention. Stripping the trailing dot first means any
     # dot left over is necessarily the class-share kind.
-    return raw_ticker.rstrip(".").replace(".", "-")
+    # Vanguard writes the same two with "/" ("RR/", "BT/A"), so it is read as a ".".
+    return raw_ticker.replace("/", ".").rstrip(".").replace(".", "-")
 
 
 def _space_to_hyphen(raw_ticker: str) -> str:
@@ -39,14 +42,44 @@ def _dot_to_hyphen(raw_ticker: str) -> str:
     return raw_ticker.replace(".", "-")
 
 
+def _class_separator_to_hyphen(raw_ticker: str) -> str:
+    # Toronto share classes: "BBD.B" (iShares) and "BBD/B" (Vanguard) are both "BBD-B".
+    return raw_ticker.replace(".", "-").replace("/", "-")
+
+
+def _slash_to_hyphen(raw_ticker: str) -> str:
+    return raw_ticker.replace("/", "-")
+
+
+def _normalize_thailand(raw_ticker: str) -> str:
+    # Vanguard lists foreign-board lines as "DELTA/F"; yfinance prices them under the stock's
+    # own symbol (DELTA.BK). iShares' NVDR lines ("DELTA.R") keep their own symbol, DELTA-R.BK.
+    return raw_ticker.removesuffix("/F").replace(".", "-")
+
+
+def _strip_turkish_equity_suffix(raw_ticker: str) -> str:
+    return raw_ticker.removesuffix(".E")
+
+
+def _strip_mexican_series_marker(raw_ticker: str) -> str:
+    return raw_ticker.removesuffix("*")
+
+
 TICKER_NORMALIZERS = {
+    "New York Stock Exchange Inc.": _space_to_hyphen,
+    "National Stock Exchange Of India": _dot_to_hyphen,
+    "Istanbul Stock Exchange": _strip_turkish_equity_suffix,
+    "Bolsa Mexicana De Valores": _strip_mexican_series_marker,
+    "Stock Exchange Of Thailand": _normalize_thailand,
+    "Santiago Stock Exchange": _dot_to_hyphen,
     "Hong Kong Exchanges And Clearing Ltd": _zero_pad_hk,
     "London Stock Exchange": _normalize_london,
     "Nasdaq Omx Nordic": _space_to_hyphen,
     "Nasdaq Omx Helsinki Ltd.": _space_to_hyphen,
     "Omx Nordic Exchange Copenhagen A/S": _space_to_hyphen,
     "Oslo Bors Asa": _space_to_hyphen,
-    "Toronto Stock Exchange": _dot_to_hyphen,
+    "Toronto Stock Exchange": _class_separator_to_hyphen,
+    "US Composite": _slash_to_hyphen,
 }
 
 

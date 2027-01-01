@@ -1,8 +1,9 @@
 """The risk library's shared types. The rules are in docs/domain/risk.md (the spec), cited by
 section and rule number.
 
-The library is pure: no I/O, no datastore_client calls, no logging. Callers fetch the data,
-convert it to EUR (RK-5) and hand it in as plain floats. Risk figures are statistical estimates,
+The library is pure: no I/O, no datastore_client calls, no logging. Callers (flows.py, the one
+module here that isn't library) fetch the data, convert it to EUR (RK-5) and hand it in as
+plain floats. Risk figures are statistical estimates,
 not ledger amounts, so they are floats, and numpy does the arithmetic. Money stays in Decimal
 everywhere else in portfolio.
 
@@ -72,7 +73,8 @@ class Window:
 
 
 class Flag(StrEnum):
-    """Spec §9's flags, plus `data_gaps` for R8's 2% gap budget."""
+    """Spec §9's flags, plus `data_gaps` for R8's 2% gap budget and `short_regime` for a regime's
+    max drawdown on fewer than 200 daily obs (RK-28)."""
 
     INSUFFICIENT_HISTORY = "insufficient_history"
     SHORT_WINDOW = "short_window"
@@ -82,6 +84,7 @@ class Flag(StrEnum):
     NONSYNC_DAILY = "nonsync_daily"
     TAIL_UNSTABLE = "tail_unstable"
     DATA_GAPS = "data_gaps"
+    SHORT_REGIME = "short_regime"
 
 
 @dataclass(frozen=True)

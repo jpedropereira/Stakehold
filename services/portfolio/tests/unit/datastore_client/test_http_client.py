@@ -8,7 +8,17 @@ from decimal import Decimal
 
 import pytest
 import requests
-from portfolio.datastore_client.base import FxPoint, PricePoint, TickerInfo
+from portfolio.datastore_client.base import (
+    EtfConstituent,
+    EtfFund,
+    FxPoint,
+    PricePoint,
+    Regime,
+    RegimeList,
+    RiskFreePoint,
+    RiskFreeSeries,
+    TickerInfo,
+)
 from portfolio.datastore_client.http_client import HttpDataStoreClient
 from portfolio.errors import DataStoreApiError
 
@@ -153,6 +163,16 @@ def test_base_url_trailing_slash_is_stripped(monkeypatch):
 # --- get_price_series ---
 
 
+def _point(**overrides):
+    return {
+        "date": "2026-01-08",
+        "split_adjusted_close": "95.5000",
+        "simple_return": "0.01",
+        "volume": 1200,
+        **overrides,
+    }
+
+
 def test_get_price_series_returns_every_point(client, monkeypatch):
     captured = {}
 
@@ -168,11 +188,13 @@ def test_get_price_series_returns_every_point(client, monkeypatch):
                         "date": "2026-01-08",
                         "split_adjusted_close": "95.5000",
                         "simple_return": None,
+                        "volume": None,
                     },
                     {
                         "date": "2026-01-09",
                         "split_adjusted_close": "96.2500",
                         "simple_return": "0.007853",
+                        "volume": 1200,
                     },
                 ],
             },
@@ -184,12 +206,16 @@ def test_get_price_series_returns_every_point(client, monkeypatch):
 
     assert points == [
         PricePoint(
-            date=date(2026, 1, 8), split_adjusted_close=Decimal("95.5000"), simple_return=None
+            date=date(2026, 1, 8),
+            split_adjusted_close=Decimal("95.5000"),
+            simple_return=None,
+            volume=None,
         ),
         PricePoint(
             date=date(2026, 1, 9),
             split_adjusted_close=Decimal("96.2500"),
             simple_return=Decimal("0.007853"),
+            volume=1200,
         ),
     ]
     assert captured["url"] == "http://datastore:8000/prices/IWDA.AS"
@@ -236,7 +262,7 @@ def test_get_price_series_raises_on_a_point_missing_split_adjusted_close(client,
 
 
 def test_get_price_series_keeps_a_null_return_as_none_not_zero(client, monkeypatch):
-    point = {"date": "2026-01-08", "split_adjusted_close": "95.5000", "simple_return": None}
+    point = _point(simple_return=None)
     monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, {"points": [point]}))
 
     [parsed] = client.get_price_series("IWDA.AS", date(2026, 1, 8), date(2026, 1, 8))
@@ -245,7 +271,7 @@ def test_get_price_series_keeps_a_null_return_as_none_not_zero(client, monkeypat
 
 
 def test_get_price_series_keeps_a_flat_day_as_zero(client, monkeypatch):
-    point = {"date": "2026-01-08", "split_adjusted_close": "95.5000", "simple_return": "0"}
+    point = _point(simple_return="0")
     monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, {"points": [point]}))
 
     [parsed] = client.get_price_series("IWDA.AS", date(2026, 1, 8), date(2026, 1, 8))
@@ -255,7 +281,8 @@ def test_get_price_series_keeps_a_flat_day_as_zero(client, monkeypatch):
 
 def test_get_price_series_raises_on_a_point_missing_simple_return(client, monkeypatch):
     # A missing key must not read as a gap: that would hide a contract break behind wrong returns.
-    point = {"date": "2026-01-08", "split_adjusted_close": "95.5000"}
+    point = _point()
+    del point["simple_return"]
     monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, {"points": [point]}))
 
     with pytest.raises(DataStoreApiError):
@@ -263,8 +290,49 @@ def test_get_price_series_raises_on_a_point_missing_simple_return(client, monkey
 
 
 def test_get_price_series_raises_on_an_unparseable_simple_return(client, monkeypatch):
-    point = {"date": "2026-01-08", "split_adjusted_close": "95.5000", "simple_return": "n/a"}
+    point = _point(simple_return="n/a")
     monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, {"points": [point]}))
+
+    with pytest.raises(DataStoreApiError):
+        client.get_price_series("IWDA.AS", date(2026, 1, 8), date(2026, 1, 8))
+
+
+def test_get_price_series_keeps_a_zero_volume_as_zero(client, monkeypatch):
+    monkeypatch.setattr(
+        requests, "get", lambda *a, **kw: FakeResponse(200, {"points": [_point(volume=0)]})
+    )
+
+    [parsed] = client.get_price_series("IWDA.AS", date(2026, 1, 8), date(2026, 1, 8))
+
+    assert parsed.volume == 0
+
+
+def test_get_price_series_keeps_a_null_volume_as_none_not_zero(client, monkeypatch):
+    # NULL is data-store's "unknown"; the VaR day mask counts it as traded, unlike a 0.
+    monkeypatch.setattr(
+        requests, "get", lambda *a, **kw: FakeResponse(200, {"points": [_point(volume=None)]})
+    )
+
+    [parsed] = client.get_price_series("IWDA.AS", date(2026, 1, 8), date(2026, 1, 8))
+
+    assert parsed.volume is None
+
+
+def test_get_price_series_raises_on_a_point_missing_volume(client, monkeypatch):
+    # As with simple_return: defaulting a missing key would hide a contract break.
+    point = _point()
+    del point["volume"]
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, {"points": [point]}))
+
+    with pytest.raises(DataStoreApiError):
+        client.get_price_series("IWDA.AS", date(2026, 1, 8), date(2026, 1, 8))
+
+
+@pytest.mark.parametrize("volume", ["lots", 1.5, True])
+def test_get_price_series_raises_on_a_volume_that_is_not_an_integer(client, monkeypatch, volume):
+    monkeypatch.setattr(
+        requests, "get", lambda *a, **kw: FakeResponse(200, {"points": [_point(volume=volume)]})
+    )
 
     with pytest.raises(DataStoreApiError):
         client.get_price_series("IWDA.AS", date(2026, 1, 8), date(2026, 1, 8))
@@ -348,6 +416,305 @@ def test_get_fx_rate_series_raises_when_the_request_itself_fails(client, monkeyp
 
     with pytest.raises(DataStoreApiError):
         client.get_fx_rate_series("EUR", "USD", date(2026, 1, 8), date(2026, 1, 9))
+
+
+# --- get_risk_free_series ---
+
+
+def _risk_free_body(points, first_date="1999-01-04"):
+    return {"source": "ecb", "first_date": first_date, "points": points}
+
+
+def test_get_risk_free_series_returns_every_point(client, monkeypatch):
+    captured = {}
+
+    def fake_get(url, params, headers, timeout):
+        captured.update(url=url, params=params, headers=headers)
+        return FakeResponse(
+            200,
+            _risk_free_body(
+                [
+                    {"date": "2026-01-08", "rate": "1.9310", "series": "estr"},
+                    {"date": "2026-01-09", "rate": "1.9320", "series": "estr"},
+                ]
+            ),
+        )
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    result = client.get_risk_free_series(date(2026, 1, 8), date(2026, 1, 9))
+
+    assert result == RiskFreeSeries(
+        first_date=date(1999, 1, 4),
+        points=[
+            RiskFreePoint(date=date(2026, 1, 8), rate=Decimal("1.9310"), series="estr"),
+            RiskFreePoint(date=date(2026, 1, 9), rate=Decimal("1.9320"), series="estr"),
+        ],
+    )
+    assert captured["url"] == "http://datastore:8000/rates/risk-free"
+    assert captured["params"] == {"start": "2026-01-08", "end": "2026-01-09"}
+    assert captured["headers"]["Authorization"] == "Bearer secret"
+
+
+def test_get_risk_free_series_keeps_a_negative_rate_as_published(client, monkeypatch):
+    # Either side of the splice: EONIA - 0.085 up to 2019-09-30, €STR from 2019-10-01.
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda *a, **kw: FakeResponse(
+            200,
+            _risk_free_body(
+                [
+                    {"date": "2019-09-30", "rate": "-0.5500", "series": "eonia_adjusted"},
+                    {"date": "2019-10-01", "rate": "-0.5490", "series": "estr"},
+                ]
+            ),
+        ),
+    )
+
+    result = client.get_risk_free_series(date(2019, 9, 30), date(2019, 10, 1))
+
+    assert [(point.rate, point.series) for point in result.points] == [
+        (Decimal("-0.5500"), "eonia_adjusted"),
+        (Decimal("-0.5490"), "estr"),
+    ]
+
+
+def test_get_risk_free_series_with_no_points_in_range_still_carries_first_date(client, monkeypatch):
+    # A window before 1999 (or a weekend) has no points, but the series exists: R4 needs to
+    # know where it begins, so this is a series, not None.
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, _risk_free_body([])))
+
+    result = client.get_risk_free_series(date(1998, 1, 1), date(1998, 12, 31))
+
+    assert result == RiskFreeSeries(first_date=date(1999, 1, 4), points=[])
+
+
+def test_get_risk_free_series_returns_none_when_nothing_is_stored(client, monkeypatch):
+    # first_date null is data-store's "no risk-free data at all" -- never rf = 0.
+    monkeypatch.setattr(
+        requests, "get", lambda *a, **kw: FakeResponse(200, _risk_free_body([], first_date=None))
+    )
+
+    assert client.get_risk_free_series(date(2026, 1, 8), date(2026, 1, 9)) is None
+
+
+def test_get_risk_free_series_raises_on_points_without_a_first_date(client, monkeypatch):
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda *a, **kw: FakeResponse(
+            200,
+            _risk_free_body(
+                [{"date": "2026-01-08", "rate": "1.9310", "series": "estr"}], first_date=None
+            ),
+        ),
+    )
+
+    with pytest.raises(DataStoreApiError):
+        client.get_risk_free_series(date(2026, 1, 8), date(2026, 1, 9))
+
+
+@pytest.mark.parametrize("key", ["first_date", "points"])
+def test_get_risk_free_series_raises_on_a_response_missing_a_key(client, monkeypatch, key):
+    body = _risk_free_body([])
+    del body[key]
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, body))
+
+    with pytest.raises(DataStoreApiError):
+        client.get_risk_free_series(date(2026, 1, 8), date(2026, 1, 9))
+
+
+@pytest.mark.parametrize("key", ["date", "rate", "series"])
+def test_get_risk_free_series_raises_on_a_point_missing_a_key(client, monkeypatch, key):
+    point = {"date": "2026-01-08", "rate": "1.9310", "series": "estr"}
+    del point[key]
+    monkeypatch.setattr(
+        requests, "get", lambda *a, **kw: FakeResponse(200, _risk_free_body([point]))
+    )
+
+    with pytest.raises(DataStoreApiError):
+        client.get_risk_free_series(date(2026, 1, 8), date(2026, 1, 9))
+
+
+def test_get_risk_free_series_raises_on_an_unparseable_rate(client, monkeypatch):
+    point = {"date": "2026-01-08", "rate": "n/a", "series": "estr"}
+    monkeypatch.setattr(
+        requests, "get", lambda *a, **kw: FakeResponse(200, _risk_free_body([point]))
+    )
+
+    with pytest.raises(DataStoreApiError):
+        client.get_risk_free_series(date(2026, 1, 8), date(2026, 1, 9))
+
+
+@pytest.mark.parametrize("status_code", [422, 500])
+def test_get_risk_free_series_raises_on_an_error_status(client, monkeypatch, status_code):
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(status_code))
+
+    with pytest.raises(DataStoreApiError):
+        client.get_risk_free_series(date(2026, 1, 8), date(2026, 1, 9))
+
+
+def test_get_risk_free_series_raises_when_the_request_itself_fails(client, monkeypatch):
+    def boom(*a, **kw):
+        raise requests.ConnectionError("connection refused")
+
+    monkeypatch.setattr(requests, "get", boom)
+
+    with pytest.raises(DataStoreApiError):
+        client.get_risk_free_series(date(2026, 1, 8), date(2026, 1, 9))
+
+
+# --- get_regimes ---
+
+
+def _regime(**overrides):
+    regime = {
+        "regime_id": "spx_bear_2020",
+        "dimension": "drawdown",
+        "scope": "SPX",
+        "name": "COVID crash",
+        "start_date": "2020-02-19",
+        "end_date": "2020-03-23",
+        "known_from": None,
+        "severity": "severe",
+        "source": "manual_approx",
+        "notes": None,
+    }
+    return {**regime, **overrides}
+
+
+def test_get_regimes_returns_every_regime_with_the_table_total(client, monkeypatch):
+    captured = {}
+
+    def fake_get(url, params, headers, timeout):
+        captured.update(url=url, params=params, headers=headers)
+        return FakeResponse(
+            200,
+            {
+                "total_regimes": 94,
+                "regimes": [
+                    _regime(),
+                    _regime(
+                        regime_id="ukraine_war",
+                        dimension="event",
+                        scope="GLOBAL",
+                        name="Russian invasion of Ukraine",
+                        start_date="2022-02-24",
+                        end_date=None,
+                        known_from="2022-02-24",
+                        severity=None,
+                        source="manual",
+                        notes="ongoing",
+                    ),
+                ],
+            },
+        )
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    result = client.get_regimes(date(2020, 1, 1), date(2026, 10, 23))
+
+    assert result == RegimeList(
+        total_regimes=94,
+        regimes=[
+            Regime(
+                regime_id="spx_bear_2020",
+                dimension="drawdown",
+                scope="SPX",
+                name="COVID crash",
+                start_date=date(2020, 2, 19),
+                end_date=date(2020, 3, 23),
+                known_from=None,
+                severity="severe",
+                source="manual_approx",
+                notes=None,
+            ),
+            Regime(
+                regime_id="ukraine_war",
+                dimension="event",
+                scope="GLOBAL",
+                name="Russian invasion of Ukraine",
+                start_date=date(2022, 2, 24),
+                end_date=None,
+                known_from=date(2022, 2, 24),
+                severity=None,
+                source="manual",
+                notes="ongoing",
+            ),
+        ],
+    )
+    assert captured["url"] == "http://datastore:8000/regimes"
+    assert captured["params"] == {"start": "2020-01-01", "end": "2026-10-23"}
+    assert captured["headers"]["Authorization"] == "Bearer secret"
+
+
+def test_get_regimes_with_nothing_loaded_reports_a_zero_total(client, monkeypatch):
+    # total_regimes 0 is "nothing loaded", which the caller words differently from an empty
+    # range -- so it is passed through, not collapsed into an empty list.
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda *a, **kw: FakeResponse(200, {"total_regimes": 0, "regimes": []}),
+    )
+
+    assert client.get_regimes(date(2020, 1, 1), date(2020, 12, 31)) == RegimeList(0, [])
+
+
+@pytest.mark.parametrize("key", ["total_regimes", "regimes"])
+def test_get_regimes_raises_on_a_response_missing_a_key(client, monkeypatch, key):
+    body = {"total_regimes": 1, "regimes": [_regime()]}
+    del body[key]
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, body))
+
+    with pytest.raises(DataStoreApiError):
+        client.get_regimes(date(2020, 1, 1), date(2020, 12, 31))
+
+
+@pytest.mark.parametrize("key", list(_regime()))
+def test_get_regimes_raises_on_a_regime_missing_a_key(client, monkeypatch, key):
+    regime = _regime()
+    del regime[key]
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda *a, **kw: FakeResponse(200, {"total_regimes": 1, "regimes": [regime]}),
+    )
+
+    with pytest.raises(DataStoreApiError):
+        client.get_regimes(date(2020, 1, 1), date(2020, 12, 31))
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"start_date": "19/02/2020"}, {"end_date": "soon"}, {"known_from": 2020}]
+)
+def test_get_regimes_raises_on_an_unparseable_date(client, monkeypatch, overrides):
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda *a, **kw: FakeResponse(200, {"total_regimes": 1, "regimes": [_regime(**overrides)]}),
+    )
+
+    with pytest.raises(DataStoreApiError):
+        client.get_regimes(date(2020, 1, 1), date(2020, 12, 31))
+
+
+@pytest.mark.parametrize("status_code", [422, 500])
+def test_get_regimes_raises_on_an_error_status(client, monkeypatch, status_code):
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(status_code))
+
+    with pytest.raises(DataStoreApiError):
+        client.get_regimes(date(2020, 1, 1), date(2020, 12, 31))
+
+
+def test_get_regimes_raises_when_the_request_itself_fails(client, monkeypatch):
+    def boom(*a, **kw):
+        raise requests.ConnectionError("connection refused")
+
+    monkeypatch.setattr(requests, "get", boom)
+
+    with pytest.raises(DataStoreApiError):
+        client.get_regimes(date(2020, 1, 1), date(2020, 12, 31))
 
 
 # --- get_ticker_info ---
@@ -504,3 +871,181 @@ def test_get_price_series_quotes_the_ticker_as_one_path_segment(client, monkeypa
     client.get_price_series("A/../B", date(2026, 1, 1), date(2026, 1, 9))
 
     assert captured["url"] == "http://datastore:8000/prices/A%2F..%2FB"
+
+
+# --- ETF holdings (RK-22) ---------------------------------------------------------------------
+
+_FUND = {
+    "fund_key": "ishares_msci_world",
+    "display_name": "iShares MSCI World UCITS ETF (Acc)",
+    "ticker": "IWDA.AS",
+    "enabled": True,
+    "latest_as_of_date": "2026-08-30",
+}
+
+_CONSTITUENT = {
+    "ticker": "BRKB",
+    "yfinance_ticker": "BRK-B",
+    "name": "BERKSHIRE HATHAWAY INC CLASS B",
+    "sector": "Financials",
+    "asset_class": "Equity",
+    "location": "United States",
+    "exchange": "New York Stock Exchange Inc.",
+    "currency": "USD",
+    "weight_percent": "0.7600",
+}
+
+
+def test_list_etf_funds_parses_every_fund(client, monkeypatch):
+    captured = {}
+
+    def fake_get(url, headers, timeout):
+        captured["url"] = url
+        never_scraped = {**_FUND, "fund_key": "other", "ticker": None, "latest_as_of_date": None}
+        return FakeResponse(200, {"funds": [_FUND, never_scraped]})
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    funds = client.list_etf_funds()
+
+    assert captured["url"] == "http://datastore:8000/etf-holdings"
+    assert funds == [
+        EtfFund(
+            fund_key="ishares_msci_world",
+            display_name="iShares MSCI World UCITS ETF (Acc)",
+            ticker="IWDA.AS",
+            enabled=True,
+            latest_as_of_date=date(2026, 8, 30),
+        ),
+        EtfFund(
+            fund_key="other",
+            display_name="iShares MSCI World UCITS ETF (Acc)",
+            ticker=None,
+            enabled=True,
+            latest_as_of_date=None,
+        ),
+    ]
+
+
+def test_list_etf_funds_raises_on_a_fund_missing_a_key(client, monkeypatch):
+    fund = {k: v for k, v in _FUND.items() if k != "ticker"}
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, {"funds": [fund]}))
+
+    with pytest.raises(DataStoreApiError):
+        client.list_etf_funds()
+
+
+def test_list_etf_funds_raises_on_a_server_error(client, monkeypatch):
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(500))
+
+    with pytest.raises(DataStoreApiError):
+        client.list_etf_funds()
+
+
+def test_get_latest_etf_holdings_parses_the_snapshot(client, monkeypatch):
+    captured = {}
+
+    def fake_get(url, headers, timeout):
+        captured["url"] = url
+        cash = {
+            **_CONSTITUENT,
+            "ticker": None,
+            "yfinance_ticker": None,
+            "asset_class": "Cash",
+            "weight_percent": None,
+        }
+        return FakeResponse(
+            200,
+            {
+                "fund_key": "ishares_msci_world",
+                "ticker": "IWDA.AS",
+                "as_of_date": "2026-08-30",
+                "constituents": [_CONSTITUENT, cash],
+            },
+        )
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    holdings = client.get_latest_etf_holdings("ishares_msci_world")
+
+    assert captured["url"] == "http://datastore:8000/etf-holdings/ishares_msci_world/latest"
+    assert holdings.fund_key == "ishares_msci_world"
+    assert holdings.ticker == "IWDA.AS"
+    assert holdings.as_of_date == date(2026, 8, 30)
+    assert holdings.constituents[0] == EtfConstituent(
+        ticker="BRKB",
+        yfinance_ticker="BRK-B",
+        name="BERKSHIRE HATHAWAY INC CLASS B",
+        sector="Financials",
+        asset_class="Equity",
+        location="United States",
+        exchange="New York Stock Exchange Inc.",
+        currency="USD",
+        weight_percent=Decimal("0.7600"),
+    )
+    assert holdings.constituents[1].weight_percent is None
+    assert holdings.constituents[1].ticker is None
+
+
+def test_get_latest_etf_holdings_returns_none_on_a_404(client, monkeypatch):
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(404))
+
+    assert client.get_latest_etf_holdings("ishares_msci_world") is None
+
+
+def test_get_latest_etf_holdings_raises_on_a_constituent_missing_a_key(client, monkeypatch):
+    constituent = {k: v for k, v in _CONSTITUENT.items() if k != "yfinance_ticker"}
+    body = {
+        "fund_key": "f",
+        "ticker": None,
+        "as_of_date": "2026-08-30",
+        "constituents": [constituent],
+    }
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, body))
+
+    with pytest.raises(DataStoreApiError):
+        client.get_latest_etf_holdings("f")
+
+
+def test_get_latest_etf_holdings_raises_on_an_unparseable_weight(client, monkeypatch):
+    body = {
+        "fund_key": "f",
+        "ticker": None,
+        "as_of_date": "2026-08-30",
+        "constituents": [{**_CONSTITUENT, "weight_percent": "abc"}],
+    }
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse(200, body))
+
+    with pytest.raises(DataStoreApiError):
+        client.get_latest_etf_holdings("f")
+
+
+def test_get_latest_etf_holdings_quotes_the_fund_key(client, monkeypatch):
+    captured = {}
+
+    def fake_get(url, headers, timeout):
+        captured["url"] = url
+        return FakeResponse(404)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    client.get_latest_etf_holdings("a/b")
+
+    assert captured["url"] == "http://datastore:8000/etf-holdings/a%2Fb/latest"
+
+
+@pytest.mark.parametrize(
+    ("status_code", "body", "expected"),
+    [(200, ["JPY", "CAD"], ["JPY", "CAD"]), (200, ["jpy"], None), (503, {}, None)],
+)
+def test_list_currencies(client, monkeypatch, status_code, body, expected):
+    def fake_get(url, *, headers, timeout):
+        assert url == "http://datastore:8000/currencies"
+        assert headers["Authorization"].startswith("Bearer ")
+        return FakeResponse(status_code, body)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    if expected is None:
+        with pytest.raises(DataStoreApiError):
+            client.list_currencies()
+    else:
+        assert client.list_currencies() == expected

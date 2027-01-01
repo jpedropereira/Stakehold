@@ -13,7 +13,7 @@ def settings_without_a_secret():
         exchange_suffixes_path=None,
         regimes_csv_path=None,
         currencies_path=None,
-        macro_regions_path=None,
+        macro_series_path=None,
         internal_api_secret=None,
     )
 
@@ -40,8 +40,9 @@ def test_schema_and_docs_endpoints_are_not_served_unauthenticated(client, path):
     assert client.get(path).status_code == 404
 
 
-def test_data_routes_still_require_the_secret(client):
-    assert client.get("/tickers/AAPL").status_code == 401
+@pytest.mark.parametrize("path", ["/tickers/AAPL", "/currencies"])
+def test_data_routes_still_require_the_secret(client, path):
+    assert client.get(path).status_code == 401
 
 
 def test_refuses_to_start_without_a_secret(monkeypatch):

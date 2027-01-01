@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
 
-from portfolio import jobs
+from portfolio import jobs, saved_lab_jobs
 from portfolio.errors import PortfolioError
 from portfolio.run_result import STATUS_NOTHING_TO_DO, STATUS_OK
 from portfolio.settings import SettingsError
@@ -70,6 +70,13 @@ def _account_list(args: argparse.Namespace) -> int:
     return _report(result, "account(s)", count_key="accounts_listed")
 
 
+def _account_rename(args: argparse.Namespace) -> int:
+    result = jobs.run_rename_account(
+        user_id=args.user, account_label=args.label, new_account_label=args.new_label
+    )
+    return _report(result, "account(s) renamed")
+
+
 def _account_delete(args: argparse.Namespace) -> int:
     result = jobs.run_delete_account(user_id=args.user, account_label=args.label)
     print(
@@ -77,6 +84,70 @@ def _account_delete(args: argparse.Namespace) -> int:
         f"with {result['transactions_deleted']} transaction(s)"
     )
     return _exit_code(result)
+
+
+def _lab_asset(value: str) -> tuple[str, Decimal]:
+    """`TICKER=WEIGHT`, the weight a percentage with an optional `%`. Only the shape is checked
+    here; saved_labs/base.py checks the values, as it does for the HTTP API."""
+    ticker, sep, weight = value.rpartition("=")
+    try:
+        if not sep or not ticker:
+            raise InvalidOperation
+        return ticker, Decimal(weight.removesuffix("%"))
+    except InvalidOperation as exc:
+        raise argparse.ArgumentTypeError(f"expected TICKER=WEIGHT, got {value!r}") from exc
+
+
+def _lab_list(args: argparse.Namespace) -> int:
+    result = saved_lab_jobs.run_list_saved_labs(user_id=args.user)
+    for lab in result["labs"]:
+        mix = " ".join(f"{a['ticker']}={a['weight']}" for a in lab["assets"])
+        print(f"{lab['name']}\t{mix}\t{lab['updated_at'][:10]}")
+    return _report(result, "lab(s)", count_key="labs_listed")
+
+
+def _lab_save(args: argparse.Namespace) -> int:
+    result = saved_lab_jobs.run_save_lab(
+        user_id=args.user, name=args.name, assets=args.assets, replace=args.replace
+    )
+    outcome = "created" if result["labs_created"] else "replaced"
+    print(f"Lab {result['name']!r} {outcome} with {result['rows_saved']} asset(s)")
+    return _exit_code(result)
+
+
+def _lab_delete(args: argparse.Namespace) -> int:
+    result = saved_lab_jobs.run_delete_saved_lab(user_id=args.user, name=args.name)
+    return _report(result, "lab(s) deleted", count_key="labs_deleted")
+
+
+def _add_lab_parsers(subparsers) -> None:
+    lab_parser = subparsers.add_parser("lab", help="Saved Labs mixes (LF-1)")
+    lab_subparsers = lab_parser.add_subparsers(dest="lab_command", required=True)
+
+    list_parser = lab_subparsers.add_parser("list", help="List a user's saved labs")
+    list_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
+    list_parser.set_defaults(handler=_lab_list)
+
+    save_parser = lab_subparsers.add_parser("save", help="Save a mix under a name")
+    save_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
+    save_parser.add_argument("--name", required=True, help="This user's own name for the lab")
+    save_parser.add_argument(
+        "--asset",
+        dest="assets",
+        action="append",
+        required=True,
+        type=_lab_asset,
+        help="TICKER=WEIGHT, the weight a percentage; repeat once per asset, in order",
+    )
+    save_parser.add_argument(
+        "--replace", action="store_true", help="Replace the mix of a lab with this name"
+    )
+    save_parser.set_defaults(handler=_lab_save)
+
+    delete_parser = lab_subparsers.add_parser("delete", help="Delete a saved lab")
+    delete_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
+    delete_parser.add_argument("--name", required=True, help="The --name of the lab to delete")
+    delete_parser.set_defaults(handler=_lab_delete)
 
 
 def _broker_list(_args: argparse.Namespace) -> int:
@@ -162,9 +233,14 @@ def _refresh_ready_tickers(args: argparse.Namespace) -> int:
 def _list_unmapped_instruments(args: argparse.Namespace) -> int:
     if args.all:
         result = jobs.run_list_all_unmapped_instruments()
+        _print_instrument_rows(result["unmapped_instruments"])
     else:
         result = jobs.run_list_unmapped_instruments(user_id=args.user)
-    _print_instrument_rows(result["unmapped_instruments"])
+        for instrument in result["unmapped_instruments"]:
+            print(
+                f"{instrument['kind']}\t{instrument['identifier']}\t{instrument['broker']}"
+                f"\t{instrument['account_label']}"
+            )
     return _report(result, "instrument(s) unmapped", count_key="instruments_unmapped")
 
 
@@ -247,58 +323,28 @@ def _add_transaction(args: argparse.Namespace) -> int:
     return _report(result, "transaction(s) saved")
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="portfolio")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    db_parser = subparsers.add_parser("db", help="Database maintenance commands")
-    db_subparsers = db_parser.add_subparsers(dest="db_command", required=True)
-    init_parser = db_subparsers.add_parser("init", help="Apply the database schema")
-    init_parser.set_defaults(handler=_db_init)
-
-    account_parser = subparsers.add_parser("account", help="Account management commands")
-    account_subparsers = account_parser.add_subparsers(dest="account_command", required=True)
-
-    add_parser = account_subparsers.add_parser("add", help="Create an account")
-    add_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
-    add_parser.add_argument(
-        "--broker",
-        required=True,
-        help="A free-text label for this account's broker -- not validated against a fixed list",
+def _edit_transaction(args: argparse.Namespace) -> int:
+    result = jobs.run_update_transaction(
+        user_id=args.user,
+        account_label=args.account,
+        broker_transaction_ref=args.ref,
+        transaction_type=args.type,
+        trade_datetime=args.datetime,
+        native_amount=args.amount,
+        native_currency=args.currency,
+        instrument_identifier=args.instrument,
+        instrument_identifier_kind=args.instrument_kind,
+        quantity=args.quantity,
+        price=args.price,
+        fx_rate=args.fx_rate,
+        fees_native=args.fees,
     )
-    add_parser.add_argument("--label", required=True, help="This user's own name for the account")
-    add_parser.set_defaults(handler=_account_add)
+    return _report(result, "transaction(s) updated", count_key="transactions_updated")
 
-    list_parser = account_subparsers.add_parser("list", help="List a user's accounts")
-    list_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
-    list_parser.set_defaults(handler=_account_list)
 
-    delete_account_parser = account_subparsers.add_parser(
-        "delete", help="Delete an account with all its transactions -- can't be undone"
-    )
-    delete_account_parser.add_argument(
-        "--user", required=True, type=_uuid, help="The auth-issued user id"
-    )
-    delete_account_parser.add_argument(
-        "--label", required=True, help="The --label of the account to delete"
-    )
-    delete_account_parser.set_defaults(handler=_account_delete)
-
-    broker_parser = subparsers.add_parser("broker", help="Broker-parser plugin commands")
-    broker_subparsers = broker_parser.add_subparsers(dest="broker_command", required=True)
-    broker_list_parser = broker_subparsers.add_parser(
-        "list", help="List brokers with a parser currently installed"
-    )
-    broker_list_parser.set_defaults(handler=_broker_list)
-
-    txn_parser = subparsers.add_parser("add-transaction", help="Record a manual transaction")
-    txn_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
-    txn_parser.add_argument("--account", required=True, help="The --label of an existing account")
-    txn_parser.add_argument(
-        "--ref",
-        required=True,
-        help="A caller-chosen unique key -- re-running with the same --ref is a safe no-op",
-    )
+def _add_transaction_fields(txn_parser: argparse.ArgumentParser) -> None:
+    """Every field of a transaction but its key: shared by add-transaction and edit-transaction,
+    which take the whole row."""
     txn_parser.add_argument(
         "--type", required=True, dest="type", choices=TRANSACTION_TYPES, help="Transaction type"
     )
@@ -326,7 +372,88 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Native units per 1 EUR. Required unless --currency EUR",
     )
     txn_parser.add_argument("--fees", type=_decimal, help="Native currency")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="portfolio")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    db_parser = subparsers.add_parser("db", help="Database maintenance commands")
+    db_subparsers = db_parser.add_subparsers(dest="db_command", required=True)
+    init_parser = db_subparsers.add_parser("init", help="Apply the database schema")
+    init_parser.set_defaults(handler=_db_init)
+
+    account_parser = subparsers.add_parser("account", help="Account management commands")
+    account_subparsers = account_parser.add_subparsers(dest="account_command", required=True)
+
+    add_parser = account_subparsers.add_parser("add", help="Create an account")
+    add_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
+    add_parser.add_argument(
+        "--broker",
+        required=True,
+        help="A free-text label for this account's broker -- not validated against a fixed list",
+    )
+    add_parser.add_argument("--label", required=True, help="This user's own name for the account")
+    add_parser.set_defaults(handler=_account_add)
+
+    list_parser = account_subparsers.add_parser("list", help="List a user's accounts")
+    list_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
+    list_parser.set_defaults(handler=_account_list)
+
+    rename_parser = account_subparsers.add_parser(
+        "rename", help="Give an account a new label; its transactions follow it"
+    )
+    rename_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
+    rename_parser.add_argument(
+        "--label", required=True, help="The current --label of the account to rename"
+    )
+    rename_parser.add_argument("--new-label", required=True, help="The label to give it")
+    rename_parser.set_defaults(handler=_account_rename)
+
+    delete_account_parser = account_subparsers.add_parser(
+        "delete", help="Delete an account with all its transactions -- can't be undone"
+    )
+    delete_account_parser.add_argument(
+        "--user", required=True, type=_uuid, help="The auth-issued user id"
+    )
+    delete_account_parser.add_argument(
+        "--label", required=True, help="The --label of the account to delete"
+    )
+    delete_account_parser.set_defaults(handler=_account_delete)
+
+    broker_parser = subparsers.add_parser("broker", help="Broker-parser plugin commands")
+    broker_subparsers = broker_parser.add_subparsers(dest="broker_command", required=True)
+    broker_list_parser = broker_subparsers.add_parser(
+        "list", help="List brokers with a parser currently installed"
+    )
+    broker_list_parser.set_defaults(handler=_broker_list)
+
+    txn_parser = subparsers.add_parser("add-transaction", help="Record a manual transaction")
+    txn_parser.add_argument("--user", required=True, type=_uuid, help="The auth-issued user id")
+    txn_parser.add_argument("--account", required=True, help="The --label of an existing account")
+    txn_parser.add_argument(
+        "--ref",
+        required=True,
+        help="A caller-chosen unique key -- re-running with the same --ref is a safe no-op",
+    )
+    _add_transaction_fields(txn_parser)
     txn_parser.set_defaults(handler=_add_transaction)
+
+    edit_txn_parser = subparsers.add_parser(
+        "edit-transaction",
+        help="Rewrite one transaction with the fields given, then rebuild the account",
+    )
+    edit_txn_parser.add_argument(
+        "--user", required=True, type=_uuid, help="The auth-issued user id"
+    )
+    edit_txn_parser.add_argument(
+        "--account", required=True, help="The --label of an existing account"
+    )
+    edit_txn_parser.add_argument(
+        "--ref", required=True, help="The transaction's reference (its --ref, or the broker's)"
+    )
+    _add_transaction_fields(edit_txn_parser)
+    edit_txn_parser.set_defaults(handler=_edit_transaction)
 
     delete_txn_parser = subparsers.add_parser(
         "delete-transaction", help="Delete one transaction, then rebuild the account"
@@ -443,6 +570,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="How far back to look for newly ready tickers (default: 10)",
     )
     ready_parser.set_defaults(handler=_refresh_ready_tickers)
+
+    _add_lab_parsers(subparsers)
 
     serve_parser = subparsers.add_parser("serve", help="Run the HTTP API")
     serve_parser.set_defaults(handler=_serve)

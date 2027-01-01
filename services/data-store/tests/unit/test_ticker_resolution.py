@@ -129,3 +129,69 @@ def test_holding_symbol_is_none_for_a_line_with_no_real_symbol(raw):
 
 def test_holding_symbol_strips_a_real_symbol():
     assert holding_symbol(" HSBA ") == "HSBA"
+
+
+@pytest.mark.parametrize(
+    "raw,exchange,expected",
+    [
+        ("005930", "Korea Exchange (Stock Market)", "005930.KS"),
+        ("196170", "Korea Exchange (Kosdaq)", "196170.KQ"),
+        ("2330", "Taiwan Stock Exchange", "2330.TW"),
+        ("5274", "Gretai Securities Market", "5274.TWO"),
+        ("002594", "Shenzhen Stock Exchange", "002594.SZ"),
+        ("BAJAJ.AUTO", "National Stock Exchange Of India", "BAJAJ-AUTO.NS"),
+        ("ASELS.E", "Istanbul Stock Exchange", "ASELS.IS"),
+        ("WALMEX*", "Bolsa Mexicana De Valores", "WALMEX.MX"),
+        ("DELTA.R", "Stock Exchange Of Thailand", "DELTA-R.BK"),
+        ("SQM.B", "Santiago Stock Exchange", "SQM-B.SN"),
+        ("MOG A", "New York Stock Exchange Inc.", "MOG-A"),
+        ("UEC", "Nyse Mkt Llc", "UEC"),
+        ("CFR", "TXE", "CFR"),
+        ("PBBANK", "Bursa Malaysia", None),
+    ],
+)
+def test_new_fund_symbols_use_committed_resolution_rules(raw, exchange, expected):
+    from pathlib import Path
+
+    from data_store.config_loader import load_ticker_resolution
+
+    config = Path(__file__).resolve().parents[2] / "config/yfinance_exchange_suffixes.yaml"
+    resolution = load_ticker_resolution(config)
+    assert (
+        resolve_yfinance_ticker(
+            raw, exchange, resolution.exchange_suffixes, resolution.ticker_overrides
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "raw,exchange,expected",
+    [
+        # Vanguard's holdings use Bloomberg spellings: "/" marks a share class, or a bare
+        # trailing "/" stands where iShares writes a trailing "." (London).
+        ("BRK/B", "US Composite", "BRK-B"),
+        ("AAPL", "US Composite", "AAPL"),
+        ("RR/", "London Stock Exchange", "RR.L"),
+        ("BT/A", "London Stock Exchange", "BT-A.L"),
+        ("TECK/B", "Toronto Stock Exchange", "TECK-B.TO"),
+        # The foreign-board line of a Thai stock is priced under the stock's own symbol.
+        ("DELTA/F", "Stock Exchange Of Thailand", "DELTA.BK"),
+        ("DELTA.R", "Stock Exchange Of Thailand", "DELTA-R.BK"),
+        ("700", "Hong Kong Exchanges And Clearing Ltd", "0700.HK"),
+        ("600519", "Shanghai Stock Exchange", "600519.SS"),
+    ],
+)
+def test_vanguard_symbols_use_committed_resolution_rules(raw, exchange, expected):
+    from pathlib import Path
+
+    from data_store.config_loader import load_ticker_resolution
+
+    config = Path(__file__).resolve().parents[2] / "config/yfinance_exchange_suffixes.yaml"
+    resolution = load_ticker_resolution(config)
+    assert (
+        resolve_yfinance_ticker(
+            raw, exchange, resolution.exchange_suffixes, resolution.ticker_overrides
+        )
+        == expected
+    )

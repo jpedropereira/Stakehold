@@ -95,3 +95,17 @@ def check_run(result: dict, *, expect_rows: bool = True) -> dict:
 
     print(f"run complete: {result}")
     return result
+
+
+@task.external_python(**EXTERNAL_PYTHON_KWARGS)
+def ingest_macro_indicators(frequencies: list[str]) -> dict:
+    from data_store.jobs import run_ingest_macro_indicators
+
+    return run_ingest_macro_indicators(frequencies=tuple(frequencies))
+
+
+@task.external_python(**EXTERNAL_PYTHON_KWARGS)
+def calculate_macro_indicator_rates() -> dict:
+    from data_store.jobs import run_calculate_macro_indicator_rates
+
+    return run_calculate_macro_indicator_rates()

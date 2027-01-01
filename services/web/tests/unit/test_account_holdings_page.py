@@ -68,6 +68,8 @@ class FakePortfolioClient:
         self.list_accounts_error: Exception | None = None
         # {ticker: status} data-store reports for tickers it tracks directly (TK-9).
         self.tracked_statuses: dict[str, str] = {}
+        # {ticker: display_name} for tickers it tracks (UX-2).
+        self.tracked_names: dict[str, str] = {}
         self.list_tracked_tickers_error: Exception | None = None
         self.calls: list[tuple] = []
 
@@ -98,11 +100,16 @@ class FakePortfolioClient:
         self.calls.append(("list_tracked_tickers", tuple(tickers or ())))
         if self.list_tracked_tickers_error:
             raise self.list_tracked_tickers_error
-        return [
-            SimpleNamespace(ticker=ticker, status=self.tracked_statuses[ticker])
-            for ticker in tickers or ()
-            if ticker in self.tracked_statuses
+        tracked = sorted(set(self.tracked_statuses) | set(self.tracked_names))
+        rows = [
+            SimpleNamespace(
+                ticker=ticker,
+                status=self.tracked_statuses.get(ticker, "ready"),
+                display_name=self.tracked_names.get(ticker, ticker),
+            )
+            for ticker in tracked
         ]
+        return [r for r in rows if r.ticker in tickers] if tickers else rows
 
     async def list_latest_returns(self, *, user_id, account_label):
         self.calls.append(("list_latest_returns", user_id, account_label))
@@ -456,8 +463,20 @@ def test_holdings_page_chart_controls_are_hidden_until_the_script_runs(client):
     response = test_client.get("/accounts/holdings", params={"account": "main"})
 
     assert '<div class="chart-controls" hidden>' in response.text
+    labels = [re.sub(r"<[^>]+>", "", b) for b in re.findall(r">(.*?)</button>", response.text)]
     for label in ("Total return", "Market value", "1M", "6M", "1Y", "All"):
-        assert f">{label}</button>" in response.text
+        assert label in labels
+
+    groups = re.findall(
+        r'<div class="segmented" role="group" aria-label="([^"]+)">(.*?)</div>', response.text, re.S
+    )
+    assert [label for label, _ in groups] == ["Chart view", "Date range"]
+    pressed = [
+        re.sub(r"<[^>]+>", "", text)
+        for _, group in groups
+        for text in re.findall(r'aria-pressed="true">(.*?)</button>', group)
+    ]
+    assert pressed == ["Total return", "All"]
 
 
 def test_holdings_page_filters_closed_positions(client):
@@ -574,8 +593,10 @@ def test_holdings_page_degrades_when_returns_unavailable(client):
 # --- UI-7: instruments waiting for a ticker mapping, and freshness ---------------------------
 
 
-def _unmapped(identifier, broker="acme", kind="ISIN") -> UnmappedInstrument:
-    return UnmappedInstrument(kind=kind, identifier=identifier, broker=broker)
+def _unmapped(identifier, broker="acme", kind="ISIN", account_label="main") -> UnmappedInstrument:
+    return UnmappedInstrument(
+        kind=kind, identifier=identifier, broker=broker, account_label=account_label
+    )
 
 
 def _mapping_notice(html):
@@ -596,14 +617,18 @@ def test_mapping_notice_is_a_warning_banner(client):
     assert re.search(r'<div id="unmapped-notice">\s*<div class="banner" data-kind="warning">', html)
 
 
-def test_holdings_page_lists_instruments_waiting_for_a_mapping_at_this_broker(client):
+def test_holdings_page_lists_only_this_accounts_instruments(client):
     test_client, _, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
     fake_portfolio.list_positions_result = [_position()]
+    fake_portfolio.list_accounts_result.append(
+        Account(id=2, account_label="savings", broker="acme", created_at="2026-01-01T00:00:00Z")
+    )
     fake_portfolio.list_unmapped_instruments_result = [
         _unmapped("IE00B4L5Y983"),
         _unmapped("SGLD", kind="SYMBOL"),
-        _unmapped("US0000000001", broker="globex"),
+        _unmapped("SGLD", kind="SYMBOL", account_label="savings"),
+        _unmapped("US0000000001", account_label="savings"),
     ]
 
     response = test_client.get("/accounts/holdings", params={"account": "main"})
@@ -614,6 +639,13 @@ def test_holdings_page_lists_instruments_waiting_for_a_mapping_at_this_broker(cl
     assert '<span class="mono">SYMBOL SGLD</span>' in notice
     assert "US0000000001" not in response.text
     assert "They appear as holdings once mapped." in notice
+
+    savings = _mapping_notice(
+        test_client.get("/accounts/holdings", params={"account": "savings"}).text
+    )
+    assert "US0000000001" in savings
+    assert "SGLD" in savings
+    assert "IE00B4L5Y983" not in savings
 
 
 def test_holdings_page_shows_the_mapping_notice_with_no_holdings_yet(client):
@@ -657,7 +689,7 @@ def test_holdings_page_mapping_notice_links_an_admin_to_the_mappings_page(client
 def test_holdings_page_has_no_mapping_notice_when_everything_is_mapped(client):
     test_client, _, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
-    fake_portfolio.list_unmapped_instruments_result = [_unmapped("X", broker="globex")]
+    fake_portfolio.list_unmapped_instruments_result = [_unmapped("X", account_label="savings")]
 
     response = test_client.get("/accounts/holdings", params={"account": "main"})
 
@@ -679,8 +711,8 @@ def test_holdings_page_degrades_when_unmapped_instruments_unavailable(client):
     assert _holding_cells(response.text, "AAPL")[3] == '<span class="mono">€1,600.00</span>'
 
 
-def test_holdings_page_shows_no_mapping_notice_when_the_broker_is_unknown(client):
-    # The account list failed, so the header degraded and the broker can't be matched.
+def test_holdings_page_shows_no_mapping_notice_when_the_account_is_unknown(client):
+    # The account list failed, so the header cannot confirm the account.
     test_client, _, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
     fake_portfolio.list_accounts_error = PortfolioUnavailable("boom")
@@ -715,6 +747,8 @@ def test_the_empty_returns_state_says_prices_refresh_automatically(client):
 
     assert "No return history yet" in response.text
     assert _FRESHNESS in response.text
+    # Once (UX-9): the as-of line above already says it.
+    assert response.text.count(_FRESHNESS) == 1
 
 
 # --- a holding whose ticker is still loading (ticker onboarding, TK-9) --------------------------
@@ -739,19 +773,65 @@ def test_a_holding_without_prices_says_where_its_ticker_stands(client, status, n
     response = test_client.get("/accounts/holdings", params={"account": "main"})
 
     assert _holding_cells(response.text, "NEW")[3:] == [f'<span class="entry-empty">{note}</span>']
-    # Only the holdings without prices are asked about.
-    assert ("list_tracked_tickers", ("NEW",)) in fake_portfolio.calls
 
 
-def test_every_holding_priced_asks_nothing_about_loading(client):
+def test_a_priced_holdings_status_isnt_shown(client):
     test_client, _, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
     fake_portfolio.list_positions_result = [_position(ticker="AAPL")]
     fake_portfolio.list_latest_returns_result = [_return_row(ticker="AAPL")]
+    fake_portfolio.tracked_statuses = {"AAPL": "backfilling"}
+
+    response = test_client.get("/accounts/holdings", params={"account": "main"})
+
+    assert "Prices loading" not in response.text
+
+
+def test_names_and_statuses_come_from_one_call(client):
+    test_client, _, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_positions_result = [_position(ticker="AAPL"), _position(ticker="NEW")]
+    fake_portfolio.list_latest_returns_result = [_return_row(ticker="AAPL")]
 
     test_client.get("/accounts/holdings", params={"account": "main"})
 
-    assert not [c for c in fake_portfolio.calls if c[0] == "list_tracked_tickers"]
+    assert [c for c in fake_portfolio.calls if c[0] == "list_tracked_tickers"] == [
+        ("list_tracked_tickers", ())
+    ]
+
+
+# --- ticker names (UX-2) ---
+
+
+def test_a_holdings_ticker_shows_its_name(client):
+    test_client, _, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_positions_result = [_position(ticker="AAPL")]
+    fake_portfolio.list_latest_returns_result = [_return_row(ticker="AAPL")]
+    fake_portfolio.tracked_names = {"AAPL": "Apple Inc."}
+
+    response = test_client.get("/accounts/holdings", params={"account": "main"})
+
+    assert re.search(
+        r'<td role="cell"><span class="ticker" tabindex="0"><span class="mono">AAPL</span>'
+        r'<span class="ticker-name">.*Apple Inc\.</span></span></td>',
+        response.text,
+    )
+
+
+def test_a_failed_name_lookup_still_renders_the_holdings(client):
+    test_client, _, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_positions_result = [_position(ticker="AAPL")]
+    fake_portfolio.list_latest_returns_result = [_return_row(ticker="AAPL")]
+    fake_portfolio.tracked_names = {"AAPL": "Apple Inc."}
+    fake_portfolio.list_tracked_tickers_error = PortfolioUnavailable("down")
+
+    response = test_client.get("/accounts/holdings", params={"account": "main"})
+
+    assert response.status_code == 200
+    assert _holding_cells(response.text, "AAPL")
+    assert "Apple Inc." not in response.text
 
 
 def test_an_unanswered_status_call_still_says_waiting_for_prices(client):

@@ -65,6 +65,8 @@ class FakePortfolioClient:
         self.list_portfolio_returns_error: Exception | None = None
         # {ticker: status} data-store reports for tickers it tracks directly (TK-9).
         self.tracked_statuses: dict[str, str] = {}
+        # {ticker: display_name} for tickers it tracks (UX-2).
+        self.tracked_names: dict[str, str] = {}
         self.list_tracked_tickers_error: Exception | None = None
         self.calls: list[tuple] = []
 
@@ -96,11 +98,16 @@ class FakePortfolioClient:
         self.calls.append(("list_tracked_tickers", tuple(tickers or ())))
         if self.list_tracked_tickers_error:
             raise self.list_tracked_tickers_error
-        return [
-            SimpleNamespace(ticker=ticker, status=self.tracked_statuses[ticker])
-            for ticker in tickers or ()
-            if ticker in self.tracked_statuses
+        tracked = sorted(set(self.tracked_statuses) | set(self.tracked_names))
+        rows = [
+            SimpleNamespace(
+                ticker=ticker,
+                status=self.tracked_statuses.get(ticker, "ready"),
+                display_name=self.tracked_names.get(ticker, ticker),
+            )
+            for ticker in tracked
         ]
+        return [r for r in rows if r.ticker in tickers] if tickers else rows
 
 
 def _settings() -> Settings:
@@ -211,7 +218,8 @@ def _holding_row(html, ticker):
     """The holdings table's main row for `ticker` (not its breakdown row)."""
     match = re.search(
         rf'<tr role="row" class="holding-row">\s*<td[^>]*><button [^>]*>'
-        rf"{re.escape(ticker)}</button></td>.*?</tr>",
+        rf'(?:<span class="ticker">)?<span class="mono">{re.escape(ticker)}</span>'
+        rf".*?</button></td>.*?</tr>",
         html,
         re.S,
     )
@@ -273,8 +281,42 @@ def test_nav_has_a_portfolio_link_marked_current(client):
 
     nav = re.search(r'<nav class="site-nav".*?</nav>', html, re.S).group(0)
     labels = re.findall(r">(\w+)</a>", nav)
-    assert labels[:4] == ["Overview", "Portfolio", "Labs", "Accounts"]
+    assert labels[:6] == ["Overview", "Portfolio", "Labs", "Risk", "Macro", "Accounts"]
     assert '<a href="/portfolio" aria-current="page">Portfolio</a>' in nav
+
+
+def test_site_nav_has_exactly_seven_links(client):
+    """CT-4: Contributions goes under Portfolio as a tab, not as a section of its own. The seventh
+    link is Macro (MC-3), a section in its own right."""
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    nav = re.search(r'<nav class="site-nav".*?</nav>', _page(test_client), re.S).group(0)
+
+    assert len(re.findall(r"<a ", nav)) == 7
+    assert "Contributions" not in nav
+
+
+def test_portfolio_subnav_heads_the_page_with_holdings_current(client):
+    """CT-5 added Contributions' tab, so the sub-nav shows on every state but first run."""
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    html = _page(test_client)
+
+    nav = re.search(r'<nav class="portfolio-subnav"[^>]*>(.*?)</nav>', html, re.S)
+    assert nav, "no Portfolio sub-nav"
+    assert '<a href="/portfolio" aria-current="page">Holdings</a>' in nav.group(1)
+    assert '<a href="/portfolio/contributions">Contributions</a>' in nav.group(1)
+    assert html.index("portfolio-subnav") < html.index('<div class="split">')
+
+
+def test_no_portfolio_subnav_on_first_run(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_accounts_result = []
+
+    assert "portfolio-subnav" not in _page(test_client)
 
 
 def test_other_pages_link_to_portfolio_without_marking_it_current(client):
@@ -468,7 +510,18 @@ def test_unpriced_row_says_where_its_tickers_loading_stands(client, status, note
     assert note in row
 
 
-def test_ticker_statuses_are_asked_only_about_unpriced_holdings(client):
+def test_a_priced_holdings_status_isnt_shown(client):
+    """Only an unpriced holding says where its ticker's loading stands."""
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.holdings = Holdings(holdings=(_holding("IWDA.AS"),), totals=_totals())
+    fake_portfolio.tracked_statuses = {"IWDA.AS": "backfilling"}
+
+    assert "Prices loading" not in _holding_row(_page(test_client), "IWDA.AS")
+
+
+def test_names_and_statuses_come_from_one_call(client):
+    """UX-1 flagged the risk of a second list_tracked_tickers call once names were added."""
     test_client, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
     fake_portfolio.holdings = Holdings(
@@ -477,20 +530,9 @@ def test_ticker_statuses_are_asked_only_about_unpriced_holdings(client):
 
     _page(test_client)
 
-    assert ("list_tracked_tickers", ("NEW.DE",)) in fake_portfolio.calls
-    assert not any(
-        c[0] == "list_tracked_tickers" and "IWDA.AS" in c[1] for c in fake_portfolio.calls
-    )
-
-
-def test_no_status_call_when_every_holding_is_priced(client):
-    test_client, fake_auth, fake_portfolio = client
-    _logged_in(test_client, fake_auth)
-    fake_portfolio.holdings = Holdings(holdings=(_holding(),), totals=_totals())
-
-    _page(test_client)
-
-    assert not any(c[0] == "list_tracked_tickers" for c in fake_portfolio.calls)
+    assert [c for c in fake_portfolio.calls if c[0] == "list_tracked_tickers"] == [
+        ("list_tracked_tickers", ())
+    ]
 
 
 def test_a_status_failure_still_renders_the_row(client):
@@ -500,6 +542,46 @@ def test_a_status_failure_still_renders_the_row(client):
     fake_portfolio.list_tracked_tickers_error = PortfolioUnavailable("down")
 
     assert "Waiting for prices" in _holding_row(_page(test_client), "NEW.DE")
+
+
+# --- ticker names (UX-2) ------------------------------------------------------------------------
+
+
+def test_a_holdings_ticker_shows_its_name(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.holdings = Holdings(holdings=(_holding("IWDA.AS"),), totals=_totals())
+    fake_portfolio.tracked_names = {"IWDA.AS": "iShares Core MSCI World"}
+
+    toggle = re.search(
+        r"<button [^>]*>.*?</button>", _holding_row(_page(test_client), "IWDA.AS"), re.S
+    )
+
+    # Inside the breakdown button, so no tab stop of its own: the button opens the tooltip.
+    assert '<span class="ticker"><span class="mono">IWDA.AS</span>' in toggle.group(0)
+    assert "iShares Core MSCI World" in toggle.group(0)
+    assert "tabindex" not in toggle.group(0)
+
+
+def test_a_ticker_with_no_name_is_plain(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.holdings = Holdings(holdings=(_holding("IWDA.AS"),), totals=_totals())
+
+    assert 'class="ticker-name"' not in _holding_row(_page(test_client), "IWDA.AS")
+
+
+def test_a_failed_name_lookup_still_renders_the_holdings(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.holdings = Holdings(holdings=(_holding("IWDA.AS"),), totals=_totals())
+    fake_portfolio.tracked_names = {"IWDA.AS": "iShares Core MSCI World"}
+    fake_portfolio.list_tracked_tickers_error = PortfolioUnavailable("down")
+
+    row = _holding_row(_page(test_client), "IWDA.AS")
+
+    assert "100.00%" in _cell(row, "Weight")
+    assert "iShares Core MSCI World" not in row
 
 
 # --- the per-account breakdown ------------------------------------------------------------------
@@ -555,8 +637,10 @@ def test_the_ticker_is_the_toggle_for_its_breakdown(client):
     row_tag = re.search(r"<tr [^>]*>", _breakdown_of(html, "IWDA.AS")).group(0)
     assert "breakdown-row" in _attr(row_tag, "class")
     assert _attr(row_tag, "hidden") is None
-    assert "<details" not in html and not re.search(r"In \d+ accounts?\b", html)
-    assert '<script src="/static/holdings_breakdown.js" defer></script>' in html
+    # In <main> only: the header's account menu (UX-4) is a <details> of its own.
+    main = re.search(r"<main\b.*?</main>", html, re.S).group(0)
+    assert "<details" not in main and not re.search(r"In \d+ accounts?\b", html)
+    assert re.search(r'<script src="/static/holdings_breakdown\.js\?v=\w+" defer></script>', html)
 
 
 def test_each_toggle_controls_its_own_breakdown(client):
@@ -618,9 +702,9 @@ def test_unmapped_warning_covers_every_broker_once(client):
     _logged_in(test_client, fake_auth)
     fake_portfolio.holdings = Holdings(holdings=(_holding(),), totals=_totals())
     fake_portfolio.unmapped = [
-        UnmappedInstrument("SYMBOL", "SXR8", "globex"),
-        UnmappedInstrument("ISIN", "IE00B4L5Y983", None),
-        UnmappedInstrument("SYMBOL", "SXR8", "acme"),
+        UnmappedInstrument("SYMBOL", "SXR8", "acme", "main"),
+        UnmappedInstrument("ISIN", "IE00B4L5Y983", "acme", "main"),
+        UnmappedInstrument("SYMBOL", "SXR8", "acme", "savings"),
     ]
 
     html = _page(test_client)
@@ -789,9 +873,10 @@ def test_chart_data_island_carries_the_series(client):
     ]
     assert '<canvas id="returns-chart"' in card
     # The shared theme helper has to run first: deferred scripts run in document order.
-    assert card.index('<script src="/static/chart_theme.js" defer></script>') < card.index(
-        '<script src="/static/portfolio_chart.js" defer></script>'
-    )
+    scripts = [
+        src.split("?v=")[0] for src in re.findall(r'<script src="([^"]+)" defer></script>', card)
+    ]
+    assert scripts.index("/static/chart_theme.js") < scripts.index("/static/portfolio_chart.js")
 
 
 def test_chart_canvas_sits_alone_in_its_sizing_frame(client):
@@ -822,6 +907,17 @@ def test_chart_offers_every_view_and_range(client):
     assert re.findall(r'data-chart-range="(\d+)"', card) == ["1", "6", "12", "0"]
     # Hidden until the script shows them: without it, they'd do nothing.
     assert '<div class="chart-controls" hidden>' in card
+
+    groups = re.findall(
+        r'<div class="segmented" role="group" aria-label="([^"]+)">(.*?)</div>', card, re.S
+    )
+    assert [label for label, _ in groups] == ["Chart view", "Date range"]
+    pressed = [
+        re.sub(r"<[^>]+>", "", text)
+        for _, group in groups
+        for text in re.findall(r'aria-pressed="true">(.*?)</button>', group)
+    ]
+    assert pressed == ["Total return", "All"]
 
 
 def test_no_return_history_yet_says_so(client):
@@ -1004,3 +1100,31 @@ def test_holdings_card_links_to_the_glossary_for_phone_widths(client):
     holdings, _ = _split(_page(test_client))
 
     assert '<a href="/glossary">What these figures mean</a>' in holdings
+
+
+# --- copy (UX-9) ---------------------------------------------------------------------------------
+
+_FRESHNESS = "Prices update daily; returns are recalculated a few times a day."
+
+
+def test_the_freshness_note_shows_once_with_no_return_history(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_priced_holding(fake_portfolio)
+
+    html = _page(test_client)
+
+    assert '<p class="as-of">' in html and "No return history yet" in html
+    assert html.count(_FRESHNESS) == 1
+
+
+def test_the_first_run_intro_is_one_sentence(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    fake_portfolio.list_accounts_result = []
+
+    html = _page(test_client)
+
+    intro = re.search(r'<p class="entry-subtitle">(.*?)</p>', html, re.S).group(1)
+    text = " ".join(intro.split())
+    assert len([s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text) if s]) == 1, text

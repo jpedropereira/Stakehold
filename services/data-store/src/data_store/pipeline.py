@@ -12,21 +12,25 @@ from data_store.fx.repository import (
     save_fx_rates,
 )
 from data_store.fx.yfinance_source import YFinanceFxRateSource
-from data_store.holdings.parser import fetch_holdings_csv
+from data_store.holdings.ishares_source import ISharesHoldingsSource
 from data_store.holdings.repository import (
+    get_latest_report_dates,
     get_latest_tickers,
-    normalize_holdings,
     save_holdings,
+    validate_snapshot,
 )
-from data_store.holdings.scraper import get_holdings_csv_url
+from data_store.holdings.vanguard_source import VanguardHoldingsSource
 from data_store.macro.calculator import compute_indicator_rates
+from data_store.macro.ecb_source import EcbMacroIndicatorSource
 from data_store.macro.eurostat_source import EurostatMacroIndicatorSource
 from data_store.macro.fred_source import FredMacroIndicatorSource
 from data_store.macro.repository import (
     get_raw_indicators,
     save_macro_indicator_rates,
     save_raw_macro_indicators,
+    serialized_rebuild,
 )
+from data_store.macro.series import MacroSeriesConfig, build_series_treatments
 from data_store.market_data.repository import (
     get_earliest_dates,
     get_latest_close_dates,
@@ -69,8 +73,9 @@ RETURNS_BATCH_SIZE = 250
 
 # A new fund provider or price source is a new registry entry here, not a branch in the
 # functions below.
-SCRAPERS = {
-    "ishares": get_holdings_csv_url,
+HOLDINGS_SOURCES = {
+    "ishares": ISharesHoldingsSource,
+    "vanguard": VanguardHoldingsSource,
 }
 
 MARKET_DATA_SOURCES = {
@@ -82,6 +87,7 @@ FX_RATE_SOURCES = {
 }
 
 MACRO_INDICATOR_SOURCES = {
+    "ecb": EcbMacroIndicatorSource,
     "fred": FredMacroIndicatorSource,
     "eurostat": EurostatMacroIndicatorSource,
 }
@@ -112,16 +118,43 @@ def _yfinance_logging_silenced():
         yf_logger.setLevel(previous_level)
 
 
-def ingest_holdings(conn, fund_config: FundConfig, today: date) -> int:
+def ingest_holdings(conn, fund_config: FundConfig, today: date) -> int | None:
+    """Fetch the fund's current snapshot from its provider and store it as `today`'s: the row
+    count saved, or None when the fund was skipped because the provider's current report is
+    already stored.
+
+    The skip is checked only when the fund's newest stored snapshot has a report date and the
+    provider can say its own current one cheaply (`HoldingsSource.latest_report_date`). That
+    keeps a weekly run from re-fetching a monthly snapshot it already has."""
     try:
-        resolve_url = SCRAPERS[fund_config.provider]
+        source = HOLDINGS_SOURCES[fund_config.provider]()
     except KeyError:
         raise ValueError(f"Unknown provider: {fund_config.provider!r}") from None
 
-    csv_url = resolve_url(fund_config.url)
-    raw = fetch_holdings_csv(csv_url)
-    normalized = normalize_holdings(raw)
-    return save_holdings(conn, fund_config.key, today, normalized)
+    stored = get_latest_report_dates(conn).get(fund_config.key)
+    if stored is not None:
+        latest = source.latest_report_date(fund_config)
+        if latest is not None and latest <= stored:
+            logger.info(
+                "ingest-holdings: %s: provider report date %s is already stored "
+                "(newest stored report %s); nothing to fetch.",
+                fund_config.key,
+                latest,
+                stored,
+            )
+            return None
+
+    snapshot = source.fetch(fund_config)
+    validate_snapshot(snapshot.holdings)
+    logger.info(
+        "ingest-holdings: %s provider report date %s, stored snapshot date %s.",
+        fund_config.key,
+        snapshot.report_date or "unknown",
+        today,
+    )
+    return save_holdings(
+        conn, fund_config.key, today, snapshot.holdings, report_date=snapshot.report_date
+    )
 
 
 def ingest_market_data(
@@ -1042,11 +1075,13 @@ def _resolve_priceable_tickers(
     yfinance-ready suffixed form (e.g. "0700" on "Hong Kong Exchanges And Clearing Ltd" ->
     "0700.HK") via exchange_suffixes and default to ("equity", fund.price_source); a raw
     ticker whose exchange has no mapping entry (and no ticker_overrides entry) is dropped
-    (warned about here, not fetched -- see ticker_resolution.py). Explicit tracked_tickers
-    entries -- already fully yfinance-ready -- are never resolved or overridden, and win for
-    tickers that appear in both."""
+    (warned about here, not fetched -- see ticker_resolution.py); those with no exchange at all
+    are warned about in one line per fund instead, since one provider can have hundreds.
+    Explicit tracked_tickers entries -- already fully yfinance-ready -- are never resolved or
+    overridden, and win for tickers that appear in both."""
     resolved: dict[str, tuple[str, str]] = {}
     for fund in funds:
+        no_exchange = 0
         for raw_ticker, exchange in get_latest_tickers(conn, fund.key):
             ticker = holding_symbol(raw_ticker)
             if ticker is None:
@@ -1054,6 +1089,11 @@ def _resolve_priceable_tickers(
             yf_ticker = resolve_yfinance_ticker(
                 ticker, exchange, exchange_suffixes, ticker_overrides
             )
+            if yf_ticker is None and not (exchange or "").strip():
+                # A provider that names no exchange (Vanguard, where no single venue is
+                # verified) can leave hundreds per fund: one warning for them all, not one each.
+                no_exchange += 1
+                continue
             if yf_ticker is None:
                 logger.warning(
                     "No yfinance suffix mapped for exchange %r (ticker %r); skipping from this "
@@ -1063,6 +1103,12 @@ def _resolve_priceable_tickers(
                 )
                 continue
             resolved.setdefault(yf_ticker, ("equity", fund.price_source))
+        if no_exchange:
+            logger.warning(
+                "ingest-market-data: %s: %d holding(s) have no listing exchange, not priced.",
+                fund.key,
+                no_exchange,
+            )
     for tt in tracked_tickers:
         resolved[tt.ticker] = (tt.asset_type, tt.price_source)
     return resolved
@@ -1078,82 +1124,116 @@ def _group_by_source_and_type(
 
 
 def ingest_macro_indicators(
-    conn, *, fred_api_key: str, eu_regions: list[str]
+    conn, *, fred_api_key: str | None, series: list[MacroSeriesConfig]
 ) -> dict[str, int | str]:
-    """Lands raw inflation/GDP indicators from FRED (fixed to region 'US') and Eurostat
-    (`eu_regions`, from config/macro_regions.yaml) into raw_macro_indicators.
+    """Lands configured macro indicators into raw_macro_indicators.
 
     Each source's fetch and save both live inside one try/except -- a Eurostat outage (or a
     Eurostat *save* failure) shouldn't cost the FRED data already landed, or vice versa, the
     same per-unit failure isolation every other flow here uses (per fund when scraping, per
     ticker when pricing).
     """
-    sources = [
-        MACRO_INDICATOR_SOURCES["fred"](api_key=fred_api_key),
-        MACRO_INDICATOR_SOURCES["eurostat"](),
-    ]
-    regions_by_source = {"fred": ["US"], "eurostat": eu_regions}
+    enabled = [entry for entry in series if entry.enabled]
+    if not enabled:
+        logger.info("ingest-macro-indicators: no enabled series, nothing to do.")
+
+    series_by_source = {}
+    for entry in enabled:
+        series_by_source.setdefault(entry.source, []).append(entry)
 
     total_saved = 0
-    failed = 0
-    for source in sources:
-        regions = regions_by_source[source.name]
-        if not regions:
-            logger.info(
-                f"ingest-macro-indicators: no regions configured for {source.name}, skipping."
-            )
-            continue
-        logger.info(f"ingest-macro-indicators: fetching {source.name} ({', '.join(regions)}).")
-        # fetch and save both live in this one try/except -- a source saved before an escaping
-        # exception is already committed, so letting a save failure propagate would turn a
-        # partial success into a wholly failed run and cost the other source's data too. Mirrors
-        # ingest_market_data's group-level catch.
+    sources_failed = 0
+    series_failed = 0
+    for name, entries in series_by_source.items():
+        logger.info("ingest-macro-indicators: fetching %s (%d series).", name, len(entries))
+        expected = {(name, entry.indicator_code, entry.region) for entry in entries}
+        missing = expected
+        # A provider or database failure affects every series in that source's attempted batch.
+        # Successful observations from other sources are still saved.
         try:
-            data = source.fetch(regions)
-            if data.empty:
-                logger.info(f"ingest-macro-indicators: {source.name} returned no data.")
-                continue
-            # fetch() doesn't stamp its own rows with the source -- MacroIndicatorSource.name is
-            # what the caller (this loop) already knows, mirroring MarketDataSource's fetch()
-            # not embedding a source column either.
-            saved = save_raw_macro_indicators(conn, data.assign(source=source.name))
+            kwargs = {"api_key": fred_api_key} if name == "fred" else {}
+            source = MACRO_INDICATOR_SOURCES[name](**kwargs)
+            data = source.fetch(entries)
+            if not data.empty:
+                saved = save_raw_macro_indicators(conn, data.assign(source=name))
+                missing = expected - saved.series
+                logger.info("ingest-macro-indicators: %s saved %d row(s).", name, saved.rows)
+                total_saved += saved.rows
         except Exception as e:
-            failed += 1
             logger.warning(
-                "ingest-macro-indicators: %s failed, skipping: %s", source.name, e, exc_info=True
+                "ingest-macro-indicators: %s failed, skipping: %s", name, e, exc_info=True
             )
-            continue
-        logger.info(f"ingest-macro-indicators: {source.name} saved {saved} row(s).")
-        total_saved += saved
+
+        if missing:
+            sources_failed += 1
+            series_failed += len(missing)
+            for _, code, region in sorted(missing):
+                logger.warning(
+                    "ingest-macro-indicators: %s/%s (%s) has no saved observations from this run.",
+                    name,
+                    code,
+                    region,
+                )
 
     logger.info(
-        f"ingest-macro-indicators complete: {total_saved} row(s) across {len(sources)} "
-        f"source(s), {failed} source(s) failed."
+        "ingest-macro-indicators complete: %d row(s) across %d source(s), "
+        "%d of %d enabled series failed, %d source(s) with failures, %d disabled.",
+        total_saved,
+        len(series_by_source),
+        series_failed,
+        len(enabled),
+        sources_failed,
+        len(series) - len(enabled),
     )
     return build_run_result(
-        units_total=len(sources),
+        units_total=len(enabled),
         rows_saved=total_saved,
-        failed=failed,
-        sources=len(sources),
-        sources_failed=failed,
+        failed=series_failed,
+        sources=len(series_by_source),
+        sources_failed=sources_failed,
+        series_total=len(enabled),
+        series_failed=series_failed,
     )
 
 
-def calculate_macro_indicator_rates(conn) -> dict[str, int | str]:
-    """Rebuild macro_indicator_rates from whatever is currently in raw_macro_indicators.
+def calculate_macro_indicator_rates(
+    conn, *, series: list[MacroSeriesConfig]
+) -> dict[str, int | str]:
+    """Rebuild every frequency together so revisions propagate across both schedules."""
+    with serialized_rebuild(conn):
+        raw = get_raw_indicators(conn)
+        if raw.empty:
+            logger.info(
+                "calculate-macro-indicator-rates: raw_macro_indicators is empty, nothing to do."
+            )
+            return build_run_result(units_total=0, rows_saved=0, failed=0)
 
-    Always a full rebuild, mirroring calculate_returns: a revised raw value should always
-    propagate to the derived rate, and this table is a few hundred rows at most (nowhere near
-    market_returns' 8.95M), so there is no volume reason to do anything incremental.
-    """
-    raw = get_raw_indicators(conn)
-    if raw.empty:
+        series_key = ["source", "indicator_code", "region"]
+        series_total = len(raw.drop_duplicates(series_key))
         logger.info(
-            "calculate-macro-indicator-rates: raw_macro_indicators is empty, nothing to do."
+            f"calculate-macro-indicator-rates: {series_total} series, {len(raw)} raw row(s)."
         )
-        return build_run_result(units_total=0, rows_saved=0, failed=0)
-
-    rates = compute_indicator_rates(raw)
-    saved = save_macro_indicator_rates(conn, rates)
-    logger.info(f"calculate-macro-indicator-rates complete: {saved} row(s).")
-    return build_run_result(units_total=len(raw), rows_saved=saved, failed=0)
+        rates = compute_indicator_rates(raw, build_series_treatments(series))
+        saved = save_macro_indicator_rates(conn, rates)
+    # Counted from what was stored, not what was computed, because the save can drop every row of
+    # a series. A series ends up with no rates if it was skipped or its values were out of range
+    # (both warned about already), or if it has no matching prior-year observations. In each
+    # case the table is missing a series it should show, so the run must report partial success.
+    without_rates = series_total - saved.series
+    if without_rates:
+        logger.warning(
+            f"calculate-macro-indicator-rates: {without_rates} of {series_total} series have no "
+            "rates stored: skipped or out of range (see the warnings above), or no matching "
+            "prior-year observations."
+        )
+    logger.info(
+        f"calculate-macro-indicator-rates complete: {saved.rows} row(s) across "
+        f"{saved.series} series."
+    )
+    return build_run_result(
+        units_total=len(raw),
+        rows_saved=saved.rows,
+        failed=without_rates,
+        series_total=series_total,
+        series_without_rates=without_rates,
+    )

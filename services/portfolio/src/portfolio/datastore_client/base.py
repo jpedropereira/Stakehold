@@ -19,12 +19,97 @@ class PricePoint:
     # real flat day. HttpDataStoreClient always sets it; the default only spares callers that
     # don't read it (returns/calculator.py and its fakes).
     simple_return: Decimal | None = None
+    # raw_market_data.volume, for the VaR day mask (eur_returns.traded_dates). None is unknown,
+    # not zero, and counts as traded. HttpDataStoreClient always sets it; the default only spares
+    # fakes that don't model volume, which then keep the old "a row means traded" rule.
+    volume: int | None = None
 
 
 @dataclass(frozen=True)
 class FxPoint:
     date: date
     rate: Decimal
+
+
+@dataclass(frozen=True)
+class RiskFreePoint:
+    date: date
+    # Annualised %, ACT/360 (risk spec §4.1). Negative rates are kept as published.
+    rate: Decimal
+    # "estr" or "eonia_adjusted" (EONIA - 0.085) -- data-store's risk_free/splice.py.
+    series: str
+
+
+@dataclass(frozen=True)
+class RiskFreeSeries:
+    # The first day the whole series covers, whatever the requested window: what a caller
+    # applies R4's rf_partial against.
+    first_date: date
+    # Published days only. Forward-filling weekends and holidays is risk/risk_free.py's job.
+    points: list[RiskFreePoint]
+
+
+@dataclass(frozen=True)
+class Regime:
+    """One row of data-store's hand-curated `regimes` table -- GET /regimes. The dates are the
+    regime's own, unclipped: the caller clips them to the series it measures."""
+
+    regime_id: str
+    dimension: str  # business_cycle, drawdown, event, monetary_policy...
+    scope: str  # US, EA, GLOBAL, SPX...
+    name: str
+    start_date: date
+    end_date: date | None  # None for an ongoing regime
+    known_from: date | None  # served, not applied: the regime view is descriptive (spec §11)
+    severity: str | None
+    source: str  # a citation (NBER, manual_approx...), not a provider
+    notes: str | None
+
+
+@dataclass(frozen=True)
+class RegimeList:
+    # The whole table's count, whatever the range: 0 means nothing is loaded, which a caller
+    # must word differently from "no regime overlaps this range".
+    total_regimes: int
+    regimes: list[Regime]
+
+
+@dataclass(frozen=True)
+class EtfFund:
+    """One fund in data-store's etfs.yaml -- GET /etf-holdings. `ticker` is the fund's own
+    tradeable ticker (IWDA.AS), the only link from a holding to the fund's snapshots."""
+
+    fund_key: str
+    display_name: str
+    ticker: str | None
+    enabled: bool
+    latest_as_of_date: date | None  # None when the fund has never been scraped
+
+
+@dataclass(frozen=True)
+class EtfConstituent:
+    """One line of a fund's snapshot, as data-store stores it: cash, FX and futures lines
+    included, each with its `asset_class`."""
+
+    ticker: str | None  # the provider's raw symbol
+    # What data-store prices the line as -- the key a directly held stock matches on. None
+    # unless it's an equity line on a mapped exchange.
+    yfinance_ticker: str | None
+    name: str | None
+    sector: str | None
+    asset_class: str | None
+    location: str | None
+    exchange: str | None
+    currency: str | None  # the listing's currency, iShares' spelling
+    weight_percent: Decimal | None  # as stored: a snapshot can sum to a little over 100
+
+
+@dataclass(frozen=True)
+class EtfHoldings:
+    fund_key: str
+    ticker: str | None
+    as_of_date: date  # the scrape date, not the provider's own as-of date
+    constituents: list[EtfConstituent]  # heaviest first
 
 
 @dataclass(frozen=True)
@@ -102,6 +187,33 @@ class DataStoreClient(Protocol):
         tracked for this pair in the window, same as get_fx_rate's None.
         """
         ...
+
+    def get_risk_free_series(self, start: date, end: date) -> RiskFreeSeries | None:
+        """The spliced daily rf_eur (€STR, EONIA - 0.085 before 2019-10-01) published in
+        [start, end], ascending by date. Returns None when data-store has no risk-free data
+        stored at all -- a caller must report that, never read it as rf = 0. A series with no
+        points is normal (a weekend, a window before 1999): its first_date still says where
+        coverage begins.
+        """
+        ...
+
+    def get_regimes(self, start: date, end: date) -> RegimeList:
+        """Every regime overlapping [start, end], inclusive at both ends (an ongoing regime
+        overlaps every range ending on or after its start), ordered by start date, with the
+        table's total count."""
+        ...
+
+    def list_etf_funds(self) -> list[EtfFund]:
+        """Every fund data-store is configured with, enabled or not, with its ticker and
+        newest snapshot date."""
+        ...
+
+    def get_latest_etf_holdings(self, fund_key: str) -> EtfHoldings | None:
+        """Every line of the fund's newest snapshot. None when data-store has no snapshot for
+        it (or doesn't know the fund) -- a caller reports that fund as not looked through."""
+        ...
+
+    def list_currencies(self) -> list[str]: ...
 
     def list_tickers(self) -> list[str]:
         """Every ticker data-store has ingested, sorted -- the set manual entry offers to pick

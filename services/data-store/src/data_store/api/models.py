@@ -3,7 +3,7 @@
 Kept separate from routes.py so the response contract -- what portfolio's `DataStoreClient` will
 actually consume -- is visible in one place. Numeric fields stay `Decimal`, not `float`: Pydantic
 v2 serializes `Decimal` to a JSON string in JSON mode, which preserves the `NUMERIC` column's
-exact precision (e.g. `market_returns.split_adjusted_close`'s four decimal places) that a float
+exact precision (e.g. `market_returns.split_adjusted_close`'s six decimal places) that a float
 round-trip would not. A derived FX rate is not read from a column at all, so `read_flows`
 quantizes it to `fx_rates.rate`'s own scale before it gets here -- otherwise a division's
 28-digit default context would make an inverse or triangulated pair look more precise than the
@@ -27,6 +27,9 @@ class PricePoint(BaseModel):
     dividend_return: Decimal | None
     simple_return: Decimal | None
     log_return: Decimal | None
+    # raw_market_data.volume. Zero is a real zero-volume day (a holiday row, or a thin listing's
+    # quote); NULL is unknown, never zero, as calculate-returns' suppression rule treats it.
+    volume: int | None
 
 
 class PriceSeries(BaseModel):
@@ -68,6 +71,106 @@ class RiskFreeSeries(BaseModel):
     # Published days only: weekends and holidays have no point, and filling them is the
     # caller's job.
     points: list[RiskFreePoint]
+
+
+class Regime(BaseModel):
+    regime_id: str
+    dimension: str
+    scope: str
+    name: str
+    # The regime's own dates, not clipped to the requested range.
+    start_date: date
+    # None for an ongoing regime.
+    end_date: date | None
+    # When the regime was identified; served, not applied (spec §11: descriptive use).
+    known_from: date | None
+    severity: str | None
+    # A citation (NBER, CEPR-EABCDC, manual_approx...), not a provider key.
+    source: str
+    notes: str | None
+
+
+class RegimeList(BaseModel):
+    # Every regime stored, whatever the range: 0 means nothing is loaded, not an empty range.
+    total_regimes: int
+    regimes: list[Regime]
+
+
+class MacroSeriesInfo(BaseModel):
+    source: str
+    # The catalogue's indicator_code. With source and region it identifies the series.
+    code: str
+    region: str
+    # "inflation", "growth", "labour"... Groups series, doesn't identify one.
+    category: str
+    # What each value is: "yoy_pct", "level_pct" or "index". See macro/series.py.
+    measure: str
+    frequency: str
+    # The unit of the served values, not of the raw figure they may be derived from.
+    unit: str
+    # The whole series' coverage, whatever range was requested.
+    first_date: date
+    last_date: date
+
+
+class MacroSeriesList(BaseModel):
+    series: list[MacroSeriesInfo]
+
+
+class MacroPoint(BaseModel):
+    # Start of the period observed (month or quarter), not the publication date.
+    date: date
+    value: Decimal
+
+
+class MacroSeries(MacroSeriesInfo):
+    points: list[MacroPoint]
+
+
+class EtfHoldingsFund(BaseModel):
+    fund_key: str
+    display_name: str
+    # The fund's own tradeable ticker (etfs.yaml's `ticker`), e.g. IWDA.AS: how a caller gets
+    # from a ticker it holds to this fund's holdings. None when the config doesn't set one.
+    ticker: str | None
+    enabled: bool
+    # None when the fund has never been scraped.
+    latest_as_of_date: date | None
+    # The provider's own as-of date for that snapshot: which date it describes, where
+    # latest_as_of_date is when it was scraped. None when the provider gave none.
+    latest_report_date: date | None
+
+
+class EtfHoldingsFundList(BaseModel):
+    funds: list[EtfHoldingsFund]
+
+
+class EtfConstituent(BaseModel):
+    # The raw symbol the provider lists, or None for a line with none (cash, some derivatives).
+    ticker: str | None
+    # What ingest prices this line as. None unless it's an equity line on a mapped exchange.
+    yfinance_ticker: str | None
+    name: str | None
+    sector: str | None
+    asset_class: str | None
+    location: str | None
+    exchange: str | None
+    # The listing's currency (`GBP` where yfinance says `GBp`), not where the revenue comes
+    # from: iShares' "market currency" verbatim, or derived from Vanguard's listing country.
+    currency: str | None
+    # As stored, not normalised: a snapshot can sum to a little over 100.
+    weight_percent: Decimal | None
+
+
+class EtfHoldings(BaseModel):
+    fund_key: str
+    ticker: str | None
+    # The scrape date: when the snapshot was fetched.
+    as_of_date: date
+    # The provider's own as-of date: which date the snapshot describes. None when it gave none.
+    report_date: date | None
+    # Every line, heaviest first.
+    constituents: list[EtfConstituent]
 
 
 class TickerList(BaseModel):

@@ -25,7 +25,7 @@ from data_store.config_loader import (
     TickerConfig,
     load_currencies,
     load_funds,
-    load_macro_regions,
+    load_macro_series,
     load_ticker_resolution,
     load_tracked_tickers,
 )
@@ -42,8 +42,13 @@ from data_store.pipeline import (
     ingest_risk_free_rates,
 )
 from data_store.read_flows import (
+    etf_holdings_funds,
     fx_rate_series,
+    latest_etf_holdings,
+    macro_series,
+    macro_series_list,
     price_series,
+    regimes_overlapping,
     risk_free_series,
     ticker_info,
     ticker_list,
@@ -125,7 +130,8 @@ def run_process_ticker_requests() -> dict[str, int | str]:
 
 
 def run_ingest_holdings(*, fund: str | None = None) -> dict[str, int | str]:
-    """Scrape and load each selected fund's holdings.
+    """Scrape and load each selected fund's holdings, skipping a fund whose provider has
+    nothing newer than the stored snapshot (`pipeline.ingest_holdings` returns None for it).
 
     Unlike the pricing flows this loops in the job rather than the pipeline, because
     `pipeline.ingest_holdings` is a per-fund primitive: one scrape, one snapshot. Run-level
@@ -139,6 +145,7 @@ def run_ingest_holdings(*, fund: str | None = None) -> dict[str, int | str]:
     try:
         total = 0
         failed = 0
+        skipped = 0
         for fund_config in funds:
             logger.info(f"ingest-holdings: scraping {fund_config.key}...")
             # Scraping drives a real browser against a third-party site -- the flakiest step
@@ -156,21 +163,38 @@ def run_ingest_holdings(*, fund: str | None = None) -> dict[str, int | str]:
                     e,
                     exc_info=True,
                 )
+                # A failed COPY may leave the transaction aborted or the connection closed.
+                try:
+                    conn.rollback()
+                except Exception as rollback_error:
+                    logger.warning(
+                        "ingest-holdings: %s rollback failed: %s",
+                        fund_config.key,
+                        rollback_error,
+                        exc_info=True,
+                    )
+                continue
+            if count is None:
+                skipped += 1
+                logger.info(f"{fund_config.key}: already up to date, skipped")
                 continue
             logger.info(f"{fund_config.key}: {count} holdings rows")
             total += count
         logger.info(
             f"ingest-holdings complete: {total} row(s) across {len(funds)} fund(s), "
-            f"{failed} fund(s) failed."
+            f"{skipped} fund(s) already up to date, {failed} fund(s) failed."
         )
     finally:
         conn.close()
+    # A fund already up to date had nothing to do, so a run where every fund was is
+    # `nothing_to_do`, never `ok` -- and never mistaken for one whose every fund failed.
     return build_run_result(
-        units_total=len(funds),
+        units_total=len(funds) - skipped,
         rows_saved=total,
         failed=failed,
         funds=len(funds),
         funds_failed=failed,
+        funds_skipped=skipped,
     )
 
 
@@ -301,39 +325,35 @@ def run_ingest_risk_free_rates(*, days: int = 7) -> dict[str, int | str]:
         conn.close()
 
 
-def run_ingest_macro_indicators(*, eu_regions: list[str] | None = None) -> dict[str, int | str]:
-    """Land raw inflation/GDP indicators from FRED (US) and Eurostat (EU) into
-    raw_macro_indicators. `eu_regions` defaults to the enabled entries in
-    config/macro_regions.yaml; pass it explicitly to override (e.g. from a caller that has
-    already resolved its own list)."""
+def run_ingest_macro_indicators(
+    *, frequencies: tuple[str, ...] | None = None
+) -> dict[str, int | str]:
+    """Land configured macro series in raw_macro_indicators."""
     configure_logging()
     settings = load_settings()
-    if not settings.fred_api_key:
+    series = load_macro_series(settings.macro_series_path)
+    if frequencies is not None:
+        series = [entry for entry in series if entry.frequency in frequencies]
+    if (
+        any(entry.enabled and entry.source == "fred" for entry in series)
+        and not settings.fred_api_key
+    ):
         raise SettingsError("FRED_API_KEY is not set")
-    regions = (
-        eu_regions
-        if eu_regions is not None
-        else _load_enabled_macro_regions(settings.macro_regions_path)
-    )
     conn = get_connection(settings.database_url)
     try:
-        return ingest_macro_indicators(conn, fred_api_key=settings.fred_api_key, eu_regions=regions)
+        return ingest_macro_indicators(conn, fred_api_key=settings.fred_api_key, series=series)
     finally:
         conn.close()
 
 
 def run_calculate_macro_indicator_rates() -> dict[str, int | str]:
-    """Rebuild macro_indicator_rates from whatever is currently in raw_macro_indicators.
-
-    Much simpler than the pricing flows, same reason as run_calculate_returns: no config, no
-    region resolution -- calculate_macro_indicator_rates reads only what raw_macro_indicators
-    already contains.
-    """
+    """Rebuild rates using the current catalogue's declared treatments."""
     configure_logging()
     settings = load_settings()
+    series = load_macro_series(settings.macro_series_path)
     conn = get_connection(settings.database_url)
     try:
-        return calculate_macro_indicator_rates(conn)
+        return calculate_macro_indicator_rates(conn, series=series)
     finally:
         conn.close()
 
@@ -392,6 +412,41 @@ def get_risk_free_series(*, source: str, start: date, end: date) -> dict:
         conn.close()
 
 
+def get_regimes(*, start: date, end: date) -> dict:
+    """The regimes overlapping [start, end] for the read API. Never raises for an empty result:
+    an empty range and an empty table are both a payload, told apart by `total_regimes`."""
+    configure_logging()
+    settings = load_settings()
+    conn = get_connection(settings.database_url)
+    try:
+        return regimes_overlapping(conn, start, end)
+    finally:
+        conn.close()
+
+
+def get_macro_series_list() -> dict:
+    """Every macro series with stored rates, for the read API. An empty table is an empty list."""
+    configure_logging()
+    settings = load_settings()
+    conn = get_connection(settings.database_url)
+    try:
+        return macro_series_list(conn)
+    finally:
+        conn.close()
+
+
+def get_macro_series(*, source: str, code: str, region: str, start: date, end: date) -> dict:
+    """One macro series for the read API. Raises MacroSeriesNotFound for a series with no stored
+    rates; an empty range is a payload with no points."""
+    configure_logging()
+    settings = load_settings()
+    conn = get_connection(settings.database_url)
+    try:
+        return macro_series(conn, source, code, region, start, end)
+    finally:
+        conn.close()
+
+
 def get_ticker_list(*, source: str) -> dict:
     """Every ingested ticker for `source`, for the read API."""
     configure_logging()
@@ -399,6 +454,36 @@ def get_ticker_list(*, source: str) -> dict:
     conn = get_connection(settings.database_url)
     try:
         return ticker_list(conn, source)
+    finally:
+        conn.close()
+
+
+def get_etf_holdings_funds() -> dict:
+    """Every fund in etfs.yaml, enabled or not, with its ticker and newest snapshot date, for
+    the read API."""
+    configure_logging()
+    settings = load_settings()
+    funds = load_funds(settings.config_path)
+    conn = get_connection(settings.database_url)
+    try:
+        return etf_holdings_funds(conn, funds)
+    finally:
+        conn.close()
+
+
+def get_latest_etf_holdings(*, fund_key: str) -> dict:
+    """A fund's newest holdings snapshot, for the read API. Picks the fund from every
+    configured one, not through _select_funds, so a disabled fund still serves its stored
+    snapshot. Resolves each line with the same tables ingest uses. Raises
+    `FundNotConfigured` or `NoHoldingsSnapshot` (see `read_flows.py`); the API layer turns
+    both into a 404."""
+    configure_logging()
+    settings = load_settings()
+    funds = load_funds(settings.config_path)
+    resolution = load_ticker_resolution(settings.exchange_suffixes_path)
+    conn = get_connection(settings.database_url)
+    try:
+        return latest_etf_holdings(conn, funds, fund_key, resolution)
     finally:
         conn.close()
 
@@ -473,6 +558,12 @@ def run_update_tracked_ticker(
     finally:
         conn.close()
     return asdict(row)
+
+
+def get_currencies() -> list[str]:
+    configure_logging()
+    config = load_currencies(load_settings().currencies_path)
+    return [currency.code for currency in config.currencies if currency.enabled]
 
 
 def get_fx_series(*, base: str, quote: str, source: str, start: date, end: date) -> dict:
@@ -568,7 +659,3 @@ def _load_config_tickers(path: Path) -> list[TickerConfig]:
     if not path.is_file():
         return []
     return load_tracked_tickers(path)
-
-
-def _load_enabled_macro_regions(path: Path) -> list[str]:
-    return [r.code for r in load_macro_regions(path) if r.enabled]

@@ -1,0 +1,3 @@
+# Persona prompts are hashed over their raw bytes (services/agent/docs/architecture.md,
+# "Personas"): keep their line endings LF on every checkout so a frozen prompt keeps its hash.
+services/agent/src/agent/personas/prompts/** text eol=lf

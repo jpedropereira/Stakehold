@@ -2,6 +2,15 @@
 # `-f` alongside docker-compose.yml, never loaded by default. See services/auth's own copy of
 # this file for why this is a sidecar overlay rather than a merged root compose file.
 services:
+  # app-postgres also serves agent (schema and role `agent`), whose containers live in agent's own
+  # compose project. stakehold-app-db is how they reach it: a network for app-postgres's tenants
+  # only, so web, auth-api and data-store-api, on stakehold-net, can't open a connection to it.
+  # `app-postgres` is the container name agent's compose file connects to.
+  postgres:
+    networks:
+      - default
+      - stakehold-app-db
+
   api:
     networks:
       - default
@@ -13,6 +22,9 @@ services:
       # (8082). Needed for manual TICKER entry, the ticker list, and the returns rebuild every
       # write now chains after its positions rebuild.
       DATASTORE_API_URL: http://data-store-api:8000
+      # auth's JWKS, for the delegated tokens agent sends (PD-10). auth-api's container port, as
+      # web's WEB_AUTH_API_URL override uses. See docs/architecture.md's "Inbound authentication".
+      PORTFOLIO_AUTH_JWKS_URL: http://auth-api:8001/.well-known/jwks.json
 
   # Rebuilds every user's returns on a timer, so the closes data-store's daily_pipeline ingests
   # reach the chart without anyone touching their account. Polls rather than being called by
@@ -35,6 +47,7 @@ services:
       # The in-network addresses the anchor and `api` above override .env's host-oriented ones
       # with.
       PORTFOLIO_DATABASE_URL: postgresql://${APP_POSTGRES_USER}:${APP_POSTGRES_PASSWORD}@postgres:5432/${APP_POSTGRES_DB}
+      PORTFOLIO_CROSS_USER_DATABASE_URL: postgresql://${APP_POSTGRES_CROSS_USER_USER}:${APP_POSTGRES_CROSS_USER_PASSWORD}@postgres:5432/${APP_POSTGRES_DB}
       APP_POSTGRES_ADMIN_DATABASE_URL: postgresql://${APP_POSTGRES_ADMIN_USER}:${APP_POSTGRES_ADMIN_PASSWORD}@postgres:5432/${APP_POSTGRES_DB}
       DATASTORE_API_URL: http://data-store-api:8000
       # Six hours: at most that long after a daily close lands before it shows. A run when
@@ -75,6 +88,7 @@ services:
       - .env
     environment:
       PORTFOLIO_DATABASE_URL: postgresql://${APP_POSTGRES_USER}:${APP_POSTGRES_PASSWORD}@postgres:5432/${APP_POSTGRES_DB}
+      PORTFOLIO_CROSS_USER_DATABASE_URL: postgresql://${APP_POSTGRES_CROSS_USER_USER}:${APP_POSTGRES_CROSS_USER_PASSWORD}@postgres:5432/${APP_POSTGRES_DB}
       APP_POSTGRES_ADMIN_DATABASE_URL: postgresql://${APP_POSTGRES_ADMIN_USER}:${APP_POSTGRES_ADMIN_PASSWORD}@postgres:5432/${APP_POSTGRES_DB}
       DATASTORE_API_URL: http://data-store-api:8000
     command:
@@ -96,4 +110,6 @@ services:
 
 networks:
   stakehold-net:
+    external: true
+  stakehold-app-db:
     external: true

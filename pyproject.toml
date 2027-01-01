@@ -3,6 +3,7 @@ name = "stakehold"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "agent",
     "auth",
     "data-store",
     "portfolio",
@@ -10,10 +11,17 @@ dependencies = [
     "web",
 ]
 
+[project.optional-dependencies]
+# The eval harness and pydantic-evals stay out of the service images, which run a plain
+# `uv sync --frozen` (services/agent-evals/docs/architecture.md, "Packaging").
+evals = ["agent-evals"]
+
 [tool.uv]
 package = false
 
 [tool.uv.sources]
+agent = { workspace = true }
+agent-evals = { workspace = true }
 auth = { workspace = true }
 data-store = { workspace = true }
 portfolio = { workspace = true }
@@ -32,12 +40,17 @@ dev = [
     "hatchling",
     "httpx",
     "isort",
+    # agent's unit tests read spans through the SDK's in-memory exporter; agent itself imports
+    # only the OpenTelemetry API.
+    "opentelemetry-sdk>=1.45.2",
     # services/web/scripts/review_pages.py drives Chromium; data-store depends on it at runtime.
     "playwright",
     "pre-commit",
     "pycln",
+    "pyshacl>=0.40.2",
     "pytest",
     "pytest-testmon",
+    "rdflib>=7.6.0",
 ]
 
 [tool.pytest.ini_options]

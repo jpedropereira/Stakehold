@@ -1,0 +1,80 @@
+{
+  "money": [
+    {
+      "value": 0,
+      "expected": "\u20ac0.00"
+    },
+    {
+      "value": -0.004,
+      "expected": "\u20ac0.00"
+    },
+    {
+      "value": 0.125,
+      "expected": "\u20ac0.13"
+    },
+    {
+      "value": 1234.5,
+      "expected": "\u20ac1,234.50"
+    },
+    {
+      "value": 1234567.891,
+      "expected": "\u20ac1,234,567.89"
+    },
+    {
+      "value": -600,
+      "expected": "\u2212\u20ac600.00"
+    },
+    {
+      "value": -0.125,
+      "expected": "\u2212\u20ac0.13"
+    }
+  ],
+  "signed_money": [
+    {
+      "value": 0,
+      "expected": "\u20ac0.00"
+    },
+    {
+      "value": -0.004,
+      "expected": "\u20ac0.00"
+    },
+    {
+      "value": 0.005,
+      "expected": "+\u20ac0.01"
+    },
+    {
+      "value": 1600,
+      "expected": "+\u20ac1,600.00"
+    },
+    {
+      "value": -600,
+      "expected": "\u2212\u20ac600.00"
+    },
+    {
+      "value": -1234.5,
+      "expected": "\u2212\u20ac1,234.50"
+    }
+  ],
+  "pct": [
+    {
+      "value": 0,
+      "expected": "0.00%"
+    },
+    {
+      "value": -4e-05,
+      "expected": "0.00%"
+    },
+    {
+      "value": 0.0184,
+      "expected": "+1.84%"
+    },
+    {
+      "value": -0.05,
+      "expected": "\u22125.00%"
+    },
+    {
+      "value": 1.5,
+      "expected": "+150.00%"
+    }
+  ]
+}

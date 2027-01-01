@@ -53,10 +53,13 @@ class FakePortfolioClient:
     async def list_accounts(self, *, user_id):
         return self.list_accounts_result
 
-    async def list_transactions(self, *, user_id, account_label):
+    async def list_transactions(self, *, user_id, account_label, **_options):
         if self.list_transactions_error:
             raise self.list_transactions_error
         return self.list_transactions_result
+
+    async def list_tracked_tickers(self, *, requested_by=None, statuses=None, tickers=None):
+        return []
 
     async def delete_transaction(self, *, user_id, account_label, broker_transaction_ref):
         self.deletes.append((user_id, account_label, broker_transaction_ref))
@@ -411,7 +414,7 @@ def test_log_carries_one_dialog_that_posts_the_delete(client):
     assert "This can't be undone." in form
     assert re.search(r'<button type="submit" class="btn btn-secondary">Delete permanently', form)
     assert re.search(r'<button type="submit" formmethod="dialog"[^>]*>Cancel</button>', form)
-    assert '<script src="/static/confirm_dialog.js" defer></script>' in html
+    assert re.search(r'<script src="/static/confirm_dialog\.js\?v=\w+" defer></script>', html)
 
 
 def test_empty_log_has_no_dialog(client):

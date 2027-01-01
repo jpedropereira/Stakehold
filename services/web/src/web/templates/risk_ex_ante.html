@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "partials/_banner.html" import banner %}
+{% from "partials/_term.html" import term %}
+{% from "partials/_benchmark_field.html" import benchmark_form %}
+{% from "partials/_rolling_charts.html" import rolling_block, pair_block %}
+{% from "partials/_regime_table.html" import regime_block %}
+{% from "partials/_ticker.html" import ticker %}
+{% from "partials/_segmented.html" import segmented_links %}
+{% from "partials/_risk_figures.html" import figure, summary_row, legend, left_out %}
+{% block title %}Ex-ante · Risk — Stakehold{% endblock %}
+{% block content %}
+<section class="card card-wide">
+  {% include "partials/_risk_header.html" %}
+
+  {# Each section loads on its own (api/risk.py): a failure shows its notice here, not an
+     error page. #}
+  {# RK-18: today's mix held at constant weights through the window (spec §6.2-6.3, §7.1),
+     labelled apart from the ex-post figures, on their own page (R2, UX-6). risk_ex_ante_view.py decides what is
+     shown; links change the window or the exclusions and keep the rest of the query. #}
+  {% include "partials/_risk_ex_ante_section.html" %}
+  {# RK-25's charts, drawn from their data islands: loaded once for every rolling canvas. Always,
+     and outside the section: a window switch swaps the section in place (UX-10) and can bring a
+     chart the first view didn't have, which the script then draws. #}
+  <script src="{{ asset_url('/static/vendor/chart.min.js') }}" defer></script>
+  <script src="{{ asset_url('/static/chart_theme.js') }}" defer></script>
+  <script src="{{ asset_url('/static/risk_rolling_chart.js') }}" defer></script>
+</section>
+{% endblock %}

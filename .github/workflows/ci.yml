@@ -20,6 +20,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          # Benchmark cards verify historical fixes against their parent trees.
+          fetch-depth: 0
 
       # Pinned to an exact patch, not a floating major: setup-uv moved to immutable
       # releases in v8 and no longer publishes `v10`-style tags (that ref 404s).
@@ -36,6 +39,13 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --all-extras --dev
+
+      # For the js-tests hook (node --test over the static scripts' pure functions), which runs
+      # the Node on PATH. Pinned to a major rather than left to whatever the runner image has.
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
 
       # pre-commit is run directly rather than via pre-commit/action, for two reasons:
       # that action pip-installs its own unpinned pre-commit -- so CI linted with a
@@ -63,7 +73,7 @@ jobs:
       # rather than merged into one `-m ''` invocation so a Postgres-side failure is
       # immediately distinguishable from a unit-test failure in the run summary.
       - name: Run unit test suite
-        run: uv run pytest services
+        run: uv run pytest services scripts
 
       # The integration suite talks to a real Postgres rather than a fake, because what it covers
       # is precisely the part a fake can't: COPY-into-temp-table upserts, ON CONFLICT semantics,
@@ -78,3 +88,16 @@ jobs:
 
       - name: Run integration test suite
         run: uv run pytest services -m integration
+
+  worktree-isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.0.1
+        with:
+          version: "0.12.4"
+      - name: Install Chromium system dependencies
+        run: uv run --frozen --all-extras playwright install --with-deps chromium
+      - name: Verify parallel linked worktrees
+        run: uv run --no-project --python 3.14 scripts/worktree_support/verify.py

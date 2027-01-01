@@ -12,7 +12,7 @@ class SettingsError(Exception):
 @dataclass(frozen=True)
 class Settings:
     database_url: str
-    admin_database_url: str
+    admin_database_url: str | None
     # Both optional: only import-cashflow needs a live data-store call, so requiring these for
     # every command (account add, add-transaction, import-transactions) would break them for no
     # reason. run_import_cashflow checks both are set itself, the same way data-store's own API
@@ -28,6 +28,15 @@ class Settings:
     api_internal_secret: str | None
     api_host: str
     api_port: int
+    # The read-only role that bypasses row-level security, for the few reads that enumerate
+    # across users (docs/architecture.md's "User isolation"). Optional for the same reason
+    # datastore_api_url is: most commands act for one user and never need it, so
+    # db/connection.cross_user_connection checks it itself.
+    cross_user_database_url: str | None = None
+    # auth's JWKS endpoint, for verifying the delegated tokens agent sends on the read routes
+    # (api/security.py). Optional: without it web's internal-secret path works as before and a
+    # token is answered 503, so a deployment that hasn't wired auth in yet still serves web.
+    auth_jwks_url: str | None = None
 
 
 def load_settings() -> Settings:
@@ -45,9 +54,7 @@ def load_settings() -> Settings:
     # one thing -- creating this service's own non-superuser role and schema -- and never wires
     # it into anything the running app queries with. See docs/architecture.md's deployment
     # section on why the app's own connection must never hold this role.
-    admin_database_url = os.environ.get("APP_POSTGRES_ADMIN_DATABASE_URL")
-    if not admin_database_url:
-        raise SettingsError("APP_POSTGRES_ADMIN_DATABASE_URL is not set")
+    admin_database_url = os.environ.get("APP_POSTGRES_ADMIN_DATABASE_URL") or None
 
     return Settings(
         database_url=database_url,
@@ -60,4 +67,6 @@ def load_settings() -> Settings:
         api_host=os.environ.get("PORTFOLIO_API_HOST", "0.0.0.0"),
         # 8002: web is 8000, auth is 8001, data-store's read API is 8082.
         api_port=int_env("PORTFOLIO_API_PORT", 8002),
+        cross_user_database_url=os.environ.get("PORTFOLIO_CROSS_USER_DATABASE_URL") or None,
+        auth_jwks_url=os.environ.get("PORTFOLIO_AUTH_JWKS_URL") or None,
     )

@@ -3,18 +3,20 @@
 DDL lives at `src/data_store/db/schema.sql` and is applied via `data-store db init`. This document
 explains the *why* behind each table's grain and loading strategy; keep it in lockstep with any
 schema change (see `.claude/rules/data-schema.md`). For how the service around these tables is
-structured, see [`architecture.md`](architecture.md).
+structured, see [`architecture.md`](architecture.md). The approved knowledge graph tables (`kg_*`) and
+the Neo4j model are in [`graph-schema.md`](graph-schema.md) until the tables exist.
 
 ## `etf_holdings`
 
-One row per `(fund_key, as_of_date, holding)` — a full snapshot of an ETF's constituents as scraped
-from its provider (iShares, currently) on a given date.
+One row per `(fund_key, as_of_date, holding)` — a full snapshot of an ETF's constituents as fetched
+from its provider (iShares or Vanguard, by the fund's `provider:`) on a given date. Every line is
+kept, cash and derivatives included, so a snapshot's weights sum to the whole fund.
 
 | Column           | Type            | Notes                                                       |
 |------------------|-----------------|---------------------------------------------------------------|
 | `id`             | `BIGSERIAL`     | Surrogate PK.                                                  |
 | `fund_key`       | `VARCHAR(50)`   | Matches the `key` in `config/etfs.yaml`.                       |
-| `as_of_date`     | `DATE`          | The scrape date (v1 simplification — not the CSV's own as-of date). |
+| `as_of_date`     | `DATE`          | The scrape date: when the snapshot was fetched. Part of the snapshot's identity: a rerun the same day replaces it. |
 | `holding_ticker` | `VARCHAR(20)`   | Nullable — cash/derivative lines have none.                    |
 | `holding_name`   | `VARCHAR(200)`  |                                                                 |
 | `sector`         | `VARCHAR(100)`  |                                                                 |
@@ -28,6 +30,17 @@ from its provider (iShares, currently) on a given date.
 | `exchange`       | `VARCHAR(100)`  |                                                                 |
 | `currency`       | `VARCHAR(10)`   |                                                                 |
 | `ingested_at`    | `TIMESTAMPTZ`   | Defaults to `now()`.                                           |
+| `report_date`    | `DATE`          | Nullable. The provider's own as-of date for the snapshot (iShares' "Fund Holdings as of", Vanguard's `effectiveDate`), the same on every row of a snapshot. It says which date the snapshot describes, which can be weeks before `as_of_date`, and lets ingest skip a fund whose current report is already stored. NULL where the provider gave none that parsed, and on rows stored before the column existed. Added by `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`. |
+
+**Vanguard rows.** Vanguard gives no exchange, currency, notional value or price. So:
+`notional_value` and `price` are NULL; `market_value` is in the fund's base currency (USD for
+VWCE); `location`, `currency` and, for equity lines, `exchange` are derived from the line's
+listing country by `holdings/vanguard_mapping.py`. `exchange` is NULL for a market whose Vanguard
+symbols yfinance doesn't use (India, Sweden and others), and on every non-equity line. A US line's
+`exchange` is `US Composite`, since Vanguard doesn't say which US exchange. `asset_class` is
+`Equity`, `Rights`, `Warrants`, `Cash`, `FX`, `Futures` or `Swaps`, by Vanguard's security type;
+`sector` is the GICS sector, in iShares' spelling, and `Cash and/or Derivatives` on non-equity
+lines. See [`holdings-providers.md`](holdings-providers.md#vanguard).
 
 Indexes: `(fund_key, as_of_date)` for snapshot lookups, `(holding_ticker)` for cross-fund ticker
 lookups (used by `raw_market_data` ingestion to find what to price).
@@ -71,14 +84,41 @@ to take again. Drop them yourself, once, after confirming `raw_market_data` is p
 | `price_date`   | `DATE`           | Part of PK.                                         |
 | `source`       | `VARCHAR(20)`    | Part of PK, e.g. `'yfinance'`.                      |
 | `asset_type`   | `VARCHAR(20)`    | `equity` / `etf` / `commodity` / `crypto` / `etc`. `etc` (Exchange Traded Commodity, e.g. a gold-backed ETC) is kept distinct from `commodity` (raw futures contracts, not tracked yet) since they're different instrument wrappers. Not part of the PK — a descriptive attribute of the ticker, not part of its identity. Validated at the app layer (`config_loader.VALID_ASSET_TYPES`), not a DB `CHECK` constraint. |
-| `open`         | `NUMERIC(18,4)`  | Split-adjusted, not dividend-adjusted — see below.  |
-| `high`         | `NUMERIC(18,4)`  | Split-adjusted, not dividend-adjusted — see below.  |
-| `low`          | `NUMERIC(18,4)`  | Split-adjusted, not dividend-adjusted — see below.  |
-| `close`        | `NUMERIC(18,4)`  | **Already split-adjusted by the provider** (see "What `close` actually contains"), not dividend-adjusted. The basis for any return calculation this service computes itself — used as-is, with no further split correction. |
-| `adj_close`    | `NUMERIC(18,4)`  | yfinance's own blackbox-adjusted close — split *and* dividend adjusted. Stored for reference/validation only; not used for return calculations, since how yfinance derives it isn't documented and has changed defaults across versions before. |
+| `open`         | `NUMERIC(20,6)`  | Split-adjusted, not dividend-adjusted — see below. In the major currency unit — see below. |
+| `high`         | `NUMERIC(20,6)`  | Split-adjusted, not dividend-adjusted — see below. In the major currency unit — see below. |
+| `low`          | `NUMERIC(20,6)`  | Split-adjusted, not dividend-adjusted — see below. In the major currency unit — see below. |
+| `close`        | `NUMERIC(20,6)`  | **Already split-adjusted by the provider** (see "What `close` actually contains"), not dividend-adjusted. In the major currency unit (see "Prices are in the major currency unit"). The basis for any return calculation this service computes itself — used as-is, with no further split correction. |
+| `adj_close`    | `NUMERIC(20,6)`  | yfinance's own blackbox-adjusted close — split *and* dividend adjusted. Stored for reference/validation only; not used for return calculations, since how yfinance derives it isn't documented and has changed defaults across versions before. |
 | `volume`       | `BIGINT`         |                                                      |
-| `dividends`    | `NUMERIC(18,4)`  | Per-share cash amount, `NOT NULL DEFAULT 0`. `0` on non-event days rather than filtered out — unlike the old `dividend_events` table, this table mirrors the source dataframe's own dense grain. Retroactively split-adjusted on the same basis as `close`, so the two share one scale and can be added directly. |
+| `dividends`    | `NUMERIC(20,6)`  | Per-share cash amount, in the same unit as `close`, `NOT NULL DEFAULT 0`. `0` on non-event days rather than filtered out — unlike the old `dividend_events` table, this table mirrors the source dataframe's own dense grain. Retroactively split-adjusted on the same basis as `close`, so the two share one scale and can be added directly. |
 | `stock_splits` | `NUMERIC(18,6)`  | Split ratio (e.g. `4.0` for a 4-for-1 split, `0.25` for a 1-for-4 reverse split), `NOT NULL DEFAULT 0` on non-split days. Wider precision than the price columns since ratios can be fractional. Read by `pipeline.ingest_market_data` to detect that a ticker's stored history needs restating — see below. |
+
+### Prices are in the major currency unit
+
+yfinance quotes London, Johannesburg and Tel Aviv listings in minor units: `GBp` (pence), `ZAc`
+(cents) and `ILA` (agorot). Ingestion divides `open`, `high`, `low`, `close`, `adj_close` and
+`dividends` by 100 for those, using the quote currency yfinance reports with each fetch
+(`history_metadata["currency"]`), so every stored price is in the major unit: pounds, rand or
+shekels. `volume` and `stock_splits` aren't amounts of money and are stored as fetched. The map
+lives in `currency_units.py`.
+
+Why on ingestion rather than on read (IQ-1): the read side doesn't reliably know a ticker's quote
+unit. A ticker priced through a fund's holdings has no `tracked_tickers` row, and iShares labels
+LSE lines `GBP` where yfinance says `GBp`. The ticker suffix doesn't tell you either, since some
+`.L` lines quote in USD or EUR. The fetch knows, for the exact response it came with. A consumer
+can then multiply a stored price by an FX rate for `major_currency(...)` directly.
+
+The columns are `NUMERIC(20,6)` rather than `(18,4)` for the same reason: a 4-decimal pence price
+needs 6 decimals in pounds to stay exact (2.3456p is 0.023456 GBP). The 14 integer digits are
+unchanged. `schema.sql` widens databases created before this change, a guarded per-column
+`ALTER` that rewrites the table, so run `db init` with the ingest DAGs paused.
+
+**Rows stored before the change are still in minor units** until they're re-fetched. Repair with
+`backfill-market-data --force-refresh --ticker …`, then `calculate-returns --ticker …`. Re-run
+the daily ingest only after that: it rewrites the last few days in the major unit, and a history
+left half in pence and half in pounds shows a −99% return on the day it switches. The refresh is
+idempotent (it re-fetches and upserts), unlike an in-place `UPDATE … / 100`, which divides again
+if run twice.
 
 ### What `close` actually contains
 
@@ -102,7 +142,7 @@ Two consequences, both load-bearing:
    returns design specified — double-adjusts and yields a *+313%* return on AAPL's 2020 split day
    instead of the real +3.39%. Confirmed positively as well as by elimination: computing total
    return this way matches Yahoo's independently-derived `adj_close` series to a maximum of
-   0.018% (mean 0.00054%) across 5,441 AAPL rows since 2005, which is `NUMERIC(18,4)` rounding.
+   0.018% (mean 0.00054%) across 5,441 AAPL rows since 2005, which is the then `NUMERIC(18,4)` rounding.
 2. **A split invalidates every stored row for that ticker.** See the loading note below.
 | `ingested_at`  | `TIMESTAMPTZ`    | Defaults to `now()`.                                |
 
@@ -198,6 +238,14 @@ tagging is simply wrong (e.g. `"HEIA"` tagged under a US exchange but actually n
 `"HEIA.AS"`), or the raw ticker needs a full rewrite (e.g. `"BRKB"` → `"BRK-B"`). An override wins
 outright and skips exchange resolution entirely.
 
+Vanguard's symbols are Bloomberg-style, with `/` where iShares writes `.` or a space (`"BRK/B"` →
+`"BRK-B"`, `"RR/"` → `"RR.L"`, `"TECK/B"` → `"TECK-B.TO"`, `"DELTA/F"` → `"DELTA.BK"`); the
+normalizers handle both spellings. An override is keyed by the raw ticker alone, so it applies to
+every provider's line with that symbol; each one present in VWCE's 2026-11-30 snapshot is the
+same security there. Unlike iShares', a Vanguard row's `exchange` is derived at ingest (see
+"Vanguard rows" above), so a fix to that mapping needs a re-ingest; the next monthly snapshot
+brings one.
+
 ## `market_returns`
 
 One row per `(ticker, price_date, source)` — the derived, ready-to-chart counterpart of
@@ -210,7 +258,7 @@ the unprocessed landing zone.
 | `ticker`                | `VARCHAR(20)`    | Part of PK. Same value as `raw_market_data.ticker`. |
 | `price_date`            | `DATE`           | Part of PK. |
 | `source`                | `VARCHAR(20)`    | Part of PK, e.g. `'yfinance'`. |
-| `split_adjusted_close`  | `NUMERIC(18,4)`  | Copied verbatim from `raw_market_data.close`, which is already split-adjusted by the provider (see `raw_market_data`, "What `close` actually contains"). This is the chart column. Denormalised on purpose so a chart query needs no join back to `raw_market_data`. |
+| `split_adjusted_close`  | `NUMERIC(20,6)`  | Copied verbatim from `raw_market_data.close`, so in the major currency unit, which is already split-adjusted by the provider (see `raw_market_data`, "What `close` actually contains"). This is the chart column. Denormalised on purpose so a chart query needs no join back to `raw_market_data`. |
 | `future_split_factor`   | `NUMERIC(30,15)` | Product of every split ratio strictly *after* this date (`1.0` for every date after a ticker's last split). Not otherwise derivable from a single row, and self-verifying against `raw_market_data.stock_splits`. Never legitimately `0` — see "Why the scale is 15" below. |
 | `price_return`          | `NUMERIC(18,8)`  | `close_t / close_(t-1) - 1`. Nullable — `NULL` on a ticker's first stored date, where no prior close exists, or when the row is flagged as an implausible single-day return — see "Implausible single-day returns are suppressed, not corrected" below. **No split term** — see below. |
 | `dividend_return`       | `NUMERIC(18,8)`  | `dividends_t / close_(t-1)`. `0` (not `NULL`) on a non-dividend day; `NULL` on the series-anchor row, or when the row is flagged as an implausible single-day return — see below. |
@@ -256,8 +304,8 @@ price. It isn't (see `raw_market_data`, "What `close` actually contains"): the p
 retroactively split-adjusts `close`, so that correction double-adjusts and produces a
 triple-digit fake return on every split day. Confirmed against real AAPL data before this
 shipped: the corrected formula above matches Yahoo's independently-derived `adj_close` series to
-a maximum 0.018% (mean 0.00054%) over 5,441 rows spanning two splits and 21 years — `NUMERIC(18,4)`
-rounding, not coincidence.
+a maximum 0.018% (mean 0.00054%) over 5,441 rows spanning two splits and 21 years — the then
+`NUMERIC(18,4)` rounding, not coincidence.
 
 **Implausible single-day returns are suppressed, not corrected.** A 460-row / 45-ticker
 investigation against the real dataset found `abs(simple_return) > 100%` in a single day, and
@@ -335,11 +383,11 @@ doesn't read `etf_holdings` or any config file — it operates on exactly what's
 (`SELECT DISTINCT ticker`) from the data itself. This also means it keeps working for a source
 that has since been retired but still has stored rows.
 
-**Precision inherited from `raw_market_data`, not improved on.** `raw_market_data` stores prices
-as `NUMERIC(18,4)`, which represents a sub-cent price like `PLS.AX`'s `0.0093` with only two
-significant figures. `split_adjusted_close` copies that value directly, so a return computed for
-such a ticker inherits the same quantisation. Out of scope to fix here since it originates in the
-upstream table.
+**Precision inherited from `raw_market_data`, not improved on.** `split_adjusted_close` copies
+`raw_market_data.close` directly, so a return inherits its scale. Both are `NUMERIC(20,6)` since
+IQ-1 (see "Prices are in the major currency unit"). Rows stored under the old `NUMERIC(18,4)`
+keep their 4-decimal values until re-fetched: `PLS.AX`'s sub-cent `0.0093`, for example, still
+has two significant figures, and returns computed from it inherit the same quantisation.
 
 ## `fx_rates`
 
@@ -408,9 +456,10 @@ No index beyond the PK. The one read, a series over a date range, is the PK's ow
 no rows for weekends or holidays. Filling those gaps (the latest rate on or before each day) is
 portfolio's job under §4.1's convention, not this table's.
 
-**Why a table of its own.** `macro_indicator_rates` was the other candidate. Its key has no
-series code, so €STR and EONIA would collide on the same date, and its `rate_value` is a
-year-over-year change, a different quantity from an annualised interest rate.
+**Why a table of its own.** `macro_indicator_rates` was the other candidate. When this table was
+added, its key had no series code, so €STR and EONIA would have collided on the same date, and its
+`rate_value` was always a year-over-year change, a different quantity from an annualised interest
+rate. MC-1 has since added a series code and a `measure` to it.
 
 **Why the rates are stored raw and joined on read.** Each stored number can be checked directly
 against the ECB's own page. The −0.085 pp spread lives once, as a named constant in the read path
@@ -476,36 +525,93 @@ after editing the CSV, without waiting for the next scheduled run.
 
 ## `raw_macro_indicators`
 
-One row per `(source, indicator_code, region, observation_date)` — US inflation/GDP from FRED and
-EU/euro-area inflation/GDP-growth from Eurostat, landed exactly as each source returned it.
+One row per `(source, indicator_code, region, observation_date)` — US inflation, growth and labour from FRED and
+euro-area inflation, growth, labour and sentiment from Eurostat, landed exactly as each source
+returned it.
 Deliberately a raw landing zone, the same role `raw_market_data` plays for prices: FRED's
-`CPIAUCSL`/`GDPC1` are index/level series, not rates, while Eurostat's `prc_hicp_manr`/
+`CPIAUCSL`/`GDPC1` are index/level series, not rates, while Eurostat's `prc_hicp_minr`/
 `namq_10_gdp` (queried at the specific dimension slice that is already a year-over-year rate) are
 rates already — this table stores both exactly as-is rather than deciding at ingest time which
 representation is "the" inflation or growth number. `macro_indicator_rates` below is the
-normalized, comparable counterpart.
+derived counterpart, one series per raw series, each labelled with its `measure`.
 
 | Column             | Type            | Notes |
 |---------------------|-----------------|-------|
-| `source`            | `VARCHAR(20)`   | Part of PK. `'fred'` / `'eurostat'`. |
-| `indicator_code`    | `VARCHAR(50)`   | Part of PK. The source's own series/dataset id: `CPIAUCSL`, `GDPC1`, `prc_hicp_manr`, `namq_10_gdp`. |
-| `region`            | `VARCHAR(10)`   | Part of PK. `'US'` (FRED, always), `'EA'` (our own alias for Eurostat's euro-area aggregate geo code, currently `EA20`), or a country's Eurostat geo code (`'DE'`, `'FR'`, ... — not always the ISO2 code; Greece is `'EL'`). |
-| `observation_date`  | `DATE`          | Part of PK. Period-start convention (month start / quarter start) for both sources. |
-| `indicator_type`    | `VARCHAR(20)`   | Not part of PK — descriptive, like `raw_market_data.asset_type`. `'inflation'` / `'growth'`. Names the *concept* the series feeds, not the shape of this row's `value` — `GDPC1` is tagged `'growth'` even though the stored value is a level, not a rate; `unit` is what tells a reader that. |
-| `frequency`         | `VARCHAR(10)`   | `'monthly'` / `'quarterly'`. |
-| `value`             | `NUMERIC(20,6)` | The source's value, verbatim. Never compare two rows' `value` without checking `unit` first — they are not automatically on the same scale. |
-| `unit`              | `VARCHAR(100)`  | The source's own description of what `value` is, e.g. `'Index 1982-1984=100, not seasonally adjusted'` (FRED CPI), `'Annual rate of change (HICP, all-items)'` (Eurostat HICP). |
+| `source`            | `VARCHAR(20)`   | Part of PK. `'fred'` / `'eurostat'` / `'ecb'`. |
+| `indicator_code`    | `VARCHAR(50)`   | Part of PK. Stable series identifier declared in the catalogue, e.g. `CPIAUCSL`, `GDPC1`, `prc_hicp_minr`. Distinct filtered slices of a dataset use distinct identifiers: core HICP is `prc_hicp_minr_core`, a second slice of headline HICP's dataset. |
+| `region`            | `VARCHAR(10)`   | Part of PK. `'US'` (the configured FRED region), `'EA'` (Eurostat EA21 or ECB U2, depending on source), or a country's Eurostat geo code (`'DE'`, `'FR'`, ... — not always the ISO2 code; Greece is `'EL'`). |
+| `observation_date`  | `DATE`          | Part of PK. Observation day for daily series, period start for monthly and quarterly series. |
+| `indicator_type`    | `VARCHAR(20)`   | Not part of PK — descriptive, like `raw_market_data.asset_type`. Categories include `'inflation'`, `'growth'`, `'labour'`, `'sentiment'`, `'expectations'`, `'policy_rate'` and `'yield'`. Names the *concept* the series feeds, not the shape of this row's `value` — `GDPC1` is tagged `'growth'` even though the stored value is a level, not a rate; `unit` is what tells a reader that. |
+| `frequency`         | `VARCHAR(10)`   | `'daily'` / `'monthly'` / `'quarterly'`. |
+| `value`             | `NUMERIC(20,6)` | The source's value at the column's precision. Never compare two rows' `value` without checking `unit` first — they are not automatically on the same scale. |
+| `unit`              | `VARCHAR(100)`  | The source's own description of what `value` is, e.g. `'Index 1982-1984=100, seasonally adjusted'` (FRED CPI), `'Annual rate of change (HICP, all-items)'` (Eurostat HICP). |
 | `ingested_at`       | `TIMESTAMPTZ`   | Defaults to `now()`. |
 
 Index: `(region, indicator_type)` for cross-cutting queries like "every inflation series for DE".
 
-**The exact Eurostat dimension codes are pinned in `macro/eurostat_source.py`
-(`EUROSTAT_DATASETS`), verified against Eurostat's live SDMX API rather than guessed**: HICP uses
-`unit=RCH_A` ("Annual rate of change") and `coicop=CP00` ("All-items HICP"); GDP uses
+**ECB maps `EA` to `U2`**, the changing composition of the euro area. The deposit facility
+rate (`DFR`) and AAA government spot yields (`AAA_2Y`, `AAA_10Y`) use the provider's daily
+observations. As with US rates, missing days remain gaps. The raw numeric column rounds
+high-precision yields to six decimal places.
+
+**The Eurostat dimension codes in the catalogue were verified against its live SDMX API.** HICP
+(`prc_hicp_minr`) uses `unit=RCH_A` ("Annual rate of change") and `coicop18=TOTAL` ("All-items
+HICP"); GDP uses
 `unit=CLV_PCH_SM` ("Chain linked volumes, percentage change compared to same period in previous
 year"), `na_item=B1GQ` ("GDP at market prices"), and `s_adj=SCA` ("Seasonally and calendar
 adjusted"). Each spec isolates one already-YoY-comparable series per dataset; `namq_10_gdp`
 without all three pinned would also match quarter-on-quarter, non-adjusted, or non-GDP rows.
+
+The other euro-area series pin every dimension of their dataset the same way, all with
+`geo=EA21`:
+
+- **Core HICP** (`prc_hicp_minr_core`, dataset `prc_hicp_minr`): `unit=RCH_A` and
+  `coicop18=TOT_X_NRG_FOOD` ("Overall index excluding energy, food, alcohol and tobacco"). It
+  shares headline HICP's dataset, so it has its own `indicator_code`; sharing one would make the
+  two slices overwrite each other.
+- **Industrial production** (`sts_inpr_m`): `indic_bt=PRD` (production volume),
+  `nace_r2=B-D` (industry except construction), `unit=PCH_SM` (change on the same period a year
+  earlier) and `s_adj=CA` (calendar adjusted). Eurostat publishes this rate calendar adjusted
+  only, with no seasonally adjusted version: comparing a month with the same month a year earlier
+  already removes the seasonal pattern. It's stored as reported, like HICP, rather than computed
+  from the seasonally adjusted index the way FRED's `INDPRO` is.
+- **Unemployment** (`une_rt_m`): `unit=PC_ACT` (percentage of the labour force), `s_adj=SA`,
+  `age=TOTAL` and `sex=T`. Stored as a `level_pct`, like FRED's `UNRATE`.
+- **Economic Sentiment Indicator** (`ei_bssi_m_r2`): `indic=BS-ESI-I` and `s_adj=SA`. The
+  dataset has no unit dimension; the value is an index scaled to a long-term average of 100.
+  Stored as an `index`. It's a free stand-in for PMIs, which are proprietary.
+
+**`prc_hicp_manr` is frozen at December 2025.** From the January 2026 data on, Eurostat classifies
+HICP under ECOICOP version 2 for the whole series and publishes it as `prc_hicp_minr`, whose
+all-items code is `coicop18=TOTAL` rather than `coicop=CP00`. Every dataset in the version-1
+HICP family is frozen the same way. Because a changed source gets a new `indicator_code`, the
+two are separate series: the catalogue ingests `prc_hicp_minr` and keeps `prc_hicp_manr` with
+`enabled: false`, so rows already stored under it keep their treatment. The restated history
+matches the frozen one in 290 of 301 common months for EA20, and differs by 0.1 point in the
+rest.
+
+An existing stored series identity represents a fixed provider series and filter slice.
+A changed provider code or filter definition requires a new `indicator_code`. Preserve the old
+catalogue entry with `enabled: false` to retain its calculated history. Upserts under the old
+identity would otherwise preserve older observations outside the new series' coverage.
+The one exception is a new slice that restates every date the old one had: one re-ingest then
+overwrites every stored row, so nothing of the old slice survives.
+
+**Eurostat maps `EA` to `EA21`.** Bulgaria joined the euro on 1 January 2026, and Eurostat is moving its
+fixed-composition euro-area aggregate from `EA20` to `EA21`. `une_rt_m` publishes only `EA21`,
+and `ei_bssi_m_r2` froze `EA20` at December 2025, so an `EA20` series can fail or stop updating
+without an error. The loader therefore requires `geo: [EA21]` for an enabled `EA` series. A
+disabled one may keep `EA20`, the slice its stored history came from: `prc_hicp_manr` has no
+`EA21` slice, and a disabled entry is never fetched, so it can't go stale.
+
+`prc_hicp_minr` and `namq_10_gdp` kept their `indicator_code`s through the switch, under the
+exception above. For both, `EA21` covers exactly the dates `EA20` did (from 2000-12 and
+1996-Q1). Against `EA20` it is identical in 278 of 312 months for headline HICP, 283 of 312 for
+core HICP and 114 of 123 quarters for GDP, and never more than 0.1 point apart (one rounding
+step at Eurostat's one decimal). The integration test
+`test_moving_a_series_from_ea20_to_ea21_under_its_code_leaves_no_ea20_rows` pins the overwrite.
+`EA21` is preferred to Eurostat's changing-composition `EA` because a long-run chart should
+cover one set of countries throughout.
 
 **Loading strategy: true upsert** (`INSERT ... ON CONFLICT (source, indicator_code, region,
 observation_date) DO UPDATE`), same rationale as `raw_market_data`: FRED and Eurostat both
@@ -515,25 +621,48 @@ value always wins, and an earlier revision is not retained.
 
 ## `macro_indicator_rates`
 
-One row per `(source, region, indicator_type, observation_date)` — the derived, comparable
-counterpart of `raw_macro_indicators`, rebuilt from it by `calculate-macro-indicator-rates`,
-mirroring how `calculate-returns` rebuilds `market_returns` from `raw_market_data`.
+One row per `(source, indicator_code, region, observation_date)`: one series per stored indicator code and
+region, the derived counterpart of `raw_macro_indicators`, rebuilt from it by
+`calculate-macro-indicator-rates`, mirroring how `calculate-returns` rebuilds `market_returns`
+from `raw_market_data`.
+
+**Why the series code is in the key.** Several series of one kind can exist for one region:
+headline and core CPI are both US inflation. Until MC-1 the key was `(source, region,
+indicator_type, observation_date)`, which held one series per type and region, so the calculator
+had to skip any region with two. The key now matches `raw_macro_indicators`' own, so every raw
+series has exactly one rates series.
 
 | Column               | Type             | Notes |
 |-----------------------|------------------|-------|
 | `source`              | `VARCHAR(20)`    | Part of PK. |
+| `indicator_code`      | `VARCHAR(50)`    | Part of PK. The declared series identifier, as in `raw_macro_indicators`. |
 | `region`              | `VARCHAR(10)`    | Part of PK. |
-| `indicator_type`      | `VARCHAR(20)`    | Part of PK. `'inflation'` / `'growth'`. |
+| `indicator_type`      | `VARCHAR(20)`    | The series' category: `'inflation'`, `'growth'`, `'labour'`, `'sentiment'`, `'expectations'`, `'policy_rate'` or `'yield'`. Copied from `raw_macro_indicators`. Not part of the key: it groups series, it doesn't identify one. |
+| `measure`             | `VARCHAR(20)`    | What `rate_value` is: `'yoy_pct'` (a year-over-year percentage change), `'level_pct'` (a rate that is itself a percentage, such as unemployment, a policy rate or a yield) or `'index'` (an index level, such as a sentiment survey). Values from different measures are not comparable. Validated in code (`macro/series.py`), not by a `CHECK`, so a new measure needs no migration. |
 | `observation_date`    | `DATE`           | Part of PK. |
 | `frequency`           | `VARCHAR(10)`    | |
-| `rate_value`          | `NUMERIC(18,8)`  | Year-over-year percentage change (e.g. `3.2` means 3.2%). Chosen as the normalization target because Eurostat's chosen dimension slices are already a YoY rate by construction (see above), so YoY is the one metric both sources can express without this service inventing an annualization convention neither reports natively. |
-| `calculation_method`  | `VARCHAR(30)`    | `'source_reported'` (Eurostat rows — copied straight through) or `'yoy_pct_change'` (FRED rows — computed from the level series: `value_t / value_(t-12 or t-4) - 1`, lag 12 for monthly, 4 for quarterly). Traceability for how the number was derived, the same spirit as `market_returns` documenting its formulas. |
+| `rate_value`          | `NUMERIC(18,8)`  | The series' value in its `measure`, e.g. `3.2` means 3.2%. Unemployment and daily rates, yields and expectations use `level_pct`. YoY was chosen as the target for inflation and growth because Eurostat's chosen dimension slices are already a YoY rate by construction (see above), so it is the one metric both sources can express without this service inventing an annualization convention neither reports natively. |
+| `calculation_method`  | `VARCHAR(30)`    | `'source_reported'` (copied straight through) or `'yoy_pct_change'` (computed from a level series: `(value_t / value_prior_year - 1) * 100`, matching the same calendar month or quarter in the prior year). Traceability for how the number was derived, the same spirit as `market_returns` documenting its formulas. |
 | `calculated_at`       | `TIMESTAMPTZ`    | Defaults to `now()`, bumped on every rebuild. |
 
 Index: `(region, indicator_type)`, same rationale as `raw_macro_indicators`'s.
 
-**A level series' first 12 (monthly) or 4 (quarterly) observations are dropped, not nulled** —
-there is no prior-year value to compare them against. Unlike `market_returns`'s first-row-per-
+**Each series declares its own treatment.** `measure` and `calculation_method` come from the
+series' entry in `config/macro_series.yaml`, keyed by source and indicator code. Disabled entries
+retain their treatments, so their stored raw data still produces rates.
+FRED serves both levels that need a YoY change (CPI, PCE, GDP, industrial production and payrolls)
+and rates that pass through (unemployment and the daily series). A series in `raw_macro_indicators` with no declared treatment gets no rates. The run
+warns about it and reports it in `series_without_rates`, which counts every raw series with no
+row stored, including one whose values were all out of range for the column.
+
+**Migration from the pre-MC-1 table: drop and recreate.** The new `NOT NULL indicator_code`
+can't be filled in for old rows, so `schema.sql` drops the table when it lacks that column and
+creates the new one. Nothing is lost, because the table is a full rebuild: run `data-store db
+init`, then `data-store calculate-macro-indicator-rates`.
+
+**A level series omits observations without a matching prior-year period.** This includes the
+first year of observations and periods whose prior-year value is missing. Comparing calendar
+periods keeps gaps in provider history from shifting the YoY calculation. Unlike `market_returns`'s first-row-per-
 ticker `NULL`, this table simply omits those rows: there is no `simple_return ==
 price_return + dividend_return`-style cross-column invariant here that a `NULL` row needs to
 participate in, so dropping and nulling carry the same practical meaning.
@@ -542,7 +671,10 @@ participate in, so dropping and nulling carry the same practical meaning.
 table's 8.95M rows, this is a few hundred rows total (a handful of series × a handful of regions
 × decades of monthly/quarterly history), so a full rebuild needs no batching; it runs in one pass
 every time `calculate-macro-indicator-rates` is invoked, and a revised raw value always
-propagates.
+propagates. Unlike `market_returns`, which upserts, each run deletes every row and writes the new
+set in one transaction, so a row the rebuild no longer produces can't linger. Changing a series
+from `source_reported` to `yoy_pct_change`, for example, removes its first year rather than
+leaving it under the old `measure`. A failed run rolls back and keeps the previous rates.
 
 ## `tracked_tickers`
 

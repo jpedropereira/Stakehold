@@ -20,16 +20,24 @@ from uuid import UUID
 
 from portfolio import pipeline
 from portfolio.accounts.repository import Account
+from portfolio.benchmark.base import DEFAULT_BENCHMARK
+from portfolio.contributions import flows as contributions_flows
 from portfolio.datastore_client.http_client import HttpDataStoreClient
+from portfolio.db.connection import cross_user_connection, user_connection
+from portfolio.db.roles import grant_cross_user_reads
 from portfolio.holdings import flows as holdings_flows
+from portfolio.holdings.aggregator import HoldingsResult
+from portfolio.holdings.mix import build_holdings_mix
 from portfolio.labs import flows as labs_flows
-from portfolio.labs.calculator import BacktestResult, Period
+from portfolio.labs.calculator import BacktestResult, Period, Rebalance
 from portfolio.run_result import build_run_result
 from portfolio.settings import Settings, SettingsError, load_settings
 from portfolio.ticker_mapping.repository import TickerMappingRow
-from psycopg import sql
+from portfolio.transactions.base import TransactionQuery
+from portfolio.twr import flows as twr_flows
 from psycopg.conninfo import conninfo_to_dict
-from shared.db.connection import apply_schema, get_connection, transaction
+from shared.db.connection import apply_schema, get_connection
+from shared.db.roles import ensure_cross_user_role, ensure_role_and_schema
 from shared.logging_config import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -42,6 +50,8 @@ _TARGET_TABLES = (
     "position_snapshots",
     "return_snapshots",
     "ticker_mappings",
+    "saved_labs",
+    "saved_lab_assets",
 )
 
 
@@ -53,39 +63,6 @@ def _existing_tables(conn, schema: str) -> set[str]:
             (schema, list(_TARGET_TABLES)),
         )
         return {row[0] for row in cur.fetchall()}
-
-
-def _ensure_role_and_schema(admin_conn, role: str, password: str) -> None:
-    """Create this service's own non-superuser role and its like-named schema, if missing.
-
-    `admin_conn` is a Postgres superuser only because the official postgres image's bootstrap
-    (`POSTGRES_USER`) always grants that -- this is the one place that privilege gets used, so
-    nothing after it (the rest of this run, or the running app) ever holds it. Owning its own
-    schema is sufficient isolation on its own: Postgres denies cross-schema access by default,
-    so `role` gets no more reach than `schema`, and no GRANTs beyond AUTHORIZATION are needed.
-    A role connecting under its own name gets this schema first on its search_path for free
-    (Postgres's built-in `"$user"` entry), which is why nothing downstream has to
-    schema-qualify a single table name.
-    """
-    with transaction(admin_conn):
-        with admin_conn.cursor() as cur:
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
-            if cur.fetchone() is None:
-                # CREATE ROLE embeds the password as a literal, not a bind parameter -- with
-                # `log_statement=mod` (docker-compose.yml) that would otherwise write it to the
-                # server log verbatim. SET LOCAL reverts automatically when this transaction
-                # commits, so it can't leak into later connections or statements.
-                cur.execute("SET LOCAL log_statement = 'none'")
-                cur.execute(
-                    sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
-                        sql.Identifier(role), sql.Literal(password)
-                    )
-                )
-            cur.execute(
-                sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION {}").format(
-                    sql.Identifier(role), sql.Identifier(role)
-                )
-            )
 
 
 def run_db_init() -> dict[str, int | str]:
@@ -100,10 +77,25 @@ def run_db_init() -> dict[str, int | str]:
     conn_info = conninfo_to_dict(settings.database_url)
     role = conn_info["user"]
 
+    cross_user_info = (
+        conninfo_to_dict(settings.cross_user_database_url)
+        if settings.cross_user_database_url
+        else None
+    )
+
+    if not settings.admin_database_url:
+        raise SettingsError("APP_POSTGRES_ADMIN_DATABASE_URL is required for db init")
     admin_conn = get_connection(settings.admin_database_url)
     try:
         logger.info("db init: ensuring role and schema %r exist.", role)
-        _ensure_role_and_schema(admin_conn, role, conn_info["password"])
+        ensure_role_and_schema(admin_conn, role, conn_info["password"])
+        if cross_user_info is not None:
+            logger.info(
+                "db init: ensuring read-only cross-user role %r exists.", cross_user_info["user"]
+            )
+            ensure_cross_user_role(
+                admin_conn, cross_user_info["user"], cross_user_info["password"], role
+            )
     finally:
         admin_conn.close()
 
@@ -114,8 +106,19 @@ def run_db_init() -> dict[str, int | str]:
         )
         before = _existing_tables(conn, role)
         apply_schema(conn, SCHEMA_PATH)
+        if cross_user_info is not None:
+            grant_cross_user_reads(conn, cross_user_info["user"], role)
     finally:
         conn.close()
+
+    if cross_user_info is None:
+        # Not a failure: every per-user command still works. The cross-user ones (rebuild-returns
+        # --all, refresh-ready-tickers, ticker-mapping set/delete, the admin unmapped list)
+        # refuse to run until it's set, naming this variable.
+        logger.warning(
+            "db init: PORTFOLIO_CROSS_USER_DATABASE_URL is not set, so no cross-user role was "
+            "created; commands that read across users will refuse to run."
+        )
 
     created = len(set(_TARGET_TABLES) - before)
     logger.info("db init: schema applied, %d table(s) created.", created)
@@ -139,7 +142,7 @@ def run_add_account(
     """Create one account. See pipeline.add_account for what `created` means."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "account add: creating account %r (broker=%r) for user %s.",
@@ -164,7 +167,7 @@ def run_list_accounts(*, user_id: UUID, settings: Settings | None = None) -> dic
     empty result is still reported as `nothing_to_do`, not `ok`, per the logging rule."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info("account list: listing accounts for user %s.", user_id)
         accounts = pipeline.list_accounts(conn, user_id=user_id)
@@ -226,7 +229,12 @@ REBUILD_FAILED = "failed"
 
 
 def _rebuild_after_write(
-    *, saved: int, user_id: UUID, account_label: str, settings: Settings
+    *,
+    saved: int,
+    user_id: UUID,
+    account_label: str,
+    settings: Settings,
+    committed_write: str = "transactions are saved",
 ) -> dict[str, str]:
     """Rebuild one account's positions, then its returns, right after a write to its
     transaction log committed, so neither `position_snapshots` nor `return_snapshots` silently
@@ -256,7 +264,7 @@ def _rebuild_after_write(
         user_id=user_id,
         account_label=account_label,
         settings=settings,
-        committed_write="transactions are saved",
+        committed_write=committed_write,
     )
     return {"positions_rebuild": positions, "returns_rebuild": returns}
 
@@ -370,7 +378,7 @@ def run_add_transaction(
         if instrument_identifier_kind == "TICKER"
         else None
     )
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "add-transaction: recording %r for account %r (user %s).",
@@ -410,6 +418,81 @@ def run_add_transaction(
     return result
 
 
+def run_update_transaction(
+    *,
+    user_id: UUID,
+    account_label: str,
+    broker_transaction_ref: str,
+    transaction_type: str,
+    trade_datetime: datetime,
+    native_amount: Decimal | None,
+    native_currency: str,
+    instrument_identifier: str | None = None,
+    instrument_identifier_kind: str | None = None,
+    quantity: Decimal | None = None,
+    price: Decimal | None = None,
+    fx_rate: Decimal | None = None,
+    fees_native: Decimal | None = None,
+    settings: Settings | None = None,
+) -> dict[str, int | str]:
+    """Edit one recorded transaction, then rebuild the account's positions and returns. See
+    pipeline.update_transaction for the rules. TransactionNotFound and AccountNotFound
+    propagate, like any domain error. An edit that changed nothing rebuilds nothing, and the
+    rebuilds are isolated as after any write (_rebuild_after_write)."""
+    configure_logging()
+    settings = settings or load_settings()
+    datastore_client = (
+        _require_datastore_client(settings, command="edit-transaction with a TICKER instrument")
+        if instrument_identifier_kind == "TICKER"
+        else None
+    )
+    conn = user_connection(settings, user_id)
+    try:
+        logger.info(
+            "edit-transaction: editing %r in account %r (user %s).",
+            broker_transaction_ref,
+            account_label,
+            user_id,
+        )
+        updated = pipeline.update_transaction(
+            conn,
+            user_id=user_id,
+            account_label=account_label,
+            broker_transaction_ref=broker_transaction_ref,
+            transaction_type=transaction_type,
+            trade_datetime=trade_datetime,
+            native_amount=native_amount,
+            native_currency=native_currency,
+            instrument_identifier=instrument_identifier,
+            instrument_identifier_kind=instrument_identifier_kind,
+            quantity=quantity,
+            price=price,
+            fx_rate=fx_rate,
+            fees_native=fees_native,
+            datastore_client=datastore_client,
+        )
+    finally:
+        conn.close()
+
+    if updated:
+        logger.info("edit-transaction: done, %d transaction(s) updated.", updated)
+    else:
+        logger.info("edit-transaction: done, nothing changed.")
+    result = build_run_result(
+        units_total=updated, rows_saved=updated, failed=0, transactions_updated=updated
+    )
+    result.update(
+        _rebuild_after_write(
+            saved=updated,
+            user_id=user_id,
+            account_label=account_label,
+            settings=settings,
+            committed_write="edit is saved",
+        )
+    )
+    return result
+
+
 def run_delete_transaction(
     *,
     user_id: UUID,
@@ -425,7 +508,7 @@ def run_delete_transaction(
     raising would tell the caller a done delete had failed."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "delete-transaction: deleting %r from account %r (user %s).",
@@ -462,7 +545,7 @@ def run_delete_account(
     returns are deleted with it, and no other account's rows depend on them."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "delete-account: deleting account %r and everything recorded in it (user %s).",
@@ -490,6 +573,39 @@ def run_delete_account(
     )
 
 
+def run_rename_account(
+    *, user_id: UUID, account_label: str, new_account_label: str, settings: Settings | None = None
+) -> dict[str, int | str]:
+    """Give one account a new label. Domain errors propagate. Nothing is rebuilt: transactions
+    and snapshots reference the account by id, so they follow the rename as they are."""
+    configure_logging()
+    settings = settings or load_settings()
+    conn = user_connection(settings, user_id)
+    try:
+        logger.info(
+            "account rename: renaming account %r to %r (user %s).",
+            account_label,
+            new_account_label,
+            user_id,
+        )
+        renamed = pipeline.rename_account(
+            conn,
+            user_id=user_id,
+            account_label=account_label,
+            new_account_label=new_account_label,
+        )
+    finally:
+        conn.close()
+
+    if renamed:
+        logger.info("account rename: done, %d account(s) renamed.", renamed)
+    else:
+        logger.info("account rename: done, nothing to do: the label is unchanged.")
+    return build_run_result(
+        units_total=renamed, rows_saved=renamed, failed=0, accounts_renamed=renamed
+    )
+
+
 def run_import_transactions(
     *, user_id: UUID, account_label: str, file_path: Path, settings: Settings | None = None
 ) -> dict[str, int | str]:
@@ -497,7 +613,7 @@ def run_import_transactions(
     `saved` means."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "import-transactions: importing %s into account %r (user %s).",
@@ -529,12 +645,12 @@ def run_import_transactions(
 def run_list_unmapped_instruments(
     *, user_id: UUID, settings: Settings | None = None
 ) -> dict[str, int | str]:
-    """Every (kind, identifier, broker) this user's transactions reference that no saved ticker
-    mapping resolves. Saves nothing, so rows_saved is always 0 -- an
+    """Every (kind, identifier, broker, account_label) this user's transactions reference
+    that no saved ticker mapping resolves. Saves nothing, so rows_saved is always 0 -- an
     empty result is still reported as `nothing_to_do`, not `ok`, per the logging rule."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info("list-unmapped-instruments: checking instruments for user %s.", user_id)
         mappings = pipeline.load_ticker_mappings(conn)
@@ -547,8 +663,8 @@ def run_list_unmapped_instruments(
         units_total=len(unmapped), rows_saved=0, failed=0, instruments_unmapped=len(unmapped)
     )
     result["unmapped_instruments"] = [
-        {"kind": kind, "identifier": identifier, "broker": broker}
-        for kind, identifier, broker in unmapped
+        {"kind": kind, "identifier": identifier, "broker": broker, "account_label": account_label}
+        for kind, identifier, broker, account_label in unmapped
     ]
     return result
 
@@ -574,7 +690,7 @@ def run_import_cashflow(
         base_url=settings.datastore_api_url, internal_api_secret=settings.internal_api_secret
     )
 
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "import-cashflow: importing %s into account %r (user %s).",
@@ -618,7 +734,7 @@ def run_rebuild_positions(
     configure_logging()
     settings = settings or load_settings()
     scope = f"account {account_label!r}" if account_label else "every account"
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info("rebuild-positions: rebuilding positions for user %s (%s).", user_id, scope)
         mappings = pipeline.load_ticker_mappings(conn)
@@ -702,7 +818,7 @@ def run_rebuild_returns(
     )
 
     scope = f"account {account_label!r}" if account_label else "every account"
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info("rebuild-returns: rebuilding returns for user %s (%s).", user_id, scope)
         mappings = pipeline.load_ticker_mappings(conn)
@@ -821,6 +937,9 @@ def run_set_ticker_mapping(
     configure_logging()
     settings = settings or load_settings()
     datastore_client = _require_datastore_client(settings, command="ticker-mapping set")
+    # Opened before the write, not after: a missing cross-user role then refuses the command up
+    # front, rather than saving the mapping and failing before any account is rebuilt.
+    cross_conn = cross_user_connection(settings)
     conn = get_connection(settings.database_url)
     try:
         logger.info(
@@ -841,10 +960,14 @@ def run_set_ticker_mapping(
             datastore_client=datastore_client,
         )
         accounts = pipeline.list_accounts_using_instrument(
-            conn, identifier_kind=row.identifier_kind, identifier=row.identifier, broker=row.broker
+            cross_conn,
+            identifier_kind=row.identifier_kind,
+            identifier=row.identifier,
+            broker=row.broker,
         )
     finally:
         conn.close()
+        cross_conn.close()
 
     logger.info("ticker-mapping set: saved %s.", _describe_mapping(row))
     rebuilds = _rebuild_accounts_for_mapping(
@@ -866,6 +989,8 @@ def run_delete_ticker_mapping(
     pipeline.delete_ticker_mapping for what happens to positions the mapping produced."""
     configure_logging()
     settings = settings or load_settings()
+    # Opened before the delete for the same reason as in run_set_ticker_mapping.
+    cross_conn = cross_user_connection(settings)
     conn = get_connection(settings.database_url)
     try:
         logger.info(
@@ -873,10 +998,14 @@ def run_delete_ticker_mapping(
         )
         row = pipeline.delete_ticker_mapping(conn, mapping_id=mapping_id)
         accounts = pipeline.list_accounts_using_instrument(
-            conn, identifier_kind=row.identifier_kind, identifier=row.identifier, broker=row.broker
+            cross_conn,
+            identifier_kind=row.identifier_kind,
+            identifier=row.identifier,
+            broker=row.broker,
         )
     finally:
         conn.close()
+        cross_conn.close()
 
     logger.info("ticker-mapping delete: deleted %s.", _describe_mapping(row))
     rebuilds = _rebuild_accounts_for_mapping(
@@ -908,7 +1037,7 @@ def run_list_all_unmapped_instruments(*, settings: Settings | None = None) -> di
     """run_list_unmapped_instruments across every user -- what an admin has left to map."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = cross_user_connection(settings)
     try:
         logger.info("list-unmapped-instruments: checking instruments across every user.")
         mappings = pipeline.load_ticker_mappings(conn)
@@ -942,7 +1071,7 @@ def run_rebuild_returns_all(*, settings: Settings | None = None) -> dict[str, in
     # Checked up front, not per user: without data-store every user's rebuild would fail the
     # same way, and one SettingsError says so more plainly than N tracebacks.
     _require_datastore_client(settings, command="rebuild-returns --all")
-    conn = get_connection(settings.database_url)
+    conn = cross_user_connection(settings)
     try:
         user_ids = pipeline.list_user_ids(conn)
     finally:
@@ -1024,7 +1153,7 @@ def run_refresh_ready_tickers(
         )
     logger.info("refresh-ready-tickers: newly ready: %s.", ", ".join(tickers))
 
-    conn = get_connection(settings.database_url)
+    conn = cross_user_connection(settings)
     try:
         accounts = pipeline.list_accounts_holding(conn, tickers=tickers)
     finally:
@@ -1075,6 +1204,12 @@ def get_tickers(*, settings: Settings | None = None) -> list[str]:
     tickers = pipeline.list_tickers(datastore_client=datastore_client)
     logger.info("get-tickers: done, %d ticker(s) found.", len(tickers))
     return tickers
+
+
+def get_currencies(*, settings: Settings | None = None) -> list[str]:
+    settings = settings or load_settings()
+    datastore_client = _require_datastore_client(settings, command="the currency list")
+    return datastore_client.list_currencies()
 
 
 # --- tracked tickers: passed through to data-store ------------------------------------------------
@@ -1145,23 +1280,29 @@ def run_update_tracked_ticker(
 
 
 def get_transactions(
-    *, user_id: UUID, account_label: str, settings: Settings | None = None
+    *,
+    user_id: UUID,
+    account_label: str,
+    query: TransactionQuery = TransactionQuery(),
+    settings: Settings | None = None,
 ) -> list[dict]:
-    """One account's transaction log, oldest first -- for the read API. Named `get_*` rather
-    than `run_*`, and returns data rather than a run result, matching data-store's own read-job
-    convention (jobs.get_price_series): there is nothing to save and no {"status", "rows_saved"}
-    to report. Raises AccountNotFound if account_label doesn't resolve for this user."""
+    """One account's transaction log, as `query` filters, orders and pages it (by default the
+    whole log, oldest first) -- for the read API. Named `get_*` rather than `run_*`, and returns
+    data rather than a run result, matching data-store's own read-job convention
+    (jobs.get_price_series): there is nothing to save and no {"status", "rows_saved"} to report.
+    Raises AccountNotFound if account_label doesn't resolve for this user."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
-            "get-transactions: listing transactions for account %r (user %s).",
+            "get-transactions: listing transactions for account %r (user %s; %s).",
             account_label,
             user_id,
+            query.describe(),
         )
         transactions = pipeline.list_transactions(
-            conn, user_id=user_id, account_label=account_label
+            conn, user_id=user_id, account_label=account_label, query=query
         )
     finally:
         conn.close()
@@ -1177,7 +1318,7 @@ def get_positions(
     as_of_date. Raises AccountNotFound if account_label doesn't resolve for this user."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "get-positions: listing positions for account %r (user %s).", account_label, user_id
@@ -1205,7 +1346,7 @@ def get_returns(
     resolve for this user."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "get-returns: listing returns for account %r (user %s).", account_label, user_id
@@ -1232,7 +1373,7 @@ def get_latest_returns(
     Raises AccountNotFound if account_label doesn't resolve for this user."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "get-latest-returns: listing latest returns for account %r (user %s).",
@@ -1247,17 +1388,21 @@ def get_latest_returns(
     return [asdict(snapshot) for snapshot in returns]
 
 
+def _read_holdings(*, user_id: UUID, settings: Settings) -> HoldingsResult:
+    conn = user_connection(settings, user_id)
+    try:
+        return holdings_flows.list_holdings(conn, user_id=user_id)
+    finally:
+        conn.close()
+
+
 def get_holdings(*, user_id: UUID, settings: Settings | None = None) -> dict:
     """Everything this user holds, summed per ticker across all their accounts, plus the
     portfolio totals (see holdings/flows.list_holdings). Read-only: never triggers a rebuild."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
-    try:
-        logger.info("get-holdings: listing holdings across accounts for user %s.", user_id)
-        result = holdings_flows.list_holdings(conn, user_id=user_id)
-    finally:
-        conn.close()
+    logger.info("get-holdings: listing holdings across accounts for user %s.", user_id)
+    result = _read_holdings(user_id=user_id, settings=settings)
 
     if result.holdings:
         accounts = {entry.account_label for h in result.holdings for entry in h.accounts}
@@ -1271,6 +1416,13 @@ def get_holdings(*, user_id: UUID, settings: Settings | None = None) -> dict:
     return asdict(result)
 
 
+def get_holdings_mix(*, user_id: UUID, settings: Settings | None = None) -> dict:
+    """The user's current default mix, derived from one read of their holdings."""
+    configure_logging()
+    holdings = _read_holdings(user_id=user_id, settings=settings or load_settings())
+    return asdict(build_holdings_mix(holdings.holdings))
+
+
 def get_portfolio_returns(
     *,
     user_id: UUID,
@@ -1282,7 +1434,7 @@ def get_portfolio_returns(
     holdings/flows.list_portfolio_returns). Read-only: never triggers a rebuild."""
     configure_logging()
     settings = settings or load_settings()
-    conn = get_connection(settings.database_url)
+    conn = user_connection(settings, user_id)
     try:
         logger.info(
             "get-portfolio-returns: computing returns across accounts for user %s.", user_id
@@ -1308,21 +1460,93 @@ def get_portfolio_returns(
     return asdict(result)
 
 
+def get_contributions(*, user_id: UUID, settings: Settings | None = None) -> dict:
+    """The user's contributions across every account, calculated on read from transactions."""
+    configure_logging()
+    settings = settings or load_settings()
+    conn = user_connection(settings, user_id)
+    try:
+        logger.info(
+            "get-contributions: computing contributions across accounts for user %s.", user_id
+        )
+        result = contributions_flows.list_contributions(
+            conn, user_id=user_id, today=datetime.now(UTC).date()
+        )
+    finally:
+        conn.close()
+
+    logger.info(
+        "get-contributions: done, %d event(s), %d month(s).",
+        len(result.events),
+        len(result.monthly),
+    )
+    return asdict(result)
+
+
+def get_portfolio_twr(*, user_id: UUID, settings: Settings | None = None) -> dict:
+    """This user's daily TWR of invested positions across every account, and the holdings left
+    out of it (see twr/flows.compute_portfolio_twr). Read-only: never triggers a rebuild."""
+    configure_logging()
+    settings = settings or load_settings()
+    datastore_client = _require_datastore_client(settings, command="the portfolio TWR")
+    conn = user_connection(settings, user_id)
+    try:
+        logger.info("get-portfolio-twr: computing the TWR across accounts for user %s.", user_id)
+        result = twr_flows.compute_portfolio_twr(conn, datastore_client, user_id=user_id)
+    finally:
+        conn.close()
+
+    if result.points:
+        logger.info(
+            "get-portfolio-twr: done, %d day(s) from %s to %s, %d gap(s), %d holding(s) left out.",
+            len(result.points),
+            result.points[0].price_date,
+            result.points[-1].price_date,
+            result.n_gaps,
+            len(result.excluded),
+        )
+    elif result.base_date is None and not result.excluded:
+        logger.info(
+            "get-portfolio-twr: done, no return rows in any account yet, so no series to report."
+        )
+    else:
+        logger.warning(
+            "get-portfolio-twr: done, no returns: %d holding(s) left out, and the rest held "
+            "nothing on two consecutive dates.",
+            len(result.excluded),
+        )
+    payload = asdict(result)
+    # Ex-post risk's inputs, not part of the TWR route's payload.
+    del payload["days"], payload["currencies"]
+    return {**payload, "n_excluded": len(result.excluded)}
+
+
 def get_backtest(
     *,
     assets: list[tuple[str, Decimal]],
     period: Period,
+    benchmark: str = DEFAULT_BENCHMARK,
+    rebalance: Rebalance = Rebalance.NONE,
     settings: Settings | None = None,
 ) -> dict:
-    """A Labs backtest of `assets` (ticker, weight) pairs: every period's return for the mix and
-    each asset, the growth series for `period`, and a status for every asset (see
+    """A Labs backtest of `assets` (ticker, weight) pairs, the mix rebalanced as `rebalance`
+    says: every period's return for the mix and each asset, the growth series for `period`,
+    the rebalancing echoed back, and a status for every asset (see
     labs/flows.run_backtest). Read-only and per request: nothing is stored, and no user data is
     read, so there is no database connection and no user_id."""
     configure_logging()
     settings = settings or load_settings()
     datastore_client = _require_datastore_client(settings, command="a backtest")
-    logger.info("backtest: %d asset(s), growth series for %s.", len(assets), period)
-    outcome = labs_flows.run_backtest(datastore_client, assets, period)
+    logger.info(
+        "backtest: %d asset(s), %s, growth series for %s, against %s.",
+        len(assets),
+        "buy and hold" if rebalance == Rebalance.NONE else f"rebalanced {rebalance}",
+        period,
+        benchmark,
+    )
+    outcome = labs_flows.run_backtest(
+        datastore_client, assets, period, benchmark=benchmark, rebalance=rebalance
+    )
 
     _log_mix_left_out(outcome.result)
     included = sum(1 for s in outcome.statuses if s.status == labs_flows.INCLUDED)
@@ -1341,7 +1565,25 @@ def get_backtest(
         )
     result = asdict(outcome.result)
     del result["unavailable"]  # `statuses` covers every asset left out, with its reason
-    return {**result, "statuses": [asdict(s) for s in outcome.statuses]}
+    risk = None if outcome.risk is None else _sorted_flags(asdict(outcome.risk))
+    return {
+        **result,
+        "statuses": [asdict(s) for s in outcome.statuses],
+        "risk": risk,
+        "rebalance": rebalance,
+    }
+
+
+def _sorted_flags(value):
+    """asdict keeps a RiskFigure's flags as a frozenset; the response lists them in a stable
+    order."""
+    if isinstance(value, dict):
+        return {key: _sorted_flags(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_sorted_flags(item) for item in value]
+    if isinstance(value, frozenset):
+        return sorted(value)
+    return value
 
 
 def _log_mix_left_out(result: BacktestResult) -> None:

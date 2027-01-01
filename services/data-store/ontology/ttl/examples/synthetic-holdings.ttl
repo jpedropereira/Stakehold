@@ -1,0 +1,417 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix ex:   <https://github.com/jpedropereira/Stakehold/ontology/example#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+# Invented weights, dates and unresolved rows for executable tests. These are not provider holdings.
+ex:SyntheticEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://github.com/jpedropereira/Stakehold/ontology/example#SyntheticSnapshot"^^xsd:anyURI ;
+    kg:sourceLocator "Synthetic test rows constructed for KG-1" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic true .
+
+# Snapshots
+
+ex:SyntheticSnapshot
+    a kg:HoldingSnapshot ;
+    kg:reportedFor ex:WorldFund ;
+    kg:reportDate "2025-01-30"^^xsd:date ;
+    kg:scrapeDate "2025-01-31"^^xsd:date ;
+    kg:ingestedAt "2025-01-31T12:00:00Z"^^xsd:dateTime ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:LegacySnapshot
+    a kg:HoldingSnapshot ;
+    kg:reportedFor ex:WorldFund ;
+    kg:scrapeDate "2024-12-31"^^xsd:date ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# Holding lines
+
+ex:AlphabetALine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "1" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedTicker "GOOGL" ;
+    kg:reportedLocation "United States" ;
+    kg:reportedSector "Example technology sector" ;
+    kg:weightPercent 3.0 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AlphabetCLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "2" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedTicker "GOOG" ;
+    kg:weightPercent 2.0 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AmbiguousLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "3" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedTicker "AMBIG" ;
+    kg:weightPercent 1.0 ;
+    kg:resolutionStatus kg:Ambiguous ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:UnresolvedLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "4" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedName "Other holdings (synthetic)" ;
+    kg:weightPercent 92.0 ;
+    kg:resolutionStatus kg:Unresolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:CashLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "5" ;
+    kg:reportedAssetClass "Cash" ;
+    kg:reportedCurrency "USD" ;
+    kg:weightPercent 2.0 ;
+    kg:resolutionStatus kg:NotApplicable ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:MissingWeightLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:SyntheticSnapshot ;
+    kg:lineReference "6" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:resolutionStatus kg:Unresolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# Instrument identity assertions
+
+ex:AlphabetALine kg:heldInstrument ex:AlphabetClassA .
+ex:AlphabetALineResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetALine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassA ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AlphabetCLine kg:heldInstrument ex:AlphabetClassC .
+ex:AlphabetCLineResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetCLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AmbiguousCandidateA
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AmbiguousLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassA ;
+    kg:assertionStatus kg:Candidate ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AmbiguousCandidateC
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AmbiguousLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Candidate ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# Provider classifications belong to a reported line. The illustrative scheme is synthetic.
+
+ex:ExampleProviderScheme
+    a kg:ClassificationScheme ;
+    rdfs:label "Example provider sector scheme" ;
+    kg:schemeVersion "synthetic v1" .
+
+ex:ExampleProviderSector
+    a kg:Industry ;
+    rdfs:label "Example technology sector" ;
+    kg:classificationCode "example-tech" ;
+    kg:classificationScheme ex:ExampleProviderScheme .
+
+ex:AlphabetALine kg:reportedCountry ex:UnitedStates .
+ex:LineReportedCountry
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetALine ;
+    rdf:predicate kg:reportedCountry ;
+    rdf:object ex:UnitedStates ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:AlphabetALine kg:reportedIndustry ex:ExampleProviderSector .
+ex:LineReportedIndustry
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetALine ;
+    rdf:predicate kg:reportedIndustry ;
+    rdf:object ex:ExampleProviderSector ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# An earlier report for the same fund retains its own weights.
+
+ex:EarlierSnapshot
+    a kg:HoldingSnapshot ;
+    kg:reportedFor ex:WorldFund ;
+    kg:reportDate "2025-01-15"^^xsd:date ;
+    kg:scrapeDate "2025-01-16"^^xsd:date ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:EarlierAlphabetLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:EarlierSnapshot ;
+    kg:lineReference "1" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:weightPercent 4.0 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:EarlierOtherLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:EarlierSnapshot ;
+    kg:lineReference "2" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:weightPercent 96.0 ;
+    kg:resolutionStatus kg:Unresolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:EarlierAlphabetLine kg:heldInstrument ex:AlphabetClassA .
+ex:EarlierAlphabetResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:EarlierAlphabetLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassA ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# A second invented fund shares exposure to Alphabet. Its provider reports at share-class scope.
+
+ex:ExampleOverlapFund
+    a kg:Fund ;
+    rdfs:label "Example overlapping fund" .
+
+ex:ExampleOverlapShareClass
+    a kg:FundShareClass ;
+    rdfs:label "Example overlapping fund share class" .
+
+ex:ExampleOverlapListing
+    a kg:Listing ;
+    rdfs:label "Example overlapping fund listing" .
+
+ex:ExampleOverlapSnapshot
+    a kg:HoldingSnapshot ;
+    kg:reportedFor ex:ExampleOverlapShareClass ;
+    kg:reportDate "2025-01-30"^^xsd:date ;
+    kg:scrapeDate "2025-01-31"^^xsd:date ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleOverlapAlphabetLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:ExampleOverlapSnapshot ;
+    kg:lineReference "1" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedTicker "GOOG" ;
+    kg:weightPercent 4.0 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleOverlapOtherLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:ExampleOverlapSnapshot ;
+    kg:lineReference "2" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:weightPercent 92.5 ;
+    kg:resolutionStatus kg:Unresolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:ExampleOverlapSnapshot ;
+    kg:lineReference "3" ;
+    kg:reportedAssetClass "Equity" ;
+    kg:reportedName "Example Circuits (synthetic)" ;
+    kg:reportedLocation "Ireland" ;
+    kg:reportedCurrency "EUR" ;
+    kg:weightPercent 3.0 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleIndexFutureLine
+    a kg:HoldingLine ;
+    kg:inSnapshot ex:ExampleOverlapSnapshot ;
+    kg:lineReference "4" ;
+    kg:reportedAssetClass "Futures" ;
+    kg:reportedName "Example equity index future (synthetic)" ;
+    kg:weightPercent 0.5 ;
+    kg:resolutionStatus kg:Resolved ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleOverlapShareClass kg:shareClassOf ex:ExampleOverlapFund .
+ex:OverlapClassFund
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleOverlapShareClass ;
+    rdf:predicate kg:shareClassOf ;
+    rdf:object ex:ExampleOverlapFund ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleOverlapListing kg:lists ex:ExampleOverlapShareClass .
+ex:OverlapListingClass
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleOverlapListing ;
+    rdf:predicate kg:lists ;
+    rdf:object ex:ExampleOverlapShareClass ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleOverlapListing kg:onVenue ex:Amsterdam .
+ex:OverlapListingVenue
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleOverlapListing ;
+    rdf:predicate kg:onVenue ;
+    rdf:object ex:Amsterdam ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleOverlapListing kg:tradingCurrency ex:EUR .
+ex:OverlapListingCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleOverlapListing ;
+    rdf:predicate kg:tradingCurrency ;
+    rdf:object ex:EUR ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleOverlapAlphabetLine kg:heldInstrument ex:AlphabetClassC .
+ex:OverlapAlphabetResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleOverlapAlphabetLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# An invented electronics company reaches gold through a reviewed crosswalk from its SEC SIC
+# classification to the ISIC activity that consumes gold. The company and evidence are synthetic.
+
+ex:ExampleElectronicsCompany
+    a kg:Company ;
+    rdfs:label "Example Circuits (synthetic)" .
+
+ex:ExampleElectronicsShare
+    a kg:EquitySecurity ;
+    rdfs:label "Example Circuits ordinary share (synthetic)" .
+
+ex:SicPrintedCircuitBoards
+    a kg:Industry ;
+    rdfs:label "Printed circuit boards" ;
+    kg:classificationScheme ex:SecSic ;
+    kg:classificationCode "3672" .
+
+ex:ExampleElectronicsLine kg:heldInstrument ex:ExampleElectronicsShare .
+ex:ElectronicsLineResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:ExampleElectronicsShare ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsLine kg:reportedCountry ex:Ireland .
+ex:ElectronicsLineCountry
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsLine ;
+    rdf:predicate kg:reportedCountry ;
+    rdf:object ex:Ireland ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsLine kg:reportedMarketCurrency ex:EUR .
+ex:ElectronicsLineCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsLine ;
+    rdf:predicate kg:reportedMarketCurrency ;
+    rdf:object ex:EUR ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsShare kg:equityIn ex:ExampleElectronicsCompany .
+ex:ElectronicsEquity
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsShare ;
+    rdf:predicate kg:equityIn ;
+    rdf:object ex:ExampleElectronicsCompany ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleElectronicsCompany kg:classifiedAs ex:SicPrintedCircuitBoards .
+ex:ElectronicsClassification
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleElectronicsCompany ;
+    rdf:predicate kg:classifiedAs ;
+    rdf:object ex:SicPrintedCircuitBoards ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:SicPrintedCircuitBoards kg:correspondsToIndustry ex:ElectronicsManufacturing .
+ex:SicToIsicElectronics
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:SicPrintedCircuitBoards ;
+    rdf:predicate kg:correspondsToIndustry ;
+    rdf:object ex:ElectronicsManufacturing ;
+    kg:assertionStatus kg:Accepted ;
+    kg:roleContext "Partial: SIC 3672 is one of the activities within ISIC Rev. 4 class 2610." ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+# An invented equity index future held by the overlapping fund references an index, not a commodity.
+
+ex:ExampleEquityIndex
+    a kg:Index ;
+    rdfs:label "Example equity index (synthetic)" .
+
+ex:ExampleIndexFuturesProduct
+    a kg:FuturesProduct ;
+    rdfs:label "Example equity index futures (synthetic)" .
+
+ex:ExampleIndexFuture
+    a kg:FuturesContract ;
+    rdfs:label "Example equity index future, March 2025 (synthetic)" ;
+    kg:contractMonth "2025-03"^^xsd:gYearMonth ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleIndexFutureLine kg:heldInstrument ex:ExampleIndexFuture .
+ex:IndexFutureLineResolution
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleIndexFutureLine ;
+    rdf:predicate kg:heldInstrument ;
+    rdf:object ex:ExampleIndexFuture ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleIndexFuture kg:contractOf ex:ExampleIndexFuturesProduct .
+ex:IndexFutureProduct
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleIndexFuture ;
+    rdf:predicate kg:contractOf ;
+    rdf:object ex:ExampleIndexFuturesProduct ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .
+
+ex:ExampleIndexFuture kg:underlyingIndex ex:ExampleEquityIndex .
+ex:IndexFutureUnderlying
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ExampleIndexFuture ;
+    rdf:predicate kg:underlyingIndex ;
+    rdf:object ex:ExampleEquityIndex ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SyntheticEvidence .

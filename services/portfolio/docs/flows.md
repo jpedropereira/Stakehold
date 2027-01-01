@@ -1,9 +1,10 @@
 # portfolio flows and interfaces
 
 Companion to [`architecture.md`](architecture.md), split out of it to keep both files under the
-repo's 64KB limit. That file owns the layering, the module boundaries and the cross-cutting
-decisions; this one owns what runs: every flow and its entry points, the HTTP API, and what
-portfolio needs from data-store's read API. "Above" and "below" in the sections here refer to
+repo's 64KB limit. That file owns the layering and the module boundaries, and
+[`cross-cutting-decisions.md`](cross-cutting-decisions.md) the service-wide decisions; this one
+owns what runs: every flow and its entry points, the HTTP API, and what portfolio needs from
+data-store's read API. "Above" and "below" in the sections here refer to
 this file; references to sections that stayed in `architecture.md` name it.
 
 ## The flows
@@ -12,6 +13,7 @@ this file; references to sections that stayed in `architecture.md` name it.
 |---|---|---|---|---|---|
 | Account setup | `account add --user <id> --broker <key> --label <label>` | `POST /accounts` | rare, manual | — | `accounts` |
 | Account listing | `account list --user <id>` | `GET /accounts` | manual, on demand | `accounts`, scoped by `user_id` | — (read-only report) |
+| Account rename | `account rename --user <id> --label <old> --new-label <new>` | `PATCH /accounts` (JSON body) | manual, by the account's owner | `accounts`, scoped by `user_id` | `accounts`: the one row's `account_label` (404 if the label didn't resolve, 409 if the new one is taken, 422 if it's blank or too long) |
 | Account delete | `account delete --user <id> --label <label>` | `DELETE /accounts?user_id=&account_label=` | manual, by the account's owner | `accounts`, scoped by `user_id` | `return_snapshots`, `position_snapshots`, `transactions` and `accounts`: every row of the account, in one transaction (404 if the label didn't resolve) |
 | Broker-plugin discovery | `broker list` | `GET /brokers` | manual, on demand | `BROKER_PARSERS`, `CASHFLOW_PARSERS` (in-memory) | — (read-only report: each broker and its import kinds) |
 | Ticker mapping: set | `ticker-mapping set --kind ISIN\|SYMBOL --identifier <id> [--broker <b>] --ticker <t> --user <admin id>` | `PUT /ticker-mappings` | manual, by an admin, as unmapped instruments surface | data-store's `GET /tickers/{ticker}` (the ticker must exist), then `transactions` joined to `accounts` (every account, across users, using the instrument) | `ticker_mappings` (upsert), then `position_snapshots` for each affected account |
@@ -19,12 +21,13 @@ this file; references to sections that stayed in `architecture.md` name it.
 | Ticker mapping listing | `ticker-mapping list` | `GET /ticker-mappings` | on demand | `ticker_mappings` | — (read-only report) |
 | Ticker list | — (CLI has none) | `GET /instruments/tickers` | on demand | `data-store`'s `GET /tickers` (`datastore_client.list_tickers`), passed through so `web` only ever talks to `portfolio` | — (read-only report) |
 | Tracked tickers (ticker onboarding) | — (CLI has none) | `GET /instruments/tickers/{t}/lookup`, `POST /instruments/tracked-tickers`, `GET /instruments/tracked-tickers`, `PATCH /instruments/tracked-tickers/{t}` | on demand (web's Tickers pages) | passed through to `data-store`'s matching routes; `data-store` owns every rule (symbol, daily limit, provider), and `web` decides `enforce_limit` (false for an admin) | `data-store`'s `tracked_tickers` (via its API) |
-| List unmapped instruments | `list-unmapped-instruments --user <id>` | `GET /instruments/unmapped` | manual, on demand | `transactions` joined to `accounts` (scoped by `user_id`, and to pick up each instrument's owning broker), `ticker_mappings` | — (read-only report) |
+| List unmapped instruments | `list-unmapped-instruments --user <id>` | `GET /instruments/unmapped` | manual, on demand | `transactions` joined to `accounts` (scoped by `user_id`, with each instrument's owning broker and account label), `ticker_mappings` | — (read-only report) |
 | List unmapped instruments, every user | `list-unmapped-instruments --all` | `GET /instruments/unmapped/all` | on demand (the admin page) | `transactions` joined to `accounts`, unscoped; `ticker_mappings`. Returns identifiers only, never whose they are; an ISIN appears once, with no broker | — (read-only report) |
 | Manual transaction entry | `add-transaction --user <id> --account <label> --ref <key> --type <type> --datetime <iso8601> --amount <decimal> --currency <ISO4217> [--instrument <id> --instrument-kind ISIN\|SYMBOL\|TICKER] [--quantity <d>] [--price <d>] [--fx-rate <d>] [--fees <d>]` | `POST /transactions` | ad hoc | `accounts`, scoped by `user_id` | `transactions` (idempotent on `(account_id, broker_transaction_ref)`, keyed by the mandatory `--ref`) |
 | Broker file import | `import-transactions --user <id> --file <path> --account <label>` | `POST /transactions/import` (multipart) | manual, on demand | export file, `accounts` scoped by `user_id` | `transactions` (idempotent on `(account_id, broker_transaction_ref)`) |
 | Cash-ledger import | `import-cashflow --user <id> --file <path> --account <label>` | `POST /cashflows/import` (multipart) | manual, on demand | export file, `accounts` scoped by `user_id`, data-store's FX read API (`datastore_client`) for non-EUR rows | `transactions` (idempotent on `(account_id, broker_transaction_ref)`) |
-| Transaction listing | — (CLI has none) | `GET /transactions` | on demand | `transactions`, scoped through the resolved account | — (read-only report) |
+| Transaction listing | — (CLI has none) | `GET /transactions?user_id=&account_label=[&transaction_type=…][&ticker=][&date_from=][&date_to=][&order=asc\|desc][&limit=][&offset=]` | on demand | `transactions`, scoped through the resolved account, filtered, ordered and paged in SQL (TA-3) | — (read-only report) |
+| Transaction edit | `edit-transaction --user <id> --account <label> --ref <key>` plus `add-transaction`'s other options | `PUT /transactions` | manual, by the account's owner | `accounts`, scoped by `user_id`; the row itself; data-store's `GET /tickers/{ticker}` for a changed TICKER instrument | `transactions` (one row rewritten under its key, 404 if none matched, nothing if the edit changed nothing), then `position_snapshots` and `return_snapshots` for that account |
 | Transaction delete | `delete-transaction --user <id> --account <label> --ref <key>` | `DELETE /transactions?user_id=&account_label=&broker_transaction_ref=` | manual, by the account's owner | `accounts`, scoped by `user_id` | `transactions` (one row deleted, 404 if none matched), then `position_snapshots` and `return_snapshots` for that account |
 | Positions rebuild | `rebuild-positions --user <id> [--account <label>]` | `POST /positions/rebuild` | automatically after every transaction write that saves rows (see "Positions and returns follow every transaction write") and, for each affected account, after every ticker-mapping change | `transactions`, `ticker_mappings` | `position_snapshots` |
 | Position listing | — (CLI has none) | `GET /positions` | on demand | `position_snapshots`, latest row per ticker | — (read-only report) |
@@ -33,8 +36,18 @@ this file; references to sections that stayed in `architecture.md` name it.
 | Returns refresh, newly ready tickers | `refresh-ready-tickers --window-minutes N` | — | every 5 minutes with a 10-minute window, by the `returns-refresh-new-tickers` container | `data-store`'s `GET /tracked-tickers?status=ready` (`ready_at` inside the window), then `position_snapshots` joined to `accounts` for the accounts holding them | `return_snapshots`, for those accounts only |
 | Return listing | — (CLI has none) | `GET /returns`, `GET /returns/latest` | on demand | `return_snapshots`, optionally filtered by ticker/date range | — (read-only report) |
 | Holdings across accounts | — (CLI has none) | `GET /holdings?user_id=` | on demand (web's `/portfolio` page, PF-4) | `accounts` by `user_id`, then each account's latest `position_snapshots` and `return_snapshots` rows | — (computed on read, see "Holdings across accounts") |
+| Contributions across accounts | — (CLI has none) | `GET /contributions?user_id=` | on demand (CT-2) | `accounts` by `user_id`, then one batched read of `DEPOSIT`, `WITHDRAWAL`, `BUY` and `SELL` transactions | — (computed on read) |
 | Portfolio return series | — (CLI has none) | `GET /returns/portfolio?user_id=[&start=&end=]` | on demand (web's `/portfolio` chart, PF-6) | `accounts` by `user_id`, then each account's full `return_snapshots` history | — (computed on read, see "Portfolio return series") |
-| Labs backtest | — (CLI has none) | `POST /labs/backtest` | on demand (web's `/labs` page, LB-6) | `data-store`'s `GET /tickers/{t}`, `GET /prices/{t}` and `GET /fx/EUR/{c}` per asset; no portfolio table | — (read-only: nothing is stored) |
+| Portfolio TWR | — (CLI has none) | `GET /returns/portfolio/twr?user_id=` | on demand (ex-post risk, RK-11) | `accounts` by `user_id`, then each account's full `return_snapshots` and latest `position_snapshots`; `data-store`'s `GET /tickers/{t}`, `GET /prices/{t}` and `GET /fx/EUR/{c}` per held ticker | — |
+| Ex-post risk | — (CLI has none) | `GET /risk/ex-post?user_id=&benchmark=` | on demand (web's `/risk` page, RK-12) | as for the portfolio TWR, plus `data-store`'s `GET /rates/risk-free`, and the benchmark's `GET /tickers/{t}`, `GET /prices/{t}` and, outside EUR, `GET /fx/EUR/{c}` (RK-13) | — |
+| Ex-ante risk | — (CLI has none) | `POST /risk/ex-ante` | on demand (web's `/risk` page, RK-18) | `data-store`'s `GET /tickers/{t}`, `GET /prices/{t}` and `GET /fx/EUR/{c}` per asset and for the benchmark, and `GET /rates/risk-free` (RK-17); no portfolio table: web sends the mix | — (read-only: nothing is stored) |
+| Candidate what-if | — (CLI has none) | `POST /risk/what-if` | on demand (web's `/risk` page, RK-20) | `data-store`'s `GET /tickers/{t}`, `GET /prices/{t}` and `GET /fx/EUR/{c}` per holding and for the candidate, and `GET /rates/risk-free` (RK-19); no portfolio table: web sends the mix | — (read-only: nothing is stored) |
+| Candidate ranking | — (CLI has none) | `POST /risk/what-if/ranking` | on demand (web's `/risk` page, RK-29) | `data-store`'s `GET /tracked-tickers?status=ready` once, then `GET /tickers/{t}`, `GET /prices/{t}` and `GET /fx/EUR/{c}` per holding and for up to 50 candidates, and `GET /rates/risk-free` (RK-29); no portfolio table: web sends the mix | — (read-only: nothing is stored) |
+| Look-through exposures | — (CLI has none) | `POST /risk/look-through` | on demand (web's `/risk` page, RK-23) | `data-store`'s `GET /tickers/{t}` per asset, `GET /tracked-tickers?ticker=` and `GET /etf-holdings` once, and `GET /etf-holdings/{fund_key}/latest` per held fund (RK-22); no portfolio table: web sends the mix | — (read-only: nothing is stored) |
+| Labs backtest | — (CLI has none) | `POST /labs/backtest` | on demand (web's `/labs` page, LB-6) | `data-store`'s `GET /tickers/{t}`, `GET /prices/{t}` and `GET /fx/EUR/{c}` per asset and for the benchmark (RK-13); no portfolio table | — (read-only: nothing is stored) |
+| Saved labs listing (LF-1) | `lab list --user <id>` | `GET /labs/saved?user_id=` | on demand (web's `/labs` page) | `saved_labs`, `saved_lab_assets`, scoped by `user_id` | — (read-only report) |
+| Save a lab (LF-1) | `lab save --user <id> --name <name> --asset T=W… [--replace]` | `POST /labs/saved` | manual, by the lab's owner | `saved_labs` (by `user_id`, `name`) | `saved_labs` and `saved_lab_assets`, in one transaction: 201 for a new lab, 200 for a replace, 409 for a taken name without `replace`, 422 for a lab that breaks a rule |
+| Delete a lab (LF-1) | `lab delete --user <id> --name <name>` | `DELETE /labs/saved?user_id=&name=` | manual, by the lab's owner | `saved_labs`, scoped by `user_id` | `saved_labs`; its `saved_lab_assets` by cascade (404 if the name didn't resolve) |
 
 **No separate `brokers` table** ever materialized — `schema.md` settled on `broker` as a plain
 string on `accounts`, so `account add` writes only to `accounts`, never a second table.
@@ -142,6 +155,17 @@ a blocked (unmapped) instrument the positions rebuild skips pruning altogether, 
 whose only BUY was deleted keeps its last position, and with it its returns, until that
 instrument is mapped.
 
+`run_update_transaction` (an edit, TA-1) goes through `_rebuild_after_write` like an add, so an
+edit that changed nothing (the row as sent, once its amount is derived, equals the row as
+stored) reports `nothing_to_do` and rebuilds nothing. An edit that moves a BUY to another
+instrument prunes the old ticker the same way a delete does, with the same blocked-instrument
+limitation. `pipeline.update_transaction` reads the row before writing it, without a lock, to
+decide whether the instrument and rate changed (see `schema.md`'s `transactions`). **Known
+edge:** two edits of the same row racing each other can decide that from the row as it stood
+before the other one. One owner editing their own ledger makes that rare, so the row isn't
+locked. A row deleted between the read and the write raises `TransactionNotFound` rather than
+being reported as saved.
+
 `run_delete_account` is the exception: it rebuilds nothing. `pipeline.delete_account` deletes the
 account's return snapshots, position snapshots and transactions, and then the account itself, in
 that order and inside one transaction. Every derived row it could have rebuilt goes with the
@@ -153,6 +177,9 @@ account. **Known edge:** a write to the same account that commits while the dele
 import, or the rebuild that follows one) makes the delete fail with a foreign-key violation and
 roll back whole, with nothing removed. Retrying the delete succeeds. Locking the account row first
 would serialize the two instead, which isn't worth it for something a single user does by hand.
+
+`run_rename_account` rebuilds nothing either, and needs nothing rebuilt: every derived row
+references the account by id, so the rename changes only the label it is looked up by.
 
 **Why:** `GET /positions` reads only `position_snapshots`, and before this nothing but an explicit
 `rebuild-positions` ever wrote it — so a transaction entered through the web UI was durably saved,
@@ -200,13 +227,15 @@ the one place a write job catches a non-domain exception, deliberately never the
 ticker's rebuild (`positions_rebuild: partial`), but the transaction was still saved, and
 `status`/HTTP 201 must keep meaning exactly that.
 
+**`web` surfaces `positions_rebuild`/`returns_rebuild` (UI-7)** as a one-line outcome on its
+confirmation banners. The per-user `GET /instruments/unmapped` returns one row per account and
+unresolved identifier (TA-5), including `account_label` and `broker`. The per-user CLI prints
+kind, identifier, broker and account label as tab-separated columns, with a count of unresolved
+account-instrument pairs. Web uses the account label to show each account's own notice. The
+global admin report retains its identifier-only mapping scope.
+
 **Known limitations:**
 
-- **`web` surfaces `positions_rebuild`/`returns_rebuild` (UI-7)** as a one-line outcome on its
-  confirmation banners, and lists the account's unmapped instruments (from
-  `GET /instruments/unmapped`) on the holdings page. That list is per user and carries the broker
-  but not the account, so `web` can only filter it by broker. An exact per-account list would need
-  a new endpoint here; see `services/web/docs/architecture.md`.
 - **Accounts whose transactions predate this change** have no position snapshots until their next
   write or a manual `rebuild-positions`; nothing backfills them. (Returns do get backfilled, by
   the scheduled refresh below, for any account that has positions.)
@@ -228,10 +257,11 @@ make the run `partial`. A run when nothing changed rewrites the same rows.
 data-store and never the reverse, and Airflow isn't even on `stakehold-net`. A DAG step would
 need Airflow on that network, portfolio's inbound secret in data-store's config, and data-store
 knowing portfolio exists — a new dependency in the wrong direction, to save at most one polling
-interval of lag on daily closes. *Rejected: compute returns on read* — see the cross-cutting
-decision on materialization. *Known cost:* every run rebuilds every user's returns in full,
-including users whose holdings have no new prices. Fine at this scale; the place to start if it
-isn't is skipping users whose latest snapshot is already at data-store's latest price date.
+interval of lag on daily closes. *Rejected: compute returns on read* — see the
+[cross-cutting decision](cross-cutting-decisions.md) on materialization. *Known cost:* every run
+rebuilds every user's returns in full, including users whose holdings have no new prices. Fine at
+this scale; the place to start if it isn't is skipping users whose latest snapshot is already at
+data-store's latest price date.
 
 **A ticker that has just finished loading gets its own, faster sweep.** A user who adds a ticker
 can record the holding while data-store is still loading it (see "Manual entry stores a
@@ -387,6 +417,37 @@ account has a return row yet. A user with no accounts gets `{"holdings": [], "to
 not a 404. The rules, and why the summing happens here, are in `architecture.md`'s "Holdings
 across accounts are summed here, on read".
 
+### Contributions across accounts
+
+`GET /contributions` runs `jobs.get_contributions` on a user-scoped connection. Its flow
+resolves the user's accounts, reads the four contribution transaction types in one batch and
+labels the events with their account names. The as-of date is the current UTC date. The result
+contains
+
+    {monthly: [{month, net_eur}, ...],
+     events: [{date, account_label, amount_eur, source}, ...],
+     summary: {total_net_eur, average_per_month_eur, months_with_contribution,
+               longest_gap_months, last_contribution_date, last_contribution_amount_eur}}
+
+Dates are ISO dates, EUR amounts are decimal strings, and source is `DEPOSITS` or `NET_TRADES`.
+Events and months are oldest first. An empty history returns 200 with empty lists, zero summary
+figures and null last-contribution fields. The internal-secret caller supplies `user_id`, and
+a delegated caller uses the token's subject (a conflicting user ID is a 403).
+
+The CT-1 calculator takes one user’s canonical transactions and a UTC as-of date. It chooses
+the source for each account from rows through that date. Any deposit or withdrawal selects
+the cash ledger for that account. Otherwise the calculator estimates what the user put in
+as buy cash out minus sell cash in. Both sources use the stored, signed EUR amounts. The
+trade estimate can count purchases funded by reinvested dividends or reused sale proceeds
+as new money. Importing the cash ledger with `import-cashflow` switches that account to
+ledger-based totals.
+
+The calculator combines events across accounts and fills every UTC calendar month from the
+first nonzero event through the as-of month. Withdrawals and sales can reduce the monthly
+net and the average. A positive event counts toward the months-with-contributions figure
+and ends a gap even when that month nets to zero. The last contribution is the newest
+positive event.
+
 ### Portfolio return series
 
 The whole portfolio's returns over time, across every account a user holds.
@@ -408,68 +469,38 @@ A user with no accounts, or no rows yet, gets `{"series": []}`, not a 404. Why i
 here, and why the forward-fill is in Python, is in `architecture.md`'s "The portfolio series is
 summed here, on read".
 
-### Labs backtest
+### Portfolio TWR
 
-How a mix of assets, bought at its weights and held, would have done over 1M, 3M, 6M, 1Y, 2Y,
-5Y and Max, in EUR (LB-4). The request is
+The whole portfolio's daily time-weighted return, invested positions only (RK-10): the series
+ex-post risk is measured on. `twr/flows.compute_portfolio_twr` lists the user's accounts through
+`accounts/repository`, reads each one's full `return_snapshots` history and latest
+`position_snapshots`, fetches every held ticker's prices and FX from data-store (through
+`eur_returns/fetch.py`, from the ticker's first row to today), converts them to EUR returns
+(`eur_returns/calculator.py`), and hands it all to `twr/calculator.py`. The response is
 
-    {"assets": [{"ticker", "weight"}, ...], "period": "1M" | ... | "Max"}
+    {"base_date", "points": [{price_date, twr_return, twr_growth}, ...], "n_gaps",
+     "n_excluded", "excluded": [{"ticker", "status", "reason"}, ...]}
 
-and the response is
+- **`twr_return`** on date t is `Σ w_(i,t−1) · r_eur,i,t`: each ticker's share of the EUR market
+  value at the previous date, times its EUR total return. A buy or a sell only changes the next
+  date's weights, and a dividend counts on its ex-date. It is null on a gap: a held ticker's
+  return was NULL that day. `n_gaps` counts them.
+- **`twr_growth`** is 1 at `base_date`, the first date with holdings, and is flat across a gap.
+- **A date with nothing held at the previous date has no point**, so after a full exit the
+  series resumes at the first date after re-entry. That isn't a gap.
+- **`excluded`** names each held ticker left out, by ticker, and the rest are renormalised to
+  100%: `not_tracked` ("not tracked"), `no_history` ("no history yet"), `no_fx_rate` ("no FX
+  series for USD", for example) or `failed` ("couldn't reach data-store"; the exception is
+  logged, not returned).
 
-    {"end_date", "mix": Row | null, "assets": [Row, ...], "growth": Growth | null,
-     "statuses": [{"ticker", "status", "reason"}, ...]}
+A user with no accounts, or no rows yet, gets an empty series, not a 404. The flow logs one line
+per ticker (included, or left out and why); the job logs a start line and a summary, which says
+whether there were no rows at all or every holding was left out. Why it is holdings-based, and
+what that gives up, is in `architecture.md`'s `twr/` row.
 
-where a `Row` is `{ticker, weight, periods: {"1M": {start, end, covered, return_pct, gaps,
-left_out}, ..., "Max": ...}}` and `Growth` is `{period, dates, mix, assets: {ticker: [...]},
-left_out}`. Every figure is a fraction (0.10 is +10%), written in fixed-point. The arithmetic
-and its rules are in `labs/calculator.py`'s docstring.
+### Ex-post risk and Labs backtest
 
-- **The mix holds the assets that cover each period (LB-9).** An included asset whose history
-  starts after a period's start is left out of the mix for that period, the rest are
-  re-weighted to 100%, and `left_out` names it, on the mix's period and on `growth`. It is
-  always empty on an asset's row, and never lists an asset that isn't `included` (its status
-  says why). The mix has no figure, and no growth line, only when no asset covers the period.
-- **Max is each asset's whole history.** An asset's Max `start` is its own first day; the
-  mix's is the earliest one. A later asset joins the mix on its first day, when the mix is split
-  again by the target weights. Its Max growth line is null on the dates before that day, so
-  every line still has one value per date.
-- The job logs one line per asset the mix left out, with the periods: "the mix leaves out BRK-B
-  for 3M, 6M, 1Y, 2Y, 5Y: not enough history."
-
-`labs/flows.run_backtest` fetches in two concurrent phases, through a pool of 8 threads:
-
-1. `get_ticker_info` for every asset.
-2. `get_price_series` for every asset that exists and has returns, and `get_fx_rate_series`
-   once per distinct non-EUR `fx_currency`, shared by every asset in that currency.
-
-Both series run from 1970-01-01 to today, since Max needs each asset's whole history. The FX pair
-needs the ticker info first, so the phases can't overlap.
-
-- **`statuses`** has every requested asset, in request order, each with one of:
-  - `included`, with no reason.
-  - `not_tracked` ("not tracked"): data-store has never ingested it.
-  - `no_history` ("no history yet"): it has no returns yet, which means it is still onboarding,
-    or its price series is empty.
-  - `no_fx_rate` ("no FX rate"): it isn't in EUR, and it has no `fx_currency`, or that
-    currency's series is empty or starts after its last price.
-  - `failed` ("couldn't reach data-store"): one of its calls raised. The exception is logged,
-    not returned.
-
-  A left-out asset is dropped from the mix, and the rest are re-weighted to 100%. `assets` lists
-  only the included ones, with the weight actually used. When none is included, `end_date`,
-  `mix` and `growth` are null.
-- **Failures stay with their asset.** Each call is caught on its own. A failed FX fetch fails
-  every asset in that currency and no other.
-- **Validation is the route's.** A 422 is returned for an empty mix, more than 50 assets, a
-  duplicate ticker, a weight that isn't a positive finite number, a ticker that is empty or
-  longer than data-store's 20 characters, or an unknown period.
-- **The cap of 50** sits above any realistic personal portfolio, because web's default mix is the
-  user's whole holdings. It still bounds one request to about 105 data-store calls, and a Max
-  growth series to one point per trading day for each of 50 assets.
-
-It is a POST because the mix is a structured body. It changes nothing, so it answers 200. The
-mix holds no user data, so there is no `user_id`.
+Moved to [`risk-flows.md`](risk-flows.md) (RK-13), with every later risk flow.
 
 ## HTTP API
 
@@ -496,7 +527,9 @@ path segment.** A label is user-chosen free text up to 100 characters and may co
 no amount of path-segment escaping survives cleanly through a proxy; `user_id` is likewise
 explicit, matching `cli.py`'s `--user` and this document's existing "`user_id` is trusted input"
 stance (see [`architecture.md`](architecture.md)'s "Conceptual entity model") — the shared secret proves a legitimate internal
-caller, not a specific user.
+caller, not a specific user. That holds for the secret only. On the read routes that also take
+`agent`'s delegated token (PD-10), a token's `user_id` comes from its `sub`; see
+[`architecture.md`](architecture.md)'s "Inbound authentication".
 
 **Error mapping moved the `except PortfolioError` out of `jobs.py`, into each entry point.**
 Before this task, every `run_*` job caught `PortfolioError` and collapsed it into a generic
@@ -512,8 +545,10 @@ handlers, `auth`'s pattern of app-level handlers rather than per-route `try`/`ex
 | `AccountNotFound` | 404 | `--account`/`account_label` didn't resolve for this user — the isolation chokepoint |
 | `TickerMappingNotFound` | 404 | a mapping delete for an id that's already gone |
 | `TransactionNotFound` | 404 | a transaction delete whose reference isn't in the (resolved) account, most likely already deleted |
+| `SavedLabNotFound` | 404 | a saved-lab delete for a name this user has no lab under (LF-1); another user's lab reads the same |
 | `AccountLabelConflict` | 409 | a label re-used under a different broker |
-| `InvalidBroker`, `InvalidTransaction`, `BrokerFileError`, `BrokerParserNotFound`, `UnknownTicker`, `InvalidTickerMapping` | 422 | a caller-supplied value failed validation or parsing |
+| `SavedLabNameTaken` | 409 | a lab saved under a taken name without `replace` (LF-1): web asks before replacing |
+| `InvalidBroker`, `InvalidTransaction`, `BrokerFileError`, `BrokerParserNotFound`, `UnknownTicker`, `InvalidTickerMapping`, `InvalidSavedLab` | 422 | a caller-supplied value failed validation or parsing |
 | `TickerMappingError`, `BrokerPluginError` | 500 | a server-side data/plugin problem, not a caller mistake (`TickerMappingError` now means a stored transaction carries an identifier kind `resolve` doesn't know) |
 | `DataStoreApiError` | 502 | the upstream `data-store` call failed |
 | `TickerRequestRefused` | `data-store`'s own (404, 409, 422, 429, 503) | `data-store` refused a tracked-ticker request for a reason the user must be told: not on the provider, can't be held, over the daily limit, provider down, or an admin change it won't make. Kept apart from `DataStoreApiError` so `web` can tell these apart from the status code |
@@ -527,7 +562,9 @@ blocked/failed detail in the body, not an error status, since the caller needs t
 which instruments to map. Every write endpoint, rebuild routes included, goes through the same
 `routes._write_status_code`: `ok` is **201**, anything else (`nothing_to_do`, or a rebuild's own
 `partial`) is **200** — a domain error on any of them reaches the API as an exception instead, per
-the table above.
+the table above. The one exception is `POST /labs/saved` (LF-1). A replace writes rows as much as
+a create does, so `status` can't tell them apart, and the route answers 201 or 200 from the job's
+`labs_created` count instead.
 
 **Broker-file imports take a multipart `UploadFile`.** `import-transactions`/`import-cashflow`
 both take a local filesystem `Path` in `jobs.py` — unchanged by this task, since the CLI still
@@ -553,10 +590,35 @@ until they are summed. It returns the summed EUR figures; see "Portfolio return 
 `GET /holdings` sums across accounts rather than across dates: one row per ticker from each
 account's latest rows, so no calendar question arises. See "Holdings across accounts" above.
 
+`GET /returns/portfolio/twr` uses the same union calendar and keying, with one difference: a
+closed holding counts only through its last row. Like the backtest, a data-store failure doesn't
+make it a 502: the ticker is listed in `excluded`. See "Portfolio TWR" above.
+
+`GET /risk/ex-post` measures that series, so it inherits its calendar and its exclusions. A
+failed risk-free fetch isn't a 502 either: the figures that need the rate are greyed. See
+[`risk-flows.md`](risk-flows.md)'s "Ex-post risk".
+
+`POST /risk/ex-ante` takes a mix, as the backtest does, and isolates failures the same way: each
+asset's status says why it was left out, and a failed risk-free or benchmark fetch greys the
+figures that need it. See [`risk-flows.md`](risk-flows.md)'s "Ex-ante risk".
+
+`POST /risk/what-if` takes the same mix plus a candidate and a funding rule. If the candidate,
+every holding, or the replaced holding can't be measured, the response is a 200 that says why,
+with no figures. See [`risk-flows.md`](risk-flows.md)'s "Candidate what-if".
+
+`POST /risk/what-if/ranking` takes the same mix and one weight, and scores data-store's tracked
+tickers as candidates. A candidate that can't be measured, or doesn't cover the holdings' window, is
+listed unranked with its reason; a failed tracked-ticker list is a 502. See
+[`risk-flows.md`](risk-flows.md)'s "Candidate ranking".
+
+`POST /risk/look-through` takes a mix too. A failed ticker-info or snapshot call is isolated
+to its asset, but a failed fund list or tracked-ticker list is a 502: without them an ETF would
+be read as a stock. See [`risk-flows.md`](risk-flows.md)'s "Look-through exposures".
+
 `POST /labs/backtest` answers the calendar question the way `GET /returns/portfolio` does: each
 asset carries its last value over days it didn't trade. Unlike every other route here, an
 upstream failure doesn't make it a 502. Each asset's data-store calls are isolated, and a failure
-is reported in that asset's `status`. See "Labs backtest" above.
+is reported in that asset's `status`. See [`risk-flows.md`](risk-flows.md)'s "Labs backtest".
 
 **Known limitations, same category as `data-store`'s own read API:**
 
@@ -566,14 +628,30 @@ is reported in that asset's `status`. See "Labs backtest" above.
   bottleneck. `/health` pays this cost too, independent of any real traffic: Docker's own
   healthcheck (`docker-compose.yml`, 10s interval) opens and closes a fresh connection every tick
   for the container's whole lifetime — the same fix would absorb this cost as well.
-- **`GET /transactions` is unpaginated and untyped by date range** — it returns an account's
-  entire transaction log every time, the same shape `transactions_repository.list_by_account`
-  already had before this task; a large account's history is not yet a concern this API solves.
+- **`GET /transactions` pages without a count (TA-3).** Every filter and paging parameter is
+  optional, and with none the response is what it always was: the whole log, oldest first, as a
+  bare list. That keeps every existing caller (web's delete, edit, recent list and account
+  counts, and the agent's planned reads) unchanged, which an `{items, total}` envelope would
+  not have. The cost is that a caller can't show "page 3 of 7": web's log asks for one row more
+  than it shows, and that row is what says an older page exists. A total would need a second
+  `COUNT(*)` with the same filters, and a `X-Total-Count` header would hide it from the
+  response model; neither is worth it until a page needs the number. Paging is by `offset`,
+  stable because the order is total (`trade_datetime`, then `broker_transaction_ref`), but a
+  write between two requests shifts the rows under it, so a row can repeat or be skipped across
+  pages. Keyset paging (after a `(trade_datetime, ref)` cursor) is the fix if that ever matters;
+  for a log one person edits by hand it hasn't. `ticker` matches the identifier as recorded,
+  ignoring case: an ISIN-recorded row matches its ISIN, not its ticker, because resolving
+  through `ticker_mappings` is application code (`TickerMappings.resolve`) that SQL filtering
+  and `LIMIT` can't run through. The dates are inclusive whole UTC days, the convention
+  `schema.md` uses for `trade_datetime`. The filters ride the `(account_id, trade_datetime)`
+  index; the identifier and type filters are checked row by row within the account, which is
+  fine at one account's size.
 - **The shared secret is caller-agnostic.** `X-Internal-Secret` proves "a legitimate internal
   caller" (i.e., `web`), not cryptographically that a specific `user_id` came from a session that
   service actually authenticated — the same accepted gap `auth/docs/architecture.md` documents
   for its own shared-secret model, and the same reasoning behind treating `user_id` as trusted
-  input ([`architecture.md`](architecture.md)'s "Conceptual entity model").
+  input ([`architecture.md`](architecture.md)'s "Conceptual entity model"). The delegated
+  token doesn't have this gap, but only `agent` sends it, and only to the read routes.
 
 ## Cross-service prerequisite: the data-store read API
 
@@ -617,14 +695,23 @@ portfolio's sides:
    `calculate-returns` run for it) blocks only that `(account, ticker)` pair — loudly, in the run's
    `blocked` list — rather than failing at the price-series fetch that follows it.
 
-All three require `Authorization: Bearer <INTERNAL_API_SECRET>` — the same shared-secret model
+**The risk-free series** (**RK-4**, docs/roadmap-archive/risk.md) is a fourth read, for the risk
+measures rather than `returns/`: `GET /rates/risk-free`, data-store's €STR/EONIA splice (RK-3;
+its `read-api.md` owns the contract). `DataStoreClient.get_risk_free_series(start, end)` returns
+the published points (`RiskFreePoint`: date, `Decimal` rate in annualised %, the series it came
+from) with the series-wide `first_date` R4 needs. It returns `None` when data-store has nothing
+stored (its `first_date: null`), so a caller has to report "no risk-free data" rather than
+compute with rf = 0. It doesn't forward-fill: `risk/risk_free.py` does, after the caller converts
+the points to its float `RatePoint`. Its `source` defaults to `ecb` on data-store's side.
+
+All four require `Authorization: Bearer <INTERNAL_API_SECRET>` — the same shared-secret model
 `auth/docs/architecture.md` describes — and `source` is a query parameter defaulting to
-`yfinance` on every endpoint, since `source` is part of the primary key on data-store's side;
-`http_client.py` relies on that default rather than passing `source` explicitly, matching
-`get_fx_rate`'s existing convention.
+`yfinance` on the first three (`ecb` on the risk-free one), since `source` is part of the primary
+key on data-store's side; `http_client.py` relies on those defaults rather than passing `source`
+explicitly, matching `get_fx_rate`'s existing convention.
 
 `datastore_client/base.py` defines the `DataStoreClient` Protocol portfolio's domain code depends
-on; `http_client.py` is the implementation that calls the now-built API, all five methods.
+on; `http_client.py` is the implementation that calls the now-built API, every method.
 Because the rest of the domain (`positions/`, `transactions/`, `broker_import/`,
 `ticker_mapping/`, `returns/`) depends only on the Protocol, not the HTTP implementation, a local
 stub/fixture-backed implementation of `DataStoreClient` remains enough to build and test

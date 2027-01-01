@@ -399,9 +399,10 @@ def test_chart_data_island_carries_the_series(client):
         r'<div class="chart-frame">\s*<canvas id="returns-chart"[^>]*></canvas>\s*</div>', returns
     )
     # The shared theme helper has to run first: deferred scripts run in document order.
-    assert returns.index('<script src="/static/chart_theme.js" defer></script>') < returns.index(
-        '<script src="/static/portfolio_chart.js" defer></script>'
-    )
+    scripts = [
+        src.split("?v=")[0] for src in re.findall(r'<script src="([^"]+)" defer></script>', returns)
+    ]
+    assert scripts.index("/static/chart_theme.js") < scripts.index("/static/portfolio_chart.js")
 
 
 def test_chart_offers_every_view_and_range(client):
@@ -416,6 +417,17 @@ def test_chart_offers_every_view_and_range(client):
     assert views == ["total_return_eur", "market_value_eur"]
     assert re.findall(r'data-chart-range="(\d+)"', returns) == ["1", "6", "12", "0"]
     assert '<div class="chart-controls" hidden>' in returns
+
+    groups = re.findall(
+        r'<div class="segmented" role="group" aria-label="([^"]+)">(.*?)</div>', returns, re.S
+    )
+    assert [label for label, _ in groups] == ["Chart view", "Date range"]
+    pressed = [
+        re.sub(r"<[^>]+>", "", text)
+        for _, group in groups
+        for text in re.findall(r'aria-pressed="true">(.*?)</button>', group)
+    ]
+    assert pressed == ["Total return", "All"]
 
 
 def test_no_return_history_yet_says_so(client):
@@ -504,3 +516,30 @@ def test_overview_accounts_card_links_to_the_glossary(client):
     html = test_client.get("/").text
 
     assert '<a href="/glossary">What these figures mean</a>' in html
+
+
+# --- copy (UX-9) ---------------------------------------------------------------------------------
+
+_FRESHNESS = "Prices update daily; returns are recalculated a few times a day."
+
+
+def test_the_freshness_note_shows_once_with_no_return_history(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _two_accounts(fake_portfolio)
+
+    html = test_client.get("/").text
+
+    assert '<p class="as-of">' in html and "No return history yet" in html
+    assert html.count(_FRESHNESS) == 1
+
+
+def test_the_first_run_intro_is_one_sentence(client):
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth)
+
+    html = test_client.get("/").text
+
+    intro = re.search(r'<p class="entry-subtitle">(.*?)</p>', html, re.S).group(1)
+    text = " ".join(intro.split())
+    assert len([s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text) if s]) == 1, text

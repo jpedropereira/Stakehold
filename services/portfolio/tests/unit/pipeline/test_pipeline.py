@@ -19,6 +19,7 @@ from portfolio.errors import (
     BrokerFileError,
     BrokerParserNotFound,
     BrokerPluginError,
+    InvalidAccountLabel,
     InvalidBroker,
     InvalidTickerMapping,
     InvalidTransaction,
@@ -29,7 +30,7 @@ from portfolio.positions.calculator import PositionSnapshot
 from portfolio.returns.calculator import ReturnSnapshot
 from portfolio.ticker_mapping.base import TickerMappings
 from portfolio.ticker_mapping.repository import TickerMappingRow
-from portfolio.transactions.base import CanonicalTransaction
+from portfolio.transactions.base import CanonicalTransaction, TransactionQuery
 
 _ISIN = "IE00B4L5Y983"
 
@@ -81,6 +82,31 @@ def test_add_account_strips_surrounding_whitespace_before_storing_the_broker(rep
     account = pipeline.list_accounts(conn, user_id=user_id)[0]
 
     assert account.broker == "acme"
+
+
+@pytest.mark.parametrize("label", ["", "   ", "x" * 101])
+def test_add_account_rejects_a_label_that_is_blank_or_longer_than_the_column(repos, conn, label):
+    with pytest.raises(InvalidAccountLabel):
+        pipeline.add_account(conn, user_id=uuid.uuid4(), broker="acme", account_label=label)
+
+    assert conn.commits == 0
+
+
+def test_add_account_accepts_a_label_exactly_as_long_as_the_column(repos, conn):
+    created = pipeline.add_account(
+        conn, user_id=uuid.uuid4(), broker="acme", account_label="x" * 100
+    )
+
+    assert created == 1
+
+
+def test_add_account_strips_surrounding_whitespace_before_storing_the_label(repos, conn):
+    user_id = uuid.uuid4()
+    pipeline.add_account(conn, user_id=user_id, broker="acme", account_label="  main  ")
+
+    account = pipeline.list_accounts(conn, user_id=user_id)[0]
+
+    assert account.account_label == "main"
 
 
 def test_add_account_is_unaffected_by_a_broker_plugin_discovery_error(repos, conn, monkeypatch):
@@ -697,17 +723,26 @@ def test_import_transactions_propagates_invalid_transaction_from_a_bad_parse(
 # --- list_unmapped_instruments ---
 
 
-def test_list_unmapped_instruments_returns_only_unmapped_triples(repos, conn, monkeypatch):
+def test_list_unmapped_instruments_returns_each_accounts_unmapped_instruments(
+    repos, conn, monkeypatch
+):
     parser = FakeParser("acme", make_transactions=_txn_factory())
     monkeypatch.setattr(pipeline, "BROKER_PARSERS", {"acme": parser})
     user_id = uuid.uuid4()
     pipeline.add_account(conn, user_id=user_id, broker="acme", account_label="m")
     pipeline.import_transactions(conn, user_id=user_id, account_label="m", file_path=Path("f.csv"))
+    pipeline.add_account(conn, user_id=user_id, broker="acme", account_label="other")
+    pipeline.import_transactions(
+        conn, user_id=user_id, account_label="other", file_path=Path("f.csv")
+    )
     mappings = TickerMappings(isin={}, symbol={})
 
     unmapped = pipeline.list_unmapped_instruments(conn, user_id=user_id, mappings=mappings)
 
-    assert unmapped == [("ISIN", "IE00B4L5Y983", "acme")]
+    assert unmapped == [
+        ("ISIN", "IE00B4L5Y983", "acme", "m"),
+        ("ISIN", "IE00B4L5Y983", "acme", "other"),
+    ]
 
 
 def test_list_unmapped_instruments_excludes_mapped_ones(repos, conn, monkeypatch):
@@ -955,6 +990,31 @@ def test_import_cashflow_propagates_a_broker_file_error_without_committing(
     assert conn.commits == commits_before
 
 
+def test_import_cashflow_saves_nothing_when_one_parsed_row_is_invalid(repos, conn, monkeypatch):
+    _, transactions_repo, _ = repos
+    good = _cashflow_txn_factory()
+    bad = _cashflow_txn_factory(broker_transaction_ref="cashflow-2", eur_amount=Decimal("NaN"))
+    parser = FakeCashflowParser(
+        "acme", make_transactions=lambda account_id: good(account_id) + bad(account_id)
+    )
+    monkeypatch.setattr(pipeline, "CASHFLOW_PARSERS", {"acme": parser})
+    user_id = uuid.uuid4()
+    pipeline.add_account(conn, user_id=user_id, broker="acme", account_label="m")
+    commits_before = conn.commits
+
+    with pytest.raises(InvalidTransaction, match="eur_amount"):
+        pipeline.import_cashflow(
+            conn,
+            user_id=user_id,
+            account_label="m",
+            file_path=Path("f.csv"),
+            datastore_client=FakeDataStoreClient(),
+        )
+
+    assert transactions_repo.saved == []
+    assert conn.commits == commits_before
+
+
 # --- shared with test_pipeline_rebuilds.py, which keeps its own copies ---
 
 
@@ -1044,6 +1104,73 @@ def test_list_transactions_never_returns_another_users_account(repos, conn):
 
     with pytest.raises(AccountNotFound):
         pipeline.list_transactions(conn, user_id=other, account_label="m")
+
+
+def test_list_transactions_without_a_query_reads_the_whole_log_oldest_first(repos, conn):
+    accounts_repo, transactions_repo, positions_repo = repos
+    user_id = uuid.uuid4()
+    account = _seed_account(accounts_repo, user_id=user_id)
+
+    pipeline.list_transactions(conn, user_id=user_id, account_label="m")
+
+    assert transactions_repo.list_page_calls == [
+        (
+            account.id,
+            {
+                "transaction_types": None,
+                "instrument_identifier": None,
+                "date_from": None,
+                "date_to": None,
+                "newest_first": False,
+                "limit": None,
+                "offset": 0,
+            },
+        )
+    ]
+
+
+def test_list_transactions_passes_the_query_to_the_resolved_account(repos, conn):
+    accounts_repo, transactions_repo, positions_repo = repos
+    user_id = uuid.uuid4()
+    _seed_account(accounts_repo, user_id=user_id, label="other")
+    account = _seed_account(accounts_repo, user_id=user_id, label="m")
+    query = TransactionQuery(
+        transaction_types=("BUY",),
+        instrument_identifier="VWCE.DE",
+        date_from=date(2026, 1, 1),
+        date_to=date(2026, 1, 31),
+        newest_first=True,
+        limit=51,
+        offset=50,
+    )
+
+    pipeline.list_transactions(conn, user_id=user_id, account_label="m", query=query)
+
+    assert transactions_repo.list_page_calls == [
+        (
+            account.id,
+            {
+                "transaction_types": ("BUY",),
+                "instrument_identifier": "VWCE.DE",
+                "date_from": date(2026, 1, 1),
+                "date_to": date(2026, 1, 31),
+                "newest_first": True,
+                "limit": 51,
+                "offset": 50,
+            },
+        )
+    ]
+
+
+def test_list_transactions_with_a_query_still_refuses_another_users_account(repos, conn):
+    accounts_repo, transactions_repo, positions_repo = repos
+    _seed_account(accounts_repo, user_id=uuid.uuid4(), label="m")
+
+    with pytest.raises(AccountNotFound):
+        pipeline.list_transactions(
+            conn, user_id=uuid.uuid4(), account_label="m", query=TransactionQuery(limit=10)
+        )
+    assert transactions_repo.list_page_calls == []
 
 
 # --- list_positions ---

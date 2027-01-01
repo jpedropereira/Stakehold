@@ -4,22 +4,25 @@ A sibling of `pipeline.py`, not an addition to it: `pipeline.py` is already clos
 context-management file-size guidance and is entirely about write flows, while FX cross-rate
 derivation is a read-side decision with no write-flow analogue. Like `pipeline.py`, this module
 never touches SQL directly -- reads go through the domain repositories (`returns`, `fx`,
-`holdings`, `tracked_tickers`, `risk_free`), imported as modules (not `from ... import fn`) so
-a test can monkeypatch the whole repository namespace the way `jobs.py`'s tests already do for
-`pipeline` functions.
+`holdings`, `tracked_tickers`, `risk_free`, `regimes`, `macro`), imported as modules (not
+`from ... import fn`) so a test can monkeypatch the whole repository namespace the way `jobs.py`'s
+tests already do for `pipeline` functions.
 """
 
 import logging
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from data_store.config_loader import CurrenciesConfig, TickerResolution
+from data_store.config_loader import CurrenciesConfig, FundConfig, TickerResolution
+from data_store.currency_units import major_currency
 from data_store.fx import repository as fx_repository
 from data_store.holdings import repository as holdings_repository
+from data_store.macro import repository as macro_repository
+from data_store.macro.series import served_unit
+from data_store.regimes import repository as regimes_repository
 from data_store.returns import repository as returns_repository
 from data_store.risk_free import repository as risk_free_repository
 from data_store.risk_free.splice import EONIA_ADJUSTED, ESTR, splice, spliced_first_date
-from data_store.ticker_onboarding import major_currency
 from data_store.ticker_resolution import holding_symbol, resolve_yfinance_ticker
 from data_store.tracked_tickers import repository as tracked_tickers_repository
 
@@ -39,6 +42,7 @@ _PRICE_POINT_FIELDS = (
     "dividend_return",
     "simple_return",
     "log_return",
+    "volume",
 )
 
 
@@ -49,6 +53,19 @@ class TickerNotFound(Exception):
 
 class CurrencyNotTracked(Exception):
     """The requested currency is not one of config/currencies.yaml's enabled codes."""
+
+
+class FundNotConfigured(Exception):
+    """The requested fund_key is not a fund in config/etfs.yaml -- most likely a typo."""
+
+
+class NoHoldingsSnapshot(Exception):
+    """The fund is configured, but no holdings snapshot of it has been stored."""
+
+
+class MacroSeriesNotFound(Exception):
+    """No rates are stored for this (source, code, region) at all, as opposed to a known series
+    with no observations in the requested range."""
 
 
 def price_series(conn, ticker: str, source: str, start: date, end: date) -> dict:
@@ -255,3 +272,238 @@ def risk_free_series(conn, source: str, start: date, end: date) -> dict:
         )
 
     return {"source": source, "first_date": first_date, "points": points}
+
+
+_REGIME_FIELDS = (
+    "regime_id",
+    "dimension",
+    "scope",
+    "name",
+    "start_date",
+    "end_date",
+    "known_from",
+    "severity",
+    "source",
+    "notes",
+)
+
+
+def regimes_overlapping(conn, start: date, end: date) -> dict:
+    """The regimes overlapping [start, end], with their own dates (unclipped: the caller knows
+    its calendar), plus how many regimes are stored at all, so an empty table -- ingest-regimes
+    never ran, or ran without config/regimes.csv -- reads differently from an empty range."""
+    rows = regimes_repository.get_overlapping_regimes(conn, start, end)
+    total = regimes_repository.count_regimes(conn)
+
+    if total == 0:
+        logger.warning(
+            "regimes: none stored -- has ingest-regimes run with config/regimes.csv present?"
+        )
+    elif not rows:
+        logger.info("regimes: none overlapping %s..%s (of %d stored).", start, end, total)
+    else:
+        logger.info("regimes: %d overlapping %s..%s (of %d stored).", len(rows), start, end, total)
+
+    return {
+        "total_regimes": total,
+        "regimes": [dict(zip(_REGIME_FIELDS, row)) for row in rows],
+    }
+
+
+def _macro_series_info(row: tuple) -> dict:
+    source, code, region, category, measure, frequency, source_unit, first_date, last_date = row
+    return {
+        "source": source,
+        "code": code,
+        "region": region,
+        "category": category,
+        "measure": measure,
+        "frequency": frequency,
+        "unit": served_unit(measure, source_unit),
+        "first_date": first_date,
+        "last_date": last_date,
+    }
+
+
+def macro_series_list(conn) -> dict:
+    """Every macro series with stored rates, described but without its observations."""
+    series = [_macro_series_info(row) for row in macro_repository.list_rate_series(conn)]
+    if series:
+        logger.info("macro: %d series with rates stored.", len(series))
+    else:
+        logger.warning(
+            "macro: no rates stored -- has calculate-macro-indicator-rates run after "
+            "ingest-macro-indicators?"
+        )
+    return {"series": series}
+
+
+def macro_series(conn, source: str, code: str, region: str, start: date, end: date) -> dict:
+    """One series' description and its observations in [start, end]. first_date and last_date
+    cover the whole series, so a caller can tell an empty range from where coverage begins.
+
+    Raises MacroSeriesNotFound when no rates are stored for the series."""
+    name = f"{source}/{code}/{region}"
+    row = macro_repository.get_rate_series_info(conn, source, code, region)
+    if row is None:
+        logger.warning(
+            "macro: no rates stored for %s -- a typo, or calculate-macro-indicator-rates hasn't "
+            "run since it was ingested.",
+            name,
+        )
+        raise MacroSeriesNotFound(name)
+
+    info = _macro_series_info(row)
+    points = [
+        {"date": observation_date, "value": value}
+        for observation_date, value in macro_repository.get_rate_observations(
+            conn, source, code, region, start, end
+        )
+    ]
+    if points:
+        logger.info("macro: %s: %d point(s) %s..%s.", name, len(points), start, end)
+    else:
+        logger.info(
+            "macro: %s: no observations in range %s..%s (stored: %s..%s).",
+            name,
+            start,
+            end,
+            info["first_date"],
+            info["last_date"],
+        )
+    return {**info, "points": points}
+
+
+_CONSTITUENT_FIELDS = (
+    "ticker",
+    "name",
+    "sector",
+    "asset_class",
+    "location",
+    "exchange",
+    "currency",
+    "weight_percent",
+)
+
+
+def etf_holdings_funds(conn, funds: list[FundConfig]) -> dict:
+    """Every configured fund, enabled or not, with its tradeable ticker, its newest snapshot's
+    scrape date (None when it has never been scraped) and that snapshot's provider report date
+    (None when the provider gave none). It is how a caller gets from a ticker it holds
+    (IWDA.AS) to the fund_key whose holdings it wants. A disabled fund is listed too: its old
+    snapshot is still served, and a caller can say why it has nothing newer."""
+    latest = holdings_repository.get_latest_as_of_dates(conn)
+    report_dates = holdings_repository.get_latest_report_dates(conn)
+    result = [
+        {
+            "fund_key": fund.key,
+            "display_name": fund.display_name,
+            "ticker": fund.ticker,
+            "enabled": fund.enabled,
+            "latest_as_of_date": latest.get(fund.key),
+            "latest_report_date": report_dates.get(fund.key),
+        }
+        for fund in funds
+    ]
+    logger.info(
+        "etf-holdings: %d configured fund(s), %d with a snapshot.",
+        len(result),
+        sum(f["latest_as_of_date"] is not None for f in result),
+    )
+    return {"funds": result}
+
+
+def latest_etf_holdings(
+    conn, funds: list[FundConfig], fund_key: str, resolution: TickerResolution
+) -> dict:
+    """Every line of `fund_key`'s newest snapshot, cash and derivatives included, with weights
+    as stored (a snapshot can sum to a little over 100; normalising is the caller's decision).
+
+    Each line also carries `yfinance_ticker`: what ingest prices it as, resolved with ingest's
+    own rules, or None for a line ingest doesn't price (not equity, no symbol, or an unmapped
+    exchange). Serving it here keeps the resolution rules in one service: a caller matching a
+    stock it holds directly (0700.HK) to a constituent would otherwise need a copy of them.
+
+    Raises FundNotConfigured for a key outside etfs.yaml, NoHoldingsSnapshot for a configured
+    fund never scraped."""
+    fund = next((f for f in funds if f.key == fund_key), None)
+    if fund is None:
+        logger.warning("etf-holdings: fund %r is not configured in etfs.yaml.", fund_key)
+        raise FundNotConfigured(fund_key)
+
+    snapshot = holdings_repository.get_latest_snapshot(conn, fund_key)
+    if snapshot is None:
+        logger.warning(
+            "etf-holdings: no holdings snapshot stored for %s -- has ingest-holdings run?",
+            fund_key,
+        )
+        raise NoHoldingsSnapshot(fund_key)
+
+    as_of_date, rows = snapshot
+    logger.info("etf-holdings: %s snapshot %s, %d line(s).", fund_key, as_of_date, len(rows))
+
+    constituents = [_constituent(row, resolution) for row in rows]
+
+    equity = [c for c in constituents if (c["asset_class"] or "").lower() == "equity"]
+    resolved = sum(c["yfinance_ticker"] is not None for c in equity)
+    weight_sum = sum(
+        (c["weight_percent"] for c in constituents if c["weight_percent"] is not None),
+        Decimal(0),
+    )
+    logger.info(
+        "etf-holdings: %s: %d line(s), weights sum to %s%%; %d equity line(s): %d resolved, "
+        "%d unresolvable.",
+        fund_key,
+        len(constituents),
+        weight_sum,
+        len(equity),
+        resolved,
+        len(equity) - resolved,
+    )
+    resolved_weight = sum(
+        (c["weight_percent"] or Decimal(0) for c in equity if c["yfinance_ticker"] is not None),
+        Decimal(0),
+    )
+    unresolved_weight = sum(
+        (c["weight_percent"] or Decimal(0) for c in equity if c["yfinance_ticker"] is None),
+        Decimal(0),
+    )
+    logger.info(
+        "etf-holdings: %s resolved equity weight %s%%; unresolved equity weight %s%%.",
+        fund_key,
+        resolved_weight,
+        unresolved_weight,
+    )
+
+    return {
+        "fund_key": fund.key,
+        "ticker": fund.ticker,
+        "as_of_date": as_of_date,
+        "report_date": holdings_repository.get_latest_report_dates(conn).get(fund_key),
+        "constituents": constituents,
+    }
+
+
+def _constituent(row: tuple, resolution: TickerResolution) -> dict:
+    constituent = dict(zip(_CONSTITUENT_FIELDS, row))
+    constituent["ticker"] = holding_symbol(constituent["ticker"])
+    constituent["yfinance_ticker"] = (
+        resolve_yfinance_ticker(
+            constituent["ticker"],
+            constituent["exchange"],
+            resolution.exchange_suffixes,
+            resolution.ticker_overrides,
+        )
+        if _is_priced_line(constituent)
+        else None
+    )
+    return constituent
+
+
+def _is_priced_line(constituent: dict) -> bool:
+    """The lines ingest prices: equity with a real symbol. The Python twin of
+    holdings_repository.get_latest_tickers' `asset_class ILIKE 'equity'` filter, plus
+    pipeline's holding_symbol check."""
+    return (
+        constituent["ticker"] is not None and (constituent["asset_class"] or "").lower() == "equity"
+    )

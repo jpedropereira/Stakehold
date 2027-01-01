@@ -16,6 +16,7 @@ task 15), so only the reliably-reproducible BrokerParserNotFound path is exercis
 import os
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
 import psycopg
@@ -47,7 +48,12 @@ _USER = AuthUser(
 
 
 def _connect():
-    return psycopg.connect(os.environ["PORTFOLIO_DATABASE_URL"])
+    """The test server's superuser, on portfolio's schema: a superuser skips portfolio's
+    row-level security, so this sees every test user's rows. The app under test still connects
+    as the `portfolio` role, where RLS applies."""
+    return psycopg.connect(
+        os.environ["APP_POSTGRES_ADMIN_DATABASE_URL"], options="-c search_path=portfolio"
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +63,7 @@ def _clean_portfolio_tables():
         with conn.cursor() as cur:
             cur.execute(
                 "TRUNCATE return_snapshots, position_snapshots, transactions, accounts, "
-                "ticker_mappings CASCADE"
+                "ticker_mappings, saved_lab_assets, saved_labs CASCADE"
             )
         conn.commit()
     yield
@@ -76,6 +82,7 @@ def _portfolio_settings(*, with_data_store: bool = False) -> PortfolioSettings:
         api_internal_secret=_PORTFOLIO_SECRET,
         api_host="0.0.0.0",
         api_port=8002,
+        cross_user_database_url=os.environ["PORTFOLIO_CROSS_USER_DATABASE_URL"],
     )
 
 
@@ -121,10 +128,13 @@ async def web_client():
 
 class _FakeDataStoreClient:
     """Stands in for data-store inside the real portfolio app -- data-store isn't part of this
-    suite. Knows exactly one ticker."""
+    suite. Supplies one ticker and the configured currency suggestions."""
 
     def __init__(self, base_url, internal_api_secret):
         pass
+
+    def list_currencies(self):
+        return ["EUR", "CAD"]
 
     def list_tickers(self):
         return ["IWDA.AS"]
@@ -324,10 +334,75 @@ async def test_a_ticker_picked_in_the_form_shows_up_as_a_position(web_client_wit
     response = web_client.get("/accounts/holdings", params={"account": "main"})
 
     assert '<option value="IWDA.AS">' in form.text
+    assert '<option value="CAD">' in form.text
     assert buy_response.status_code == 303
     assert response.status_code == 200
     assert "IWDA.AS" in response.text
     assert "No return history yet" in response.text
+
+
+def _edit_form(csrf_token: str, **overrides) -> dict:
+    data = {
+        "account": "main",
+        "ref": "buy-1",
+        "transaction_type": "BUY",
+        "trade_datetime": "2026-01-05T12:00",
+        "native_amount": "",
+        "native_currency": "EUR",
+        "instrument_identifier": "IWDA.AS",
+        "original_instrument_identifier": "IWDA.AS",
+        "original_instrument_identifier_kind": "TICKER",
+        "quantity": "10",
+        "price": "95",
+        "fx_rate": "",
+        "fees_native": "",
+        "csrf_token": csrf_token,
+    }
+    data.update(overrides)
+    return data
+
+
+async def test_editing_a_buys_quantity_updates_the_log_and_the_holding(
+    web_client_with_data_store,
+):
+    """The edit round trip: the edit page reads the row back from portfolio, a save goes
+    through portfolio's PUT and its rebuild, and the holding follows. Saving the row unchanged
+    is reported as nothing changed."""
+    web_client = web_client_with_data_store
+    _create_account(web_client)
+    token = _csrf_token(web_client, "/transactions/new", account="main")
+    web_client.post(
+        "/transactions/new",
+        data=_transaction_form(
+            token,
+            broker_transaction_ref="buy-1",
+            transaction_type="BUY",
+            instrument_identifier="IWDA.AS",
+            quantity="10",
+            price="95",
+            native_amount="",
+        ),
+        follow_redirects=False,
+    )
+
+    page = web_client.get("/transactions/edit", params={"account": "main", "ref": "buy-1"})
+    token = next(v for k, v in web_client.cookies.items() if "csrf" in k)
+    unchanged = web_client.post(
+        "/transactions/edit", data=_edit_form(token), follow_redirects=False
+    )
+    edited = web_client.post(
+        "/transactions/edit", data=_edit_form(token, quantity="12"), follow_redirects=False
+    )
+    log = web_client.get(edited.headers["location"])
+    holdings = web_client.get("/accounts/holdings", params={"account": "main"})
+
+    assert page.status_code == 200
+    assert 'name="quantity" value="10"' in page.text
+    assert unchanged.headers["location"] == "/transactions?account=main&edited=0"
+    assert edited.headers["location"].startswith("/transactions?account=main&edited=1&positions=")
+    assert "Transaction updated." in log.text
+    assert "-1,140.00 EUR" in log.text.replace("\u2212", "-")
+    assert ">12<" in holdings.text
 
 
 async def test_an_admin_maps_an_imported_isin_and_the_users_position_appears(admin_web_client):
@@ -449,3 +524,59 @@ async def test_portfolio_page_sums_a_ticker_held_in_two_accounts(web_client_with
     assert 'href="/accounts/holdings?account=main"' in breakdown
     assert "No return history yet" in response.text
     assert "Couldn't load your returns" not in response.text
+
+
+def _post_form(client, path, pairs):
+    """A form post with repeated keys, encoded by hand: httpx sends a list of pairs as raw
+    content."""
+    return client.post(
+        path,
+        content=urlencode(pairs),
+        headers={"content-type": "application/x-www-form-urlencoded"},
+        follow_redirects=False,
+    )
+
+
+async def test_a_lab_is_saved_listed_replaced_and_deleted_through_portfolio(web_client):
+    """LF-1 end to end: web's save form, portfolio's POST /labs/saved and its tables, and back.
+    No data-store in this suite, so the page's backtest fails; the saved labs list doesn't
+    depend on it."""
+    token = _csrf_token(web_client, "/accounts")
+    mix = [("ticker", "IWDA.AS"), ("weight", "60"), ("ticker", "AAPL"), ("weight", "40")]
+
+    saved = _post_form(web_client, "/labs/saved", [("csrf_token", token), ("name", "Core"), *mix])
+    assert saved.status_code == 303
+    page = web_client.get(saved.headers["location"])
+    assert page.status_code == 200
+    assert "Saved." in page.text and "This mix is your lab Core." in page.text
+    assert '<a class="saved-lab-name" href="/labs?' in page.text
+
+    other = [("ticker", "AAPL"), ("weight", "100")]
+    taken = _post_form(web_client, "/labs/saved", [("csrf_token", token), ("name", "Core"), *other])
+    assert taken.status_code == 200
+    assert "Replace this lab?" in taken.text
+    replaced = _post_form(
+        web_client,
+        "/labs/saved",
+        [("csrf_token", token), ("name", "Core"), ("replace", "1"), *other],
+    )
+    assert replaced.status_code == 303
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT a.ticker, a.weight_pct FROM portfolio.saved_labs l "
+            "JOIN portfolio.saved_lab_assets a ON a.saved_lab_id = l.id WHERE l.user_id = %s",
+            (_USER.user_id,),
+        )
+        assert cur.fetchall() == [("AAPL", Decimal("100.000000"))]
+
+    confirm = web_client.get("/labs/saved/delete", params={"name": "Core"})
+    assert confirm.status_code == 200
+    assert "AAPL 100%" in confirm.text
+    deleted = _post_form(
+        web_client, "/labs/saved/delete", [("csrf_token", token), ("name", "Core"), ("back", "")]
+    )
+    assert deleted.headers["location"] == "/labs?lab_deleted=1"
+    again = _post_form(
+        web_client, "/labs/saved/delete", [("csrf_token", token), ("name", "Core"), ("back", "")]
+    )
+    assert again.headers["location"] == "/labs?lab_deleted=0"

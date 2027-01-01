@@ -9,12 +9,13 @@ service.py's repository modules.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from uuid import UUID
 
+import psycopg.errors
 from portfolio.accounts import repository as accounts_repository
 from portfolio.accounts.repository import Account
 from portfolio.broker_import.base import BrokerParser, CashflowParser
@@ -28,6 +29,7 @@ from portfolio.errors import (
     AccountNotFound,
     BrokerParserNotFound,
     BrokerPluginError,
+    InvalidAccountLabel,
     InvalidBroker,
     InvalidTickerMapping,
     InvalidTransaction,
@@ -46,6 +48,7 @@ from portfolio.transactions import repository as transactions_repository
 from portfolio.transactions.base import (
     FX_RATE_SOURCE_MANUAL,
     CanonicalTransaction,
+    TransactionQuery,
     to_eur,
     validate,
 )
@@ -154,6 +157,21 @@ def _resolve_import_context(
 
 
 _MAX_BROKER_LENGTH = 50  # must match accounts.broker's VARCHAR(50) in db/schema.sql
+_MAX_ACCOUNT_LABEL_LENGTH = 100  # must match accounts.account_label's VARCHAR(100)
+
+
+def _normalise_account_label(account_label: str) -> str:
+    """The label an add or a rename stores: stripped of surrounding whitespace, so a stray space
+    can't make two labels that read the same differ. Raises InvalidAccountLabel if that leaves
+    it blank, or longer than the column can hold (which would otherwise fail in the database)."""
+    account_label = account_label.strip()
+    if not account_label:
+        raise InvalidAccountLabel("account label must not be blank")
+    if len(account_label) > _MAX_ACCOUNT_LABEL_LENGTH:
+        raise InvalidAccountLabel(
+            f"account label must be at most {_MAX_ACCOUNT_LABEL_LENGTH} characters"
+        )
+    return account_label
 
 
 def add_account(conn, *, user_id: UUID, broker: str, account_label: str) -> int:
@@ -162,7 +180,8 @@ def add_account(conn, *, user_id: UUID, broker: str, account_label: str) -> int:
     label, not checked against BROKER_PARSERS -- account creation (and therefore manual
     transaction entry) must work with zero broker-parser plugins installed; only
     import_transactions needs a registered parser, and checks for one itself. Raises
-    InvalidBroker for a blank/whitespace-only broker or one longer than the column can hold, or
+    InvalidBroker for a blank/whitespace-only broker or one longer than the column can hold,
+    InvalidAccountLabel for the same faults in the label (see _normalise_account_label), or
     AccountLabelConflict if the label is already taken by this user under a *different* broker --
     silently swallowing that disagreement would be exactly the silent-success the logging rule
     forbids. Stored with surrounding whitespace stripped, so incidental whitespace (a stray
@@ -174,6 +193,7 @@ def add_account(conn, *, user_id: UUID, broker: str, account_label: str) -> int:
         raise InvalidBroker("broker must not be blank")
     if len(broker) > _MAX_BROKER_LENGTH:
         raise InvalidBroker(f"broker must be at most {_MAX_BROKER_LENGTH} characters: {broker!r}")
+    account_label = _normalise_account_label(account_label)
 
     with transaction(conn):
         account_id = accounts_repository.insert_account(
@@ -201,6 +221,38 @@ def add_account(conn, *, user_id: UUID, broker: str, account_label: str) -> int:
         return 0
 
 
+def rename_account(conn, *, user_id: UUID, account_label: str, new_account_label: str) -> int:
+    """Give this user's account a new label. Returns 1 if renamed, 0 if the new label is the one
+    it already has -- reported upstream as nothing_to_do. Transactions and snapshots reference
+    the account by id, so they follow the rename with nothing rebuilt.
+
+    Raises InvalidAccountLabel for a label add_account would refuse, AccountNotFound if
+    account_label doesn't resolve for this user, and AccountLabelConflict if another of this
+    user's accounts has the new label, whatever its broker: unlike an add, a rename onto a taken
+    label can't be a no-op. A label taken by a concurrent request between the check and the
+    UPDATE is refused by the unique index and reported the same way; an account deleted
+    concurrently is AccountNotFound."""
+    new_account_label = _normalise_account_label(new_account_label)
+    account = _resolve_account(conn, user_id=user_id, account_label=account_label)
+    if new_account_label == account.account_label:
+        return 0
+    conflict = AccountLabelConflict(
+        f"another account of this user already has the label {new_account_label!r}"
+    )
+    if accounts_repository.get_by_label(conn, user_id=user_id, account_label=new_account_label):
+        raise conflict
+    try:
+        with transaction(conn):
+            renamed = accounts_repository.rename_account(
+                conn, user_id=user_id, account_id=account.id, new_label=new_account_label
+            )
+            if not renamed:
+                raise AccountNotFound(f"no account {account_label!r} for this user")
+    except psycopg.errors.UniqueViolation:
+        raise conflict from None
+    return 1
+
+
 def list_user_ids(conn) -> list[UUID]:
     """Every user with an account -- for the scheduled returns refresh across users."""
     return accounts_repository.list_user_ids(conn)
@@ -216,12 +268,14 @@ def list_accounts(conn, *, user_id: UUID) -> list[Account]:
     return accounts_repository.list_by_user(conn, user_id)
 
 
-def list_transactions(conn, *, user_id: UUID, account_label: str) -> list[CanonicalTransaction]:
-    """One account's transaction log, oldest first. Raises AccountNotFound if account_label
-    doesn't resolve for this user -- the isolation chokepoint every account-scoped read goes
-    through."""
+def list_transactions(
+    conn, *, user_id: UUID, account_label: str, query: TransactionQuery = TransactionQuery()
+) -> list[CanonicalTransaction]:
+    """One account's transaction log, filtered, ordered and paged as `query` says -- by default
+    the whole log, oldest first. Raises AccountNotFound if account_label doesn't resolve for this
+    user -- the isolation chokepoint every account-scoped read goes through."""
     account = _resolve_account(conn, user_id=user_id, account_label=account_label)
-    return transactions_repository.list_by_account(conn, account.id)
+    return transactions_repository.list_page(conn, account.id, **asdict(query))
 
 
 def delete_transaction(
@@ -364,6 +418,60 @@ def _manual_amount(
     return native_amount
 
 
+def _build_manual_transaction(
+    *,
+    account_id: int,
+    broker_transaction_ref: str,
+    transaction_type: str,
+    trade_datetime: datetime,
+    native_amount: Decimal | None,
+    native_currency: str,
+    instrument_identifier: str | None,
+    instrument_identifier_kind: str | None,
+    quantity: Decimal | None,
+    price: Decimal | None,
+    fx_rate: Decimal | None,
+    fees_native: Decimal | None,
+    fx_rate_source: str = FX_RATE_SOURCE_MANUAL,
+) -> CanonicalTransaction:
+    """A typed-in transaction, its amount derived and its EUR figure computed, validated.
+    `fx_rate_source` applies only when there is a rate: a EUR row carries none."""
+    native_amount = _manual_amount(
+        transaction_type=transaction_type,
+        native_amount=native_amount,
+        quantity=quantity,
+        price=price,
+        fees_native=fees_native,
+    )
+    if native_currency == "EUR":
+        if fx_rate is not None:
+            raise InvalidTransaction("a EUR transaction must not carry an fx_rate")
+        source = None
+    else:
+        if fx_rate is None:
+            raise InvalidTransaction(f"{native_currency} transactions require --fx-rate")
+        source = fx_rate_source
+
+    txn = CanonicalTransaction(
+        account_id=account_id,
+        broker_transaction_ref=broker_transaction_ref,
+        transaction_type=transaction_type,
+        trade_datetime=trade_datetime,
+        instrument_identifier=instrument_identifier,
+        instrument_identifier_kind=instrument_identifier_kind,
+        quantity=quantity,
+        price=price,
+        native_currency=native_currency,
+        native_amount=native_amount,
+        eur_amount=to_eur(native_amount, fx_rate),
+        fx_rate=fx_rate,
+        fx_rate_source=source,
+        fees_native=fees_native,
+    )
+    validate(txn)
+    return txn
+
+
 def add_manual_transaction(
     conn,
     *,
@@ -395,13 +503,6 @@ def add_manual_transaction(
     A BUY/SELL's `native_amount` is derived when omitted -- see _trade_amount. A typed one is
     kept only if it agrees with the derived figure to within _TRADE_AMOUNT_TOLERANCE.
     """
-    native_amount = _manual_amount(
-        transaction_type=transaction_type,
-        native_amount=native_amount,
-        quantity=quantity,
-        price=price,
-        fees_native=fees_native,
-    )
     account = _resolve_account(conn, user_id=user_id, account_label=account_label)
 
     if instrument_identifier_kind == "TICKER":
@@ -409,35 +510,104 @@ def add_manual_transaction(
             raise ValueError("a TICKER instrument needs a datastore_client to check it against")
         _require_usable_ticker(datastore_client, instrument_identifier)
 
-    if native_currency == "EUR":
-        if fx_rate is not None:
-            raise InvalidTransaction("a EUR transaction must not carry an fx_rate")
-        fx_rate_source = None
-    else:
-        if fx_rate is None:
-            raise InvalidTransaction(f"{native_currency} transactions require --fx-rate")
-        fx_rate_source = FX_RATE_SOURCE_MANUAL
-
-    txn = CanonicalTransaction(
+    txn = _build_manual_transaction(
         account_id=account.id,
         broker_transaction_ref=broker_transaction_ref,
         transaction_type=transaction_type,
         trade_datetime=trade_datetime,
+        native_amount=native_amount,
+        native_currency=native_currency,
         instrument_identifier=instrument_identifier,
         instrument_identifier_kind=instrument_identifier_kind,
         quantity=quantity,
         price=price,
-        native_currency=native_currency,
-        native_amount=native_amount,
-        eur_amount=to_eur(native_amount, fx_rate),
         fx_rate=fx_rate,
-        fx_rate_source=fx_rate_source,
         fees_native=fees_native,
     )
-    validate(txn)
 
     with transaction(conn):
         return transactions_repository.insert_transactions(conn, [txn])
+
+
+def update_transaction(
+    conn,
+    *,
+    user_id: UUID,
+    account_label: str,
+    broker_transaction_ref: str,
+    transaction_type: str,
+    trade_datetime: datetime,
+    native_amount: Decimal | None,
+    native_currency: str,
+    instrument_identifier: str | None = None,
+    instrument_identifier_kind: str | None = None,
+    quantity: Decimal | None = None,
+    price: Decimal | None = None,
+    fx_rate: Decimal | None = None,
+    fees_native: Decimal | None = None,
+    datastore_client: DataStoreClient | None = None,
+) -> int:
+    """Rewrite one recorded transaction with the fields given, under the same reference, by the
+    same rules as add_manual_transaction. Returns 1 if the row changed, 0 if the edit changed
+    nothing. Raises AccountNotFound or TransactionNotFound as delete_transaction does.
+
+    Any row can be edited, imported ones included, so what the edit leaves alone keeps how it
+    was recorded: an unchanged instrument keeps its kind (an imported ISIN stays an ISIN), and an
+    unchanged rate in an unchanged currency keeps its fx_rate_source. A changed instrument takes
+    `instrument_identifier_kind` and, as a TICKER, is checked with data-store as a new one would
+    be. A changed rate is a typed-in, `manual` one.
+
+    The row is read before it's written, without a lock. An edit racing another edit of the same
+    row can decide kind and source from the row as it was before that other edit; a single
+    owner's ledger makes that rare enough to accept. A row deleted in between is reported as
+    TransactionNotFound, never claimed as saved.
+    """
+    account = _resolve_account(conn, user_id=user_id, account_label=account_label)
+    existing = transactions_repository.get_one(
+        conn, account_id=account.id, broker_transaction_ref=broker_transaction_ref
+    )
+    if existing is None:
+        raise TransactionNotFound(
+            f"no transaction {broker_transaction_ref!r} in account {account_label!r}"
+        )
+
+    if instrument_identifier == existing.instrument_identifier:
+        instrument_identifier_kind = existing.instrument_identifier_kind
+    elif instrument_identifier_kind == "TICKER":
+        if datastore_client is None:
+            raise ValueError("a TICKER instrument needs a datastore_client to check it against")
+        _require_usable_ticker(datastore_client, instrument_identifier)
+
+    same_rate = native_currency == existing.native_currency and fx_rate == existing.fx_rate
+    txn = _build_manual_transaction(
+        account_id=account.id,
+        broker_transaction_ref=broker_transaction_ref,
+        transaction_type=transaction_type,
+        trade_datetime=trade_datetime,
+        native_amount=native_amount,
+        native_currency=native_currency,
+        instrument_identifier=instrument_identifier,
+        instrument_identifier_kind=instrument_identifier_kind,
+        quantity=quantity,
+        price=price,
+        fx_rate=fx_rate,
+        fees_native=fees_native,
+        fx_rate_source=(
+            existing.fx_rate_source
+            if same_rate and existing.fx_rate_source
+            else FX_RATE_SOURCE_MANUAL
+        ),
+    )
+    if txn == existing:
+        return 0
+
+    with transaction(conn):
+        updated = transactions_repository.update_one(conn, txn)
+    if not updated:
+        raise TransactionNotFound(
+            f"no transaction {broker_transaction_ref!r} in account {account_label!r}"
+        )
+    return updated
 
 
 # data-store's onboarding statuses for a ticker it has accepted but not finished loading. A
@@ -498,15 +668,15 @@ def import_transactions(conn, *, user_id: UUID, account_label: str, file_path: P
 
 def list_unmapped_instruments(
     conn, *, user_id: UUID, mappings: TickerMappings
-) -> list[tuple[str, str, str]]:
-    """Every (kind, identifier, broker) this user's transactions reference that `mappings` can't
-    resolve to a canonical_ticker -- see docs/flows.md's "unmapped instrument blocks its
-    own rebuild, loudly" rule. Read-only; diffed through TickerMappings.resolve, the same check a
-    rebuild applies."""
+) -> list[tuple[str, str, str, str]]:
+    """Every (kind, identifier, broker, account_label) this user's transactions reference
+    that `mappings` can't resolve to a canonical_ticker -- see docs/flows.md's "unmapped
+    instrument blocks its own rebuild, loudly" rule. Read-only; uses TickerMappings.resolve,
+    the same check a rebuild applies."""
     instruments = transactions_repository.list_distinct_instruments(conn, user_id)
     return [
-        (kind, identifier, broker)
-        for kind, identifier, broker in instruments
+        (kind, identifier, broker, account_label)
+        for kind, identifier, broker, account_label in instruments
         if mappings.resolve(kind, identifier, broker=broker) is None
     ]
 

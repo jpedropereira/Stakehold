@@ -1,4 +1,5 @@
 from datetime import date
+from math import isfinite
 
 import pandas as pd
 from data_store.holdings.column_mapping import COLUMN_MAPPING
@@ -16,7 +17,12 @@ def normalize_holdings(df: pd.DataFrame) -> pd.DataFrame:
     for db_col, spec in COLUMN_MAPPING.items():
         if spec["dtype"] == "float":
             df[db_col] = df[db_col].astype(str).str.replace(",", "", regex=False)
-            df[db_col] = pd.to_numeric(df[db_col], errors="coerce")
+            raw = df[db_col]
+            df[db_col] = pd.to_numeric(raw, errors="coerce")
+            if db_col == "weight_percent":
+                invalid = raw.notna() & ~raw.str.strip().isin(["", "-"]) & df[db_col].isna()
+                if invalid.any():
+                    raise ValueError("Holdings CSV contains invalid weights")
         else:
             # Safe only because pandas >= 3.0 (pinned in pyproject.toml) makes astype(str)
             # yield the NA-preserving `str` dtype: an empty CSV field stays NA rather than
@@ -27,12 +33,31 @@ def normalize_holdings(df: pd.DataFrame) -> pd.DataFrame:
             # priced. See test_normalize_holdings_keeps_missing_string_values_missing.
             df[db_col] = df[db_col].astype(str)
 
+    validate_snapshot(df)
     return df
 
 
-def save_holdings(conn, fund_key: str, as_of_date: date, df: pd.DataFrame) -> int:
-    """Delete-then-insert holdings for (fund_key, as_of_date) — a full snapshot replacement."""
-    columns = ["fund_key", "as_of_date"] + list(COLUMN_MAPPING.keys())
+def validate_snapshot(df: pd.DataFrame) -> None:
+    """Raise ValueError for a snapshot that must not replace the stored one: a stored column
+    missing, or weights that aren't finite with a positive total. Every provider's snapshot is
+    checked here before save_holdings' delete-then-insert, so a broken export never costs the
+    fund its last good snapshot. Lines with no weight are allowed beside weighted ones."""
+    missing = [col for col in COLUMN_MAPPING if col not in df.columns]
+    if missing:
+        raise ValueError(f"Holdings snapshot missing column(s): {missing}")
+    weights = pd.to_numeric(df["weight_percent"], errors="coerce").dropna()
+    total = weights.sum()
+    if weights.empty or not weights.map(isfinite).all() or not isfinite(total) or total <= 0:
+        raise ValueError("Holdings snapshot must have finite weights with a positive total weight")
+
+
+def save_holdings(
+    conn, fund_key: str, as_of_date: date, df: pd.DataFrame, report_date: date | None = None
+) -> int:
+    """Delete-then-insert holdings for (fund_key, as_of_date) — a full snapshot replacement.
+    `report_date` is the provider's own as-of date for the snapshot, stored on every row; None
+    when the provider gave none."""
+    columns = ["fund_key", "as_of_date"] + list(COLUMN_MAPPING.keys()) + ["report_date"]
     with conn.cursor() as cur:
         cur.execute(
             "DELETE FROM etf_holdings WHERE fund_key = %s AND as_of_date = %s",
@@ -41,7 +66,7 @@ def save_holdings(conn, fund_key: str, as_of_date: date, df: pd.DataFrame) -> in
         with cur.copy(f"COPY etf_holdings ({', '.join(columns)}) FROM STDIN") as copy:
             for _, row in df.iterrows():
                 values = [None if pd.isna(row[c]) else row[c] for c in COLUMN_MAPPING.keys()]
-                copy.write_row([fund_key, as_of_date] + values)
+                copy.write_row([fund_key, as_of_date] + values + [report_date])
     conn.commit()
     return len(df)
 
@@ -65,6 +90,52 @@ def get_latest_tickers(conn, fund_key: str) -> list[tuple[str, str | None]]:
             (fund_key, fund_key),
         )
         return [(row[0], row[1]) for row in cur.fetchall()]
+
+
+def get_latest_snapshot(conn, fund_key: str) -> tuple[date, list[tuple]] | None:
+    """(as_of_date, rows) for fund_key's most recent snapshot, or None when it has none.
+
+    Every line, unlike get_latest_tickers: cash, FX and futures lines too, so the weights sum to
+    the whole fund. Each row is (holding_ticker, holding_name, sector, asset_class, location,
+    exchange, currency, weight_percent), raw as stored, heaviest first. The tiebreaks after the
+    weight only make the order deterministic."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT as_of_date, holding_ticker, holding_name, sector, asset_class, location,
+                   exchange, currency, weight_percent
+            FROM etf_holdings
+            WHERE fund_key = %s
+              AND as_of_date = (
+                  SELECT MAX(as_of_date) FROM etf_holdings WHERE fund_key = %s
+              )
+            ORDER BY weight_percent DESC NULLS LAST, holding_ticker NULLS LAST, holding_name, id
+            """,
+            (fund_key, fund_key),
+        )
+        rows = cur.fetchall()
+    if not rows:
+        return None
+    return rows[0][0], [tuple(row[1:]) for row in rows]
+
+
+def get_latest_report_dates(conn) -> dict[str, date | None]:
+    """Each stored fund's newest snapshot's report date: None when that snapshot has none (its
+    provider gave none, or it predates the column). A fund with no snapshot is absent."""
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT DISTINCT ON (fund_key) fund_key, report_date
+            FROM etf_holdings
+            ORDER BY fund_key, as_of_date DESC
+            """)
+        return {fund_key: report_date for fund_key, report_date in cur.fetchall()}
+
+
+def get_latest_as_of_dates(conn) -> dict[str, date]:
+    """Each stored fund's most recent snapshot date. A fund with no snapshot is absent."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT fund_key, MAX(as_of_date) FROM etf_holdings GROUP BY fund_key")
+        return {fund_key: as_of_date for fund_key, as_of_date in cur.fetchall()}
 
 
 def get_listing_currencies(conn) -> list[tuple[str, str | None, str]]:

@@ -6,7 +6,7 @@
    so. Every amount is in euros unless it says otherwise. #}
 <section class="card glossary">
   <h1>Glossary</h1>
-  <p class="entry-subtitle">What each figure on your holdings and in Labs means. Amounts are in
+  <p class="entry-subtitle">What each figure on your holdings, in Labs and on Risk means, in
     euros unless a figure says otherwise.</p>
   <dl class="glossary-terms">
     <dt id="units">Units</dt>
@@ -55,14 +55,231 @@
 
     <dt id="buy-and-hold">Buy and hold</dt>
     <dd>The mix is bought at its weights on the period's first day and never rebalanced, so an
-      asset that rises comes to weigh more. Each period starts again from the same weights on
-      its own first day.</dd>
+      asset that rises comes to weigh more: the weights drift. Each period starts again from the
+      same weights on its own first day. The risk figures are labelled “buy &amp; hold
+      (drifting)” for this reason: they measure the mix as it drifted, not one kept at its
+      starting weights.</dd>
+
+    <dt id="rebalancing">Rebalancing</dt>
+    <dd>Selling some of what rose and buying some of what fell, so the mix is back at its
+      weights. Labs can rebalance a backtest monthly, quarterly or yearly instead of buying and
+      holding: at the close of the last trading day of each month, quarter (March, June,
+      September, December) or year, the mix's value is split again by its weights. Dividends
+      are already reinvested in the asset that paid them, so a rebalance spreads them with the
+      rest. Trading costs and taxes aren't counted. The risk figures are labelled with the
+      choice, for example “rebalanced monthly”.</dd>
 
     <dt id="max-period">Max</dt>
     <dd>Each asset's whole history. For the mix, it starts on the first day the oldest asset
       has a price, and each other asset joins on its own first day, when the mix is split again
       by the weights you set. A shorter period an asset doesn't cover shows “Not enough
       history” for that asset, and the mix leaves it out of that period.</dd>
+
+    <dt id="risk-windows">Risk windows</dt>
+    <dd>Labs measures risk over the last 1, 3, 5 and 10 years, and over Max, all ending on the
+      latest day every asset has a price. Every row, the mix's and each asset's, uses the same
+      window, so the figures can be compared. That window can start no earlier than the
+      youngest asset's first price, and the page names that asset. A window longer than that
+      history shows “Not enough history”. Weekly figures use whole weeks, Friday to Friday,
+      inside the window.</dd>
+
+    <dt id="returns-used">Returns used</dt>
+    <dd>How many daily and weekly returns a window's figures rest on. Fewer returns make a
+      figure less certain. Below a minimum (52 weeks for volatility, Sharpe and Sortino; a year
+      for CAGR, drawdown and Calmar) a figure isn't shown, and its cell says why.</dd>
+
+    <dt id="cagr">CAGR</dt>
+    <dd>The window's historical return as a yearly rate: the return per year that, compounded,
+      gives the window's whole return. In euros, dividends included. Measured on daily returns. It isn't
+      annualised for windows under a year.</dd>
+
+    <dt id="volatility">Volatility</dt>
+    <dd>How much the historical weekly returns varied, scaled to a year: their standard
+      deviation × √52. A higher figure means a bumpier ride. It counts rises and falls
+      alike.</dd>
+
+    <dt id="max-drawdown">Max drawdown</dt>
+    <dd>The largest historical fall from a high to a later low within the window, as a
+      percentage of the high. Measured on daily values. It depends on where the window starts:
+      one that starts mid-fall understates it.</dd>
+
+    <dt id="drawdown">Drawdown</dt>
+    <dd>On each day, how far the mix was below its highest value so far in the period. 0% is a
+      new high. The chart shows the historical path the max drawdown is the deepest point
+      of.</dd>
+
+    <dt id="sharpe">Sharpe ratio</dt>
+    <dd>The historical return above the risk-free rate per unit of volatility, from weekly
+      returns, per year. The risk-free rate is the euro overnight rate: €STR, and before October
+      2019 EONIA, adjusted to match. The ± is one standard error: the true
+      figure lies inside it only about two times in three, and it is a lower bound, since real
+      returns have fatter tails than the estimate assumes. Over three years it is about ± 0.6,
+      so two Sharpe ratios that close can't be told apart.</dd>
+
+    <dt id="sortino">Sortino ratio</dt>
+    <dd>As the Sharpe ratio, but dividing by the downside deviation: only the weeks the
+      historical return fell short of the risk-free rate count as risk.</dd>
+
+    <dt id="calmar">Calmar ratio</dt>
+    <dd>Historical CAGR ÷ the size of the max drawdown, over the same window: how much a year
+      the mix or portfolio made for each unit of its worst fall. Under three years it is marked “under 3
+      years”, since one bad stretch dominates a short window.</dd>
+
+    {# Risk (RK-12), for /risk. Like the entries above, each is historical: it describes what
+       happened over the window, not what will happen next (spec R15). #}
+    <dt id="ex-post">Ex-post</dt>
+    <dd>Measured on what you actually held: the daily time-weighted return of your invested
+      holdings, in euros with dividends included. Buying and selling change the next day's
+      weights, not the return. Cash isn't tracked yet, so it plays no part. These are historical
+      figures for each window, which ends on the latest day every holding has a price.</dd>
+
+    <dt id="cumulative-return">Cumulative return</dt>
+    <dd>How much the portfolio grew or shrank over the whole window, compounding each day's
+      return.</dd>
+
+    <dt id="downside-deviation">Downside deviation</dt>
+    <dd>Like volatility, but counting only the weeks that did worse than the risk-free rate
+      (the euro overnight rate, €STR). It measures the bumps that hurt.</dd>
+
+    <dt id="var">1-day VaR</dt>
+    <dd>Value at risk: a one-day loss the portfolio's daily returns exceeded on only 5% of days
+      (95%) or 1% of days (99%) in the window. It is a historical threshold, not a limit: worse
+      days happened.</dd>
+
+    <dt id="cvar">1-day CVaR</dt>
+    <dd>Conditional value at risk: the average loss on the days beyond the VaR, the worst 5% or
+      1% of days. It says how bad those days were, where VaR only says where they begin.</dd>
+
+    {# Against a benchmark (RK-14), on /labs and /risk. Historical, like the rest (R15). #}
+    <dt id="benchmark">Benchmark</dt>
+    <dd>The index fund the figures under “Against” compare with: VWCE.DE, a world index fund in
+      euros, unless you pick another. The same one is used for every window. A window that
+      starts before its history is greyed, never measured against a different index, since two
+      indices answer different questions: pick one with a longer history, such as IWDA.AS, to
+      compare over ten years.</dd>
+
+    <dt id="beta">Beta</dt>
+    <dd>How much the historical weekly return moved for each 1% move in the benchmark's. 1 moved
+      with it, above 1 moved more, below 1 moved less. Measured on weekly returns in euros, so
+      it needs two years of overlap with the benchmark.</dd>
+
+    <dt id="correlation">Correlation</dt>
+    <dd>How closely the historical weekly returns rose and fell together with the benchmark's,
+      from −1 (always opposite) to 1 (always together). It says nothing about how far each
+      moved; beta does.</dd>
+
+    <dt id="tracking-error">Tracking error</dt>
+    <dd>How far the historical weekly returns strayed from the benchmark's, scaled to a year:
+      the standard deviation of the weekly differences × √52. Near 0 means it moved like the
+      benchmark.</dd>
+
+    <dt id="information-ratio">Information ratio</dt>
+    <dd>The historical return above the benchmark's, per year, divided by the tracking error,
+      from weekly returns: how much was gained or lost relative to the benchmark for each unit
+      of straying from it.</dd>
+
+    {# Ex-ante (RK-18), for /risk's second section. Historical too (R15): today's mix, measured
+       on how its holdings moved in the past. #}
+    <dt id="ex-ante">Ex-ante</dt>
+    <dd>Measured on today's mix as if you had held it, at today's weights, through the whole
+      window, rebalanced back to those weights every week. It answers "how has this mix behaved?"
+      where ex-post answers "how did what I held behave?", so the two differ. It is still
+      historical: how these holdings moved in the past, not how they will move. The window
+      starts where every holding has prices, so a young holding shortens it; you can exclude
+      that holding to measure the rest over longer.</dd>
+
+    {# The what-if and its ranking (UX-9), for /risk/what-if: the detail its intros leave here. #}
+    <dt id="what-if">What if</dt>
+    <dd>Today's mix with one ticker added at the weight you choose, against the mix as it is.
+      The weight comes from the rest either pro-rata, every holding scaled down to make room,
+      or by replacing one holding, which can give up at most its own weight. Both mixes are
+      held at constant weights over the ex-ante window, so the figures are historical: how the
+      mix would have behaved with the ticker in it, not how it will. Nothing is saved.</dd>
+
+    <dt id="candidate-ranking">Candidate ranking</dt>
+    <dd>Every ticker you track but don't hold, each added to today's mix at the same weight and
+      funded pro-rata, as a what-if, and ranked by the historical change in the mix's
+      volatility or diversification ratio. Those risk changes are the reliable ones. The change
+      in the Sharpe ratio is shown with its standard error but never ordered by: across many
+      candidates, the best of many noisy Sharpe changes is mostly luck. A ticker with too
+      little history isn't ranked; past the page's cap, only the first alphabetically are
+      scored.</dd>
+
+    <dt id="diversification-ratio">Diversification ratio</dt>
+    <dd>The holdings' volatilities, weighted, divided by the mix's volatility. 1 means the
+      holdings moved in lockstep, so mixing them smoothed nothing; higher means their ups and
+      downs partly cancelled out. Needs two years of weekly returns.</dd>
+
+    <dt id="effective-n">Effective number of holdings</dt>
+    <dd>How many equal-sized holdings the weights amount to: 1 ÷ the sum of the squared weights.
+      Ten holdings at 10% each give 10; one at 91% and nine at 1% give about 1.2. It looks at
+      the money only, not at how the holdings move.</dd>
+
+    <dt id="share-of-risk">Share of risk</dt>
+    <dd>How much of the mix's historical volatility each holding accounts for, given its weight,
+      its own volatility and how it moved with the rest. The shares add up to 100%. A holding
+      with a larger share of risk than of the money moved a lot, or moved with everything else;
+      a negative share means it lowered the mix's volatility, as a hedge does. The contribution
+      is the same share in volatility points: they add up to the mix's volatility. Correlation
+      with the mix says how closely each holding moved with the whole.</dd>
+
+    <dt id="fx-decomposition">FX decomposition</dt>
+    <dd>For a holding priced in another currency, such as a US stock in dollars, how much of its
+      risk to a euro investor came from the currency. It shows the volatility of the holding's
+      weekly returns in its own currency, the volatility of that currency against the euro, the
+      correlation between the two, and the volatility in euros, which combines all three. A
+      negative correlation means the currency tended to rise when the holding fell, so it
+      partly offset the holding's moves. It uses the same weeks as the share of risk, and the
+      correlation needs two years of them.</dd>
+
+    <dt id="correlation-matrix">Correlation matrix</dt>
+    <dd>How closely each pair of holdings' weekly euro returns rose and fell together, from −1
+      (always opposite) to 1 (always together), with the benchmark added for comparison. Each
+      pair is measured over the weeks both have prices, so a young holding's squares cover
+      less time than the others. In euros, two dollar assets share the dollar's moves, which
+      raises their correlation: that is real risk for a euro investor.</dd>
+
+    <dt id="rolling-window">Rolling window</dt>
+    <dd>The same figure measured again and again over a window that moves through history:
+      here, the 1-year window ending at each month end, measured on weekly returns, from the
+      first full year of history. It
+      shows how volatile, or how well rewarded, the holdings were at different times, where a
+      single window gives one average. Each point is historical, not a forecast. A window with
+      too few weekly returns has no point, and the line breaks there.</dd>
+
+    <dt id="rolling-correlation">Rolling correlation</dt>
+    <dd>The correlation of two holdings, or of one holding and the whole mix, measured over the
+      52 weeks ending each Friday. Measured over a single year it is noisy, about ±0.14 either
+      way, so a single week's move means little. The pattern is the point: correlations tend to
+      rise in sell-offs, just when diversification is wanted most.</dd>
+
+    <dt id="regime">Market regime</dt>
+    <dd>A dated period in market history, such as a recession, a bear market, a central bank's
+      rate cycle or a shock. For each regime your history overlaps, the risk page shows the
+      historical return and max drawdown from the regime's start to its end, yours and the
+      benchmark's side by side. A regime that began before your history, or hasn't ended, is
+      measured on the part inside it. A short regime's drawdown is one path through it, not a
+      typical fall.</dd>
+
+    <dt id="look-through">Look-through</dt>
+    <dd>Your exposure counted through each fund to what it holds: 70% in a world fund that is
+      70% American companies is 49% of your mix in American companies. It uses each fund's
+      latest published holdings, as of the date shown, so it is a snapshot, not a history. A
+      fund with no holdings data can't be looked through; it is shown as "unmapped" rather
+      than guessed. A company held directly and through a fund is one name.</dd>
+
+    <dt id="listing-currency">Listing currency of holdings</dt>
+    <dd>The currency each company's shares trade in, counted through the funds. A world fund
+      bought in euros is mostly dollar shares, so most of its currency exposure is the dollar,
+      not the euro. It is a proxy: a company listed in dollars may earn its revenue anywhere.
+      The trading currency beside it is what you pay in for what you hold.</dd>
+
+    <dt id="herfindahl">Effective number (Herfindahl)</dt>
+    <dd>How many equal-sized exposures a table amounts to: 1 ÷ the Herfindahl index, the sum of
+      the squared shares. Ten countries at 10% each give 10; one at 70% and the rest small give
+      about 2. It counts only the known share: an unmapped fund or an unknown sector isn't
+      counted as one large exposure, so the known share is shown beside it. Unlike the
+      effective number of holdings, it looks through the funds.</dd>
   </dl>
 </section>
 {% endblock %}

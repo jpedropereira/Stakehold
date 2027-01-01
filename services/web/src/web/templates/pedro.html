@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Pedro · Stakehold{% endblock %}
+{% block content %}
+{#- The panel's body as a page: the no-JS path and a deep link (chat-ui.md, "The /pedro page"). #}
+<section class="card pedro-page">
+  <p class="pedro-back"><a href="{{ from_path }}">Back to {{ from_label }}</a></p>
+  {% include "partials/_pedro_body.html" %}
+</section>
+{% endblock %}

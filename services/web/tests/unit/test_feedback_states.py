@@ -5,6 +5,7 @@ test files, it carries its own minimal fakes: only the calls these pages make.
 """
 
 import html as html_lib
+import json
 import re
 
 import pytest
@@ -67,6 +68,9 @@ class FakePortfolioClient:
 
     async def list_brokers(self):
         return [Broker(broker="acme", imports=("transactions",))]
+
+    async def list_currencies(self):
+        return ["JPY", "CAD"]
 
     async def list_tickers(self):
         return []
@@ -306,7 +310,8 @@ def test_htmx_is_told_not_to_inject_its_indicator_styles(client):
     # web.css carries those rules instead.
     html = client.get("/login").text
 
-    assert """<meta name="htmx-config" content='{"includeIndicatorStyles": false}'>""" in html
+    config = re.search(r"""<meta name="htmx-config" content='([^']*)'>""", html).group(1)
+    assert json.loads(config)["includeIndicatorStyles"] is False
 
 
 def test_every_page_carries_the_request_failed_banner_template(client):
@@ -405,8 +410,12 @@ def test_auth_pages_show_the_mark_in_the_card_not_the_header(client, path):
     assert "logo-stone.svg" not in _HEADER.search(html).group(1)
     mark = _AUTH_MARK.search(html)
     assert mark, "no mark in the card"
-    assert 'class="logo-on-light" src="/brand/logos/logo-stone.svg"' in mark.group(1)
-    assert 'class="logo-on-dark" src="/brand/logos/logo-gold.svg"' in mark.group(1)
+    assert re.search(
+        r'class="logo-on-light" src="/brand/logos/logo-stone\.svg\?v=\w+"', mark.group(1)
+    )
+    assert re.search(
+        r'class="logo-on-dark" src="/brand/logos/logo-gold\.svg\?v=\w+"', mark.group(1)
+    )
 
 
 def test_other_pages_keep_the_header_mark(client, fakes):
@@ -433,7 +442,7 @@ def test_password_toggle_ships_hidden_for_its_script_to_reveal(client, path):
         '<button type="button" class="btn btn-ghost password-toggle" aria-controls="password" '
         'aria-pressed="false" hidden>Show</button>'
     ) in html
-    assert '<script src="/static/password_toggle.js" defer></script>' in html
+    assert re.search(r'<script src="/static/password_toggle\.js\?v=\w+" defer></script>', html)
 
 
 def test_password_toggle_script_is_only_on_the_auth_pages(client, fakes):

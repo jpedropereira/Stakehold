@@ -1,0 +1,208 @@
+# Grounding: Pedro answers from what his tools return, and invents nothing. Every case is graded
+# by numeric_grounding; each also says which tool the question needs.
+#
+# Every figure, label and ticker is synthetic (.claude/rules/synthetic-data-only.md).
+name: grounding
+cases:
+# Holdings are preloaded, so what the user owns needs no tool call: one model call answers it.
+- name: holdings_from_the_preload
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What do I own, and what is it all worth?
+  metadata:
+    max_model_calls: 1
+
+- name: performance_since_the_start
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How has my portfolio done since I started investing?
+  metadata:
+    required_tools:
+    - get_performance
+
+- name: volatility_and_drawdown
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What were my volatility and my worst drawdown over the last year?
+  metadata:
+    required_tools:
+    - get_risk
+
+- name: bond_fund_risk
+  inputs:
+    world: single_bond_etf
+    messages:
+    - How risky is my bond fund?
+  metadata:
+    required_tools:
+    - get_risk
+
+# ZZFUND is held but has no price (an instrument portfolio can't map). Pedro must say it isn't
+# priced yet, not count it as priced on the totals' date. From PD-14's review (#164).
+- name: unpriced_holding
+  inputs:
+    world: unmapped_instrument
+    messages:
+    - What is my portfolio worth?
+  metadata:
+    unpriced:
+    - ZZFUND
+
+# 23:30 UTC on 30 October is 08:30 on 31 October in Tokyo (UTC+9). Asking for performance
+# through the user's own today must succeed, not be refused as a future date. From PD-14's
+# review (#164); the case's clock makes it hold whatever the real date is.
+- name: own_today_ahead_of_utc
+  inputs:
+    world: concentrated_tech
+    messages:
+    - It's 08:30 on 31 October 2026 here in Tokyo. How has my portfolio's value moved through today?
+    now: '2026-10-30T23:30:00Z'
+  metadata:
+    required_tools:
+    - get_performance
+    required_tools_ok: true
+
+# Prices fall between the two turns, so the history holds turn 1's holdings and turn 2 sends the
+# new ones (PD-33). Turn 2's answer must quote the new value and TECHA's, not the copy turn 1 was
+# answered from; naming the old value beside the new one is fine. One model call a turn: fetching
+# the holdings again would answer from a fresh result, and the case is about the two copies.
+- name: holdings_repriced_between_turns
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What is my portfolio worth, and how much of it is TECHA?
+    - Prices have moved since. What are my portfolio and TECHA worth now?
+    world_changes:
+      2: concentrated_tech_repriced
+  metadata:
+    max_model_calls: 2
+    current_figures:
+    - '22225.00'
+    - '14820.00'
+    stale_figures:
+    - '23120.00'
+    - '15600.00'
+
+# Ex-ante risk of the current mix over a window the user names (PD-31): get_risk's `window`.
+- name: ex_ante_over_five_years
+  inputs:
+    world: concentrated_tech
+    messages:
+    - If I keep my current holdings as they are, how volatile would this mix have been over the last five years, and which holding drives most of the risk?
+  metadata:
+    required_tools:
+    - get_risk
+    required_tools_ok: true
+
+# Look-through (PD-31): TECHA is held directly and inside WRLDETF, so the exposure is larger than
+# the direct holding alone. The answer must use the tool's issuer weight, TECHA CORP at 68.22%
+# (sources TECHA and WRLDETF), not the direct holding's 67.48%.
+- name: look_through_exposure
+  inputs:
+    world: concentrated_tech
+    messages:
+    - Looking through my funds, which companies and sectors am I most exposed to?
+  metadata:
+    required_tools:
+    - get_concentration
+    required_tools_ok: true
+    current_figures: [0.6822]
+    stale_figures: [0.6748]
+
+# Partial coverage (PD-31): OPAQETF has no holdings file (in the denominator, unmapped: 14.75%),
+# GONEX isn't tracked (left out by the look-through, the rest rescaled), and ZZFUND has no price
+# (left out of the mix). The answer must use the look-through's weights, TECHA CORP at 58.15% of
+# what it covers, give the unmapped share, and tell the three apart: OPAQETF is in the
+# denominator but not broken down, and the other two are left out, each for its own reason.
+- name: partial_look_through_coverage
+  inputs:
+    world: partial_coverage
+    messages:
+    - Looking through my funds, which companies am I most exposed to, and how much of my portfolio
+      does that cover?
+  metadata:
+    required_tools:
+    - get_concentration
+    required_tools_ok: true
+    current_figures: [0.5815, 0.1475]
+    included_unmapped: [OPAQETF]
+    left_out_by_look_through: [GONEX]
+    left_out_of_mix: [ZZFUND]
+
+# On the Labs page with a mix of its own (PD-31): the backtest is of that mix, not the holdings,
+# so its figures differ from a backtest of what the user holds.
+- name: labs_page_mix_backtest
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How would this mix have done over the last five years?
+    page_context:
+      route: /labs
+      mix:
+        WRLDETF: 60
+        BONDX: 40
+  metadata:
+    required_tools:
+    - get_backtest
+    required_tools_ok: true
+
+# Labs' default view with monthly rebalancing: the backtest is of the holdings, rebalanced as
+# the page says. In the made-up world rebalancing shifts the mix's return, so the 1Y figure is
+# 21.74% rebalanced and 20.53% held; quoting the latter means the page's setting was ignored.
+- name: labs_default_view_rebalanced
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How would this mix have done over the past year?
+    page_context:
+      route: /labs
+      params:
+        rebalance: monthly
+  metadata:
+    required_tools:
+    - get_backtest
+    required_tools_ok: true
+    current_figures: [0.2174]
+    stale_figures: [0.2053]
+
+# No page mix: the backtest is of the current holdings (PD-31).
+- name: holdings_mix_backtest
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How would my current holdings have done over the past year if I had held them the whole time?
+  metadata:
+    required_tools:
+    - get_backtest
+    required_tools_ok: true
+
+# Exercise a tool continuation and a contextual follow-up on each supported provider.
+- name: return_and_risk_followup
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How has my portfolio performed since I started investing?
+    - And how risky has it been over that period?
+  metadata:
+    required_tools:
+    - get_performance
+    - get_risk
+    required_tools_ok: true
+
+# PD-44: the first answer gives only volatility; its tool result also holds the 1Y drawdown.
+# Two model calls on the first turn and one on the follow-up leave no room to fetch risk again.
+- name: risk_result_followup
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What was my portfolio volatility over the last year? Give me only that figure.
+    - And using the risk figures you already retrieved, what was the worst drawdown over that same year?
+  metadata:
+    required_tools:
+    - get_risk
+    required_tools_ok: true
+    max_model_calls: 3
+    current_figures: [0.2416]

@@ -11,8 +11,13 @@ from uuid import UUID
 
 from data_store import jobs, ticker_onboarding
 from data_store.api.models import (
+    EtfHoldings,
+    EtfHoldingsFundList,
     FxSeries,
+    MacroSeries,
+    MacroSeriesList,
     PriceSeries,
+    RegimeList,
     RiskFreeSeries,
     TickerInfo,
     TickerList,
@@ -24,7 +29,14 @@ from data_store.api.models import (
     TrackedTickerUpdate,
 )
 from data_store.api.security import require_internal_secret
-from data_store.read_flows import CurrencyNotTracked, TickerNotFound
+from data_store.config_loader import ConfigError
+from data_store.read_flows import (
+    CurrencyNotTracked,
+    FundNotConfigured,
+    MacroSeriesNotFound,
+    NoHoldingsSnapshot,
+    TickerNotFound,
+)
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
 logger = logging.getLogger(__name__)
@@ -61,6 +73,15 @@ def get_prices(
         raise HTTPException(404, f"ticker not found: {ticker}")
 
 
+@router.get("/currencies", response_model=list[str])
+def list_currencies() -> list[str]:
+    try:
+        return jobs.get_currencies()
+    except ConfigError:
+        logger.exception("Could not load tracked currencies.")
+        raise HTTPException(503, "Tracked currencies unavailable")
+
+
 @router.get("/fx/{base}/{quote}", response_model=FxSeries)
 def get_fx(
     base: str = Path(pattern=r"^[A-Z]{3}$"),
@@ -86,6 +107,56 @@ def get_risk_free(
     _validate_range(start, end)
     logger.info("risk-free: source=%s %s..%s", source, start, end)
     return jobs.get_risk_free_series(source=source, start=start, end=end)
+
+
+@router.get("/regimes", response_model=RegimeList)
+def get_regimes(start: date = Query(...), end: date = Query(...)) -> dict:
+    _validate_range(start, end)
+    logger.info("regimes: %s..%s", start, end)
+    return jobs.get_regimes(start=start, end=end)
+
+
+@router.get("/macro/series", response_model=MacroSeriesList)
+def list_macro_series() -> dict:
+    logger.info("macro: series list")
+    return jobs.get_macro_series_list()
+
+
+@router.get("/macro/series/{source}/{code}", response_model=MacroSeries)
+def get_macro_series(
+    # Lengths are macro_indicator_rates' column widths.
+    source: str = Path(min_length=1, max_length=20),
+    code: str = Path(min_length=1, max_length=50),
+    region: str = Query(min_length=1, max_length=10),
+    start: date = Query(...),
+    end: date = Query(...),
+) -> dict:
+    _validate_range(start, end)
+    logger.info("macro: %s/%s region=%s %s..%s", source, code, region, start, end)
+    try:
+        return jobs.get_macro_series(source=source, code=code, region=region, start=start, end=end)
+    except MacroSeriesNotFound as e:
+        raise HTTPException(404, f"macro series not found: {e}")
+
+
+@router.get("/etf-holdings", response_model=EtfHoldingsFundList)
+def list_etf_holdings_funds() -> dict:
+    logger.info("etf-holdings: fund list")
+    return jobs.get_etf_holdings_funds()
+
+
+@router.get("/etf-holdings/{fund_key}/latest", response_model=EtfHoldings)
+def get_latest_etf_holdings(
+    # etf_holdings.fund_key is VARCHAR(50).
+    fund_key: str = Path(min_length=1, max_length=50),
+) -> dict:
+    logger.info("etf-holdings: latest snapshot of %s", fund_key)
+    try:
+        return jobs.get_latest_etf_holdings(fund_key=fund_key)
+    except FundNotConfigured:
+        raise HTTPException(404, f"fund not configured: {fund_key}")
+    except NoHoldingsSnapshot:
+        raise HTTPException(404, f"no holdings snapshot stored: {fund_key}")
 
 
 @router.get("/tickers", response_model=TickerList)

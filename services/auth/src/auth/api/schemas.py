@@ -1,4 +1,6 @@
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 # RFC 5321 maximum, matching users.email's VARCHAR(320) -- rejected here rather than at the DB
 # so an oversized email never reaches argon2 or the database.
@@ -36,3 +38,21 @@ class UserResponse(BaseModel):
     email: str
     display_name: str
     is_admin: bool
+
+
+class DelegateRequest(BaseModel):
+    """One scope per token. The body is optional: without it the token reads the portfolio."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal[
+        "portfolio:read", "consent:write", "model_preference:write", "preferences:write"
+    ] = "portfolio:read"
+
+
+class DelegatedTokenResponse(BaseModel):
+    """RFC 6749 §5.1 field names, so a standard OAuth-aware client reads it without a mapping."""
+
+    access_token: str
+    token_type: str = "Bearer"
+    expires_in: int

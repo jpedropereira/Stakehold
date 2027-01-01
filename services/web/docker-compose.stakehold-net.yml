@@ -13,6 +13,14 @@ services:
       # reachable at on stakehold-net.
       WEB_AUTH_API_URL: http://auth-api:8001
       WEB_PORTFOLIO_API_URL: http://portfolio-api:8002
+      # agent-api is never published to the host, so in the stack this is its only address. The
+      # shared secret, WEB_AGENT_INTERNAL_SECRET, still comes from .env: without it web runs with
+      # Pedro unavailable.
+      WEB_AGENT_API_URL: http://agent-api:8003
+      # data-store's API, for the macro page's reference data (MC-3). The secret,
+      # WEB_DATA_STORE_INTERNAL_SECRET, still comes from the service's env file: without it /macro
+      # says its data isn't set up.
+      WEB_DATA_STORE_API_URL: http://data-store-api:8000
 
 networks:
   stakehold-net:

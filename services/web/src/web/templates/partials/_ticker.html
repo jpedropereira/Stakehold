@@ -1,0 +1,28 @@
+{# A ticker, with its full name in a tooltip that shows on hover, focus and tap (UX-1). `names` is
+   the page's {ticker: display_name} map from ticker_names.load_names. The name is always in the
+   markup, clipped until shown, so a screen reader reads "VWCE.DE, Vanguard FTSE All-World". A
+   ticker with no name is plain mono text: no tab stop, no empty tooltip. focusable=false is for
+   a ticker inside a link, button or label, which is already focusable and opens the tooltip
+   itself. #}
+{% macro ticker(symbol, names, focusable=true) -%}
+{%- set name = names.get(symbol) if names else none -%}
+{%- if name -%}
+<span class="ticker"{% if focusable %} tabindex="0"{% endif %}><span class="mono">{{ symbol }}</span><span class="ticker-name"><span class="visually-hidden">, </span>{{ name }}</span></span>
+{%- else -%}
+<span class="mono">{{ symbol }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# A picker's <option> for a ticker (UX-2). An option can't hold the tooltip, so the name goes in
+   its label: "VWCE.DE — Vanguard FTSE All-World". The ticker is repeated there because Firefox
+   shows only the label, while Chrome and Safari show the value beside it. The value stays the
+   bare ticker, so that is what a form submits. No name, no label. #}
+{% macro ticker_option(symbol, names) -%}
+{%- set name = names.get(symbol) if names else none -%}
+<option value="{{ symbol }}"{% if name %} label="{{ symbol }} — {{ name }}"{% endif %}>
+{%- endmacro %}
+
+{# Several tickers in a sentence, comma-separated, each with its name. #}
+{% macro ticker_list(symbols, names) -%}
+{%- for symbol in symbols %}{{ ticker(symbol, names) }}{% if not loop.last %}, {% endif %}{% endfor -%}
+{%- endmacro %}

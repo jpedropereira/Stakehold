@@ -226,14 +226,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
     ingest_macro_indicators_parser = subparsers.add_parser(
         "ingest-macro-indicators",
-        help="Fetch and load inflation/GDP indicators from FRED (US) and Eurostat (EU)",
+        help="Fetch configured macro indicators from FRED, Eurostat and the ECB",
     )
     ingest_macro_indicators_parser.set_defaults(handler=_ingest_macro_indicators)
 
     calculate_macro_indicator_rates_parser = subparsers.add_parser(
         "calculate-macro-indicator-rates",
         help=(
-            "Rebuild macro_indicator_rates (comparable year-over-year rates) from "
+            "Rebuild macro_indicator_rates (one rates series per raw series) from "
             "raw_macro_indicators. Always a full rebuild."
         ),
     )

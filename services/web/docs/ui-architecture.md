@@ -20,9 +20,10 @@ described here updates this file in the same change.
   - Every other outcome is one plain sentence in a warning banner, never an error: nothing
     went wrong, the symbol just can't be added. "Delisted securities may not be available" is
     said wherever a symbol isn't found.
-  - **A minor-unit currency (`GBp`, `ZAc`, `ILA`) gets a warning before adding.** Nothing in
-    Stakehold rescales those prices yet, and saying "its values will read 100 times too high"
-    is better than a surprise on the holdings page.
+  - **A minor-unit currency (`GBp`, `ZAc`, `ILA`) is shown as the provider spells it, with no
+    warning.** It used to carry one ("its values will read 100 times too high"). data-store now
+    rescales those prices to the major unit as it ingests them (IQ-1), so the warning was
+    removed in the same change.
   - **No new CSS**: the pages reuse cards, `.field`, `.positions-table`, `.badge`,
     `.inline-form`, `.field-hint` and the banner macro.
   - A holding without prices reads "Prices loading" or "Prices couldn't be loaded" in the same
@@ -49,11 +50,16 @@ described here updates this file in the same change.
   - *Review script*: `scripts/review_pages.py` serves `create_app()` against in-process fake
     clients, then screenshots every page in both themes at five widths: phone 360px, tablet
     768px, desktop 1280px, laptop 1440px and wide 1920px (LY-1). Laptop came with LY-4: it sits
-    just under the split breakpoint (1480px), so the stacked side of it is reviewed as well as
+    just under the split breakpoint (a 1480px window, 1391px of content; see
+    [`layout-ui.md`](layout-ui.md)), so the stacked side of it is reviewed as well as
     the two-column side. A page entry can name an element to click
     once loaded, for a state only a click reaches, such as the transaction log's open delete
     dialog, or each chart view (total return, the default, plus market value, on all
-    three chart pages). `--only` and `--width` narrow a run to some pages or widths. For each variant it
+    three chart pages). `--only` and `--width` narrow a run to some pages or widths. `--serve`
+    (RT-4) runs no review: it keeps the same app and fake data running on 127.0.0.1 and prints
+    its URL and the logins (any password), so a person or an agent's browser, through the
+    Playwright MCP, can explore every state the review data has. The fake auth signs in its two
+    viewers by email, the way the review sets their cookies. For each variant it
     also checks:
     - no sideways scroll, at every width: PF-4's table scrolled the page at tablet width for a
       whole task because the check only ran at phone width;
@@ -65,8 +71,8 @@ described here updates this file in the same change.
       anything in a `.table-scroll` box, so a breakpoint set too low would otherwise go unseen;
     - every chart canvas filling its `.chart-frame` (within 1px), 280 to 560px tall: 280 to
       480px stacked (LY-3), 320 to 560px in a `.split` column (LY-4).
-      Comparing canvas to frame is the only check on the chart script and the CSS together,
-      since there's no JS test runner. Without `maintainAspectRatio: false` the canvas falls back
+      Comparing canvas to frame is the only check on the chart script and the CSS together:
+      the JS unit tests (RT-4, below) cover the scripts' pure functions, not their layout. Without `maintainAspectRatio: false` the canvas falls back
       to 2:1 of its width, which at phone width is 144px inside a 280px frame. Where 2:1 of the
       width already lands inside the bounds (a frame about 560–960px wide), the two agree and the check
       can't tell;
@@ -150,17 +156,17 @@ described here updates this file in the same change.
     twice. Signup states the 12-character minimum (auth's own) up front.
     `password_toggle.js` reveals a show/hide button rendered `hidden`, so no-JS pages show no
     dead control.
-- **The accounts page lists accounts first and folds the create form into a `<details>`
-  (UI-10).** Creating an account is rare once there is one, so the form starts collapsed then.
-  It renders `open` in two cases. The first is a first run (no accounts, and the list loaded),
-  which also shows the two first steps. The second is any re-render carrying a create-form
-  `error`: a no-JS post that fails lands back on this page, and the message sits inside the form.
-  The list outage notice moved out of the form into its own `list_error`, above the list. As one
-  shared `error`, it would have been hidden in the collapsed form, and its presence would have
-  opened the form. A failed list is not a first run: no steps, form collapsed, notice shown. Each
-  row's primary action is the account name itself, a link to its holdings. Transactions, Add and
-  Import are `.btn-secondary` beside it. *Rejected: a gold `.btn-primary` per row*, since five
-  accounts would mean five gold buttons competing with the one accent (charter, chapter II).
+- **The accounts page lists accounts first, and the create form is a card beside the list
+  (UI-10, UX-11).** UI-10 folded the form into a `<details>` under the list, collapsed once the
+  visitor had accounts, since creating one is rare by then. UX-11 gave the form its own card in
+  a `.split-form` row (below), and the fold went: collapsed, the card would waste the column it
+  was given. A first run (no accounts, and the list loaded) shows the two first steps in the
+  list's card. A create error shows in the form's card. The list outage notice is its own
+  `list_error`, in the list's card, never in the form's. A failed list is not a first run: no
+  steps, notice shown. Each row's primary action is the account name itself, a link to its
+  holdings. Transactions, Add and Import are `.btn-secondary` beside it. *Rejected: a gold
+  `.btn-primary` per row*, since five accounts would mean five gold buttons competing with the
+  one accent (charter, chapter II).
 - **The import drop zone is the file input itself, enlarged and dashed; no script (UI-10).**
   Browsers accept a dropped file on a file input natively, and the input's own text names the
   chosen file, so a CSS-only zone keeps the strict CSP and works without JS. The cost: there's
@@ -190,6 +196,22 @@ described here updates this file in the same change.
   and on a `prefers-color-scheme` change.
   Since LB-8 the color reading and that redraw live in `static/chart_theme.js`, loaded before
   each chart script, so `/labs`' chart shares them with this one rather than copying them.
+- **Charts don't animate under `prefers-reduced-motion: reduce` (RT-4).** `chart_theme.js` sets
+  Chart.js's default animation off while the query matches, and follows it if it changes. A
+  default rather than an option per chart, because every chart script loads after
+  `chart_theme.js` and none sets its own animation, so one place covers every chart, the next
+  one too. It is an accessibility fix in its own right. It also makes the worktree screenshot,
+  which asks for reduced motion, catch a chart at its final height: it caught CT-6's chart
+  mid-animation.
+- **The chart scripts' pure functions have unit tests under Node's own runner (RT-4).**
+  `node --test services/web/tests/js/`, with no npm packages, since the repo has no JS build. The
+  scripts stay classic scripts (the CSP allows no inline code, and the pages load no modules),
+  so a test runs `chart_theme.js` unmodified in a bare `vm` context and calls what it puts on
+  `window`. A function worth testing moves into `chart_theme.js`, out of a chart's closure: so
+  far `formatEur`, `formatPct` and `zeroAlignedRanges`. The `js-tests` pre-commit hook runs them
+  when a static script or a JS test changes, with the Node on PATH, and CI sets up Node before
+  its pre-commit run. pre-commit's `language: node` would fetch its own Node, but only to
+  install an npm package, which this has none of.
 - **The chart's view toggle and date ranges (UI-6) work client-side over the one data island.**
   The island carries `market_value_eur` and `total_return_eur` per day, so switching between
   "Total return" and "Market value", or between 1M / 6M / 1Y / All, never makes a request. A
@@ -206,9 +228,34 @@ described here updates this file in the same change.
   they'd do nothing, and the script reveals them. Building them in JS would also put their classes
   outside `test_templates.py`'s template/CSS class check. Only the first draw animates: morphing
   one range into another, with a different point count, draws stray lines. Tooltip and y-axis
-  labels use a small formatter in `portfolio_chart.js` that mirrors `formatting.py`'s
-  `money`/`signed_money`. **Known sharp edge:** that is two copies of one convention, and no test
-  ties them together (there's no JS test runner). A change to the convention must touch both.
+  labels use a small formatter that mirrors `formatting.py`'s `money`/`signed_money`, since RT-4
+  one copy for every chart, `chart_theme.js`'s `formatEur`. It's still two copies of one
+  convention, Python's and JS's, and a change to it must touch both. What ties them together is
+  one set of cases, `tests/js/format_cases.json`, which `test_format_cases.py` checks
+  `formatting.py` against and `tests/js/chart_theme.test.mjs` checks `formatEur` and
+  `formatPct` against. They can still differ on a float just below a tie in binary (1.005),
+  which `formatting.py` rounds up through `str()`. A chart's euros come from Decimals at whole
+  cents, so none sits there.
+  Since UX-5 the buttons are the segmented control below.
+- **Every view switch is one segmented control (UX-5).** Period, window, series and sort
+  switches had been `.btn-ghost` text, underlined like links, the selected one only losing its
+  underline. They read as links in prose, not as a control. `partials/_segmented.html` now
+  draws them all as one bordered row of options:
+  - *Two macros, one look.* `segmented_links` for the switches the server answers (Labs' growth
+    period and comparison window, Risk's ex-ante window and ranking order): plain links, so
+    they work without JS as before, the current one `aria-current="true"`. It takes the routes'
+    existing `{value: url}` link dicts unchanged. `segmented_buttons` for the returns chart's
+    client-side view and range: `aria-pressed`, flipped by `portfolio_chart.js`, which needed no
+    change.
+  - *A labelled `role="group"`, not a `<nav>`.* A view switch isn't site navigation, and `/risk`
+    would otherwise gain a landmark per switch.
+  - *The selected state doesn't rest on colour.* A filled option, bold, with a gold bar along its
+    foot: the mark the site nav gives `aria-current`. Gold stays a control colour, never gain or
+    loss. Periods and windows are set in mono, like every number.
+  - *It wraps rather than overflow.* Labs' seven growth periods must fit a 360px phone.
+  - *Not the header's theme switch*, which UX-4 moves into the account menu; it may adopt the
+    buttons variant there. UX-10 adds its `hx-*` attributes and section anchor in the
+    `segmented_links` macro, so every server-answered switch gets them at once.
 - **The chart's height comes from a `.chart-frame` around the canvas, not from its width (LY-3).**
   Chart.js's default 2:1 aspect ratio ties height to width: about 150px at phone width, and about
   775px once a chart runs the full content width. `portfolio_chart.js` turns that off
@@ -252,9 +299,11 @@ described here updates this file in the same change.
     `system` would also need JS to rebuild the element after an in-place switch. The cost is one
     extra small SVG download per page. The hidden image is `display: none`, so screen readers
     skip it.
-  - *Toggle*: a form in the header with three submit buttons (`name="theme"`), the current one
-    marked `aria-pressed="true"`. It's shown on every page rendered with a CSRF token, logged in
-    or not; the 403 page has no token, so no toggle. Without JS it posts and gets a 303 back to
+  - *Toggle*: a form with three submit buttons (`name="theme"`), the current one marked
+    `aria-pressed="true"`. Logged in, it sits in the header's account menu (UX-4, below);
+    logged out (login, signup, an anonymous 404), it sits bare in the header, since there is no
+    user to name a menu after. One `theme_toggle()` macro in `base.html` renders both. It's
+    shown on every page rendered with a CSRF token; the 403 page has no token, so no toggle. Without JS it posts and gets a 303 back to
     the page it came from (`next`, the current path and query). With htmx (`hx-swap="none"`)
     the route answers `200` with `HX-Trigger: {"stakehold:theme": "<value>"}`, and
     `static/theme.js` sets the attribute and `aria-pressed`, then fires
@@ -282,7 +331,9 @@ described here updates this file in the same change.
     560px) and full (`.card-wide`, `max-width: none`, the content width). The account header,
     as-of line and tiles are always the content width. Full is the page's default, and a card
     opts into it: a full-width table sits in a `.card-wide` card, and form and narrow cards keep
-    their own width on the same page (the admin mappings form).
+    their own width on the same page. In a `.split` column a form card fills its column (Labs'
+    editor, UX-8; the form pages' `.split-form-card`, UX-11) and keeps the 560px cap only when
+    stacked.
   - *No per-page switch (LY-7)*: from LY-2 to LY-6 a page opted into full width through
     `base.html`'s `page_width` block, which added `page-full` to `<main>` and lifted a
     `--page-wide` variable from its 880px default, the old single column. That kept the holdings
@@ -296,9 +347,10 @@ described here updates this file in the same change.
     column, so a 560px card under a 1600px header would float in the middle of the page, under
     nothing. `.account-header ~ .card` aligns it to the start instead. It's a sibling selector,
     so it reaches only cards placed directly after the header; `test_responsive_a11y.py` checks
-    the four form templates still do. Full-width cards fill the row, so the rule changes nothing
-    on Holdings or Transactions, and pages without an account header (Accounts, auth, errors,
-    Tickers' add form) stay centred. *Rejected:* the card centred under the full-width header,
+    the form templates still do. Full-width cards fill the row, so the rule changes nothing
+    on Holdings or Transactions, and pages without an account header (auth, errors) stay
+    centred. Add transaction's card is in a `.split` beside its recent transactions (UX-11); the
+    split fills the row, so it starts at the header's edge without the rule. *Rejected:* the card centred under the full-width header,
     and a narrower header tier for the form pages, which would have kept 880px alive.
   - *Breakpoints* are listed once, by name, in a comment by `--content-max`, because a custom
     property can't be used in `@media`; each media query's comment cites the name.
@@ -311,83 +363,10 @@ described here updates this file in the same change.
     is `position: relative`. Without it, the visually-hidden "Actions" header, which is
     absolutely positioned, took the page as its containing block, escaped the box's clipping,
     and still scrolled the page sideways at 768px.
-- **A holdings table and its chart share a row on a wide screen: `.split` (LY-4).** On
-  `/portfolio` the as-of line and tiles span the page, and below them a `.split` grid holds the
-  Holdings card and the Returns card. Account holdings reuses it with a modifier,
-  `.split-account` (LY-5, below), and Overview with another, `.split-overview` (LY-6, after
-  this entry).
-  - *Grid, not markup order*: the cards are in the markup in reading order, tiles then table
-    then chart, and the grid places the columns. A screen reader or keyboard meets the page in
-    the same order at every width, which moving the chart's markup to put it first would
-    break.
-  - *Breakpoint, measured*: the ten-column table is 875px at its natural width, plus 64px of
-    card padding, so the table column's minimum is 940px. The chart's is 420px. With the 24px
-    gap that's 1384px of content, a window of about 1473px once the 3vw gutters are taken off;
-    the split breakpoint is 1480px, a few pixels of slack. Wider, the spare width splits 3:2:
-    at 1920px the columns are about 946px and 630px. Below 1480px the cards stack at full
-    width, as before, so a 1280–1440px laptop gets a 1200–1350px table card rather than the old
-    880px one. All ten columns stay (agreed requirement). Measured with PF-6's Growth % column,
-    since removed: with nine columns the table is narrower, so the breakpoint has more slack than
-    stated here (not re-measured). The table's width depends on the data
-    (longer figures, a longer ticker); if real data outgrows the 940px minimum, the table
-    scrolls in its `.table-scroll` box rather than the page, and `review_pages.py` flags it
-    for the fake data.
-  - *Stacked column is explicit (sharp edge, fixed here)*: `.split` sets
-    `grid-template-columns: minmax(0, 1fr)` even when stacked. Left `auto`, the implicit
-    column grew to the card's min-content width, which counts the 875px table inside its
-    `.table-scroll` box, and every phone and tablet `/portfolio` page scrolled sideways. As a
-    flex item with `width: 100%`, which is what the cards were before, that didn't happen.
-  - *Top-aligned, the chart sticky*: opening a holding's breakdown makes the table much taller
-    than the chart. Stretching the Returns card to the row would leave a tall empty card, or a
-    very tall chart, so both cards align to the top and the Returns card (`.split-aside`) is
-    `position: sticky`, staying in view while the table scrolls past. Only in a window at least
-    640px tall (the "tall" breakpoint): the card is about 580px at most, and in a shorter window
-    a pinned card would hide its own bottom until the table ran out. The site header isn't
-    sticky, so the card needs no offset for it.
-  - *Chart 4:3 in the column*: the roadmap first said the chart would "stretch to its row",
-    which contradicts top alignment. In a 420–630px column, LY-3's 2:1 would make it 210–315px
-    tall, so inside `.split` the frame is `aspect-ratio: 4 / 3`, held between 320px and 560px:
-    about 470px at 1920px. Still from its own width, as LY-3 chose, never from the viewport or
-    the table. `review_pages.py`'s `CHART_HEIGHT` moved to 280–560px to cover both layouts.
-  - *Account holdings, `.split-account` (LY-5)*: the account page's table has seven cells, not
-    ten, and is 640px at its natural width (measured on the review data, whose "Prices loading"
-    row spans four cells), so its column's minimum is 704px with padding. With the gap and the
-    chart's 420px that is 1148px of content, a window of about 1221px. The `split-account`
-    breakpoint is 1240px: the extra slack covers a classic 15px scrollbar, which `vw` gutters
-    count but the content box doesn't (headless Chromium has none, so the review can't see it).
-    A 1280px laptop gets two columns, about 708px and 472px; 1920px gets the same 3:2 as
-    `/portfolio`. The account header, as-of line and tiles span both columns. The table needs no `.table-scroll` box: stacked, a full-width card fits
-    it from well before the stack breakpoint.
-    *A modifier, not new values on `.split`*: the container is `split split-account`, and the
-    modifier's rules come after `.split`'s, so from 1480px, where both apply, its 704px minimum
-    wins over `/portfolio`'s 940px. The chart frame's 4:3 and the sticky aside are repeated in
-    the modifier's own queries, because a breakpoint can't be a custom property, so each
-    breakpoint needs its own `@media` block. Folding the shared declarations into a
-    custom-property scheme would have rewritten LY-4's rules, which LY-6 then reused.
-    The chart card is 470–580px tall here, so the `tall` breakpoint still holds.
-- **Overview's accounts list beside its returns chart: `.split-overview` (LY-6).** Overview
-  (`/`) is a full page: the as-of line, tiles and the "Totals leave out" warning span it, and
-  below them `.split` holds the Accounts card then the Returns card, accounts first in the
-  markup. The chart is `/portfolio`'s, from the same `GET /returns/portfolio` call, made
-  alongside the account list, so it needs no portfolio change.
-  - *Its own columns and breakpoint*: `/portfolio`'s 940px table minimum and 1480px breakpoint
-    would keep a short list stacked on every laptop. The modifier gives the chart the wider
-    column (2:3), since it is the page's one figure. The accounts column's minimum keeps an
-    account row on one line: 386px for the longest row in the review data, 450px with the card's
-    padding. With the chart's 420px and the 24px gap that is 894px of content, a window of
-    about 951px, or 967px with a classic 15px scrollbar (as LY-5 found); the "overview-split"
-    breakpoint is 980px. Rows wrap (`flex-wrap`), so a longer label or larger figures wrap the
-    row, never the page. As with `.split-account`, the modifier's rules come after `.split`'s,
-    so they win from 1480px, where both apply.
-  - *No sticky chart*: the list is shorter than the chart, so `.split-aside` would pin nothing.
-    The chart frame is the same 4:3, 320–560px as in `/portfolio`'s column.
-  - *Each card owns its failure*: an account-list failure is an error banner inside the
-    Accounts card and the chart still draws; a returns failure is a banner inside the Returns
-    card and the list and tiles still show. Before LY-6 an account-list failure was a banner
-    alone on the page. The first run (the list loaded and empty) is still the narrow welcome
-    card alone, with no chart.
+- **Page grids (LY-4 to LY-6, UX-11, PD-25)** have their own file, [`layout-ui.md`](layout-ui.md):
+  the `.split` rows, how each breakpoint was measured, and why they are container queries.
 - **App shell (UI-4): the current page is marked on the server, and the account pages share one
-  header.** Each route passes `nav_active` (`overview` / `portfolio` / `accounts` / `tickers` / `admin`) and, on the four
+  header.** Each route passes `nav_active` (`overview` / `portfolio` / `labs` / `risk` / `accounts` / `tickers` / `admin`) and, on the four
   account-scoped pages, `account_nav_active` (`holdings` / `transactions` / `add` / `import`). The templates turn these into `aria-current="page"`, and `web.css` styles
   that attribute rather than a class. The mark a screen reader announces and the one a sighted
   visitor sees therefore come from one source and can't disagree, and no script works out "where
@@ -399,7 +378,78 @@ described here updates this file in the same change.
   and the label isn't in it. If `portfolio` can't be reached, the page renders with a label-only
   header and no switcher, because an outage must not tell the visitor a real account doesn't
   exist. POST routes load the header lazily (`extra_context_loader`), so only a full-page error
-  re-render pays for that call, never a successful write.
+  re-render pays for that call, never a successful write. The Risk sub-pages (UX-6) share
+  `partials/_risk_header.html` the same way: `risk_nav_active` marks the current sub-page, and
+  `.risk-subnav` takes the account sub-nav's styles. See [`risk-ui.md`](risk-ui.md).
+  Portfolio's sub-pages (CT-4) get the same treatment: `partials/_portfolio_subnav.html` lists
+  Holdings (`/portfolio`) and Contributions (`/portfolio/contributions`), `portfolio_nav_active`
+  (`holdings` / `contributions`) marks the current one, and `.portfolio-subnav` takes the same
+  styles. Contributions is a tab under Portfolio, not a seventh section, because the site nav is
+  laid out and tested for six links on one row at 360px (below). The sub-nav renders nothing
+  while it has one tab, since a lone tab says nothing. CT-4 shipped it that way, so no tab
+  pointed at a page that didn't exist yet (the mistake the Transactions link made, below).
+  CT-5 added Contributions' entry to `api/portfolio.py`'s `_SUBPAGES` with its page. It sits above the as-of line and is left off the
+  first-run Welcome card, where neither tab has anything to show. Unlike Risk's, which sit inside
+  its card, these tabs head full-width cards, as the account header does. So they take its width
+  and spacing: without `width: 100%`, `.page`'s centring put them mid-page, and with no gap their
+  underline touched the Holdings card.
+- **Site header (UX-4): six sections in the nav, the rest in an account menu.** The header
+  had grown to seven nav links, the user's name, Log out and the three theme buttons on one
+  row. The main nav now holds only the sections: Overview, Portfolio, Labs, Risk, Accounts and
+  Tickers. Admin, Settings, the theme switch and Log out sit in a menu opened from the user's name.
+  - *Admin left the nav*: only admins see it, and it's a tool rather than a section of the
+    user's portfolio. On an admin page the menu's Admin link carries `aria-current="page"` and
+    no nav link does.
+  - *Settings joined it (PD-26)*, for every user, above the theme switch: like the theme, it's
+    about the user's own account, not a section of the portfolio. It carries `aria-current` on
+    `/settings/pedro` the way Admin does.
+  - *A `<details>`, not a scripted dropdown*: it opens and closes without JS, and the browser
+    exposes its expanded state. Its contents are ordinary links and forms, so it takes no ARIA
+    `menu` roles, which promise arrow-key navigation that a disclosure doesn't need.
+  - *`static/account_menu.js` adds the other ways out*: Escape (focus returns to the name), a
+    click outside, and focus leaving the menu. A click inside, such as a theme button, leaves
+    it open, so the theme change shows in place.
+  - *The panel floats*, right-aligned under the name and capped at the viewport less the
+    gutters, so opening it neither makes the header taller nor pushes a phone-width page
+    sideways. At phone width the mark and the name share the first row and the six sections
+    fill the second, spread with `space-between` to fit one line at 360px.
+- **The Contributions page (CT-5) shows every amount in neutral ink.** A deposit isn't a gain
+  and a withdrawal isn't a loss, and `--gain`/`--loss` mean exactly those (the charter's
+  palette). So the list's signed amounts use `signed_money` in plain mono, never `delta()`,
+  and the source is the transactions log's neutral `.badge`. A unit test checks the page has
+  no gain or loss class. The list is newest first, like the transactions log, because the
+  question it answers is "what did I put in lately". The chart (CT-6) shows the whole history.
+  Every contribution is listed with no paging: there are a few a month at most, against a
+  trade log's many. The tiles are portfolio's summary. "Months with a contribution" is shown as
+  N of M months covered, since N alone doesn't say how regular that is. When an account has
+  no cash ledger, its figures are buys less sells, which can count reinvested dividends as new
+  money. A muted one-line note above the list names those accounts and says the cash ledger
+  fixes it. It isn't a banner, because nothing failed. Without accounts the page shows the
+  sub-nav and "No contributions yet", not the first-run card, which `/portfolio` already shows.
+- **The Contributions chart (CT-6) is ink bars and an ink line on two axes that share zero.**
+  Each month's net is a bar and the running total a line, drawn by
+  `static/contributions_chart.js` from `contributions_view.py`'s data island:
+  - *Ink only*, for CT-5's reason. Deposit bars are `--text` at 35%, a withdrawal bar
+    (below zero) `--text-muted` at 25%, and the line solid `--text`, so it reads first. Gold
+    stays a control colour.
+  - *Two y-axes*: a running total quickly dwarfs any one month, so on one axis the bars would
+    flatten to nothing. The two axes are forced to put zero at the same height. Otherwise
+    Chart.js puts the line's zero at the foot while the bars' zero sits mid-chart whenever a
+    month is negative, and a positive total is drawn below the bars' zero line. Each axis keeps
+    its own scale; the one with less room below zero is stretched down. Its stretched bound is
+    no round number, so the bounds get no tick label, and a total that never went negative
+    shows no negative labels.
+  - *The key is a sentence above the chart*, naming the bars and the line and their axes. Chart.js's
+    legend stays off, as on every chart here, and the two tints are too close to carry
+    meaning alone.
+  - *Months are a category axis* of ISO `YYYY-MM` labels, as the returns chart does with
+    days, so no date adapter is vendored. Portfolio sends every month from the first
+    contribution, empty ones included, so a gap is an empty slot.
+  - *The running total is summed in Decimal* in the view, then sent as floats, so the line ends
+    on the total tile's figure to the cent.
+  - The tooltip and tick formatter was a third copy of `formatting.py`'s money convention. Since
+    RT-4 it's `chart_theme.js`'s `formatEur`, and the zero alignment is its
+    `zeroAlignedRanges`, both under the JS unit tests.
 - **`/portfolio`'s per-account breakdown is a row of its own under each holding, opened from
   the ticker (PF-4).** One cell spans the table and holds a small table of the accounts. A row of
   its own, rather than a `<details>` in the ticker cell, gives the accounts the table's full
@@ -425,7 +475,7 @@ described here updates this file in the same change.
   full content width (since LY-2; before it, `.content-wide` on its as-of line, tiles and
   cards), and the table sits in a focusable `.table-scroll` region. Stacked,
   between about 600px, where it stacks, and about 1000px, where it fits a full-width card, it
-  scrolls in its box. In two columns (LY-4, from 1480px) its column never goes below the
+  scrolls in its box. In two columns (LY-4, from a 1480px window) its column never goes below the
   table's width, so the box is only a scroller below 1000px. Before that box, PF-4's nine columns already made the whole page
   scroll sideways at tablet widths, which `review_pages.py`, checking sideways scroll at phone width only at the time, didn't see
   (it checks every width since LY-1). Adding Portfolio made five nav links for an admin, so the phone nav's gap tightened
@@ -452,11 +502,26 @@ described here updates this file in the same change.
   because `portfolio` derives it and accepts a typed one only if it matches. The reference is
   prefilled with a fresh `manual-<uuid4>` per render. It's the idempotency key, so a
   double-submitted form saves once, and it stays editable for a known broker reference. The
-  date defaults to now (UTC) through a `_utcnow()` seam for tests. **Known limitation:** the
-  currency suggestions (`_SUGGESTED_CURRENCIES`) are a constant in `web`, because nothing
-  exposes `data-store`'s `currencies.yaml` and this chunk adds no endpoints. The field still
-  accepts any code, so drift only makes the suggestions less useful. The fix, an endpoint
-  listing supported currencies, is under Deferred in `tasks.md`.
+  date defaults to now (UTC) through a `_utcnow()` seam for tests. Currency suggestions on the add and edit forms come
+  from data-store's enabled currency codes through portfolio. If the lookup fails, the field
+  stays editable with an empty suggestions list.
+- **An edit is the add form, prefilled, on a page of its own (TA-1).** The fields live in
+  `partials/_transaction_fields.html`, which both `transactions_new.html` and
+  `transaction_edit.html` include, so the two forms can't drift and `transaction_form.js` works
+  on both unchanged (it applies the chosen type and currency on load). The partial is driven by a
+  `values` dict and a `reference_editable` flag. On the edit page the reference is shown
+  read-only: it's the row's key, so changing it would be a different transaction. A BUY/SELL's
+  amount is left blank, so `portfolio` derives it again. Prefilled, it would stop matching price ×
+  quantity + fees as soon as either changed, and the edit would be refused. An instrument left as
+  it was goes back with the kind it was recorded with: the hidden
+  `original_instrument_identifier(_kind)` fields carry it, and the hint under the field says so
+  for an imported ISIN or SYMBOL. A changed one is sent as a ticker, as on the add form. An error
+  re-renders the page with what was typed, not the stored row. After a save the log says
+  "Transaction updated." with the rebuild outcome, "Nothing changed." when the edit matched the
+  row, or "Nothing saved." when the row was deleted meanwhile (`?edited=1|0|gone`). The Edit link
+  sits beside Delete in the row's action cell, and both are outlined ghost buttons. *Rejected:
+  editing inline in the table row*: nine columns and type-dependent fields don't fit a row, and
+  it would need a second copy of the form's rules in JS.
 - **A delete is confirmed in a native `<dialog>`, with a confirmation page behind it.** Each row
   of the transaction log has a Delete link to `GET /transactions/delete`, and each account on
   the accounts list one to `GET /accounts/delete`: a full page with what is about to go, the
@@ -485,153 +550,91 @@ described here updates this file in the same change.
   Import, so the outlined buttons stay the row's everyday actions. *Rejected: a `confirm()` prompt*, which can't be
   styled or worded beyond one string and is suppressed by some browsers, and *a delete button
   per row posting straight away*, which is one slip from a loss that can't be undone.
-- **Glossary: one page, linked from each figure's label.** The holdings tables show two
-  percentages side by side (unrealized return and total return; a third, growth, has since been
-  removed), and nothing on the page said how they differ. `/glossary` defines every figure the holdings pages and the overview
-  show, and (LB-6) the Labs terms, one `<dt id>` per term. Each column header and tile label on `/`, `/portfolio` and
-  `/accounts/holdings` links to its entry through the `term` macro
-  (`partials/_term.html`). The link inherits the label's colour with a dotted underline, so a
-  row of headers doesn't turn into a row of accent links. At phone width a stacked table hides
-  its `<thead>`, and its `data-label`s are CSS text that can't be links. So each holdings card,
-  and the overview's accounts card, whose rows have no headers, also carry one plain "What these
-  figures mean" link. The chart's view buttons aren't linked, since a link inside a button is
-  invalid. *Rejected: `title` tooltips*, which don't show on touch screens and which screen
-  readers announce inconsistently. *Rejected: an explanation under each table*, which would be
-  three copies to keep in step. *Known cost:* an anchor renamed in `glossary.html` breaks its
-  links silently in a browser. Each page's tests fetch `/glossary` and check every link lands
-  on an entry.
-- **Labs (LB-6): one table, the mix first, every period a column.** `/labs` backtests the
-  user's current holdings at `/portfolio`'s weights. It has a "Labs" link in the nav after
-  "Portfolio", since it's an analysis of the portfolio rather than of an account. The table has
-  a row for the mix, set apart by a heavier rule and weight, then one row per asset in the
-  order sent (largest weight first), with the weight `portfolio` actually used. 1M to Max are
-  columns, so each row reads left to right as one asset's history. A period an asset doesn't
-  cover reads "Not enough history" in muted text, never a dash or 0%, because no figure exists
-  and a zero would be read as one. It stays on one line like a figure. Wrapping it was tried and
-  made rows three lines tall while the table still scrolled. So between phone width and about
-  1000px the table scrolls in its `.table-scroll` box, like `/portfolio`'s, and stacks below
-  600px. Max's header carries the mix's start date ("from 2021-11-01"). Since LB-9 each
-  asset's Max is its whole history, so an asset whose history starts later shows its own
-  "from" date under its Max figure (LB-10); one that starts with the mix doesn't repeat the
-  header. Stacked, the headers are hidden, so each Max cell carries its row's own start in a
-  `data-start` attribute, its drawn label reads "Max from …", and the in-cell date is hidden.
-  The mix's figures cover only the assets whose history covers the period (LB-9). Under the
-  table, a muted note per run of periods names the rest: "From 3M to 5Y the mix leaves out
-  BRK-B: not enough history" (`labs_view.mix_left_out_runs`). A run ends where the set
-  changes, so each note says exactly which columns it qualifies. Assets `portfolio` couldn't backtest are listed under "Not backtested" with
-  `portfolio`'s own reason. Holdings the page itself left out (no price yet, worth nothing, or
-  beyond the 50-asset cap) are named in muted notes, one per reason, under everything else,
-  since they qualify the figures without being part of them. Holdings and the backtest each
-  fail on their own, and a backtest failure still shows the notes. No holding with a market
-  value reads "Nothing to backtest yet" and links to Accounts, where transactions are added.
-  The terms backtest, buy and hold, and Max link to new glossary entries; Max's anchor is
-  `max-period` (renamed in LB-10 from `longest-shared-history`, which LB-9 made untrue). Gains and losses use
-  `delta`, so forest and oxblood appear only on figures. *Rejected: periods as rows and assets
-  as columns*, which reads better for two assets but not for fifty.
-- **Labs mix form (LB-7): a GET form, so the mix is the URL.** Under the table and the chart,
-  "Edit the mix" has one row per asset (ticker and weight %), then an empty row that adds one. Nothing is
-  stored, so a lab can be bookmarked or reloaded, and "Reset to my portfolio" is plain `/labs`.
-  It works without JS: submitting reloads the page with the new query string, and a hidden
-  `period` field keeps the chart's period (LB-8). Each row's Remove
-  is a submit button whose value is the row's place, and the route answers it with a 303 to
-  the mix that's left (`labs_mix.canonical_query`). Otherwise a reload would remove the next
-  row as well. A visually hidden Update button comes first in the form, because Enter submits
-  with the first submit button, which would otherwise be the first row's Remove. Removing every
-  row leaves `?ticker=`, an empty edited mix that reads "Add an asset below", not the default.
-  - **Errors sit under their row.** The ink rule's bar and bold lead (the ticker, or
-    "Weight") are used, never oxblood. Each error is tied to its input by `aria-describedby`
-    and marks it `aria-invalid`. The errors are:
-    - an untracked ticker, linking to "Add a ticker" with the symbol filled in,
-    - a repeat of an earlier row,
-    - a missing weight or one that isn't a positive number, with `%` and a decimal comma
-      accepted,
-    - more than 50 rows, for the form as a whole.
-  - **Matching.** Tickers match the tracked list in any case and take its spelling.
-  - **The last valid mix.** A mix with errors isn't sent. The table keeps showing the mix it
-    last showed, which the form carries as hidden `last_ticker`/`last_weight` fields. A
-    warning banner above the table says so and links to the form. A bookmarked URL with
-    errors and no last mix shows only the form.
-  - **Weights.** They are normalized. The form shows their total and, when it isn't 100%,
-    says they're scaled, and the table's Weight column shows what was used. The default mix
-    fills the form with its weights to two places, which can total 99.99%, or less than 100%
-    past the cap.
-  - **Without the ticker list.** If the list fails to load, the form keeps working with a
-    notice and no suggestions, and `portfolio` names untracked tickers as "not tracked" in
-    "Not backtested".
-  - **Labels.** Only the first row's labels are drawn. The rest are visually hidden, so every
-    input keeps its label.
-  - **Phone width.** The weight column narrows, since a ticker needs the room.
-  - **`labs_form.js`** unhides "Add another asset". It clones a `<template>` row, numbers its
-    ids, and gives it a Remove that only takes it off the page.
-
-  *Rejected:*
-  - *Rejecting weights that don't total 100%.* The default mix's rounding would trip it, and
-    scaling is what a reader expects of "60 and 60".
-  - *Backtesting only the valid rows on an error.* The figures would belong to a mix nobody
-    asked for, since a mistyped 50% asset would vanish and the rest would be re-weighted.
-  - *The form above the table.* With 50 holdings, it would push the figures a screen down.
-
-  *Known cost:* the URL carries the mix twice once it has been edited. Even at 50 assets, that
-  is a few KB, well within what browsers and servers accept.
-- **The Labs growth chart (LB-8): one period at a time, chosen on the server.** Under the
-  table, `static/labs_chart.js` draws the cumulative % growth of the mix and its assets over
-  one period, from a `#labs-chart-data` island (`labs_view.build_growth_payload`).
-  - *Periods are links, not client-side buttons*: buy and hold re-bases each period on its own
-    first day, so one long series can't be sliced like `/portfolio`'s ranges. `?period=` picks
-    the series portfolio computes; 1Y is the default and stands in for anything that isn't a
-    period. Each link is the current query string with only `period` changed, so it carries
-    whatever mix the query string holds (LB-7). The current one is `aria-current="true"`,
-    styled like the pressed chart buttons.
-  - *Styling, agreed against chapter II*: the mix is the heavier line (2.5px), gain/loss
-    colored by segment like `/portfolio`'s total return, since a growth is a gain or a loss.
-    Assets are thin (1.25px) `--text-muted` lines; hovering or focusing an asset's box raises
-    its line to `--text`, above the other assets and below the mix. The 0% gridline is drawn in
-    `--text-muted`, stronger than the grid, since every line starts there. *Rejected: the mix in
-    gold.* Gold is the one accent, and as a line on parchment it is 2.2:1, under WCAG 1.4.11's
-    3:1 for a chart's marks (5.5:1 on dark). The checkboxes are tinted `--text` for the same
-    reason: they are the app's first, and the browser's blue isn't in the palette.
-  - *Asset lines start hidden, always*: a mix can have 50 assets, and 50 lines would bury the
-    mix. Each asset has a checkbox under the chart (rendered `hidden`, since it does nothing
-    without the script); one with no line for the period is disabled and says "Not enough
-    history". The mix is always the main line: since LB-9 it has one whenever any asset covers
-    the period, over just those assets, and a note above the chart names the ones it leaves out
-    ("Over 5Y the mix leaves out AAPL: not enough history"). *Removed in LB-10:* LB-8 turned the
-    covered assets on when the mix had no line. LB-9 made that state impossible, and on the dev
-    stack it had drawn 11 identical muted lines. No mix line now means no line at all, which
-    reads "No asset's history covers …" and draws no chart, keeping the period links.
-  - *Asset lines are named, not colored (LB-10)*. The palette has no colors to spare, so each
-    shown asset line carries its ticker at its last point, in `--font-mono`, drawn by a small
-    plugin inside `labs_chart.js` (no new vendor file). Labels that would overlap are pushed
-    apart vertically and kept inside the plot's height. A late asset's Max line is null before
-    its first day, so its label goes at its last non-null point. The labels sit in right padding
-    sized to the widest shown ticker, and are redrawn once the mono web font has loaded, since
-    a canvas doesn't wait for it. Hovering within 12px of a shown asset line raises it, as
-    hovering its box does. The tooltip has no color squares (`displayColors: false`), which
-    matched no line, and lists the mix first, then only the shown lines. *Rejected: a color per
-    asset*, which chapter II has no room for. *Rejected: a legend*, which would repeat the
-    checkboxes under the chart.
-  - *The date axis is capped by the plot's real width (LB-10)*. Chart.js's tick skipping sizes
-    the dates against a width that leaves out the y axis, so with the labels' padding at phone
-    width adjacent dates touched. `labs_chart.js` sets `maxTicksLimit` to the dates that fit
-    with a 12px gap, on every redraw and on resize.
-  - *Shared, not copied*: the theme colors and the redraw on `stakehold:themechange` and on a
-    `prefers-color-scheme` change moved out of `portfolio_chart.js` into
-    `static/chart_theme.js` (`window.StakeholdChartTheme`), loaded before each chart script;
-    the frame is the same `.chart-frame`, so `review_pages.py`'s chart-size check covers it.
-    The review adds `/labs?period=Max`, `/labs?period=5Y` (AAPL left out of the mix), `/labs`
-    with an asset's line turned on, and `/labs?period=Max` with both asset lines on (AAPL's
-    starts late, and the two labels are pushed apart). `review_pages.Page.click` takes a tuple
-    of selectors for that.
-  - *Payload size*: the island's figures are floats to six significant digits, the fewest
-    that keep the tooltip's hundredths of a percent exact (up to 10,000%). That is only about
-    30% shorter than `portfolio`'s eight-place strings: a synthetic 50-asset, five-year Max
-    island came to about 645 KB, against 937 KB. **Known cost:** a large mix over a long
-    period puts several hundred KB of JSON in the page. Only that period is sent, and 1Y, the
-    default, is about a fifth of it. If it matters, thinning long periods to weekly points is
-    the next step.
-  - **Known sharp edge:** `labs_chart.js`'s `formatPct` mirrors `formatting.pct`, a third copy
-    of the display convention beside `portfolio_chart.js`'s `formatEur`, with no test tying
-    them together.
+- **Copy** has its own file, [`copy-ui.md`](copy-ui.md): the glossary, and the rules for
+  intros and notes.
+- **Ticker names (UX-1): a tooltip that is also text.** A bare `VWCE.DE` doesn't tell everyone
+  what it is. The `ticker` macro (`partials/_ticker.html`) takes the page's name map from
+  `ticker_names.load_names`. The name sits in the markup after the ticker, clipped like
+  `.visually-hidden` until shown, so a screen reader reads "VWCE.DE, Vanguard FTSE All-World"
+  without opening anything.
+  - **Opening it.** It opens on hover and on `:focus`, not `:focus-visible`: a tap focuses the
+    ticker without matching `:focus-visible`, and the tap is how touch opens it. The focus ring
+    stays on `:focus-visible`. `ticker_tooltip.js` lets Escape close it in place (WCAG 1.4.13);
+    without JS, moving away closes it.
+  - **No name.** A ticker without one (untracked, ISIN-only, or the lookup failed) is plain mono
+    text, with no tab stop and no empty tooltip.
+  - **Inside a link, button or label.** `focusable=false` drops the ticker's own tab stop there,
+    since a nested one is invalid. The host's hover and focus open the tooltip instead. Focus
+    is `:focus-within` on the host: a label's focus is on the box inside it, never on the label
+    (UX-3).
+  - **Positioning.** Most ticker tables sit in a `.table-scroll` box, which clips anything
+    absolutely positioned inside it. So the open tooltip is `position: fixed`, anchored to its
+    ticker with CSS anchor positioning (Baseline since January 2026), and flips to whichever
+    side keeps it on screen. It is out of flow, so it never widens a column. Only the open
+    ticker carries the anchor name; one name shared by every ticker would anchor each tooltip
+    to the last one. The tooltip uses the page colour (`--surface`), so it stands off the card
+    its ticker sits on.
+  - *Rejected: `title` tooltips*, for the glossary's reasons. *Rejected: a plain absolute
+    tooltip*, clipped by `.table-scroll`.
+  - *Known costs:*
+    - Every named ticker is a tab stop.
+    - A browser without anchor positioning falls back to the absolute tooltip, which those
+      boxes clip.
+    - With one ticker hovered and another focused, only one tooltip anchors correctly.
+  - **Where it applies (UX-2).** Every ticker a page prints in a table, a sentence or a heading:
+    holdings, transactions (a `TICKER` identifier only; an ISIN or broker symbol has no tracked
+    name), Labs and Risk.
+    - *Already named, left alone:* the Tickers list (its own Name column), and Risk's ranking
+      rows and their "Left out" list, which print the candidate's name beside it.
+    - *Not named:* a fund constituent such as `AAPL` inside an ETF. Only tracked tickers have a
+      `display_name`; look-through data has a constituent's name, but nothing reads it for this.
+    - *A sentence that repeats a ticker* names it at its first mention only, as in the regime
+      notes, since each named ticker is a tab stop. That kept /risk's tab walk in reach of
+      `review_pages.py`, whose cap went from 120 to 200 stops all the same.
+    - `aria-label`s keep the bare ticker: markup can't go in an attribute.
+  - **In charts (UX-3).** A canvas can't hold the macro, so a chart is named around it and in
+    its tooltip. The Labs growth chart's "Assets on the chart" labels use the macro and its
+    tooltip prints `TICKER — Name` (`labs-ui.md`). Risk's rolling correlation names its pair
+    in the note and the selects above the chart (`risk-ui.md`). The drawdown chart and the
+    rolling volatility and Sharpe charts draw the mix or the portfolio, so they name no ticker.
+  - **Pickers (UX-2).** A `<datalist>` option can't hold the tooltip, so `ticker_option` puts the
+    name in its `label`: `VWCE.DE — Vanguard FTSE All-World`. The value stays the bare ticker,
+    so that is what the form submits. The label repeats the ticker because Firefox shows only the
+    label, while Chromium and Safari show the value beside it. *Known cost:* Chromium shows the
+    ticker twice. Used by the Labs and Risk benchmark fields, the Labs mix inputs and the Risk
+    what-if candidate; the new-transaction and admin-mapping pickers stay bare.
+- **Secondary detail folds (UX-7): `partials/_fold.html`.** A page region carries one idea:
+  its headline figures stay open, and what qualifies them (rolling charts, market regimes,
+  marker legends, "Left out" and "Not ranked" lists) sits in a `<details class="fold">` whose
+  summary is one line naming what is inside. Decisions (agreed):
+  - *The heading stays outside the fold, above it.* A summary is a button to a screen reader,
+    which flattens a heading inside it, so heading navigation would lose the block. The
+    summary then needs only the rest: the count, "2 holdings", or what the block shows,
+    "Rolling volatility and Sharpe · 1-year window". *Known cost:* one more line per block
+    than a summary that is the heading. A legend has no heading, so its summary names it:
+    "What the markers mean · 3 notes".
+  - *A count where there is one*, in mono, singular for one (`unit` is a pair).
+  - *An empty block isn't folded.* "No rolling point yet" is already one line; a fold would
+    only add a click.
+  - *Open when the reader just chose it, decided on the server.* A fold renders `open` when the
+    request shows the reader asked for what is inside: the Risk correlation pair, the Labs risk
+    window (UX-8's `_risk_open`). No JS. Any other `#anchor` into a block lands on its heading
+    and closed summary, since every block's id stays on its wrapper outside the fold.
+    *Rejected: opening a fold from the URL fragment in a script*, one more file to keep in step
+    with the ids for a link only old bookmarks use.
+  - *A chart in a closed fold is drawn when the fold first opens* (`risk_rolling_chart.js`). A
+    closed `<details>` gives its canvas no box to size from, and the first animation would play
+    unseen. `review_pages.py` skips the size check for a canvas still in a closed fold, and its
+    `open_folds` states open every fold the way a reader would.
+  - *One look.* `.fold` styles every fold's summary: the Risk blocks', the regime groups nested
+    in theirs, and the Labs risk section's. Concentration's "Show N more" folds keep their
+    muted look: they lengthen a table, and are not detail.
+- **Labs (LB-6 to LB-10, RK-9)** has its own file, [`labs-ui.md`](labs-ui.md): the period
+  table, the mix form, the growth chart, and the risk panel and drawdown chart.
+- **Macro (MC-3)** has its own file, [`macro-ui.md`](macro-ui.md): the four series, the
+  ink-and-dash encoding, the 2% line and the client-side region and range switches.
+- **Pedro's chat panel (PD-24, built in PD-25)** has its own file, [`chat-ui.md`](chat-ui.md):
+  placement, states, transport, no-JS, accessibility and rendering.
 - **Display formatting (UI-5) is one fixed convention, applied by Jinja filters from a pure
   module.** `formatting.py` defines `money`, `signed_money`, `qty`, `pct` and `date` (plus UI-6's
   `share`, an unsigned percentage for weights, and `delta_class`), registered on
@@ -654,4 +657,53 @@ described here updates this file in the same change.
   UI-8 added `native_money(value, currency, places=2)` for a transaction's own figures, which
   aren't EUR: the currency code follows the number (`−1,503.50 USD`), and the sign is `money`'s
   (`−` only) because it's a cash-flow direction, not a delta. Prices use `places=4` and trim
-  zeros past the second decimal (`112.34 USD`, `0.1235 USD`).
+  zeros past the second decimal (`112.34 USD`, `0.1235 USD`). RK-9 added the risk figures'
+  `pct1`, `signed_pct1` and `ratio` (spec §10; see [`labs-ui.md`](labs-ui.md)). `/risk` (RK-12)
+  uses the same three, so a measure reads the same on both pages. RK-20 added the what-if's
+  changes: `signed_points1` (`−0.2 pts`: a change of a percentage, which `−0.2%` would make
+  read as a relative one) and `signed_ratio` (`+0.09`). Both are signed, as a delta is, but
+  never coloured, since neither is a gain or a loss.
+- **Risk (RK-12, RK-14, RK-18, RK-20, RK-23, RK-25, RK-28, RK-29)** has its own file,
+  [`risk-ui.md`](risk-ui.md): the section tables, the heatmap, the concentration tables, the
+  rolling charts, the regime tables, the what-if and the candidate ranking.
+- **Section switches swap their own section (UX-10).** Labs' growth period and comparison
+  window, Risk's ex-ante window and Exclude/Include links, and the ranking's order used to reload
+  the page and put the reader back at the top.
+  - *Still links.* Each `href` ends with its section's `#anchor`, so without JS a click reloads
+    onto the section. With htmx, the same link fetches its URL into its region
+    (`partials/_segmented.html`'s `swap_attrs`: `hx-target`/`hx-select` the region,
+    `outerHTML show:none`, `hx-push-url` the `href`). `hx-get` leaves out the anchor: htmx 1.9
+    scrolls to a request URL's anchor after swapping, the jump this avoids.
+  - *The server sends only the region.* A region is an element with an id and
+    `data-swap-region`. A route renders a `*_swap.html` template for an htmx request whose
+    `HX-Target` is one of its regions (`api/htmx.swap_target`). Anything else gets the full page,
+    a history restore included. The route's work is the same; the response varies on
+    `HX-Request` and `HX-Target`.
+  - *Nothing else goes stale.* Other elements carry the same query: the other switch, a form's
+    hidden inputs (`partials/_kept.html`) and Risk's sub-nav. A swap response sends each again
+    with `hx-swap-oob`, server-rendered. *Rejected: JS rewriting the links*, which would copy the
+    server's URL rules into JS, and *the full page with `hx-select-oob`*, which sends every byte
+    for a section.
+  - *No script inside a region.* htmx runs the scripts in what it swaps in, so the chart scripts
+    load at the foot of the page. `chart_theme.js`'s `mount` draws on load and again for each
+    swapped-in region. A theme listener drops itself once its canvas is gone.
+  - *Focus, announcement, busy state* (`static/section_swap.js`).
+    - Focus returns to what the reader used, now replaced: the selected option of the same group,
+      or the link for the same ticker (Exclude X becomes "Include X again"), else the heading.
+    - A polite `#swap-status` in `base.html` reads the region's server-written
+      `data-swap-announce` ("Growth over 5Y").
+    - While busy, the region is `aria-busy` and dimmed below its heading and switch. A second
+      click replaces the request (`hx-sync`); the switch isn't disabled.
+    - A failed request keeps the old region and puts the generic banner in its
+      `[data-swap-error]` slot (`htmx-error-swap.js`).
+  - *Three htmx settings* in `base.html`'s `htmx-config`.
+    - `historyCacheSize: 0`: no snapshot of the page in `localStorage`, where its figures would
+      outlive logout.
+    - `refreshOnHistoryMiss`: Back reloads the previous URL rather than restoring a snapshot with
+      blank charts.
+    - `attributesToSettle: ["class"]`: htmx would otherwise `setAttribute("style")` on a
+      swapped-in canvas, which the CSP blocks.
+  - *Scroll anchoring off on regions* (`overflow-anchor: none`). htmx inserts the new region
+    before removing the old, and Chrome followed an old node down: 2,800px on the phone ranking.
+  - `review_pages.py` checks each swap. Its `*-swap` states assert the scroll, the URL, focus,
+    the charts and Back.

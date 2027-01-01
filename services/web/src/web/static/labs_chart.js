@@ -1,25 +1,19 @@
-document.addEventListener("DOMContentLoaded", () => {
-  const canvas = document.getElementById("labs-chart");
+// Drawn on load and again when a period switch swaps the growth section in (UX-10).
+window.StakeholdChartTheme.mount((root) => {
+  const canvas = root.querySelector("#labs-chart");
   const dataEl = document.getElementById("labs-chart-data");
   if (!canvas || !dataEl) return;
 
-  // labs_view.build_growth_payload: {period, dates, mix, assets: [{ticker, values}], left_out},
-  // each line cumulative growth as a fraction (0 on the first date), or null when it doesn't
-  // cover the period. A late asset's Max line has null points before its first day.
+  // labs_view.build_growth_payload: {period, dates, mix, assets: [{ticker, name, values}],
+  // left_out, benchmark: {ticker, name, values, reason} or null}, each line cumulative growth as
+  // a fraction (0 on the first date), or null when it doesn't cover the period. A late asset's
+  // Max line has null points before its first day. A name is the instrument's full name, or
+  // null when data-store has none.
   const growth = JSON.parse(dataEl.textContent);
 
-  // Mirrors web/formatting.py's pct: a signed percentage, a true minus sign, and no sign on a
-  // value that displays as zero. Keep the two in step (as portfolio_chart.js's formatEur).
-  const MINUS = "−";
-  const formatPct = (fraction, digits) => {
-    const magnitude = Math.abs(fraction * 100).toFixed(digits);
-    const isZero = Number(magnitude) === 0;
-    const sign = isZero ? "" : fraction < 0 ? MINUS : "+";
-    return `${sign}${magnitude}%`;
-  };
-
-  // Theme colors and the redraw on a theme change: static/chart_theme.js.
+  // Theme colors, the percentage format and the redraw on a theme change: static/chart_theme.js.
   const theme = window.StakeholdChartTheme;
+  const formatPct = theme.formatPct;
   let colors = theme.readColors();
 
   const toggles = document.querySelector(".labs-series");
@@ -31,19 +25,48 @@ document.addEventListener("DOMContentLoaded", () => {
   // segments are gain/loss colored, as /portfolio's total return is (a growth is a gain or a
   // loss); the assets are thin and muted. Gold isn't used: it is the one accent, for controls,
   // and as a line on parchment it falls under the 3:1 a chart's marks need.
+  // The benchmark (RK-14) is a dashed ink line, on by default: the line the mix is read
+  // against. The dash, not a color, sets it apart, for the reason above. A line's series is what
+  // its checkbox names (an asset's ticker, or "__benchmark"), so a benchmark that is also in the
+  // mix stays a line of its own. Derived, not stored on the dataset: a string property of our
+  // own on a dataset left a toggled chart frozen mid-animation, where boolean flags don't.
+  const BENCHMARK = "__benchmark";
+  const seriesOf = (dataset) => (dataset.isBenchmark ? BENCHMARK : dataset.label);
+  // Each line's full name (UX-3), for the tooltip, keyed like seriesOf. Kept here, not on the
+  // dataset, for the reason above.
+  const names = new Map();
+  if (growth.benchmark && growth.benchmark.name) names.set(BENCHMARK, growth.benchmark.name);
+  for (const asset of growth.assets) {
+    if (asset.name) names.set(asset.ticker, asset.name);
+  }
   const datasets = [];
   if (growth.mix) {
     datasets.push({ label: "Mix", data: growth.mix, borderWidth: 2.5, isMix: true });
   }
-  for (const asset of growth.assets) {
-    if (asset.values) datasets.push({ label: asset.ticker, data: asset.values, borderWidth: 1.25 });
+  if (growth.benchmark && growth.benchmark.values) {
+    datasets.push({
+      label: growth.benchmark.ticker,
+      data: growth.benchmark.values,
+      borderWidth: 1.5,
+      borderDash: [6, 4],
+      isBenchmark: true,
+    });
   }
+  for (const asset of growth.assets) {
+    if (asset.values) {
+      datasets.push({ label: asset.ticker, data: asset.values, borderWidth: 1.25 });
+    }
+  }
+
+  const rank = (dataset) => (dataset.isMix ? 0 : dataset.isBenchmark ? 1 : 2);
 
   const mixSegment = (ctx) =>
     ctx.p0.parsed.y >= 0 && ctx.p1.parsed.y >= 0 ? colors.gain : colors.loss;
 
   // Asset lines share one muted color (the palette has none to spare), so each shown one is
-  // named by its ticker at its last point, in the figures' mono. Labels that would overlap are
+  // named by its ticker at its last point, in the figures' mono. The ticker alone, not its full
+  // name (UX-3): the labels' room comes out of the plot's width, and a name would take most of
+  // it at phone width. The tooltip and the checkbox labels carry the names. Labels that would overlap are
   // pushed apart vertically, staying inside the plot's height; they sit in right padding that
   // render() sizes to the widest shown label.
   const LABEL_GAP = 6;
@@ -51,6 +74,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const LABEL_LINE = LABEL_SIZE + 2;
   // How far, in px, the pointer can be from an asset line and still raise it.
   const HOVER_REACH = 12;
+  // The space, in px, kept between a tooltip and the canvas's edges.
+  const TOOLTIP_MARGIN = 8;
   const monoFamily = getComputedStyle(document.documentElement)
     .getPropertyValue("--font-mono")
     .trim();
@@ -139,11 +164,29 @@ document.addEventListener("DOMContentLoaded", () => {
           // the mix's changes along its length. Names carry it, the mix first.
           displayColors: false,
           // Only shown lines are listed (index mode skips hidden datasets and null points).
-          itemSort: (a, b) =>
-            Number(Boolean(b.dataset.isMix)) - Number(Boolean(a.dataset.isMix)) ||
-            a.datasetIndex - b.datasetIndex,
+          // The mix first, then the benchmark, then the assets.
+          itemSort: (a, b) => rank(a.dataset) - rank(b.dataset) || a.datasetIndex - b.datasetIndex,
           callbacks: {
-            label: (ctx) => `${ctx.dataset.label}: ${formatPct(ctx.parsed.y, 2)}`,
+            // "TICKER — Name: +12.34%" (UX-3). Chart.js doesn't wrap a tooltip line, so the name
+            // is cut to what the canvas has room for, or left out when almost nothing fits.
+            label: (ctx) => {
+              const { dataset, chart } = ctx;
+              const role = dataset.isBenchmark ? " (benchmark)" : "";
+              const value = `: ${formatPct(ctx.parsed.y, 2)}`;
+              const name = names.get(seriesOf(dataset));
+              if (!name) return `${dataset.label}${role}${value}`;
+              const tooltip = chart.tooltip.options;
+              const padding = Chart.helpers.toPadding(tooltip.padding);
+              chart.ctx.save();
+              chart.ctx.font = Chart.helpers.toFont(tooltip.bodyFont).string;
+              const rest = chart.ctx.measureText(`${dataset.label} — ${role}${value}`).width;
+              const room = chart.width - padding.width - TOOLTIP_MARGIN - rest;
+              const fitted = theme.fitText(chart.ctx, name, room);
+              chart.ctx.restore();
+              return fitted
+                ? `${dataset.label} — ${fitted}${role}${value}`
+                : `${dataset.label}${role}${value}`;
+            },
           },
         },
       },
@@ -156,10 +199,11 @@ document.addEventListener("DOMContentLoaded", () => {
         const near = chart
           .getElementsAtEventForMode(event, "index", { intersect: false }, false)
           .filter(({ datasetIndex, element }) => {
-            return !chart.data.datasets[datasetIndex].isMix && Number.isFinite(element.y);
+            const dataset = chart.data.datasets[datasetIndex];
+            return !dataset.isMix && !dataset.isBenchmark && Number.isFinite(element.y);
           })
           .map(({ datasetIndex, element }) => ({
-            series: chart.data.datasets[datasetIndex].label,
+            series: seriesOf(chart.data.datasets[datasetIndex]),
             distance: Math.abs(element.y - event.y),
           }))
           .sort((a, b) => a.distance - b.distance)[0];
@@ -198,8 +242,14 @@ document.addEventListener("DOMContentLoaded", () => {
         dataset.segment = { borderColor: mixSegment };
         continue;
       }
-      const isHighlighted = dataset.label === highlighted;
-      dataset.hidden = !shown.has(dataset.label);
+      dataset.hidden = !shown.has(seriesOf(dataset));
+      if (dataset.isBenchmark) {
+        // Below the mix, above every asset line, a raised one included.
+        dataset.borderColor = colors.text;
+        dataset.order = -1.5;
+        continue;
+      }
+      const isHighlighted = seriesOf(dataset) === highlighted;
       dataset.borderColor = isHighlighted ? colors.text : colors.muted;
       dataset.borderWidth = isHighlighted ? 2 : 1.25;
       // A raised asset line draws above the other assets, still below the mix.
@@ -246,5 +296,5 @@ document.addEventListener("DOMContentLoaded", () => {
   theme.onThemeChange(() => {
     colors = theme.readColors();
     render();
-  });
+  }, canvas);
 });

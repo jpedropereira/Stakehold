@@ -1,0 +1,8 @@
+data: {"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": "fc_get_risk", "delta": "{\"window\":", "sequence_number": 0}
+
+data: {"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": "fc_get_risk", "delta": "\"3Y\"}", "sequence_number": 1}
+
+data: {"type": "response.output_item.done", "output_index": 0, "item": {"type": "function_call", "id": "fc_get_risk", "call_id": "call_get_risk", "name": "get_risk", "arguments": "{\"window\": \"3Y\"}", "status": "completed"}, "sequence_number": 2}
+
+data: {"type": "response.completed", "response": {"id": "resp_synthetic", "model": "gpt-test", "status": "completed", "output": [{"type": "function_call", "id": "fc_get_risk", "call_id": "call_get_risk", "name": "get_risk", "arguments": "{\"window\": \"3Y\"}", "status": "completed"}], "usage": {"input_tokens": 15, "input_tokens_details": {"cached_tokens": 10}, "output_tokens": 9, "output_tokens_details": {"reasoning_tokens": 4}, "total_tokens": 24}}, "sequence_number": 3}
+

@@ -1,0 +1,887 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix ex:   <https://github.com/jpedropereira/Stakehold/ontology/example#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+# Public instrument facts inspected for KG-1. The source audit explains the permitted example use.
+# Evidence records
+
+ex:IwdaProductEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.ishares.com/uk/professionals/en/products/251882/ishares-core-msci-world-ucits-etf"^^xsd:anyURI ;
+    kg:sourceLocator "Key facts (benchmark index) and listings; Euronext Amsterdam and London USD line" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:OpenFigiEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.openfigi.com/api/documentation"^^xsd:anyURI ;
+    kg:sourceLocator "Live v3 mapping: ISIN IE00B4L5Y983, XAMS/EUR and XLON/USD; Alphabet ISINs with US exchange code; GCG7 Comdty" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:AlphabetEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.sec.gov/Archives/edgar/data/1652044/000165204426000018/goog-20251231.htm"^^xsd:anyURI ;
+    kg:sourceLocator "Cover page, Item 1 and Item 5; issuer, classes and domicile" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:GleifEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://api.gleif.org/api/v1/lei-records"^^xsd:anyURI ;
+    kg:sourceLocator "ISIN filters US02079K3059 and US02079K1079; LEI 5493006MHB84DD0ZWV18" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:GoldProductEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.ishares.com/uk/professionals/en/products/258441/ishares-physical-gold-etc-fund"^^xsd:anyURI ;
+    kg:sourceLocator "Key facts (base currency) and EGLN listing" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:GoldKidEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.ishares.com/gls-download/literature/kiid/eu-priips-ishares-physical-gold-etc-ie00b4nd3602-en.pdf"^^xsd:anyURI ;
+    kg:sourceLocator "Product description; secured debt linked to physical gold" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:GoldFutureEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.cmegroup.com/markets/metals/precious/gold/calendar"^^xsd:anyURI ;
+    kg:sourceLocator "February 2027 individual contract; product GC" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:UsGoldEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://pubs.usgs.gov/periodicals/mcs2026/mcs2026-gold.pdf"^^xsd:anyURI ;
+    kg:sourceLocator "Gold use in electronics and production overview" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:IsicEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://unstats.un.org/unsd/classifications/Econ/Structure/Detail/en/27/261"^^xsd:anyURI ;
+    kg:sourceLocator "ISIC Rev. 4 group 261 and class 2610" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:ImfEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.imf.org/-/media/files/data/statistics/bpm6/draft-bpm7-wcv.pdf"^^xsd:anyURI ;
+    kg:sourceLocator "BPM7 chapter 6, monetary gold as a reserve asset" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:MacroCatalogueEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://github.com/jpedropereira/Stakehold/blob/10da9f2/services/data-store/config/macro_series.yaml.example"^^xsd:anyURI ;
+    kg:sourceLocator "US CPIAUCSL and EA20 HICP catalogue definitions" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:FredEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://fred.stlouisfed.org/series/CPIAUCSL"^^xsd:anyURI ;
+    kg:sourceLocator "Series definition and US geographical scope" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:EurostatEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Tutorial%3ACountry_codes_and_protocol_order"^^xsd:anyURI ;
+    kg:sourceLocator "Fixed EA20 composition definition" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:EcbMechanismEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.ecb.europa.eu/press/key/date/2023/html/ecb.sp230712~d950906f00.en.html"^^xsd:anyURI ;
+    kg:sourceLocator "Cost-of-capital transmission channel" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:SecIndustryEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://www.sec.gov/edgar/browse/?CIK=CIK0001652044"^^xsd:anyURI ;
+    kg:sourceLocator "SEC SIC 7370 of the registrant" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+# Financial and economic entities
+
+ex:IwdaAmsterdam
+    a kg:Listing ;
+    rdfs:label "IWDA.AS" .
+
+ex:IwdaLondon
+    a kg:Listing ;
+    rdfs:label "IWDA.L" .
+
+ex:Amsterdam
+    a kg:TradingVenue ;
+    rdfs:label "Euronext Amsterdam" .
+
+ex:London
+    a kg:TradingVenue ;
+    rdfs:label "London Stock Exchange" .
+
+ex:EUR
+    a kg:Currency ;
+    rdfs:label "EUR" .
+
+ex:USD
+    a kg:Currency ;
+    rdfs:label "USD" .
+
+ex:IwdaShareClass
+    a kg:FundShareClass ;
+    rdfs:label "iShares Core MSCI World UCITS ETF USD Acc" .
+
+ex:WorldFund
+    a kg:Fund ;
+    rdfs:label "iShares Core MSCI World subfund" .
+
+ex:MsciWorldIndex
+    a kg:Index ;
+    rdfs:label "MSCI World Index (Net)" .
+
+ex:WorldFundIssuer
+    a kg:LegalEntity ;
+    rdfs:label "iShares III plc" .
+
+ex:Alphabet
+    a kg:Company, kg:LegalEntity ;
+    rdfs:label "Alphabet Inc." .
+
+ex:AlphabetClassA
+    a kg:EquitySecurity ;
+    rdfs:label "Alphabet Class A" .
+
+ex:AlphabetClassC
+    a kg:EquitySecurity ;
+    rdfs:label "Alphabet Class C" .
+
+ex:GoldEtc
+    a kg:ExchangeTradedCommodity ;
+    rdfs:label "iShares Physical Gold ETC" .
+
+ex:GoldEtcListing
+    a kg:Listing ;
+    rdfs:label "EGLN.L" .
+
+ex:GoldEtcIssuer
+    a kg:LegalEntity ;
+    rdfs:label "iShares Physical Metals plc" .
+
+ex:GoldFuture
+    a kg:FuturesContract ;
+    rdfs:label "COMEX gold February 2027" ;
+    kg:contractMonth "2027-02"^^xsd:gYearMonth ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence, ex:GoldFutureEvidence .
+
+ex:GoldFuturesProduct
+    a kg:FuturesProduct ;
+    rdfs:label "GC gold futures" .
+
+ex:Gold
+    a kg:Commodity ;
+    rdfs:label "Gold" .
+
+ex:ReserveAsset
+    a kg:EconomicRole ;
+    rdfs:label "Monetary reserve asset" .
+
+ex:UnitedStates
+    a kg:Country ;
+    rdfs:label "United States" .
+
+ex:Ireland
+    a kg:Country ;
+    rdfs:label "Ireland" .
+
+ex:EuroArea20
+    a kg:EconomicArea ;
+    rdfs:label "Euro area, 20-country composition" .
+
+ex:IsicRev4
+    a kg:ClassificationScheme ;
+    rdfs:label "ISIC" ;
+    kg:schemeVersion "Rev. 4" .
+
+ex:SecSic
+    a kg:ClassificationScheme ;
+    rdfs:label "SEC SIC" ;
+    kg:schemeVersion "SEC listing retrieved 2026-12-20" .
+
+ex:ElectronicsManufacturing
+    a kg:Industry ;
+    rdfs:label "Electronic components and boards manufacturing" ;
+    kg:classificationScheme ex:IsicRev4 ;
+    kg:classificationCode "2610" ;
+    prov:wasDerivedFrom ex:IsicEvidence .
+
+ex:ComputerServices
+    a kg:Industry ;
+    rdfs:label "Computer programming and data processing services" ;
+    kg:classificationScheme ex:SecSic ;
+    kg:classificationCode "7370" ;
+    prov:wasDerivedFrom ex:SecIndustryEvidence .
+
+ex:Inflation
+    a kg:IndicatorConcept ;
+    rdfs:label "Consumer price inflation" .
+
+ex:PolicyRate
+    a kg:IndicatorConcept ;
+    rdfs:label "Monetary policy rate" .
+
+ex:UsCpi
+    a kg:MacroIndicatorSeries ;
+    rdfs:label "US CPI year-over-year change" ;
+    kg:dataProvider "fred" ;
+    kg:indicatorCode "CPIAUCSL" ;
+    kg:providerRegion "US" ;
+    kg:providerSeriesCode "CPIAUCSL" ;
+    kg:measure "yoy_pct" ;
+    kg:frequency "monthly" ;
+    kg:unit "percent" ;
+    prov:wasDerivedFrom ex:MacroCatalogueEvidence, ex:FredEvidence .
+
+ex:EaHicp
+    a kg:MacroIndicatorSeries ;
+    rdfs:label "EA20 HICP annual inflation" ;
+    kg:dataProvider "eurostat" ;
+    kg:indicatorCode "prc_hicp_manr" ;
+    kg:providerRegion "EA" ;
+    kg:providerSeriesCode "prc_hicp_manr" ;
+    kg:providerSlice "geo=EA20;unit=RCH_A;coicop=CP00" ;
+    kg:measure "yoy_pct" ;
+    kg:frequency "monthly" ;
+    kg:unit "percent" ;
+    prov:wasDerivedFrom ex:MacroCatalogueEvidence, ex:EurostatEvidence .
+
+# The target is the area whose businesses the source discusses, so holdings exposed there reach it.
+ex:CostOfCapitalMechanism
+    a kg:EconomicMechanism ;
+    kg:mechanismDriver ex:PolicyRate ;
+    kg:mechanismTarget ex:EuroArea20 ;
+    kg:mechanismDescription "A euro-area policy-rate increase may raise borrowing costs for euro-area businesses and reduce their investment." ;
+    kg:mechanismContext "Depends on rate pass-through, debt structure and access to financing; magnitude and timing vary." ;
+    prov:wasDerivedFrom ex:EcbMechanismEvidence .
+
+# Qualified relationships
+
+ex:IwdaAmsterdam kg:lists ex:IwdaShareClass .
+ex:IwdaAmsterdamLists
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaAmsterdam ;
+    rdf:predicate kg:lists ;
+    rdf:object ex:IwdaShareClass ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence ;
+    kg:effectiveFrom "2009-10-13"^^xsd:date .
+
+ex:IwdaAmsterdam kg:onVenue ex:Amsterdam .
+ex:IwdaAmsterdamVenue
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaAmsterdam ;
+    rdf:predicate kg:onVenue ;
+    rdf:object ex:Amsterdam ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence ;
+    kg:effectiveFrom "2009-10-13"^^xsd:date .
+
+ex:IwdaAmsterdam kg:tradingCurrency ex:EUR .
+ex:IwdaAmsterdamCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaAmsterdam ;
+    rdf:predicate kg:tradingCurrency ;
+    rdf:object ex:EUR ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
+ex:IwdaLondon kg:lists ex:IwdaShareClass .
+ex:IwdaLondonLists
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaLondon ;
+    rdf:predicate kg:lists ;
+    rdf:object ex:IwdaShareClass ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence ;
+    kg:effectiveFrom "2009-09-28"^^xsd:date .
+
+ex:IwdaLondon kg:onVenue ex:London .
+ex:IwdaLondonVenue
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaLondon ;
+    rdf:predicate kg:onVenue ;
+    rdf:object ex:London ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence ;
+    kg:effectiveFrom "2009-09-28"^^xsd:date .
+
+ex:IwdaLondon kg:tradingCurrency ex:USD .
+ex:IwdaLondonCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaLondon ;
+    rdf:predicate kg:tradingCurrency ;
+    rdf:object ex:USD ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
+ex:IwdaShareClass kg:shareClassOf ex:WorldFund .
+ex:IwdaClassFund
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaShareClass ;
+    rdf:predicate kg:shareClassOf ;
+    rdf:object ex:WorldFund ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
+ex:WorldFund kg:baseCurrency ex:USD .
+ex:IwdaBase
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:WorldFund ;
+    rdf:predicate kg:baseCurrency ;
+    rdf:object ex:USD ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
+ex:WorldFund kg:tracksIndex ex:MsciWorldIndex .
+ex:IwdaIndex
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:WorldFund ;
+    rdf:predicate kg:tracksIndex ;
+    rdf:object ex:MsciWorldIndex ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
+ex:IwdaShareClass kg:issuedBy ex:WorldFundIssuer .
+ex:IwdaIssuer
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaShareClass ;
+    rdf:predicate kg:issuedBy ;
+    rdf:object ex:WorldFundIssuer ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
+ex:AlphabetClassA kg:equityIn ex:Alphabet .
+ex:AlphabetAEquity
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetClassA ;
+    rdf:predicate kg:equityIn ;
+    rdf:object ex:Alphabet ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence, ex:GleifEvidence .
+
+ex:AlphabetClassC kg:equityIn ex:Alphabet .
+ex:AlphabetCEquity
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetClassC ;
+    rdf:predicate kg:equityIn ;
+    rdf:object ex:Alphabet ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence, ex:GleifEvidence .
+
+ex:Alphabet kg:domiciledIn ex:UnitedStates .
+ex:AlphabetDomicile
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:Alphabet ;
+    rdf:predicate kg:domiciledIn ;
+    rdf:object ex:UnitedStates ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence .
+
+ex:Alphabet kg:classifiedAs ex:ComputerServices .
+ex:AlphabetClassification
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:Alphabet ;
+    rdf:predicate kg:classifiedAs ;
+    rdf:object ex:ComputerServices ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:SecIndustryEvidence, ex:AlphabetEvidence .
+
+ex:GoldEtcListing kg:lists ex:GoldEtc .
+ex:GoldListing
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldEtcListing ;
+    rdf:predicate kg:lists ;
+    rdf:object ex:GoldEtc ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldProductEvidence ;
+    kg:effectiveFrom "2016-11-28"^^xsd:date .
+
+ex:GoldEtcListing kg:onVenue ex:London .
+ex:GoldVenue
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldEtcListing ;
+    rdf:predicate kg:onVenue ;
+    rdf:object ex:London ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldProductEvidence ;
+    kg:effectiveFrom "2016-11-28"^^xsd:date .
+
+ex:GoldEtcListing kg:tradingCurrency ex:EUR .
+ex:GoldCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldEtcListing ;
+    rdf:predicate kg:tradingCurrency ;
+    rdf:object ex:EUR ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldProductEvidence .
+
+ex:GoldEtc kg:referenceCurrency ex:USD .
+ex:GoldReferenceCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldEtc ;
+    rdf:predicate kg:referenceCurrency ;
+    rdf:object ex:USD ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldProductEvidence .
+
+ex:GoldEtc kg:issuedBy ex:GoldEtcIssuer .
+ex:GoldIssuer
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldEtc ;
+    rdf:predicate kg:issuedBy ;
+    rdf:object ex:GoldEtcIssuer ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldKidEvidence .
+
+ex:GoldEtcIssuer kg:domiciledIn ex:Ireland .
+ex:GoldDomicile
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldEtcIssuer ;
+    rdf:predicate kg:domiciledIn ;
+    rdf:object ex:Ireland ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldKidEvidence .
+
+ex:GoldEtc kg:underlyingCommodity ex:Gold .
+ex:GoldUnderlying
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldEtc ;
+    rdf:predicate kg:underlyingCommodity ;
+    rdf:object ex:Gold ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldKidEvidence .
+
+ex:GoldFuture kg:contractOf ex:GoldFuturesProduct .
+ex:FutureProduct
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldFuture ;
+    rdf:predicate kg:contractOf ;
+    rdf:object ex:GoldFuturesProduct ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence, ex:GoldFutureEvidence .
+
+ex:GoldFuture kg:underlyingCommodity ex:Gold .
+ex:FutureUnderlying
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldFuture ;
+    rdf:predicate kg:underlyingCommodity ;
+    rdf:object ex:Gold ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence, ex:GoldFutureEvidence .
+
+ex:ElectronicsManufacturing kg:consumesCommodity ex:Gold .
+ex:GoldElectronics
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:ElectronicsManufacturing ;
+    rdf:predicate kg:consumesCommodity ;
+    rdf:object ex:Gold ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:UsGoldEvidence, ex:IsicEvidence ;
+    kg:roleContext "Electronics applications use gold; ISIC 2610 is an illustrative activity mapping. No company-specific consumption or quantity is implied." .
+
+ex:Gold kg:hasEconomicRole ex:ReserveAsset .
+ex:GoldReserve
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:Gold ;
+    rdf:predicate kg:hasEconomicRole ;
+    rdf:object ex:ReserveAsset ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:ImfEvidence ;
+    kg:roleContext "Monetary gold controlled by monetary authorities and held as official reserves." .
+
+ex:UsCpi kg:geographicScope ex:UnitedStates .
+ex:UsScope
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:UsCpi ;
+    rdf:predicate kg:geographicScope ;
+    rdf:object ex:UnitedStates ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FredEvidence, ex:MacroCatalogueEvidence .
+
+ex:UsCpi kg:measuresConcept ex:Inflation .
+ex:UsConcept
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:UsCpi ;
+    rdf:predicate kg:measuresConcept ;
+    rdf:object ex:Inflation ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:FredEvidence, ex:MacroCatalogueEvidence .
+
+ex:EaHicp kg:geographicScope ex:EuroArea20 .
+ex:EaScope
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:EaHicp ;
+    rdf:predicate kg:geographicScope ;
+    rdf:object ex:EuroArea20 ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:EurostatEvidence, ex:MacroCatalogueEvidence .
+
+ex:EaHicp kg:measuresConcept ex:Inflation .
+ex:EaConcept
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:EaHicp ;
+    rdf:predicate kg:measuresConcept ;
+    rdf:object ex:Inflation ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:MacroCatalogueEvidence .
+
+# Identifier assignments
+
+ex:IwdaIsin
+    a kg:Identifier ;
+    kg:scheme kg:ISIN ;
+    kg:identifierValue "IE00B4L5Y983" ;
+    kg:identifierScope "global" .
+
+ex:IwdaIsin kg:identifies ex:IwdaShareClass .
+ex:IwdaIsinAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaIsin ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:IwdaShareClass ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence, ex:OpenFigiEvidence .
+
+ex:IwdaShareFigi
+    a kg:Identifier ;
+    kg:scheme kg:ShareClassFIGI ;
+    kg:identifierValue "BBG001T5K109" ;
+    kg:identifierScope "global" .
+
+ex:IwdaShareFigi kg:identifies ex:IwdaShareClass .
+ex:IwdaShareFigiAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaShareFigi ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:IwdaShareClass ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence .
+
+ex:IwdaAmsterdamFigi
+    a kg:Identifier ;
+    kg:scheme kg:FIGI ;
+    kg:identifierValue "BBG000P71QK5" ;
+    kg:identifierScope "global" .
+
+ex:IwdaAmsterdamFigi kg:identifies ex:IwdaAmsterdam .
+ex:IwdaAmsterdamFigiAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaAmsterdamFigi ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:IwdaAmsterdam ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence .
+
+ex:IwdaLondonFigi
+    a kg:Identifier ;
+    kg:scheme kg:FIGI ;
+    kg:identifierValue "BBG000PH9DS6" ;
+    kg:identifierScope "global" .
+
+ex:IwdaLondonFigi kg:identifies ex:IwdaLondon .
+ex:IwdaLondonFigiAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaLondonFigi ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:IwdaLondon ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence, ex:IwdaProductEvidence .
+
+ex:IwdaAmsterdamTicker
+    a kg:Identifier ;
+    kg:scheme kg:ProviderTicker ;
+    kg:identifierValue "IWDA.AS" ;
+    kg:identifierScope "issuer-published RIC" .
+
+ex:IwdaAmsterdamTicker kg:identifies ex:IwdaAmsterdam .
+ex:IwdaAmsterdamTickerAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaAmsterdamTicker ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:IwdaAmsterdam ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
+ex:IwdaLondonTicker
+    a kg:Identifier ;
+    kg:scheme kg:ProviderTicker ;
+    kg:identifierValue "IWDA.L" ;
+    kg:identifierScope "issuer-published RIC" .
+
+ex:IwdaLondonTicker kg:identifies ex:IwdaLondon .
+ex:IwdaLondonTickerAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:IwdaLondonTicker ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:IwdaLondon ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:IwdaProductEvidence .
+
+ex:AlphabetAIsin
+    a kg:Identifier ;
+    kg:scheme kg:ISIN ;
+    kg:identifierValue "US02079K3059" ;
+    kg:identifierScope "global" .
+
+ex:AlphabetAIsin kg:identifies ex:AlphabetClassA .
+ex:AlphabetAIsinAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetAIsin ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:AlphabetClassA ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GleifEvidence, ex:OpenFigiEvidence .
+
+ex:AlphabetCIsin
+    a kg:Identifier ;
+    kg:scheme kg:ISIN ;
+    kg:identifierValue "US02079K1079" ;
+    kg:identifierScope "global" .
+
+ex:AlphabetCIsin kg:identifies ex:AlphabetClassC .
+ex:AlphabetCIsinAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetCIsin ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GleifEvidence, ex:OpenFigiEvidence .
+
+ex:AlphabetLei
+    a kg:Identifier ;
+    kg:scheme kg:LEI ;
+    kg:identifierValue "5493006MHB84DD0ZWV18" ;
+    kg:identifierScope "global" .
+
+ex:AlphabetLei kg:identifies ex:Alphabet .
+ex:AlphabetLeiAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetLei ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:Alphabet ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GleifEvidence .
+
+ex:AlphabetCik
+    a kg:Identifier ;
+    kg:scheme kg:CIK ;
+    kg:identifierValue "0001652044" ;
+    kg:identifierScope "SEC" .
+
+ex:AlphabetCik kg:identifies ex:Alphabet .
+ex:AlphabetCikAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetCik ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:Alphabet ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence .
+
+ex:GoldIsin
+    a kg:Identifier ;
+    kg:scheme kg:ISIN ;
+    kg:identifierValue "IE00B4ND3602" ;
+    kg:identifierScope "global" .
+
+ex:GoldIsin kg:identifies ex:GoldEtc .
+ex:GoldIsinAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldIsin ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:GoldEtc ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:GoldKidEvidence .
+
+ex:GoldFutureFigi
+    a kg:Identifier ;
+    kg:scheme kg:FIGI ;
+    kg:identifierValue "BBG01SHT7BV9" ;
+    kg:identifierScope "global" .
+
+ex:GoldFutureFigi kg:identifies ex:GoldFuture .
+ex:GoldFutureFigiAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoldFutureFigi ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:GoldFuture ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence .
+
+# Direct equity listing and a sourced legal name alias. The direct holding can join the two
+# fund constituent securities at the economic-company grain.
+ex:Nasdaq
+    a kg:TradingVenue ;
+    rdfs:label "Nasdaq" .
+
+ex:GooglListing
+    a kg:Listing ;
+    rdfs:label "GOOGL" .
+
+ex:GoogListing
+    a kg:Listing ;
+    rdfs:label "GOOG" .
+
+ex:AlphabetName
+    a kg:NameAlias ;
+    kg:aliasText "Alphabet Inc." ;
+    kg:aliasScope "SEC registrant name" .
+
+ex:GoldEtc a kg:DebtSecurity .
+ex:GooglListing
+    kg:lists ex:AlphabetClassA ;
+    kg:onVenue ex:Nasdaq ;
+    kg:tradingCurrency ex:USD .
+
+ex:GoogListing
+    kg:lists ex:AlphabetClassC ;
+    kg:onVenue ex:Nasdaq ;
+    kg:tradingCurrency ex:USD .
+
+ex:AlphabetName kg:aliasOf ex:Alphabet .
+ex:GooglLists
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GooglListing ;
+    rdf:predicate kg:lists ;
+    rdf:object ex:AlphabetClassA ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence .
+
+ex:GooglVenue
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GooglListing ;
+    rdf:predicate kg:onVenue ;
+    rdf:object ex:Nasdaq ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence .
+
+ex:GooglCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GooglListing ;
+    rdf:predicate kg:tradingCurrency ;
+    rdf:object ex:USD ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence .
+
+ex:GoogLists
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoogListing ;
+    rdf:predicate kg:lists ;
+    rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence .
+
+ex:GoogVenue
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoogListing ;
+    rdf:predicate kg:onVenue ;
+    rdf:object ex:Nasdaq ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence .
+
+ex:GoogCurrency
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:GoogListing ;
+    rdf:predicate kg:tradingCurrency ;
+    rdf:object ex:USD ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence .
+
+ex:AlphabetNameAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetName ;
+    rdf:predicate kg:aliasOf ;
+    rdf:object ex:Alphabet ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:AlphabetEvidence .
+
+ex:AlphabetAShareFigi
+    a kg:Identifier ;
+    kg:scheme kg:ShareClassFIGI ;
+    kg:identifierValue "BBG009S39JY5" ;
+    kg:identifierScope "global" ;
+    kg:identifies ex:AlphabetClassA .
+
+ex:AlphabetAShareFigiAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetAShareFigi ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:AlphabetClassA ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence .
+
+ex:AlphabetCShareFigi
+    a kg:Identifier ;
+    kg:scheme kg:ShareClassFIGI ;
+    kg:identifierValue "BBG009S3NB21" ;
+    kg:identifierScope "global" ;
+    kg:identifies ex:AlphabetClassC .
+
+ex:AlphabetCShareFigiAssignment
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:AlphabetCShareFigi ;
+    rdf:predicate kg:identifies ;
+    rdf:object ex:AlphabetClassC ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:OpenFigiEvidence .
+
+# Additional production and statistical-area paths use their own qualified evidence.
+ex:RefiningEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://unstats.un.org/unsd/classifications/Econ/Structure/Detail/en/27/2420"^^xsd:anyURI ;
+    kg:sourceLocator "ISIC Rev. 4 class 2420; production and refining of precious metals" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:PreciousMetalRefining
+    a kg:Industry ;
+    rdfs:label "Basic precious and non-ferrous metals production" ;
+    kg:classificationScheme ex:IsicRev4 ;
+    kg:classificationCode "2420" ;
+    prov:wasDerivedFrom ex:RefiningEvidence .
+
+ex:PreciousMetalRefining kg:producesCommodity ex:Gold .
+ex:GoldProductionAssertion
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:PreciousMetalRefining ;
+    rdf:predicate kg:producesCommodity ;
+    rdf:object ex:Gold ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:RefiningEvidence ;
+    kg:roleContext "Activity class includes production and refining of gold; no specific company or quantity is implied." .
+
+ex:EurostatMembershipEvidence
+    a kg:Evidence ;
+    kg:sourceURL "https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Glossary%3AEuro_area_enlargements"^^xsd:anyURI ;
+    kg:sourceLocator "Historical fixed compositions of the euro area" ;
+    kg:retrievedOn "2026-12-20"^^xsd:date ;
+    kg:synthetic false .
+
+ex:EuroArea20 kg:hasMemberCountry ex:Ireland .
+ex:Ea20Ireland
+    a kg:RelationshipAssertion ;
+    rdf:subject ex:EuroArea20 ;
+    rdf:predicate kg:hasMemberCountry ;
+    rdf:object ex:Ireland ;
+    kg:assertionStatus kg:Accepted ;
+    prov:wasDerivedFrom ex:EurostatMembershipEvidence .

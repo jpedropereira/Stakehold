@@ -48,7 +48,8 @@ from web.portfolio_view import (
     unmapped_across_brokers,
 )
 from web.settings import Settings
-from web.ticker_status import holding_price_note, load_statuses
+from web.ticker_names import load_tracked, names_from
+from web.ticker_status import holding_price_note, statuses_from
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,18 @@ router = APIRouter()
 _INCOMPLETE = "Can't reach the portfolio service right now — this page may be incomplete."
 # Under its card's own heading, so it serves both the holdings card and the chart card.
 _UNAVAILABLE = "Can't reach the portfolio service right now, so they can't be shown."
+
+# Portfolio's sub-nav tabs (CT-4), (key, path, label). Contributions' page is api/
+# contributions.py (CT-5).
+_SUBPAGES = (
+    ("holdings", "/portfolio", "Holdings"),
+    ("contributions", "/portfolio/contributions", "Contributions"),
+)
+
+
+def portfolio_nav_context(active: str) -> dict:
+    """The context partials/_portfolio_subnav.html reads, with `active` the current tab's key."""
+    return {"portfolio_nav": list(_SUBPAGES), "portfolio_nav_active": active}
 
 
 @dataclass(frozen=True)
@@ -123,7 +136,9 @@ async def portfolio(
     rows = [] if view.holdings is None else build_portfolio_holdings(view.holdings.holdings)
     # An unpriced holding says where its ticker's loading stands (ticker onboarding, TK-9).
     unpriced = [r.holding.canonical_ticker for r in rows if not r.holding.priced]
-    statuses = await load_statuses(portfolio_client, unpriced)
+    # One call gives both those statuses and every ticker's name (UX-2).
+    tracked = await load_tracked(portfolio_client) if rows else []
+    statuses = statuses_from(tracked)
     return _render(
         request,
         response,
@@ -133,6 +148,7 @@ async def portfolio(
             "user": user,
             "csrf_token": csrf_token,
             "nav_active": "portfolio",
+            **portfolio_nav_context("holdings"),
             "first_run": view.accounts == [],
             "rows": rows,
             "totals": None if view.holdings is None else view.holdings.totals,
@@ -142,6 +158,7 @@ async def portfolio(
             "returns_error": _UNAVAILABLE if view.returns is None else None,
             "chart_payload": build_portfolio_chart_payload(series),
             "price_notes": {t: holding_price_note(statuses.get(t)) for t in unpriced},
+            "ticker_names": names_from(tracked),
             "unmapped": unmapped_across_brokers(view.unmapped or []),
         },
     )

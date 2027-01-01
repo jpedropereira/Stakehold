@@ -1,6 +1,6 @@
 # Domain spec: risk, risk-adjusted return and correlation
 
-*Stakehold · drafted 2026-10-17 · tasks: [`tasks-risk-thread.md`](../../tasks-risk-thread.md)*
+*Stakehold · drafted 2026-10-17 · tasks: [`docs/roadmap-archive/risk.md`](../roadmap-archive/risk.md)*
 
 This document defines **what** to compute and **which rules** apply. It does not prescribe code
 structure beyond a few boundaries (§9). Turn it into tasks using the phased plan in §11. Anything
@@ -8,7 +8,7 @@ marked **CHECK** must be verified against the codebase before implementing. Anyt
 **DECISION** is a default the owner can override.
 
 Phase 0 (discovery) found that some premises below were false. Each such place carries an
-**Amended (RK-0)** note. The discovery findings are in the task thread's "Discovery" section.
+**Amended (RK-0)** note. The discovery findings are in [`risk-findings.md`](risk-findings.md).
 
 A domain review on 2026-10-20 revised several rules in place: the frequency split, the
 benchmark, VaR days, the what-if threshold and a few smaller points. §13 lists each change and
@@ -202,12 +202,32 @@ Standard windows: **1Y, 3Y, 5Y, 10Y, Max**, ending at the latest common date. Ro
 | VaR/CVaR 99% | ≥ 500 daily obs. **Flag `tail_unstable`** below 1,000: CVaR 99% then averages fewer than 10 points. |
 | Correlation, beta, covariance | ≥ 104 overlapping weekly obs (2 years) |
 
+> **Amended (RK-13):** tracking error and the information ratio (§5.6) weren't listed. They take
+> ≥ 52 overlapping weekly obs, like volatility and Sharpe: tracking error is the volatility of
+> the active return and the information ratio its Sharpe.
+
+> **Amended (RK-24):** the rolling correlation (§7.1) takes ≥ 52 overlapping weekly obs, its own
+> 52-week window, not the 104 above. Under 104, every rolling point would be greyed. A rolling
+> ρ is for display only, as a pairwise cell is (R13), and never feeds portfolio maths. Over 52
+> obs its standard error is about 0.14, which the chart has to carry.
+
+> **Amended (RK-28):** the regime view (§11 phase 5) is descriptive, so it takes none of the
+> minimums above. A regime's cumulative return and max drawdown need one non-NULL daily return.
+> Under 200, the drawdown is flagged `short_regime` (one short path) instead of greyed.
+> Otherwise most regimes would be greyed: a crash lasts weeks.
+
 - **R9.** Below the minimum: show the measure greyed out with "insufficient history (have N,
   need M)", never a number and never a hidden row. **DECISION.**
 - **R10. Comparability.** When ranking or comparing several assets or mixes side by side, the
   default is a **common window**: the latest start date among them. The UI names the asset that
   limits the window. An "each over its own max history" view may exist, but must be labelled
   "not comparable".
+
+> **Amended (RK-29):** in ranking mode (§7.2) the common window is the holdings' requested one,
+> not the latest start among the candidates. A candidate that doesn't cover it is listed
+> unranked with R9's reason, in weeks, rather than shortening the window for the rest: one
+> young ticker in the tracked list would otherwise cut every candidate's 5Y ranking to its own
+> history. Among the ranked candidates the window is still common.
 - **R11. Sampling uncertainty.** Show Sharpe with an approximate standard error (§5.4). Short
   windows make Sharpe noisy: with 3 years of data the SE is roughly ±0.6, at any sampling
   frequency.
@@ -272,6 +292,12 @@ On the growth index with `G_0 = 1` prepended:
 - **Days used:** only days on which every included asset's exchange traded (R7), with NULLs
   excluded (R5). A single asset uses its own trading calendar. Carry-forward zero days would
   otherwise crowd the centre of the distribution and shrink the quantile.
+  - **Amended (RK-31):** an asset traded on a day when it has a price row that isn't zero
+    volume with no move (a 0% or NULL return). data-store keeps such stale rows on some exchange
+    holidays, and they are R7's zeros under another name. A zero-volume day that moved is a thin
+    listing's quote and counts. A NULL volume is unknown and counts too. "Volume > 0" was
+    rejected because it would drop those quotes, and through the intersection most of a mix's
+    days.
 - **Multi-market series** (a mix, the ex-post portfolio, a non-EUR asset in EUR) carry the
   `nonsync_daily` flag and a footnote that the daily figure understates the loss (§4.3).
 - Also express both in EUR on the current portfolio market value: "on a bad day (1 in 20) you'd
@@ -293,6 +319,11 @@ On the growth index with `G_0 = 1` prepended:
   - A longer All-World history is possible: track VWRL (same FTSE index, distributing, listed
     ~2012; **CHECK**), or splice VWCE onto IWDA as a benchmark **named as a splice**. Either is
     a choice for RK-13, never a silent default.
+  - **Amended (RK-13):** checked on 2026-10-21. The EUR listing is `VWRL.AS` (Euronext
+    Amsterdam), from 2012-05-22, distributing. data-store's `simple_return` adds each dividend
+    on its ex-date, so its returns are total returns, comparable with the accumulating VWCE. It
+    is offered opt-in: tracking it is a data-store onboarding step, no code, and a request then
+    names it. The default stays `VWCE.DE`. No splice was built.
 - **Beta** = `cov(r_p, r_b) / var(r_b)` on overlapping weekly EUR returns.
 - **Correlation with benchmark** = Pearson's ρ on the same.
 - **Tracking error** = `stdev(r_p − r_b) × √52`.
@@ -405,6 +436,11 @@ returns are sampled at different times, which biases their correlation toward 0)
 
 This shows how much of the "USD stock risk" is actually the dollar. Phase 5.
 
+> **Amended (RK-26):** "over the window" means the listwise panel's weeks (R12), the weeks the
+> decomposition in §6.3 runs on. A holding's EUR volatility here is then its volatility in the
+> decomposition table, and a holding that shortens the window shortens these figures too. Each
+> volatility takes §4.5's 52-week minimum, and the correlation takes its 104.
+
 ---
 
 ## 7. Correlation and candidates
@@ -422,7 +458,8 @@ This shows how much of the "USD stock risk" is actually the dollar. Phase 5.
   is real risk for a EUR investor.
 - **Rolling correlation:** a selected pair, or one asset against the portfolio, over a 1-year
   rolling window of weekly returns (52 obs), stepped weekly. Phase 5. The useful lesson here is
-  that correlations rise in crises.
+  that correlations rise in crises. (Its minimum is 52 obs, not §4.5's 104: see the RK-24 amendment
+  there.)
 - **Clustering:** order rows by hierarchical clustering of the distance `√(2(1−ρ))`, so
   similar assets sit together. Nice to have.
 
@@ -485,20 +522,34 @@ This shows how much of the "USD stock risk" is actually the dollar. Phase 5.
     The unmapped share is shown prominently.
   - ETCs: asset class "commodity". Currency is the underlying pricing currency (USD for
     gold/silver), not the listing currency.
+    - **Amended (RK-22):** which tickers are ETCs comes from a table in portfolio
+      (`look_through/instruments.py`), not from `asset_type`, which is wrong for some. It
+      lists EGLN.L, ISLN.L and SGLD.MI, the last missed by Phase 0. A direct stock that
+      isn't a constituent keeps its own listing currency in the currency view; only its
+      sector and country are "unknown".
 - **R16. Currency exposure ≠ trading currency.** A EUR-listed world ETF is mostly USD exposure.
   The currency view uses the constituents' `currency`, with the listing currency shown alongside.
   For a EUR investor this is the most important concentration view.
 - **Single-name overlap.** Also aggregate look-through by **issuer**: a stock held directly
   plus through IWDA is one exposure. For an investor holding single stocks beside a world ETF,
   the top look-through names are often the most actionable view.
+  - **Amended (RK-22):** an issuer is the constituent's name without its share-class suffix,
+    plus its location. Alphabet A and C are one issuer, and two companies named "EQT" in
+    different countries are two. A direct stock joins its constituent line by data-store's
+    `yfinance_ticker`.
 - **Currency-hedged share classes.** A EUR-hedged ETF's constituent currencies aren't its
   currency exposure. Until the hedge is known per holding, a hedged ETF goes into the currency
   view as "hedged: <ETF>" rather than through its constituents. **CHECK** whether any holding
   is hedged, and how that can be known (name suffix, a mapping).
+  - **Amended (RK-22):** checked on 2026-10-22: no holding is hedged. A hedged ticker is listed
+    by hand in portfolio's instrument table, since no source records the hedge.
 - **Constituent currency is a proxy.** It's the stock's trading currency, not where its revenue
   comes from. Label it "listing currency of holdings".
 - **Concentration metrics:** top-N weights, and the Herfindahl index (`Σ w²`) with its inverse as
   "effective number" per dimension.
+  - **Amended (RK-22):** both are over the known share only (no "unmapped" or "unknown"
+    bucket), rescaled to 1, with that share shown beside them. Otherwise an unmapped ETF would
+    count as one large single name.
 - **Snapshot date:** shown. Look-through is a point-in-time view only; there's no history of
   index composition.
 
@@ -592,8 +643,16 @@ is EUR-listed from 2019-07-29, and `IWDA.AS` is EUR-listed from 2009-09-25.
 3. Regime view: for each `regimes` row overlapping the window, the portfolio's and benchmark's
    return and MDD within that period. Use `known_from` only if regimes ever become a signal; for
    descriptive use it isn't needed.
+   > **Amended (RK-28):** measured on both the ex-post TWR and the ex-ante constant-weight mix,
+   > each labelled (R2). A regime the series covers only in part is clipped to the overlap and
+   > flagged `partial`; one with no end runs to the series' last date, `ongoing`. The benchmark
+   > is measured on the same clipped window, or greyed.
 4. Candidate ranking mode.
 5. Optional: Ledoit–Wolf shrinkage of Σ when assets exceed ~¼ of the weekly observations.
+
+*Amended (RK-30):* item 5 is not built. Its trigger needs more than 26 holdings at the
+decomposition's 104-week minimum, and more than 39 in the default 3Y window. The portfolio is
+well under that. The task thread records the scope agreed in case it is ever revived.
 
 ---
 

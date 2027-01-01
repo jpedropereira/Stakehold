@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Rename account — {{ account_label }} — Stakehold{% endblock %}
+{% block content %}
+{% include "partials/_account_header.html" %}
+{# Behind each account's Rename link on the accounts list (api/account_rename.py). After a
+   refusal the field keeps what was typed, so it can be corrected rather than retyped. #}
+<section class="card">
+  <h1>Rename account</h1>
+  <form class="account-form" hx-post="/accounts/rename" hx-target="#form-errors" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" method="post" action="/accounts/rename">
+    <div id="form-errors" aria-live="polite">
+      {% include "partials/_form_errors.html" %}
+    </div>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="account" value="{{ account_label }}">
+    <div class="field">
+      <label for="new_account_label">New label</label>
+      {# maxlength must match accounts.account_label's VARCHAR(100); portfolio checks it too. #}
+      <input type="text" id="new_account_label" name="new_account_label" value="{{ new_account_label }}" maxlength="100" required aria-describedby="new-account-label-hint">
+      <p class="field-hint" id="new-account-label-hint">Its transactions, holdings and returns keep their place under the new label.</p>
+    </div>
+    <div class="confirm-actions">
+      <a class="btn btn-ghost" href="/accounts">Cancel</a>
+      <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+    <span class="htmx-indicator busy" role="status">Saving…</span>
+  </form>
+</section>
+{% endblock %}

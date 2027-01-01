@@ -748,15 +748,23 @@ async def test_list_unmapped_instruments_is_scoped_to_the_user():
         captured["path"] = request.url.path
         captured["params"] = dict(request.url.params)
         return httpx.Response(
-            200, json=[{"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"}]
+            200,
+            json=[
+                {
+                    "kind": "ISIN",
+                    "identifier": "IE00B4L5Y983",
+                    "broker": "acme",
+                    "account_label": "main",
+                }
+            ],
         )
 
     unmapped = await _client(handler).list_unmapped_instruments(user_id=USER_ID)
 
     assert captured["path"] == "/instruments/unmapped"
     assert captured["params"] == {"user_id": USER_ID}
-    assert [(u.kind, u.identifier, u.broker) for u in unmapped] == [
-        ("ISIN", "IE00B4L5Y983", "acme")
+    assert [(u.kind, u.identifier, u.broker, u.account_label) for u in unmapped] == [
+        ("ISIN", "IE00B4L5Y983", "acme", "main")
     ]
 
 
@@ -764,6 +772,16 @@ async def test_list_unmapped_instruments_raises_unavailable_on_a_server_error():
     client = _client(lambda request: httpx.Response(500, text="boom"))
 
     with pytest.raises(PortfolioUnavailable):
+        await client.list_unmapped_instruments(user_id=USER_ID)
+
+
+async def test_list_unmapped_instruments_requires_account_attribution():
+    client = _client(
+        lambda request: httpx.Response(
+            200, json=[{"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"}]
+        )
+    )
+    with pytest.raises(PortfolioUnavailable, match="malformed"):
         await client.list_unmapped_instruments(user_id=USER_ID)
 
 
@@ -830,6 +848,57 @@ async def test_list_transactions_sends_expected_query_params_and_parses_fields()
     assert txn.fx_rate == Decimal("1.0739")
     assert txn.fx_rate_source == "ECB"
     assert txn.fees_native == Decimal("1")
+
+
+async def test_list_transactions_sends_filters_and_paging_when_given():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["params"] = request.url.params.multi_items()
+        return httpx.Response(200, json=[])
+
+    await _client(handler).list_transactions(
+        user_id=USER_ID,
+        account_label="main",
+        transaction_types=["BUY", "SELL"],
+        ticker="VWCE.DE",
+        date_from=date(2026, 1, 1),
+        date_to=date(2026, 1, 31),
+        newest_first=True,
+        limit=51,
+        offset=50,
+    )
+
+    assert captured["params"] == [
+        ("user_id", USER_ID),
+        ("account_label", "main"),
+        ("transaction_type", "BUY"),
+        ("transaction_type", "SELL"),
+        ("ticker", "VWCE.DE"),
+        ("date_from", "2026-01-01"),
+        ("date_to", "2026-01-31"),
+        ("order", "desc"),
+        ("limit", "51"),
+        ("offset", "50"),
+    ]
+
+
+async def test_list_transactions_sends_only_the_options_that_are_set():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["params"] = request.url.params.multi_items()
+        return httpx.Response(200, json=[])
+
+    await _client(handler).list_transactions(
+        user_id=USER_ID, account_label="main", date_to=date(2026, 1, 31), offset=0
+    )
+
+    assert captured["params"] == [
+        ("user_id", USER_ID),
+        ("account_label", "main"),
+        ("date_to", "2026-01-31"),
+    ]
 
 
 async def test_list_transactions_parses_nulls_on_a_cash_only_row():
@@ -945,6 +1014,145 @@ async def test_delete_transaction_malformed_response_is_unavailable():
         await client.delete_transaction(
             user_id=USER_ID, account_label="main", broker_transaction_ref="x"
         )
+
+
+# --- editing a transaction ---
+
+
+async def test_update_transaction_puts_the_whole_row_and_parses_the_result():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["path"] = request.url.path
+        captured["body"] = json.loads(request.content)
+        captured["headers"] = request.headers
+        return httpx.Response(
+            200,
+            json={
+                "status": "ok",
+                "transactions_updated": 1,
+                "positions_rebuild": "ok",
+                "returns_rebuild": "partial",
+            },
+        )
+
+    result = await _client(handler).update_transaction(
+        user_id=USER_ID,
+        account_label="main",
+        broker_transaction_ref="buy 1",
+        transaction_type="BUY",
+        trade_datetime=datetime(2026, 3, 1, 10, 0, tzinfo=timezone.utc),
+        native_amount=None,
+        native_currency="USD",
+        instrument_identifier="IE00B4L5Y983",
+        instrument_identifier_kind="ISIN",
+        quantity=Decimal("12"),
+        price=Decimal("50.5"),
+        fx_rate=Decimal("1.08"),
+    )
+
+    assert (captured["method"], captured["path"]) == ("PUT", "/transactions")
+    assert captured["headers"]["x-internal-secret"] == INTERNAL_SECRET
+    assert captured["body"] == {
+        "user_id": USER_ID,
+        "account_label": "main",
+        "broker_transaction_ref": "buy 1",
+        "transaction_type": "BUY",
+        "trade_datetime": "2026-03-01T10:00:00+00:00",
+        "native_amount": None,
+        "native_currency": "USD",
+        "instrument_identifier": "IE00B4L5Y983",
+        "instrument_identifier_kind": "ISIN",
+        "quantity": "12",
+        "price": "50.5",
+        "fx_rate": "1.08",
+        "fees_native": None,
+    }
+    assert result.transactions_updated == 1
+    assert (result.positions_rebuild, result.returns_rebuild) == ("ok", "partial")
+
+
+def _update(client, **overrides):
+    kwargs = dict(
+        user_id=USER_ID,
+        account_label="main",
+        broker_transaction_ref="x",
+        transaction_type="DEPOSIT",
+        trade_datetime=datetime(2026, 3, 1, tzinfo=timezone.utc),
+        native_amount=Decimal("100"),
+        native_currency="EUR",
+    )
+    kwargs.update(overrides)
+    return client.update_transaction(**kwargs)
+
+
+async def test_update_transaction_maps_404_to_transaction_not_found():
+    client = _client(lambda request: httpx.Response(404, json={"detail": "no transaction"}))
+
+    with pytest.raises(TransactionNotFound):
+        await _update(client)
+
+
+async def test_update_transaction_maps_422_to_an_invalid_request_with_portfolios_message():
+    client = _client(
+        lambda request: httpx.Response(422, json={"detail": "SELL requires a negative quantity"})
+    )
+
+    with pytest.raises(InvalidPortfolioRequest, match="SELL requires a negative quantity"):
+        await _update(client)
+
+
+async def test_update_transaction_malformed_response_is_unavailable():
+    client = _client(lambda request: httpx.Response(200, json={"status": "ok"}))
+
+    with pytest.raises(PortfolioUnavailable):
+        await _update(client)
+
+
+# --- renaming an account ---
+
+
+async def test_rename_account_sends_both_labels_and_parses_the_result():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["path"] = request.url.path
+        captured["json"] = json.loads(request.content)
+        captured["headers"] = request.headers
+        return httpx.Response(200, json={"status": "ok", "accounts_renamed": 1})
+
+    result = await _client(handler).rename_account(
+        user_id=USER_ID, account_label="my isa", new_account_label="long-term"
+    )
+
+    assert (captured["method"], captured["path"]) == ("PATCH", "/accounts")
+    assert captured["json"] == {
+        "user_id": USER_ID,
+        "account_label": "my isa",
+        "new_account_label": "long-term",
+    }
+    assert captured["headers"]["x-internal-secret"] == INTERNAL_SECRET
+    assert (result.status, result.accounts_renamed) == ("ok", 1)
+
+
+@pytest.mark.parametrize(
+    "status_code, error",
+    [(404, AccountNotFound), (409, AccountLabelConflict), (422, InvalidPortfolioRequest)],
+)
+async def test_rename_account_maps_refusals_to_their_errors(status_code, error):
+    client = _client(lambda request: httpx.Response(status_code, json={"detail": "refused"}))
+
+    with pytest.raises(error):
+        await client.rename_account(user_id=USER_ID, account_label="a", new_account_label="b")
+
+
+async def test_rename_account_malformed_response_is_unavailable():
+    client = _client(lambda request: httpx.Response(200, json={"status": "ok"}))
+
+    with pytest.raises(PortfolioUnavailable):
+        await client.rename_account(user_id=USER_ID, account_label="a", new_account_label="b")
 
 
 # --- deleting an account ---

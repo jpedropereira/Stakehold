@@ -15,23 +15,28 @@
 #   full suite, as a slower but thorough gate before code leaves the machine).
 #   `pre-commit`/`pre-push` are the current stage names -- avoid the old
 #   `commit`/`push` aliases, which are deprecated.
-# - Test path is `services`, not a single `tests/` dir: this is a uv workspace with
-#   four services (data-store, portfolio, web, auth) plus the shared library package,
-#   each with its own tests/. Pytest recurses into all of them from that one root.
+# - Test paths are `services` and `scripts`, not a single `tests/` dir: this is a uv
+#   workspace whose services and shared library each have their own tests/, and the
+#   repo-tooling scripts under scripts/ have theirs. Pytest recurses into both roots.
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
       - id: check-yaml
+      # Two kinds of file are excluded from the reformatting hooks:
+      # - vendored, minified third-party JS, which isn't ours to reformat (see
+      #   services/web/src/web/static/vendor/README.md for its provenance);
+      # - agent's recorded provider responses, which are replayed byte for byte. An SSE stream
+      #   ends each event with a blank line, so trimming the file's last newline drops its last
+      #   event (services/agent/tests/unit/recordings/README.md).
       - id: end-of-file-fixer
-        # Vendored, minified third-party JS -- not ours to reformat. See
-        # services/web/src/web/static/vendor/README.md for its provenance.
-        exclude: ^services/web/src/web/static/vendor/htmx\.min\.js$
+        exclude: ^(services/web/src/web/static/vendor/htmx\.min\.js|services/agent/tests/unit/recordings/.*)$
       - id: pretty-format-json
         args: ["--autofix", "--no-sort-keys"]
+        exclude: ^services/agent/tests/unit/recordings/
       - id: trailing-whitespace
-        exclude: ^services/web/src/web/static/vendor/htmx\.min\.js$
+        exclude: ^(services/web/src/web/static/vendor/htmx\.min\.js|services/agent/tests/unit/recordings/.*)$
       - id: check-added-large-files
       - id: check-merge-conflict
 
@@ -53,7 +58,7 @@ repos:
       - id: pycln
 
   - repo: https://github.com/pycqa/isort
-    rev: 8.0.1
+    rev: 9.0.1
     hooks:
       - id: isort
         args: ["--profile", "black", "--filter-files"]
@@ -68,19 +73,35 @@ repos:
     hooks:
       - id: detect-secrets
         args: ["--baseline", ".secrets.baseline"]
-        exclude: (^|/)(package-lock\.json|uv\.lock|poetry\.lock)$|^services/web/src/web/static/vendor/htmx\.min\.js$
+        # agent-evals baselines and calibration records are written by the CLI and hold SHA-256
+        # hashes, rates, model ids and (calibration) synthetic replies: the hashes read as high-entropy
+        # strings, and JSON can't carry an allowlist comment.
+        exclude: (^|/)(package-lock\.json|uv\.lock|poetry\.lock)$|^services/web/src/web/static/vendor/htmx\.min\.js$|^services/agent-evals/baselines/[^/]+\.json$|^services/agent-evals/calibration/[^/]+/[^/]+\.json$
+
+  # The static scripts' pure functions, under Node's built-in test runner (no npm packages).
+  # `language: system`, so it runs the Node on PATH (20 or newer, which the Playwright MCP server
+  # needs too): pre-commit's `language: node` insists on an npm package to install. CI sets up
+  # Node before running these hooks. It runs only when a script or its tests change.
+  - repo: local
+    hooks:
+      - id: js-tests
+        name: Run JS unit tests
+        entry: node --test services/web/tests/js/
+        language: system
+        pass_filenames: false
+        files: ^services/web/(src/web/static/[^/]+\.js|tests/js/.*)$
 
   - repo: local
     hooks:
       - id: pytest-fast
         name: Run tests for changed files
-        entry: bash -c 'uv run pytest services --testmon --tb=short -x'
+        entry: bash -c 'uv run pytest services scripts --testmon --tb=short -x'
         language: system
         pass_filenames: false
         stages: [pre-commit]
       - id: pytest-all
         name: Run all tests on push
-        entry: bash -c 'uv run pytest services'
+        entry: bash -c 'uv run pytest services scripts'
         language: system
         pass_filenames: false
         stages: [pre-push]

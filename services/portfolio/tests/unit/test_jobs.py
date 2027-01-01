@@ -20,7 +20,7 @@ from portfolio.positions.calculator import PositionSnapshot
 from portfolio.returns.calculator import ReturnSnapshot
 from portfolio.settings import SettingsError
 from portfolio.ticker_mapping.base import TickerMappings
-from portfolio.transactions.base import CanonicalTransaction
+from portfolio.transactions.base import CanonicalTransaction, TransactionQuery
 
 _FAKE_DATABASE_URL = "postgresql://portfolio:pw@localhost/app"  # pragma: allowlist secret
 _FAKE_ADMIN_DATABASE_URL = "postgresql://admin:pw@localhost/app"  # pragma: allowlist secret
@@ -35,6 +35,7 @@ def _fake_settings(*, datastore_api_url=None, internal_api_secret=None):
             "admin_database_url": _FAKE_ADMIN_DATABASE_URL,
             "datastore_api_url": datastore_api_url,
             "internal_api_secret": internal_api_secret,
+            "cross_user_database_url": None,
         },
     )()
 
@@ -85,11 +86,14 @@ def _patch_common(monkeypatch, tmp_path, existing_tables):
     monkeypatch.setattr(jobs, "SCHEMA_PATH", schema_path)
     monkeypatch.setattr(jobs, "_TARGET_TABLES", ("accounts", "transactions"))
     monkeypatch.setattr(jobs, "load_settings", _fake_settings)
-    # _ensure_role_and_schema runs real DDL against Postgres -- covered by an integration
-    # test, not faked cursors here. These tests are about run_db_init's own orchestration.
-    monkeypatch.setattr(jobs, "_ensure_role_and_schema", lambda admin_conn, role, password: None)
+    # ensure_role_and_schema runs real DDL against Postgres -- covered by shared's unit tests
+    # and an integration test, not faked cursors here. These tests are about run_db_init's own
+    # orchestration.
+    monkeypatch.setattr(jobs, "ensure_role_and_schema", lambda admin_conn, role, password: None)
     fake_conn = _FakeConnection(existing_tables)
     monkeypatch.setattr(jobs, "get_connection", lambda url: fake_conn)
+    monkeypatch.setattr(jobs, "user_connection", lambda settings, user_id: fake_conn)
+    monkeypatch.setattr(jobs, "cross_user_connection", lambda settings: fake_conn)
     return fake_conn
 
 
@@ -156,7 +160,7 @@ def test_run_db_init_bootstraps_the_role_parsed_from_the_app_url(monkeypatch, tm
     calls = []
     monkeypatch.setattr(
         jobs,
-        "_ensure_role_and_schema",
+        "ensure_role_and_schema",
         lambda admin_conn, role, password: calls.append((role, password)),
     )
 
@@ -165,13 +169,60 @@ def test_run_db_init_bootstraps_the_role_parsed_from_the_app_url(monkeypatch, tm
     assert calls == [("portfolio", "pw")]
 
 
+_FAKE_CROSS_USER_DATABASE_URL = (
+    "postgresql://portfolio_cross_user:cross-pw@localhost/app"  # pragma: allowlist secret
+)
+
+
+def _with_cross_user_url():
+    settings = _fake_settings()
+    settings.cross_user_database_url = _FAKE_CROSS_USER_DATABASE_URL
+    return settings
+
+
+def test_run_db_init_sets_up_the_cross_user_role_named_by_its_url(monkeypatch, tmp_path):
+    _patch_common(monkeypatch, tmp_path, existing_tables=[])
+    monkeypatch.setattr(jobs, "load_settings", _with_cross_user_url)
+    created, granted = [], []
+    monkeypatch.setattr(
+        jobs,
+        "ensure_cross_user_role",
+        lambda admin_conn, role, password, schema: created.append((role, password, schema)),
+    )
+    monkeypatch.setattr(
+        jobs, "grant_cross_user_reads", lambda conn, role, schema: granted.append((role, schema))
+    )
+
+    jobs.run_db_init()
+
+    assert created == [("portfolio_cross_user", "cross-pw", "portfolio")]
+    assert granted == [("portfolio_cross_user", "portfolio")]
+
+
+def test_run_db_init_without_a_cross_user_url_says_so_and_still_succeeds(
+    monkeypatch, tmp_path, caplog
+):
+    caplog.set_level(logging.INFO)
+    _patch_common(monkeypatch, tmp_path, existing_tables=[])
+    calls = []
+    monkeypatch.setattr(jobs, "ensure_cross_user_role", lambda *a: calls.append(a))
+    monkeypatch.setattr(jobs, "grant_cross_user_reads", lambda *a: calls.append(a))
+
+    result = jobs.run_db_init()
+
+    assert result["status"] == "ok"
+    assert calls == []
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("PORTFOLIO_CROSS_USER_DATABASE_URL" in r.getMessage() for r in warnings)
+
+
 def test_run_db_init_closes_the_admin_connection(monkeypatch, tmp_path):
     schema_path = tmp_path / "schema.sql"
     schema_path.write_text("CREATE TABLE IF NOT EXISTS accounts (id INT);")
     monkeypatch.setattr(jobs, "SCHEMA_PATH", schema_path)
     monkeypatch.setattr(jobs, "_TARGET_TABLES", ("accounts", "transactions"))
     monkeypatch.setattr(jobs, "load_settings", _fake_settings)
-    monkeypatch.setattr(jobs, "_ensure_role_and_schema", lambda admin_conn, role, password: None)
+    monkeypatch.setattr(jobs, "ensure_role_and_schema", lambda admin_conn, role, password: None)
 
     connections = {}
 
@@ -186,51 +237,6 @@ def test_run_db_init_closes_the_admin_connection(monkeypatch, tmp_path):
 
     assert connections[_FAKE_ADMIN_DATABASE_URL].closed is True
     assert connections[_FAKE_DATABASE_URL].closed is True
-
-
-class _RoleCheckCursor(_FakeCursor):
-    def __init__(self, role_exists):
-        super().__init__(existing_tables=[])
-        self._role_exists = role_exists
-
-    def fetchone(self):
-        return (1,) if self._role_exists else None
-
-
-class _RoleCheckConnection(_FakeConnection):
-    """Records every cursor it hands out, so a test can inspect what each one executed."""
-
-    def __init__(self, role_exists):
-        super().__init__(existing_tables=[])
-        self._role_exists = role_exists
-        self.cursors = []
-
-    def cursor(self):
-        cur = _RoleCheckCursor(self._role_exists)
-        self.cursors.append(cur)
-        return cur
-
-
-def test_ensure_role_and_schema_creates_role_when_missing_then_the_schema():
-    admin_conn = _RoleCheckConnection(role_exists=False)
-
-    jobs._ensure_role_and_schema(admin_conn, "portfolio", "secret")
-
-    statements = [str(s) for s in admin_conn.cursors[0].executed]
-    assert any("CREATE ROLE" in s for s in statements)
-    assert any("CREATE SCHEMA" in s and "AUTHORIZATION" in s for s in statements)
-    assert admin_conn.committed is True
-
-
-def test_ensure_role_and_schema_skips_create_role_when_role_already_exists():
-    admin_conn = _RoleCheckConnection(role_exists=True)
-
-    jobs._ensure_role_and_schema(admin_conn, "portfolio", "secret")
-
-    statements = [str(s) for s in admin_conn.cursors[0].executed]
-    assert not any("CREATE ROLE" in s for s in statements)
-    assert any("CREATE SCHEMA" in s for s in statements)
-    assert admin_conn.committed is True
 
 
 class _SimpleFakeConnection:
@@ -272,6 +278,8 @@ def _patch_new_job_common(monkeypatch):
     monkeypatch.setattr(jobs, "load_settings", _fake_settings)
     fake_conn = _SimpleFakeConnection()
     monkeypatch.setattr(jobs, "get_connection", lambda url: fake_conn)
+    monkeypatch.setattr(jobs, "user_connection", lambda settings, user_id: fake_conn)
+    monkeypatch.setattr(jobs, "cross_user_connection", lambda settings: fake_conn)
     return fake_conn
 
 
@@ -569,7 +577,7 @@ def test_run_list_unmapped_instruments_reports_ok_with_the_payload(monkeypatch):
     monkeypatch.setattr(
         jobs.pipeline,
         "list_unmapped_instruments",
-        lambda conn, **kw: [("ISIN", "IE00B4L5Y983", "acme")],
+        lambda conn, **kw: [("ISIN", "IE00B4L5Y983", "acme", "main")],
     )
 
     result = jobs.run_list_unmapped_instruments(user_id=uuid.uuid4())
@@ -578,7 +586,7 @@ def test_run_list_unmapped_instruments_reports_ok_with_the_payload(monkeypatch):
     assert result["rows_saved"] == 0
     assert result["instruments_unmapped"] == 1
     assert result["unmapped_instruments"] == [
-        {"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme"}
+        {"kind": "ISIN", "identifier": "IE00B4L5Y983", "broker": "acme", "account_label": "main"}
     ]
 
 
@@ -623,6 +631,8 @@ def _patch_cashflow_job_common(monkeypatch):
     )
     fake_conn = _SimpleFakeConnection()
     monkeypatch.setattr(jobs, "get_connection", lambda url: fake_conn)
+    monkeypatch.setattr(jobs, "user_connection", lambda settings, user_id: fake_conn)
+    monkeypatch.setattr(jobs, "cross_user_connection", lambda settings: fake_conn)
     _stub_rebuild_positions(monkeypatch)
     return fake_conn
 
@@ -1093,7 +1103,56 @@ def test_get_transactions_passes_user_and_account_through(monkeypatch):
 
     jobs.get_transactions(user_id=user_id, account_label="m")
 
-    assert captured == {"user_id": user_id, "account_label": "m"}
+    assert captured == {"user_id": user_id, "account_label": "m", "query": TransactionQuery()}
+
+
+def test_get_transactions_passes_the_query_through(monkeypatch):
+    _patch_new_job_common(monkeypatch)
+    captured = {}
+
+    def fake_list_transactions(conn, **kw):
+        captured.update(kw)
+        return []
+
+    monkeypatch.setattr(jobs.pipeline, "list_transactions", fake_list_transactions)
+    query = TransactionQuery(transaction_types=("SELL",), newest_first=True, limit=51)
+
+    jobs.get_transactions(user_id=uuid.uuid4(), account_label="m", query=query)
+
+    assert captured["query"] == query
+
+
+def test_get_transactions_logs_the_filters_and_page_it_reads(monkeypatch, caplog):
+    _patch_new_job_common(monkeypatch)
+    monkeypatch.setattr(jobs.pipeline, "list_transactions", lambda conn, **kw: [])
+    caplog.set_level(logging.INFO)
+    query = TransactionQuery(
+        transaction_types=("BUY", "SELL"),
+        instrument_identifier="VWCE.DE",
+        date_from=date(2026, 1, 1),
+        date_to=date(2026, 1, 31),
+        newest_first=True,
+        limit=51,
+        offset=50,
+    )
+
+    jobs.get_transactions(user_id=uuid.uuid4(), account_label="m", query=query)
+
+    assert (
+        "type in BUY, SELL, instrument VWCE.DE, from 2026-01-01, to 2026-01-31, "
+        "newest first, limit 51, offset 50" in caplog.text
+    )
+    assert "done, 0 transaction(s) found." in caplog.text
+
+
+def test_get_transactions_logs_a_whole_log_read_as_such(monkeypatch, caplog):
+    _patch_new_job_common(monkeypatch)
+    monkeypatch.setattr(jobs.pipeline, "list_transactions", lambda conn, **kw: [])
+    caplog.set_level(logging.INFO)
+
+    jobs.get_transactions(user_id=uuid.uuid4(), account_label="m")
+
+    assert "; whole log, oldest first)." in caplog.text
 
 
 # --- get_positions ---

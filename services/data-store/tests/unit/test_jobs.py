@@ -2,16 +2,16 @@
 
 These were cli.py's tests before the job layer existed. They live here now because what they
 actually exercise -- settings, fund selection, tracked tickers, ticker resolution, date windows,
-the ticker filter, per-fund failure isolation -- is the job's behaviour, reachable without going
-through argparse. test_cli.py keeps only what is genuinely about the command line.
+the ticker filter and per-fund failure isolation. test_cli.py covers the command line.
 """
 
 import logging
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import pytest
-from data_store import jobs
+from data_store import config_loader, jobs
 from data_store.config_loader import (
     CurrenciesConfig,
     CurrencyConfig,
@@ -33,7 +33,7 @@ def fake_settings(tmp_path):
         exchange_suffixes_path=tmp_path / "yfinance_exchange_suffixes.yaml",
         regimes_csv_path=tmp_path / "regimes.csv",
         currencies_path=tmp_path / "currencies.yaml",
-        macro_regions_path=tmp_path / "macro_regions.yaml",
+        macro_series_path=Path(__file__).resolve().parents[2] / "config/macro_series.yaml.example",
     )
 
 
@@ -153,6 +153,9 @@ class FakeConn:
 
     def close(self):
         self._closed.append(True)
+
+    def rollback(self):
+        pass
 
 
 def test_ingest_holdings_runs_for_all_enabled_funds_by_default(monkeypatch, fake_settings):
@@ -711,6 +714,11 @@ def test_ingest_holdings_continues_after_one_fund_fails(monkeypatch, fake_settin
     # report what happened rather than dying before its summary.
     funds = [make_fund("a"), make_fund("b"), make_fund("c")]
     ingested = []
+    rolled_back = []
+
+    class Connection(FakeConn):
+        def rollback(self):
+            rolled_back.append(True)
 
     def flaky_ingest(conn, fund, today):
         if fund.key == "b":
@@ -720,17 +728,104 @@ def test_ingest_holdings_continues_after_one_fund_fails(monkeypatch, fake_settin
 
     monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
     monkeypatch.setattr(jobs, "load_funds", lambda path: funds)
-    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    monkeypatch.setattr(jobs, "get_connection", lambda url: Connection([]))
     monkeypatch.setattr(jobs, "ingest_holdings", flaky_ingest)
 
     result = jobs.run_ingest_holdings()
 
     assert ingested == ["a", "c"]
+    assert rolled_back == [True]
     out = caplog.text
     assert "complete: 10" in out
     assert "1 fund(s) failed" in out
     # A run with a failure in it must not report success.
     assert result["status"] == "partial"
+
+
+def test_ingest_holdings_reports_partial_when_rollback_fails(monkeypatch, fake_settings, caplog):
+    from psycopg import OperationalError
+
+    caplog.set_level(logging.INFO)
+    funds = [make_fund("a"), make_fund("b"), make_fund("c")]
+    attempted = []
+    closed = []
+
+    class Connection(FakeConn):
+        def rollback(self):
+            raise OperationalError("the connection is closed")
+
+    def ingest(conn, fund, today):
+        attempted.append(fund.key)
+        if fund.key == "a":
+            return 5
+        raise OperationalError("connection lost during save")
+
+    monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
+    monkeypatch.setattr(jobs, "load_funds", lambda path: funds)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: Connection(closed))
+    monkeypatch.setattr(jobs, "ingest_holdings", ingest)
+
+    result = jobs.run_ingest_holdings()
+
+    assert attempted == ["a", "b", "c"]
+    assert closed == [True]
+    assert result == {
+        "status": "partial",
+        "rows_saved": 5,
+        "funds": 3,
+        "funds_failed": 2,
+        "funds_skipped": 0,
+    }
+    assert "b failed, skipping: connection lost during save" in caplog.text
+    assert "b rollback failed: the connection is closed" in caplog.text
+    assert "c rollback failed: the connection is closed" in caplog.text
+    assert (
+        "ingest-holdings complete: 5 row(s) across 3 fund(s), 0 fund(s) already up to date, "
+        "2 fund(s) failed." in caplog.text
+    )
+
+
+def test_ingest_holdings_counts_a_fund_already_up_to_date_as_skipped(
+    monkeypatch, fake_settings, caplog
+):
+    caplog.set_level(logging.INFO)
+    funds = [make_fund("a"), make_fund("b")]
+
+    monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
+    monkeypatch.setattr(jobs, "load_funds", lambda path: funds)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    monkeypatch.setattr(
+        jobs, "ingest_holdings", lambda conn, fund, today: None if fund.key == "a" else 5
+    )
+
+    result = jobs.run_ingest_holdings()
+
+    assert result == {
+        "status": "ok",
+        "rows_saved": 5,
+        "funds": 2,
+        "funds_failed": 0,
+        "funds_skipped": 1,
+    }
+    assert "a: already up to date, skipped" in caplog.text
+    assert (
+        "ingest-holdings complete: 5 row(s) across 2 fund(s), 1 fund(s) already up to date, "
+        "0 fund(s) failed." in caplog.text
+    )
+
+
+def test_ingest_holdings_with_every_fund_up_to_date_has_nothing_to_do(monkeypatch, fake_settings):
+    # Nothing new at the provider is a quiet run, not a failure: it must not look like one
+    # whose every fund broke, and the status is what tells them apart.
+    monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
+    monkeypatch.setattr(jobs, "load_funds", lambda path: [make_fund("a")])
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    monkeypatch.setattr(jobs, "ingest_holdings", lambda conn, fund, today: None)
+
+    result = jobs.run_ingest_holdings()
+
+    assert result["status"] == "nothing_to_do"
+    assert result["funds_skipped"] == 1
 
 
 def test_tracked_tickers_file_present_but_empty_is_treated_as_none(tmp_path, monkeypatch):
@@ -1208,6 +1303,51 @@ def test_get_ticker_info_calls_ticker_info_and_closes_the_connection(monkeypatch
     ]
 
 
+def test_get_etf_holdings_funds_lists_every_configured_fund(monkeypatch, fake_settings):
+    closed = []
+    funds = [make_fund("a"), make_fund("b", enabled=False)]
+
+    monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
+    monkeypatch.setattr(jobs, "load_funds", lambda path: funds)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn(closed))
+    monkeypatch.setattr(
+        jobs, "etf_holdings_funds", lambda conn, funds: {"funds": [f.key for f in funds]}
+    )
+
+    # Disabled funds too: their stored snapshots are still served.
+    assert jobs.get_etf_holdings_funds() == {"funds": ["a", "b"]}
+    assert closed == [True]
+
+
+def test_get_latest_etf_holdings_resolves_with_ingests_tables(monkeypatch, fake_settings):
+    closed = []
+    calls = []
+    funds = [make_fund("a", enabled=False)]
+
+    monkeypatch.setattr(jobs, "load_settings", lambda: fake_settings)
+    monkeypatch.setattr(jobs, "load_funds", lambda path: funds)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn(closed))
+    stub_resolution(monkeypatch, suffixes={"NASDAQ": None}, overrides={"BRKB": "BRK-B"})
+    monkeypatch.setattr(
+        jobs,
+        "latest_etf_holdings",
+        lambda conn, funds, fund_key, resolution: calls.append((funds, fund_key, resolution))
+        or {"fund_key": fund_key},
+    )
+
+    assert jobs.get_latest_etf_holdings(fund_key="a") == {"fund_key": "a"}
+    assert closed == [True]
+    assert calls == [
+        (
+            funds,
+            "a",
+            TickerResolution(
+                exchange_suffixes={"NASDAQ": None}, ticker_overrides={"BRKB": "BRK-B"}
+            ),
+        )
+    ]
+
+
 def test_get_ticker_list_calls_ticker_list_and_closes_the_connection(monkeypatch, fake_settings):
     closed = []
 
@@ -1258,71 +1398,73 @@ def test_ingest_macro_indicators_raises_when_fred_api_key_is_unset(monkeypatch, 
         jobs.run_ingest_macro_indicators()
 
 
-def test_ingest_macro_indicators_loads_enabled_regions_from_config(
-    monkeypatch, fake_settings, tmp_path
-):
+def test_ingest_macro_indicators_loads_catalogue(monkeypatch, fake_settings):
     settings = replace(fake_settings, fred_api_key="test-key")
     calls = []
-    regions_path = tmp_path / "macro_regions.yaml"
-    regions_path.write_text(
-        "regions:\n  - code: EA\n    enabled: true\n  - code: DE\n    enabled: false\n"
-    )
-    settings = replace(settings, macro_regions_path=regions_path)
-
     monkeypatch.setattr(jobs, "load_settings", lambda: settings)
     monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
     monkeypatch.setattr(
         jobs,
         "ingest_macro_indicators",
-        lambda conn, fred_api_key, eu_regions: calls.append((fred_api_key, eu_regions))
-        or flow_result(2),
+        lambda conn, fred_api_key, series: calls.append((fred_api_key, series)) or flow_result(2),
     )
-
     jobs.run_ingest_macro_indicators()
+    assert calls == [("test-key", config_loader.load_macro_series(settings.macro_series_path))]
 
-    assert calls == [("test-key", ["EA"])]  # DE excluded -- not enabled
 
-
-def test_ingest_macro_indicators_eu_regions_override_bypasses_config_file(
-    monkeypatch, fake_settings
-):
-    settings = replace(fake_settings, fred_api_key="test-key")
-    calls = []
-
-    def fail(*args, **kwargs):
-        raise AssertionError("should not read config when eu_regions is passed explicitly")
-
-    monkeypatch.setattr(jobs, "load_settings", lambda: settings)
+def test_eurostat_only_ingest_needs_no_fred_key(monkeypatch, fake_settings):
+    specs = [
+        s
+        for s in config_loader.load_macro_series(fake_settings.macro_series_path)
+        if s.source == "eurostat"
+    ]
+    monkeypatch.setattr(jobs, "load_settings", lambda: replace(fake_settings, fred_api_key=None))
+    monkeypatch.setattr(jobs, "load_macro_series", lambda path: specs)
     monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
-    monkeypatch.setattr(jobs, "load_macro_regions", fail)
+    calls = []
     monkeypatch.setattr(
         jobs,
         "ingest_macro_indicators",
-        lambda conn, fred_api_key, eu_regions: calls.append(eu_regions) or flow_result(1),
+        lambda conn, fred_api_key, series: calls.append((fred_api_key, series)) or flow_result(2),
     )
-
-    jobs.run_ingest_macro_indicators(eu_regions=["FR"])
-
-    assert calls == [["FR"]]
-
-
-def test_ingest_macro_indicators_missing_config_file_means_no_eu_regions(
-    monkeypatch, fake_settings
-):
-    settings = replace(fake_settings, fred_api_key="test-key")  # macro_regions_path doesn't exist
-    calls = []
-
-    monkeypatch.setattr(jobs, "load_settings", lambda: settings)
-    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
-    monkeypatch.setattr(
-        jobs,
-        "ingest_macro_indicators",
-        lambda conn, fred_api_key, eu_regions: calls.append(eu_regions) or flow_result(),
-    )
-
     jobs.run_ingest_macro_indicators()
+    assert calls == [(None, specs)]
 
-    assert calls == [[]]
+
+def test_disabled_fred_entries_do_not_require_a_key(monkeypatch, fake_settings):
+    specs = [
+        replace(s, enabled=False) if s.source == "fred" else s
+        for s in config_loader.load_macro_series(fake_settings.macro_series_path)
+    ]
+    monkeypatch.setattr(jobs, "load_settings", lambda: replace(fake_settings, fred_api_key=None))
+    monkeypatch.setattr(jobs, "load_macro_series", lambda path: specs)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    calls = []
+    monkeypatch.setattr(
+        jobs,
+        "ingest_macro_indicators",
+        lambda conn, fred_api_key, series: calls.append((fred_api_key, series)) or flow_result(2),
+    )
+    jobs.run_ingest_macro_indicators()
+    assert calls == [(None, specs)]
+
+
+@pytest.mark.parametrize(
+    "job", [jobs.run_ingest_macro_indicators, jobs.run_calculate_macro_indicator_rates]
+)
+def test_macro_jobs_validate_before_connecting(monkeypatch, fake_settings, tmp_path, job):
+    monkeypatch.setattr(
+        jobs,
+        "load_settings",
+        lambda: replace(fake_settings, macro_series_path=tmp_path / "missing.yaml"),
+    )
+
+    def fail(url):
+        pytest.fail("opened database before validating catalogue")
+
+    monkeypatch.setattr(jobs, "get_connection", fail)
+    with pytest.raises(config_loader.ConfigError):
+        job()
 
 
 def test_ingest_macro_indicators_closes_the_connection(monkeypatch, fake_settings):
@@ -1334,7 +1476,7 @@ def test_ingest_macro_indicators_closes_the_connection(monkeypatch, fake_setting
     monkeypatch.setattr(
         jobs,
         "ingest_macro_indicators",
-        lambda conn, fred_api_key, eu_regions: flow_result(1),
+        lambda conn, fred_api_key, series: flow_result(1),
     )
 
     jobs.run_ingest_macro_indicators()
@@ -1356,13 +1498,13 @@ def test_calculate_macro_indicator_rates_calls_the_flow_and_closes_the_connectio
     monkeypatch.setattr(
         jobs,
         "calculate_macro_indicator_rates",
-        lambda conn: calls.append(conn) or flow_result(4),
+        lambda conn, series: calls.append(series) or flow_result(4),
     )
 
     result = jobs.run_calculate_macro_indicator_rates()
 
     assert result["rows_saved"] == 4
-    assert len(calls) == 1
+    assert calls == [config_loader.load_macro_series(fake_settings.macro_series_path)]
     assert closed == [True]
 
 
@@ -1625,3 +1767,21 @@ def test_update_tracked_ticker_passes_the_change_through(monkeypatch, request_se
 
     assert calls == [("GHOST", "yfinance", {"enabled": None, "retry": True})]
     assert result["status"] == "pending"
+
+
+@pytest.mark.parametrize("frequencies", [("daily",), ("monthly", "quarterly")])
+def test_macro_schedule_filters_before_checking_fred_key(monkeypatch, fake_settings, frequencies):
+    specs = config_loader.load_macro_series(fake_settings.macro_series_path)
+    specs = [s for s in specs if s.source != "fred" or s.frequency not in frequencies]
+    monkeypatch.setattr(jobs, "load_settings", lambda: replace(fake_settings, fred_api_key=None))
+    monkeypatch.setattr(jobs, "load_macro_series", lambda path: specs)
+    monkeypatch.setattr(jobs, "get_connection", lambda url: FakeConn([]))
+    calls = []
+    monkeypatch.setattr(
+        jobs,
+        "ingest_macro_indicators",
+        lambda conn, fred_api_key, series: calls.extend(series) or flow_result(1),
+    )
+    jobs.run_ingest_macro_indicators(frequencies=frequencies)
+    assert calls == [s for s in specs if s.frequency in frequencies]
+    assert calls

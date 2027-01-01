@@ -9,10 +9,11 @@ drawdown.py and tail.py's numbers into `RiskFigure`s.
 - **Each takes an unsliced series and a `Window`** and slices it, so callers loop over the
   standard windows. The series must cover the window (`windows.covers`); greying a window it
   doesn't cover is the caller's call (R9).
-- **Weekly windows are shrunk to whole weeks** (`weekly.weekly_window`), and the figure reports
-  the shrunk window. The weekly series has no partial weeks at its edges (RK-6), so a daily
-  window's end is usually after the weekly series' last Friday. Risk-free returns then run
-  Friday to Friday, the span each weekly return covers.
+- **A weekly window is the whole weeks ending inside it** (`weekly.weekly_window`), and the
+  figure reports that window. Its first week starts on the Friday on or before the window's
+  start, when the weekly series has that week, so a one-year window holds its 52 weeks. The
+  weekly series has no partial weeks at its edges (RK-6), so a daily window's end is usually
+  after its last Friday. Risk-free returns run Friday to Friday, the span each week covers.
 - **Every figure carries** its window, frequency, q, `n_obs` and `n_gaps` from its own slice,
   R8's `data_gaps`, and `has_suspect_rows` when a kept >100% move is inside it. Below its §4.5
   minimum it is greyed with R9's reason. An undefined ratio (no variation, no downside, no
@@ -26,6 +27,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import date
 
+import numpy as np
 from portfolio.risk.drawdown import drawdown
 from portfolio.risk.history import HistoryCheck, Measure, check_minimum, frequency_of
 from portfolio.risk.measures import (
@@ -80,6 +82,12 @@ class DrawdownFigures:
     recovery_date: date | None
     max_days_under_water: int | None
     series: tuple[tuple[date, float | None], ...]
+
+
+@dataclass(frozen=True)
+class RegimeFigures:
+    cumulative_return: RiskFigure
+    max_drawdown: RiskFigure
 
 
 @dataclass(frozen=True)
@@ -169,26 +177,34 @@ def drawdown_figures(daily: ReturnSeries, window: Window) -> DrawdownFigures:
     )
 
 
+def regime_figures(daily: ReturnSeries, window: Window) -> RegimeFigures:
+    """Cumulative return and max drawdown inside one regime (RK-28), which the regime view
+    describes rather than estimates (§11): no §4.5 minimum beyond one return, and the drawdown
+    flagged `short_regime` below its usual 200 obs, since it is then a single short path. No
+    drawdown in the window is a real 0, as in `drawdown_figures`."""
+    _require(daily, Measure.REGIME)
+    part = _slice(daily, window)
+    check = _check(Measure.REGIME, part)
+    if not check.sufficient:
+        return RegimeFigures(part.figure(None, check), part.figure(None, check))
+    short = frozenset(
+        {Flag.SHORT_REGIME} if not _check(Measure.MAX_DRAWDOWN, part).sufficient else ()
+    )
+    return RegimeFigures(
+        cumulative_return=part.figure(cumulative_return(to_array(part.series)), check),
+        max_drawdown=part.figure(drawdown(part.series).max_drawdown, check, flags=short),
+    )
+
+
 def weekly_figures(
     weekly: ReturnSeries, window: Window, rates: Sequence[RatePoint], first_published: date
 ) -> WeeklyFigures:
     """Volatility, downside deviation, Sharpe ± SE and Sortino (§5.2, §5.4) on excess returns
     over the ACT/360 risk-free rate (§4.1). `rf_partial` marks a window starting before the
     rate series does (R4)."""
-    _require(weekly, Measure.VOLATILITY)
-    whole_weeks = weekly_window(window)
-    if whole_weeks is None:
-        part = _with_quality(ReturnSeries(Frequency.WEEKLY, window.start, (), ()), window, WEEKLY_Q)
-    else:
-        part = _slice(weekly, whole_weeks)
-
+    part = _weekly_slice(weekly, window)
     r = to_array(part.series)
-    x = r
-    rf_flags: frozenset[Flag] = frozenset()
-    if part.series.dates:
-        rf = risk_free_returns(rates, first_published, (part.series.base_date, *part.series.dates))
-        x = r - rf.values
-        rf_flags = frozenset({Flag.RF_PARTIAL} if rf.partial else ())
+    x, rf_flags = _excess(part, rates, first_published)
 
     vol_check = _check(Measure.VOLATILITY, part)
     if not vol_check.sufficient:
@@ -217,6 +233,42 @@ def weekly_figures(
         sortino=part.figure(
             sortino_value, _check(Measure.SORTINO, part), reason=_NO_DOWNSIDE, flags=rf_flags
         ),
+    )
+
+
+def weekly_excess(
+    weekly: ReturnSeries, window: Window, rates: Sequence[RatePoint], first_published: date
+) -> np.ndarray:
+    """The excess returns `weekly_figures` measures over `window`, NaN on a NULL week. The
+    what-if (RK-19) compares two mixes' Sharpes week by week on these."""
+    return _excess(_weekly_slice(weekly, window), rates, first_published)[0]
+
+
+def _excess(
+    part: _Slice, rates: Sequence[RatePoint], first_published: date
+) -> tuple[np.ndarray, frozenset[Flag]]:
+    r = to_array(part.series)
+    if not part.series.dates:
+        return r, frozenset()
+    rf = risk_free_returns(rates, first_published, (part.series.base_date, *part.series.dates))
+    return r - rf.values, frozenset({Flag.RF_PARTIAL} if rf.partial else ())
+
+
+def weekly_figures_without_rf(weekly: ReturnSeries, window: Window, reason: str) -> WeeklyFigures:
+    """`weekly_figures` when there is no risk-free series to subtract (none stored, or the
+    fetch failed): volatility is shown, since it doesn't use rf, and downside deviation, Sharpe
+    and Sortino are greyed with `reason`. Computing them against rf = 0 instead would show a
+    number that means something else (RK-4). Below 52 weeks every figure takes R9's reason."""
+    part = _weekly_slice(weekly, window)
+    vol_check = _check(Measure.VOLATILITY, part)
+    volatility_value = volatility(to_array(part.series), part.q) if vol_check.sufficient else None
+    return WeeklyFigures(
+        volatility=part.figure(volatility_value, vol_check),
+        downside_deviation=part.figure(
+            None, _check(Measure.DOWNSIDE_DEVIATION, part), reason=reason
+        ),
+        sharpe=part.figure(None, _check(Measure.SHARPE, part), reason=reason),
+        sortino=part.figure(None, _check(Measure.SORTINO, part), reason=reason),
     )
 
 
@@ -295,6 +347,14 @@ def _require(series: ReturnSeries, measure: Measure) -> None:
             f"{measure} is computed on a {expected} series (spec §4.3), got a "
             f"{series.frequency} one"
         )
+
+
+def _weekly_slice(weekly: ReturnSeries, window: Window) -> _Slice:
+    _require(weekly, Measure.VOLATILITY)
+    whole_weeks = weekly_window(window, weekly.base_date)
+    if whole_weeks is None:
+        return _with_quality(ReturnSeries(Frequency.WEEKLY, window.start, (), ()), window, WEEKLY_Q)
+    return _slice(weekly, whole_weeks)
 
 
 def _slice(series: ReturnSeries, window: Window) -> _Slice:

@@ -1,11 +1,12 @@
 # data-store
 
-Scrapes iShares ETF holdings, pulls daily OHLCV price history for the constituent tickers, and
+Fetches ETF holdings from iShares and Vanguard, pulls daily OHLCV price history for the constituent tickers, and
 stores both in Postgres — orchestrated by Airflow, explorable via pgAdmin.
 
 This README is the operational guide. For how the service is put together and why, see
 [`docs/architecture.md`](docs/architecture.md); for the tables themselves,
-[`docs/schema.md`](docs/schema.md).
+[`docs/schema.md`](docs/schema.md). The planned knowledge graph's versioned financial vocabulary,
+example graph and data-source audit are in [`ontology/`](ontology/README.md).
 
 ## Fund configuration
 
@@ -16,13 +17,108 @@ Set yours up by copying the template:
 cp services/data-store/config/etfs.yaml.example services/data-store/config/etfs.yaml
 ```
 
-then edit it to list the fund(s) you want to track — see the comments in
-`etfs.yaml.example` for the shape of each entry.
+then edit it to list the funds you want to track. For an existing deployment, merge the
+new entries into its existing `funds` list. The example contains public mappings for three funds:
 
-**Disclaimer**: data scraped from iShares product pages is subject to iShares' own terms and
-conditions. This project provides the tooling only — it is the user's responsibility to review
-and comply with those terms (including any restrictions on scraping, redistribution, or
-commercial use) for any fund URL they configure here.
+| Fund key | Provider | ISIN | Listed ticker |
+|---|---|---|---|
+| `ishares_msci_em_imi` | iShares | IE00BKM4GZ66 | `EMIM.AS` |
+| `ishares_msci_world_small_cap` | iShares | IE00BF4RFH31 | `IUSN.DE` |
+| `vanguard_ftse_all_world_acc` | Vanguard | IE00BK5BQT80 | `VWCE.DE` |
+
+A Vanguard fund's `url` is its Vanguard UK product page; the port id in it (`9679` for VWCE)
+identifies the fund to Vanguard's holdings API.
+
+Use the matching entries in `tracked_tickers.yaml.example` to track the funds' own prices.
+Once the database is initialized and the deployment configuration is merged, ingest them with:
+
+```bash
+uv run data-store ingest-holdings --fund ishares_msci_em_imi
+uv run data-store ingest-holdings --fund ishares_msci_world_small_cap
+uv run data-store ingest-holdings --fund vanguard_ftse_all_world_acc
+uv run data-store sync-tracked-tickers
+```
+
+The existing ticker-onboarding job brings their prices and returns into the ingested universe.
+The weekly holdings DAG updates every enabled fund. A Vanguard fund is skipped, and the run says
+so, until Vanguard publishes a new month-end snapshot. Look-through uses constituent metadata
+and weights independently of constituent price history.
+
+### KG-11 holdings validation
+
+The public exports dated 18 December 2026 were retrieved through the iShares product pages and
+BlackRock document API. The following coverage is measured in raw reported percentage points:
+
+| Fund | Lines | Raw total | Equity lines | Resolved equity lines | Resolved equity weight | Unresolved equity weight |
+|---|---:|---:|---:|---:|---:|---:|
+| EM IMI | 2,864 | 98.42 | 2,816 | 2,638 | 95.45 | 2.43 |
+| World Small Cap | 3,593 | 100.42 | 3,561 | 3,554 | 99.80 | 0.03 |
+
+The existing MSCI World fund (`ishares_msci_world`, `IWDA.AS`) also passed a live ingest and
+readback against disposable PostgreSQL: 1,284 lines with a raw weight total of 100.06% from the
+same report date. Its Canadian ticker `NA` is preserved as a literal symbol and resolves to
+`NA.TO`. All three listed ETF tickers were also backfilled for the week of 14 December 2026,
+onboarded to `ready`, and used together in a synthetic portfolio look-through against the
+stored snapshots in the disposable integration database.
+
+The exports publish weights at two decimal places. Preserve these values, including zero and
+negative weights, and expose the raw sum. The portfolio calculator rescales each snapshot as it
+already does for other funds. The stored `as_of_date` is the scrape date; ingestion logs the
+provider report date separately.
+
+Resolution means the shared mapping produces a Yahoo symbol. Representative symbols on each new
+mapped exchange were checked against Yahoo's public ticker search. Availability of historical
+prices for individual constituents still depends on the price provider. Unresolved equity weight
+in EM IMI includes Abu Dhabi (0.95), Malaysia (1.08), BSE (0.10) and the Philippines (0.30),
+whose raw symbols or exchange mappings need additional verification. Remaining unmapped lines on
+unlisted or unsupported markets carry zero reported weight in that export. Small Cap's gaps
+include a 0.01-point AKT line and a 0.02-point equity line without a ticker. These lines continue
+to contribute any available country, sector, currency, name and asset-class metadata to exposure
+reads. The API returns null `yfinance_ticker` for each unresolved line.
+
+The EM IMI export also contains two different names with Hong Kong symbol `2268`: the current
+WuXi XDC line at 0.02% and a zero-weight Youyuan line. Both source rows are retained; market-data
+fetches deduplicate their resolved symbol, and the heavier row takes precedence when matching a
+direct stock. This is a limitation of matching listings by symbol and exchange.
+
+A fund's optional `ticker` is its own tradeable ticker (e.g. `IWDA.AS` for
+`ishares_msci_world`). It's how portfolio finds the holdings of a fund someone holds, through
+`GET /etf-holdings`, so set it for every fund that's held. Two funds can't share one.
+
+### KG-12 Vanguard holdings validation
+
+VWCE's snapshot reported for 30 November 2026 was fetched live on 22 December 2026 through the
+holdings source, and mapped and resolved with ingest's own rules:
+
+| Fund | Lines | Raw total | Equity lines | Resolved equity lines | Resolved equity weight | Unresolved equity weight |
+|---|---:|---:|---:|---:|---:|---:|
+| FTSE All-World (VWCE) | 3,929 | 100.00 | 3,596 | 2,981 | 94.83 | 4.30 |
+
+The rest, 0.87 points, is cash (0.40), a China A-share total-return swap (0.32), index futures
+(0.15) and FX forwards. The unresolved equity weight is mostly India (1.81), Sweden (0.70),
+Denmark (0.35), Singapore (0.35) and Saudi Arabia (0.32), markets whose Vanguard symbols yfinance
+doesn't use, plus lines without a ticker (French loyalty shares, Brookfield). Resolved symbols in
+each mapped market were checked against yfinance closes for the report date: divided by
+Vanguard's USD price, they give the same FX rate for every line of a market. Against IWDA's
+stored snapshot, issuer matching finds the Vanguard issuer for 92.1% of IWDA's equity weight.
+Details and the remaining gaps are in [`docs/holdings-providers.md`](docs/holdings-providers.md#vanguard).
+
+### Provider terms
+
+This project provides the tooling only. It is the user's responsibility to review and comply
+with each provider's terms for any fund URL they configure here, including any restrictions on
+scraping, redistribution or commercial use.
+
+- **iShares**: data scraped from iShares product pages is subject to iShares' own terms and
+  conditions.
+- **Vanguard**: Vanguard UK's terms of use
+  (https://www.vanguard.co.uk/professional/terms-and-conditions, read 22 December 2026) license
+  the site "solely for your personal, informational and non-commercial use", and prohibit
+  conduct that could overburden it, "including … using devices or software that provide repeated
+  automated access to this website". The source keeps its access small for that reason: one
+  one-line request to check the report date, a full fetch (about three requests, two seconds
+  apart) only when a new monthly snapshot appears, and the fetched data stays in your own
+  database.
 
 ## Tracked tickers (ETFs, ETCs, commodities, crypto, standalone stocks)
 
@@ -215,7 +311,7 @@ ingestion flows end to end:
 cd services/data-store
 docker compose up -d postgres pgadmin
 uv run data-store db init
-uv run data-store ingest-holdings              # scrapes iShares, loads etf_holdings
+uv run data-store ingest-holdings              # fetches each fund's holdings, loads etf_holdings
 uv run data-store ingest-market-data --days 7  # reads tickers from etf_holdings, loads raw_market_data
 uv run data-store calculate-returns            # rebuilds market_returns from raw_market_data
 ```
@@ -348,42 +444,65 @@ Each `ingest-regimes` run replaces the entire `regimes` table from the CSV file 
 upsert. Because the source is hand-curated and changes infrequently, there is no scheduled Airflow
 DAG; run it manually after editing the CSV.
 
-### Loading macro indicators (inflation, GDP growth)
+### Loading macro indicators (inflation, growth and labour)
 
-`ingest-macro-indicators` fetches US inflation (FRED `CPIAUCSL`) and real GDP (FRED `GDPC1`) plus,
-if configured, EU/euro-area HICP inflation and GDP growth from Eurostat, and lands them verbatim
-into `raw_macro_indicators`. `calculate-macro-indicator-rates` then rebuilds
-`macro_indicator_rates` — comparable year-over-year percentages — from whatever is currently
-stored:
+Both macro jobs require `config/macro_series.yaml` (gitignored). For a new installation, copy the example and edit the
+series you want to track. Override the location with `DATA_STORE_MACRO_SERIES_PATH`.
 
 ```bash
+cp services/data-store/config/macro_series.yaml.example services/data-store/config/macro_series.yaml
 uv run data-store ingest-macro-indicators
 uv run data-store calculate-macro-indicator-rates
 ```
 
-Requires `FRED_API_KEY` (see `.env.example`) — get a free key at
-<https://fred.stlouisfed.org/docs/api/api_key.html>. `ingest-macro-indicators` raises loudly at
-startup if it's unset, the same way the read API refuses to start without
-`INTERNAL_API_SECRET`.
+**Existing installations** can merge the eight daily entries from the example into their
+catalogue under `series`, preserving custom entries. Run the two CLI jobs above to load history.
+The CLI ingests every enabled frequency. Airflow schedules daily entries in `daily_pipeline`
+and monthly and quarterly entries in `macro_indicators`. Both rebuild all stored rates.
 
-EU/euro-area data is **optional** — `config/macro_regions.yaml` (gitignored, copy from
-`macro_regions.yaml.example`) lists which regions to pull from Eurostat: `EA` for the euro-area
-aggregate, or Eurostat's own geo code for a country (not always the ISO2 code — Greece is `EL`,
-not `GR`). Without this file, `ingest-macro-indicators` still lands FRED's US data; it just skips
-Eurostat and says so in its log.
+| Region | Source | Daily indicator codes |
+| --- | --- | --- |
+| EA | ECB | Deposit facility rate `DFR`, AAA government spot yields `AAA_2Y` and `AAA_10Y` |
+| US | FRED | Effective federal funds rate `DFF`, Treasury yields `DGS2` and `DGS10`, five-year breakeven `T5YIE` and five-year forward inflation expectation starting in five years `T5YIFR` |
 
-```bash
-cp services/data-store/config/macro_regions.yaml.example services/data-store/config/macro_regions.yaml
-```
+The example includes US headline and core CPI, core PCE, real GDP, industrial production,
+unemployment and payrolls from FRED. From Eurostat it adds euro-area headline and core HICP,
+GDP growth, industrial production, unemployment and the Economic Sentiment Indicator (a free
+stand-in for PMIs, which are proprietary).
+Ingestion requires `FRED_API_KEY` when enabled FRED entries are present (see `.env.example` and
+<https://fred.stlouisfed.org/docs/api/api_key.html>). Calculation uses the catalogue and stored
+raw observations, so it needs no provider credentials.
 
-`raw_macro_indicators` stores each source's value exactly as returned — an index level for FRED,
-an already-computed rate for Eurostat — with a `unit` column documenting what it is; it is not
-safe to compare two rows' `value` directly without checking `unit` first.
-`macro_indicator_rates` is the comparable table: every row there is a year-over-year percentage
-change, computed from FRED's levels or copied straight through from Eurostat depending on the
-source — see `docs/schema.md` for the full rationale. Both loading strategies are upsert
-(`raw_macro_indicators`) or full-rebuild (`macro_indicator_rates`); rerunning either command is
-always safe.
+Each entry specifies a provider (`source`), its `source_code`, the stable `indicator_code` used
+in the database, `region`, `indicator_type`, `frequency`, `unit`, `measure` and
+`calculation_method`. An optional boolean `enabled` defaults to `true`. Eurostat entries also
+specify `filters` with a single value for each dimension. The loader requires `filters.geo`
+to match `region`, with `EA` mapped to `EA21` (a disabled entry may keep `EA20`). A separate indicator code allows multiple
+measures from one dataset to coexist. Daily series use source-reported values.
+
+**Migrating from `macro_regions.yaml`.** Copy the new example before upgrading macro jobs. For
+each additional enabled Eurostat region in the old file, duplicate the enabled Eurostat entries
+and change their `region` and `filters.geo`. For example, set both to `DE` for Germany, or `EL` for
+Greece. The euro-area aggregate uses our stable region code `EA` with provider geo code `EA21`.
+For US-only ingestion, set `enabled: false` on Eurostat and ECB entries. Keep the entries so
+calculation continues to apply their treatments to stored observations and the API can still
+serve their historical rates. Removing the last declaration of a stored source and indicator
+code makes the next rate rebuild skip that series and report a partial result. Ingestion also
+reports a partial result if an enabled series has no observations saved during the run.
+
+**Treat stored series identities as permanent.** When changing an existing series' `source_code`
+or provider filters, assign a new `indicator_code`. Keep the old entry with `enabled: false` if
+you want to retain its history. Reusing the old code for a different series would mix its new
+observations with older dates from the original definition, because raw ingests upsert by
+series identity and date.
+
+`raw_macro_indicators` stores the provider observations verbatim with a unit describing each
+value. `macro_indicator_rates` stores one derived series per
+`(source, indicator_code, region)`. Price indices, output and payroll levels become YoY
+percentages, while daily rates, unemployment and Eurostat's already-reported rates and sentiment index pass
+through.
+See [schema](docs/schema.md) for calculation details. Raw upserts and transactional rate rebuilds
+make both commands safe to rerun.
 
 ### Holdings ingest and market data ingest are independent
 
@@ -435,6 +554,10 @@ Or as part of the compose stack (`docker compose up -d api`), reachable at
 | `GET /health` | Liveness, unauthenticated |
 | `GET /prices/{ticker}?start=&end=&source=yfinance` | `market_returns` series: split-adjusted close, future split factor, the four return columns |
 | `GET /fx/{base}/{quote}?start=&end=&source=yfinance` | FX rate series for any pair of enabled currencies — direct, inverse, or triangulated through `config/currencies.yaml`'s `base_currency` as needed |
+| `GET /macro/series` | Every macro series with stored rates: source, code, region, category, measure, frequency, unit, first and last dates |
+| `GET /macro/series/{source}/{code}?region=&start=&end=` | One macro series' observations, with the same description |
+| `GET /etf-holdings` | Every fund in `config/etfs.yaml`, with its tradeable `ticker` and newest snapshot date |
+| `GET /etf-holdings/{fund_key}/latest` | Every line of the fund's newest holdings snapshot, with each equity line's resolved yfinance ticker |
 | `GET /tickers?source=yfinance` | Every ingested ticker, sorted and unpaginated |
 | `GET /tickers/{ticker}?source=yfinance` | Existence/validity: whether the ticker is ingested, whether returns have been computed for it, and its onboarding `status` if it's tracked |
 | `GET /tickers/{ticker}/lookup?source=yfinance` | What adding the ticker would do: already `tracked` (with its status), `available`, `unsupported`, `not_found`, or `unavailable` |

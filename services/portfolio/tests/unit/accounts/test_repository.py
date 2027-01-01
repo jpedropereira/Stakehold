@@ -7,6 +7,7 @@ from portfolio.accounts.repository import (
     get_by_label,
     insert_account,
     list_by_user,
+    rename_account,
 )
 
 
@@ -149,4 +150,20 @@ def test_delete_account_is_scoped_to_the_owner_and_does_not_commit():
     assert "id = %s" in sql and "user_id = %s" in sql
     assert params == (7, user_id)
     assert deleted == 1
+    assert conn.committed is False
+
+
+def test_rename_account_is_scoped_to_the_owner_and_does_not_commit():
+    """The same scoping as delete_account: the UPDATE matches on user_id as well as id."""
+    conn = FakeConnection()
+    conn._cursor.rowcount = 1
+    user_id = uuid.uuid4()
+
+    renamed = rename_account(conn, user_id=user_id, account_id=7, new_label="new")
+
+    [(sql, params)] = conn._cursor.executed
+    assert "UPDATE accounts SET account_label = %s" in sql
+    assert "id = %s" in sql and "user_id = %s" in sql
+    assert params == ("new", 7, user_id)
+    assert renamed == 1
     assert conn.committed is False

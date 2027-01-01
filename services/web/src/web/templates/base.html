@@ -1,21 +1,51 @@
 {% from "partials/_banner.html" import banner -%}
+{% macro theme_toggle() -%}
+  {# A plain POST that redirects back without JS; htmx swaps the theme in place instead
+     (static/theme.js). Pages rendered without a CSRF token (the 403 page) show no toggle. #}
+  <form action="/theme" method="post" class="theme-toggle" hx-post="/theme" hx-swap="none"
+        hx-disabled-elt="find button[type='submit']" aria-label="Theme">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+    {% for value, label in [("light", "Light"), ("dark", "Dark"), ("system", "System")] %}
+      <button type="submit" name="theme" value="{{ value }}" class="btn btn-ghost" aria-pressed="{{ 'true' if theme == value else 'false' }}">{{ label }}</button>
+    {% endfor %}
+  </form>
+{%- endmacro %}
 <!doctype html>
 <html lang="en"{% if theme != "system" %} data-theme="{{ theme }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Stakehold{% endblock %}</title>
-  <link rel="icon" href="/brand/logos/app-icon.svg">
-  <link rel="stylesheet" href="/brand/tokens.css">
-  <link rel="stylesheet" href="/static/web.css">
+  <link rel="icon" href="{{ asset_url('/brand/logos/app-icon.svg') }}">
+  <link rel="stylesheet" href="{{ asset_url('/brand/tokens.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('/static/web.css') }}">
+  {# After web.css: its grid columns lift .card's width cap (UX-11). #}
+  <link rel="stylesheet" href="{{ asset_url('/static/layout.css') }}">
+  {% if user %}<link rel="stylesheet" href="{{ asset_url('/static/pedro.css') }}">{% endif %}
   {# htmx otherwise injects an inline <style> for its indicators, which the strict CSP blocks;
-     web.css carries those rules instead. Read by htmx itself, so no inline script. #}
-  <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
-  <script src="/static/vendor/htmx.min.js" defer></script>
-  <script src="/static/htmx-error-swap.js" defer></script>
-  <script src="/static/theme.js" defer></script>
+     web.css carries those rules instead. Read by htmx itself, so no inline script. A section
+     swap pushes its URL (UX-10); with no history cache, htmx doesn't snapshot the page into
+     localStorage, where its figures would outlive logout, and Back reloads the page rather
+     than restoring a snapshot whose charts would be blank. And it settles only classes: by
+     default it also copies an old element's style onto its swapped-in twin with setAttribute,
+     which the CSP blocks (Chart.js styles its canvases). #}
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "historyCacheSize": 0, "refreshOnHistoryMiss": true, "attributesToSettle": ["class"]}'>
+  <script src="{{ asset_url('/static/vendor/htmx.min.js') }}" defer></script>
+  <script src="{{ asset_url('/static/htmx-error-swap.js') }}" defer></script>
+  <script src="{{ asset_url('/static/section_swap.js') }}" defer></script>
+  <script src="{{ asset_url('/static/theme.js') }}" defer></script>
+  <script src="{{ asset_url('/static/ticker_tooltip.js') }}" defer></script>
+  <script src="{{ asset_url('/static/account_menu.js') }}" defer></script>
+  {% if user %}<script src="{{ asset_url('/static/pedro_panel.js') }}" defer></script>{% endif %}
 </head>
-<body>
+{#- Pedro's panel (PD-25, chat-ui.md): the page it's asked from, and whether it was left open.
+      The cookie is the script's (not HttpOnly, holds nothing sensitive), read here so an open
+      panel is in the first paint, as the theme is. The body's class is what lays the page out
+      for it, so it's set here too. -#}
+{%- set pedro_here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+{%- set pedro_open = request.cookies.get("stakehold_pedro") == "open" %}
+<body{% if pedro_open and user and not pedro_page %} class="pedro-open"{% endif %}>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="site-header-inner">
@@ -32,35 +62,67 @@
           <a href="/"{% if nav_active == "overview" %} aria-current="page"{% endif %}>Overview</a>
           <a href="/portfolio"{% if nav_active == "portfolio" %} aria-current="page"{% endif %}>Portfolio</a>
           <a href="/labs"{% if nav_active == "labs" %} aria-current="page"{% endif %}>Labs</a>
+          <a href="/risk"{% if nav_active == "risk" %} aria-current="page"{% endif %}>Risk</a>
+          <a href="/macro"{% if nav_active == "macro" %} aria-current="page"{% endif %}>Macro</a>
           <a href="/accounts"{% if nav_active == "accounts" %} aria-current="page"{% endif %}>Accounts</a>
           <a href="/tickers"{% if nav_active == "tickers" %} aria-current="page"{% endif %}>Tickers</a>
-          {% if user.is_admin %}<a href="/admin"{% if nav_active == "admin" %} aria-current="page"{% endif %}>Admin</a>{% endif %}
         </nav>
-        <form action="/logout" method="post" class="logout-form">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <span class="user-name">{{ user.display_name }}</span>
-          <button type="submit" class="btn btn-ghost">Log out</button>
-        </form>
-      {% endif %}
-      {% if csrf_token is defined %}
-        {# A plain POST that redirects back without JS; htmx swaps the theme in place instead
-           (static/theme.js). Pages rendered without a CSRF token (the 403 page) show no toggle. #}
-        <form action="/theme" method="post" class="theme-toggle" hx-post="/theme" hx-swap="none"
-              hx-disabled-elt="find button[type='submit']" aria-label="Theme">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-          {% for value, label in [("light", "Light"), ("dark", "Dark"), ("system", "System")] %}
-            <button type="submit" name="theme" value="{{ value }}" class="btn btn-ghost" aria-pressed="{{ 'true' if theme == value else 'false' }}">{{ label }}</button>
-          {% endfor %}
-        </form>
+        {# UX-4: everything that isn't a section sits in a menu named after the user. A <details>
+           opens and closes without JS; static/account_menu.js only adds Escape, an outside
+           click and focus leaving it as ways to close. Ordinary links and forms, so no ARIA
+           menu roles. #}
+        {# A link, so without JS it opens /pedro; static/pedro_panel.js turns it into the
+           panel's toggle. Secondary, not gold: gold is Send's, inside the panel. #}
+        {% if not pedro_page %}
+        <a href="/pedro?from={{ pedro_here|urlencode }}" class="btn btn-secondary pedro-toggle" data-pedro-toggle
+           aria-controls="pedro-panel" aria-expanded="{{ 'true' if pedro_open else 'false' }}"><span class="pedro-toggle-long">Ask Pedro</span><span class="pedro-toggle-short">Pedro</span></a>
+        {% endif %}
+        <details class="account-menu">
+          <summary><span class="user-name">{{ user.display_name }}</span></summary>
+          <div class="account-menu-panel">
+            {% if user.is_admin %}<a href="/admin"{% if nav_active == "admin" %} aria-current="page"{% endif %}>Admin</a>{% endif %}
+            <a href="/settings/pedro"{% if nav_active == "settings" %} aria-current="page"{% endif %}>Settings</a>
+            {% if csrf_token is defined %}{{ theme_toggle() }}{% endif %}
+            <form action="/logout" method="post" class="logout-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn-ghost">Log out</button>
+            </form>
+          </div>
+        </details>
+      {% elif csrf_token is defined %}
+        {{ theme_toggle() }}
       {% endif %}
     </div>
   </header>
   <main id="main" class="page" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
-  {# Shown in a form's #form-errors by htmx-error-swap.js when an htmx request fails in a way
-     the app didn't render itself (a crash, a lost connection). The copy lives here, not in JS. #}
+  {% if user and not pedro_page %}
+  {#- Its body loads only when it opens (GET /pedro/panel), so a page view never calls agent.
+      Until then the panel has its own close button and, in a template, what to show if the load fails:
+      without them a failed load would leave a phone with no way out. Not "once": reopening the
+      panel retries (pedro_panel.js asks only while the body is missing). -#}
+  <aside id="pedro-panel" class="pedro-panel" aria-label="Pedro"{% if not pedro_open %} hidden{% endif %}
+         hx-get="/pedro/panel?page={{ pedro_here|urlencode }}" hx-trigger="{{ 'load, pedro-open' if pedro_open else 'pedro-open' }}" hx-swap="innerHTML">
+    <div class="pedro-body">
+      <div class="pedro-head">
+        <h2 class="pedro-title">Pedro</h2>
+        <button type="button" class="btn btn-ghost pedro-close" aria-label="Close Pedro" data-pedro-close>×</button>
+      </div>
+      <p class="pedro-loading" data-pedro-loading>Loading Pedro…</p>
+      <div class="pedro-notice" role="alert" data-pedro-load-slot></div>
+      <template data-pedro-load-failed>
+        {% call banner("error") %}<strong>Couldn't load Pedro.</strong> Your pages work as usual. <button type="button" class="btn btn-secondary" data-pedro-reload>Try again</button>{% endcall %}
+      </template>
+    </div>
+  </aside>
+  {% endif %}
+  {# Says what a section swap changed (UX-10, static/section_swap.js), outside every region it
+     could replace, so the announcement survives the swap. #}
+  <p id="swap-status" role="status" class="visually-hidden"></p>
+  {# Shown by htmx-error-swap.js in a form's #form-errors, or a swapped section's error slot
+     (UX-10), when an htmx request fails in a way the app didn't render itself (a crash, a lost
+     connection). The copy lives here, not in JS. #}
   <template id="request-failed-banner">
     {% call banner("error") %}<strong>Something went wrong.</strong> Try again in a moment.{% endcall %}
   </template>

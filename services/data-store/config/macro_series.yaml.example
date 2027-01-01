@@ -1,0 +1,296 @@
+# Copy to macro_series.yaml and edit the series/regions to ingest.
+# enabled: false pauses ingestion while keeping the calculation treatment and stored history.
+# Assign a new indicator_code when changing source_code or filters for a series, unless the new
+# slice restates every stored date, as EA20 -> EA21 did (services/data-store/docs/schema.md).
+# indicator_code is the stable database identifier; source_code is the provider's id.
+# Eurostat filters pin one value per dimension, including geo (EA is our alias for EA21; only a
+# disabled entry may keep EA20).
+# FRED returns raw levels, except for already-reported rates such as unemployment.
+series:
+  - source: fred
+    enabled: true
+    source_code: CPIAUCSL
+    indicator_code: CPIAUCSL
+    region: US
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Index 1982-1984=100, seasonally adjusted"
+
+  - source: fred
+    enabled: true
+    source_code: GDPC1
+    indicator_code: GDPC1
+    region: US
+    indicator_type: growth
+    frequency: quarterly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Billions of chained 2017 dollars, seasonally adjusted annual rate"
+
+  - source: fred
+    enabled: true
+    source_code: CPILFESL
+    indicator_code: CPILFESL
+    region: US
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Index 1982-1984=100, seasonally adjusted"
+
+  - source: fred
+    enabled: true
+    source_code: PCEPILFE
+    indicator_code: PCEPILFE
+    region: US
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Index 2017=100, seasonally adjusted"
+
+  - source: fred
+    enabled: true
+    source_code: INDPRO
+    indicator_code: INDPRO
+    region: US
+    indicator_type: growth
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Index 2022=100, seasonally adjusted"
+
+  - source: fred
+    enabled: true
+    source_code: UNRATE
+    indicator_code: UNRATE
+    region: US
+    indicator_type: labour
+    frequency: monthly
+    measure: level_pct
+    calculation_method: source_reported
+    unit: "Percent, seasonally adjusted"
+
+  - source: fred
+    enabled: true
+    source_code: PAYEMS
+    indicator_code: PAYEMS
+    region: US
+    indicator_type: labour
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: yoy_pct_change
+    unit: "Thousands of persons, seasonally adjusted"
+
+  # The selected dimension slices already supply year-over-year percentages.
+  # HICP under ECOICOP version 2, which Eurostat applies to the whole series from the January 2026
+  # data on. Its all-items code is coicop18 TOTAL.
+  - source: eurostat
+    enabled: true
+    source_code: prc_hicp_minr
+    indicator_code: prc_hicp_minr
+    region: EA
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Annual rate of change (HICP, all-items, ECOICOP ver. 2)"
+    filters:
+      geo: [EA21]
+      unit: [RCH_A]
+      coicop18: [TOTAL]
+
+  # Core HICP: all items except energy, food, alcohol and tobacco. It is a second slice of the
+  # headline dataset, so it has its own indicator_code; sharing one would overwrite the headline.
+  - source: eurostat
+    enabled: true
+    source_code: prc_hicp_minr
+    indicator_code: prc_hicp_minr_core
+    region: EA
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Annual rate of change (HICP excl. energy, food, alcohol & tobacco, ECOICOP ver. 2)"
+    filters:
+      geo: [EA21]
+      unit: [RCH_A]
+      coicop18: [TOT_X_NRG_FOOD]
+
+  # Frozen by Eurostat at December 2025 and replaced by prc_hicp_minr above. Disabled rather than
+  # removed, so the rates rebuild keeps treating the history already stored under this code.
+  - source: eurostat
+    enabled: false
+    source_code: prc_hicp_manr
+    indicator_code: prc_hicp_manr
+    region: EA
+    indicator_type: inflation
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Annual rate of change (HICP, all-items)"
+    filters:
+      geo: [EA20]
+      unit: [RCH_A]
+      coicop: [CP00]
+
+  - source: eurostat
+    enabled: true
+    source_code: namq_10_gdp
+    indicator_code: namq_10_gdp
+    region: EA
+    indicator_type: growth
+    frequency: quarterly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Chain-linked volumes, % change on same quarter of previous year (seasonally and calendar adjusted)"
+    filters:
+      geo: [EA21]
+      unit: [CLV_PCH_SM]
+      na_item: [B1GQ]
+      s_adj: [SCA]
+
+  # Industry excluding construction. Eurostat publishes the year-over-year rate only calendar
+  # adjusted (CA), not seasonally adjusted: comparing a month with the same month a year earlier
+  # already removes the seasonal pattern.
+  - source: eurostat
+    enabled: true
+    source_code: sts_inpr_m
+    indicator_code: sts_inpr_m
+    region: EA
+    indicator_type: growth
+    frequency: monthly
+    measure: yoy_pct
+    calculation_method: source_reported
+    unit: "Production in industry excl. construction, % change on same period previous year (CA)"
+    filters:
+      geo: [EA21]
+      indic_bt: [PRD]
+      nace_r2: [B-D]
+      s_adj: [CA]
+      unit: [PCH_SM]
+
+  - source: eurostat
+    enabled: true
+    source_code: une_rt_m
+    indicator_code: une_rt_m
+    region: EA
+    indicator_type: labour
+    frequency: monthly
+    measure: level_pct
+    calculation_method: source_reported
+    unit: "Percentage of the labour force, seasonally adjusted"
+    filters:
+      geo: [EA21]
+      s_adj: [SA]
+      age: [TOTAL]
+      sex: [T]
+      unit: [PC_ACT]
+
+  # The Economic Sentiment Indicator, a free stand-in for PMIs, which are proprietary.
+  - source: eurostat
+    enabled: true
+    source_code: ei_bssi_m_r2
+    indicator_code: ei_bssi_m_r2
+    region: EA
+    indicator_type: sentiment
+    frequency: monthly
+    measure: index
+    calculation_method: source_reported
+    unit: "Economic sentiment indicator, index (long-term average = 100), seasonally adjusted"
+    filters:
+      geo: [EA21]
+      indic: [BS-ESI-I]
+      s_adj: [SA]
+
+  # Daily rates in percentage points. ECB U2 follows the changing euro area.
+
+  - source: ecb
+    enabled: true
+    source_code: FM.D.U2.EUR.4F.KR.DFR.LEV
+    indicator_code: DFR
+    region: EA
+    indicator_type: policy_rate
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: ecb
+    enabled: true
+    source_code: YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y
+    indicator_code: AAA_2Y
+    region: EA
+    indicator_type: yield
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: ecb
+    enabled: true
+    source_code: YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y
+    indicator_code: AAA_10Y
+    region: EA
+    indicator_type: yield
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: DFF
+    indicator_code: DFF
+    region: US
+    indicator_type: policy_rate
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: DGS2
+    indicator_code: DGS2
+    region: US
+    indicator_type: yield
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: DGS10
+    indicator_code: DGS10
+    region: US
+    indicator_type: yield
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: T5YIE
+    indicator_code: T5YIE
+    region: US
+    indicator_type: expectations
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent
+
+  - source: fred
+    enabled: true
+    source_code: T5YIFR
+    indicator_code: T5YIFR
+    region: US
+    indicator_type: expectations
+    frequency: daily
+    measure: level_pct
+    calculation_method: source_reported
+    unit: percent

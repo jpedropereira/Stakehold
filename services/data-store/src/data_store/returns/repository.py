@@ -18,10 +18,11 @@ _COLUMNS = [
     "log_return",
 ]
 
-# Mirrors market_data/repository.py's _NUMERIC_BOUNDS: 18 total digits per column, so the
-# integer part tops out at (18 - scale) digits. Guards the same failure mode that bit
-# raw_market_data (f9583ad, a2264cb) -- one bad computed value shouldn't fail a whole batch's
-# COPY.
+# Mirrors market_data/repository.py's _NUMERIC_BOUNDS: the integer part tops out at
+# (precision - scale) digits -- 14 for split_adjusted_close's NUMERIC(20,6), 15 for
+# future_split_factor's NUMERIC(30,15), 10 for the NUMERIC(18,8) returns. Guards the same
+# failure mode that bit raw_market_data (f9583ad, a2264cb) -- one bad computed value shouldn't
+# fail a whole batch's COPY.
 _NUMERIC_BOUNDS = {
     "split_adjusted_close": 10**14,
     "future_split_factor": 10**15,
@@ -159,17 +160,24 @@ def get_returns_date_range(conn, ticker: str, source: str) -> tuple:
 
 def get_return_series(conn, ticker: str, source: str, start, end) -> list[tuple]:
     """Raw rows (price_date, split_adjusted_close, future_split_factor, price_return,
-    dividend_return, simple_return, log_return) for one ticker over a date range, ordered by
-    date. The four return columns come back exactly as stored -- including NULL together on a
-    ticker's first date -- for the read API to serialize verbatim rather than coerce to 0."""
+    dividend_return, simple_return, log_return, volume) for one ticker over a date range, ordered
+    by date. The four return columns come back exactly as stored -- including NULL together on a
+    ticker's first date -- for the read API to serialize verbatim rather than coerce to 0.
+
+    `volume` is raw_market_data's, for portfolio's VaR day mask (RK-31). It is a LEFT JOIN, so
+    market_returns stays the authority on which rows exist: a row with no raw counterpart comes
+    back with a NULL volume rather than being dropped. A NULL is "unknown", never 0."""
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT price_date, split_adjusted_close, future_split_factor,
-                   price_return, dividend_return, simple_return, log_return
-            FROM market_returns
-            WHERE ticker = %s AND source = %s AND price_date BETWEEN %s AND %s
-            ORDER BY price_date
+            SELECT m.price_date, m.split_adjusted_close, m.future_split_factor,
+                   m.price_return, m.dividend_return, m.simple_return, m.log_return,
+                   r.volume
+            FROM market_returns m
+            LEFT JOIN raw_market_data r
+                ON r.ticker = m.ticker AND r.price_date = m.price_date AND r.source = m.source
+            WHERE m.ticker = %s AND m.source = %s AND m.price_date BETWEEN %s AND %s
+            ORDER BY m.price_date
             """,
             (ticker, source, start, end),
         )
@@ -184,7 +192,7 @@ def save_market_returns(conn, source: str, df: pd.DataFrame) -> int:
         cur.execute("""
             CREATE TEMP TABLE tmp_market_returns (
                 ticker VARCHAR(20), price_date DATE, source VARCHAR(20),
-                split_adjusted_close NUMERIC(18,4), future_split_factor NUMERIC(30,15),
+                split_adjusted_close NUMERIC(20,6), future_split_factor NUMERIC(30,15),
                 price_return NUMERIC(18,8), dividend_return NUMERIC(18,8),
                 simple_return NUMERIC(18,8), log_return NUMERIC(18,8)
             ) ON COMMIT DROP

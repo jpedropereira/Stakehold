@@ -8,7 +8,8 @@ used to read the services' own `.env` files, i.e. the dev stack's real databases
 integration test, this file:
 
 1. Fills in the test databases' URLs (`TEST_DATABASE_ENV`), unless the environment already sets
-   them, as CI or a developer may. It also turns off python-dotenv for the run
+   them, as CI or a developer may, plus a freshly generated signing key for `auth`'s delegated
+   tokens unless one is already set. It also turns off python-dotenv for the run
    (`PYTHON_DOTENV_DISABLED`): every service's `load_settings()` calls `load_dotenv()`, which
    would otherwise read that service's dev settings at test time, after the check below.
 2. Refuses to start (exit code 4, before the first test) unless every `*DATABASE_URL` variable
@@ -55,6 +56,12 @@ TEST_DATABASE_ENV = {
         "app_postgres_admin", _ADMIN_PASSWORD, 55435, "app_test"
     ),
     "PORTFOLIO_DATABASE_URL": _url("portfolio", _PASSWORD, 55435, "app_test"),
+    # portfolio's read-only, RLS-bypassing role for its cross-user reads; `db init` creates it.
+    "PORTFOLIO_CROSS_USER_DATABASE_URL": _url("portfolio_cross_user", _PASSWORD, 55435, "app_test"),
+    # agent lives in app-postgres too, under its own role and schema; its `db init` creates both
+    # roles from these URLs.
+    "AGENT_DATABASE_URL": _url("agent", _PASSWORD, 55435, "app_test"),
+    "AGENT_CROSS_USER_DATABASE_URL": _url("agent_cross_user", _PASSWORD, 55435, "app_test"),
     "AUTH_INTERNAL_SECRET": "test-throwaway-internal-secret",  # pragma: allowlist secret
     "PORTFOLIO_INTERNAL_SECRET": (
         "test-throwaway-portfolio-internal-secret"  # pragma: allowlist secret
@@ -137,9 +144,40 @@ def check_test_databases(environ, *, connect=None) -> list[str]:
     return problems
 
 
+def _ephemeral_auth_signing_key() -> str:
+    """A fresh Ed25519 PEM for auth's delegated tokens: auth refuses to start without one.
+    Generated per run rather than committed, so no private key ever sits in the repo."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    return (
+        Ed25519PrivateKey.generate()
+        .private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        .decode("ascii")
+    )
+
+
 def prepare_integration_environment(environ) -> None:
+    worktree_base = environ.get("STAKEHOLD_TEST_PORT_BASE")
+    ports = {}
+    if worktree_base is not None:
+        if not worktree_base.isascii() or not worktree_base.isdecimal():
+            raise ValueError("Invalid worktree integration port block")
+        base = int(worktree_base)
+        if base not in range(24000, 28000, 4):
+            raise ValueError("Invalid worktree integration port block")
+        ports = {55432: base + 1, 55434: base + 2, 55435: base + 3}
     for name, value in TEST_DATABASE_ENV.items():
+        for default_port, port in ports.items():
+            value = value.replace(f"localhost:{default_port}/", f"127.0.0.1:{port}/")
         environ.setdefault(name, value)
+    # Only when neither source is set: auth rejects both at once.
+    if not environ.get("AUTH_SIGNING_KEY") and not environ.get("AUTH_SIGNING_KEY_FILE"):
+        environ["AUTH_SIGNING_KEY"] = _ephemeral_auth_signing_key()
     # Forced, not defaulted: nothing in an integration run may read a dotenv file.
     environ["PYTHON_DOTENV_DISABLED"] = "1"
 

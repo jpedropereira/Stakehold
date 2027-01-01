@@ -1,21 +1,23 @@
-"""Persistence for the transaction ledger: append-only except for an explicit delete by its owner.
+"""Persistence for the transaction ledger: append-only except for an explicit edit or delete by
+its owner.
 
 The one write path both manual entry (pipeline.py) and, later, broker import (task 6) share --
 splitting persistence into broker_import/ would let the two paths drift. See
-docs/architecture.md's module table.
+docs/modules.md's module table.
 """
 
 from collections.abc import Sequence
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
 from portfolio.transactions.base import CanonicalTransaction
 
 _DISTINCT_INSTRUMENTS_SQL = """
-    SELECT DISTINCT t.instrument_identifier_kind, t.instrument_identifier, a.broker
+    SELECT DISTINCT t.instrument_identifier_kind, t.instrument_identifier, a.broker, a.account_label
     FROM transactions t
     JOIN accounts a ON a.id = t.account_id
     WHERE a.user_id = %s AND t.instrument_identifier IS NOT NULL
-    ORDER BY t.instrument_identifier_kind, t.instrument_identifier, a.broker
+    ORDER BY t.instrument_identifier_kind, t.instrument_identifier, a.broker, a.account_label
 """
 
 # Unscoped: the admin page's view across every user. Only kind/identifier/broker leave here --
@@ -46,6 +48,21 @@ _LIST_BY_ACCOUNTS_SQL = """
            native_currency, native_amount, eur_amount, fx_rate, fx_rate_source, fees_native
     FROM transactions
     WHERE account_id = ANY(%s)
+"""
+
+_GET_ONE_SQL = (
+    _LIST_BY_ACCOUNTS_SQL.replace("account_id = ANY(%s)", "account_id = %s")
+    + " AND broker_transaction_ref = %s"
+)
+
+# The key columns are the WHERE, never the SET: an edit can't move a row to another account or
+# reference.
+_UPDATE_ONE_SQL = """
+    UPDATE transactions SET
+        transaction_type = %s, trade_datetime = %s, instrument_identifier = %s,
+        instrument_identifier_kind = %s, quantity = %s, price = %s, native_currency = %s,
+        native_amount = %s, eur_amount = %s, fx_rate = %s, fx_rate_source = %s, fees_native = %s
+    WHERE account_id = %s AND broker_transaction_ref = %s
 """
 
 _DELETE_ONE_SQL = "DELETE FROM transactions WHERE account_id = %s AND broker_transaction_ref = %s"
@@ -100,19 +117,20 @@ def insert_transactions(conn, transactions: Sequence[CanonicalTransaction]) -> i
     return saved
 
 
-def list_distinct_instruments(conn, user_id: UUID) -> list[tuple[str, str, str]]:
-    """Every (kind, identifier, broker) triple this user's transactions reference.
+def list_distinct_instruments(conn, user_id: UUID) -> list[tuple[str, str, str, str]]:
+    """Every (kind, identifier, broker, account_label) this user's transactions reference.
 
     Powers list-unmapped-instruments: the caller diffs these against the loaded TickerMappings
     in application code, through the same TickerMappings.resolve a rebuild uses, so "unmapped"
-    can never mean something different in the two places. Scoped through accounts.user_id, the
-    isolation chokepoint, and includes the
-    owning account's broker because SYMBOL mappings are broker-scoped (schema.md); joining here
-    is also what removes the need for an unscoped account lookup.
+    can never mean something different in the two places. Scoped through accounts.user_id,
+    with the owning account's label for attribution and broker for broker-scoped SYMBOL
+    mappings (schema.md). The join avoids an unscoped account lookup.
     """
     with conn.cursor() as cur:
         cur.execute(_DISTINCT_INSTRUMENTS_SQL, (user_id,))
-        return [(kind, identifier, broker) for kind, identifier, broker in cur.fetchall()]
+        return [
+            (kind, identifier, broker, label) for kind, identifier, broker, label in cur.fetchall()
+        ]
 
 
 def list_distinct_instruments_all(conn) -> list[tuple[str, str, str]]:
@@ -177,6 +195,98 @@ def list_by_account(
     return list_by_accounts(conn, [account_id], transaction_types=transaction_types).get(
         account_id, []
     )
+
+
+def list_page(
+    conn,
+    account_id: int,
+    *,
+    transaction_types: Sequence[str] | None = None,
+    instrument_identifier: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    newest_first: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[CanonicalTransaction]:
+    """One account's transaction log, filtered and paged, for the read API (TA-3). With no
+    options it is exactly list_by_account: the whole log, oldest first.
+
+    - `instrument_identifier` matches the identifier as recorded, whatever its kind, ignoring
+      case. It is not resolved through ticker_mappings, so an ISIN-recorded row matches its
+      ISIN, not its ticker.
+    - `date_from`/`date_to` are inclusive whole days in UTC, the convention schema.md uses for
+      trade_datetime: `date_to` reads up to, not including, the next day's midnight.
+    - Ordered by (trade_datetime, broker_transaction_ref), both ascending or both descending.
+      The ref breaks same-timestamp ties, so the order is total and an offset page never repeats
+      or skips a row between requests. The (account_id, trade_datetime) index serves it.
+
+    Unscoped by user_id, like list_by_accounts: the caller resolves account_id first."""
+    sql = _LIST_BY_ACCOUNTS_SQL.replace("account_id = ANY(%s)", "account_id = %s")
+    params: list[object] = [account_id]
+    if transaction_types is not None:
+        sql += " AND transaction_type = ANY(%s)"
+        params.append(list(transaction_types))
+    if instrument_identifier is not None:
+        sql += " AND upper(instrument_identifier) = upper(%s)"
+        params.append(instrument_identifier)
+    if date_from is not None:
+        sql += " AND trade_datetime >= %s"
+        params.append(_utc_midnight(date_from))
+    if date_to is not None:
+        sql += " AND trade_datetime < %s"
+        params.append(_utc_midnight(date_to + timedelta(days=1)))
+    direction = "DESC" if newest_first else "ASC"
+    sql += f" ORDER BY trade_datetime {direction}, broker_transaction_ref {direction}"
+    if limit is not None:
+        sql += " LIMIT %s"
+        params.append(limit)
+    if offset:
+        sql += " OFFSET %s"
+        params.append(offset)
+
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        return [CanonicalTransaction(*row) for row in cur.fetchall()]
+
+
+def _utc_midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=UTC)
+
+
+def get_one(conn, *, account_id: int, broker_transaction_ref: str) -> CanonicalTransaction | None:
+    """One transaction by its (account_id, broker_transaction_ref) key, or None. Unscoped by
+    user_id, like delete_one."""
+    with conn.cursor() as cur:
+        cur.execute(_GET_ONE_SQL, (account_id, broker_transaction_ref))
+        row = cur.fetchone()
+    return None if row is None else CanonicalTransaction(*row)
+
+
+def update_one(conn, txn: CanonicalTransaction) -> int:
+    """Rewrites the row `txn`'s key addresses with `txn`'s other fields. Returns the row count
+    changed (0 or 1). Unscoped by user_id, like delete_one. Does not commit."""
+    with conn.cursor() as cur:
+        cur.execute(
+            _UPDATE_ONE_SQL,
+            (
+                txn.transaction_type,
+                txn.trade_datetime,
+                txn.instrument_identifier,
+                txn.instrument_identifier_kind,
+                txn.quantity,
+                txn.price,
+                txn.native_currency,
+                txn.native_amount,
+                txn.eur_amount,
+                txn.fx_rate,
+                txn.fx_rate_source,
+                txn.fees_native,
+                txn.account_id,
+                txn.broker_transaction_ref,
+            ),
+        )
+        return cur.rowcount
 
 
 def delete_one(conn, *, account_id: int, broker_transaction_ref: str) -> int:

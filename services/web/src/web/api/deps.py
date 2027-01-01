@@ -1,7 +1,9 @@
 from fastapi import Depends, Request, Response
 from fastapi.templating import Jinja2Templates
+from web.agent_client.base import AgentClient
 from web.auth_client.base import AuthClient, AuthUser
 from web.auth_client.errors import AuthClientError
+from web.datastore_client.base import DataStoreClient
 from web.portfolio_client.base import PortfolioClient
 from web.settings import Settings
 
@@ -32,6 +34,14 @@ def get_auth_client(request: Request) -> AuthClient:
 
 def get_portfolio_client(request: Request) -> PortfolioClient:
     return request.app.state.portfolio_client
+
+
+def get_agent_client(request: Request) -> AgentClient:
+    return request.app.state.agent_client
+
+
+def get_datastore_client(request: Request) -> DataStoreClient:
+    return request.app.state.datastore_client
 
 
 def get_templates(request: Request) -> Jinja2Templates:

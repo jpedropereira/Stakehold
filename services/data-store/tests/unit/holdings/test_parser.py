@@ -94,3 +94,25 @@ def test_fetch_holdings_csv_sets_a_timeout(monkeypatch):
     fetch_holdings_csv("https://example.com/holdings.csv")
 
     assert captured.get("timeout") is not None
+
+
+def test_preserves_numeric_identifiers_and_reports_source_date():
+    df = parse_holdings_csv(
+        PREAMBLE + "Ticker,Name,Weight (%)\n"
+        '"005930","Example Korea","99.0"\n'
+        '"000660","Example Korea II","1.0"\n'
+    )
+
+    assert df["ticker"].tolist() == ["005930", "000660"]
+    assert df.attrs["report_date"] == "13/Aug/2026"
+
+
+def test_rejects_an_empty_holdings_table():
+    with pytest.raises(ParseError, match="empty"):
+        parse_holdings_csv(PREAMBLE + "Ticker,Name,Weight (%)\n")
+
+
+def test_preserves_na_as_a_legitimate_ticker_and_blank_as_missing():
+    df = parse_holdings_csv(PREAMBLE + "Ticker,Name,Weight (%)\nNA,Example bank,0.06\n,Cash,0.01\n")
+    assert df["ticker"].iloc[0] == "NA"
+    assert pd.isna(df["ticker"].iloc[1])

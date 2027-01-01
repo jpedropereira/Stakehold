@@ -5,6 +5,9 @@ _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 _SCRIPT_TAG = re.compile(r"<script\b([^>]*)>(.*?)</script>", re.DOTALL | re.IGNORECASE)
 _SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "web"
 _CSS_PATH = _SRC_DIR / "static" / "web.css"
+# Every stylesheet the site serves: web.css (components and theme) and layout.css (page grids).
+# The brand and class checks cover both; the theme-block checks only ever find web.css's.
+_CSS_PATHS = sorted((_SRC_DIR / "static").glob("*.css"))
 _TEMPLATES_DIR = _SRC_DIR / "templates"
 _TOKENS_PATH = _SRC_DIR.parents[3] / "brand" / "tokens.css"
 
@@ -31,13 +34,19 @@ _RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 
 
 def test_web_css_has_no_hardcoded_hex_colors():
-    """CLAUDE.md's brand rule: import brand/tokens.css and use its custom properties, never
+    """AGENTS.md's brand rule: import brand/tokens.css and use its custom properties, never
     hardcode hex values. Enforced mechanically here rather than only by review."""
-    css = _CSS_PATH.read_text()
+    css = _all_css()
 
     matches = _HEX_COLOR.findall(css)
 
-    assert matches == [], f"web.css hardcodes hex color(s): {matches}"
+    assert matches == [], f"a stylesheet hardcodes hex color(s): {matches}"
+
+
+def test_both_stylesheets_are_checked():
+    """layout.css holds the page grids (UX-11), so a check that read web.css alone would let a
+    hex value or a dead class in it through."""
+    assert {p.name for p in _CSS_PATHS} >= {"web.css", "layout.css"}
 
 
 def test_templates_have_no_hardcoded_hex_colors():
@@ -73,8 +82,12 @@ def test_templates_have_no_inline_executable_script():
     assert offenders == {}, f"template(s) have inline executable <script>: {offenders}"
 
 
+def _all_css():
+    return "\n".join(p.read_text() for p in _CSS_PATHS)
+
+
 def _css_without_comments():
-    return _CSS_COMMENT.sub("", _CSS_PATH.read_text())
+    return _CSS_COMMENT.sub("", _all_css())
 
 
 def _semantic_alias_block(css):
@@ -318,10 +331,38 @@ def test_account_row_wraps():
     ), ".account-row does not wrap"
 
 
+def test_portfolio_subnav_shares_the_subnav_styles():
+    """CT-4: the Portfolio sub-nav looks like the account and Risk ones: the same link style, the
+    same gold mark on the current tab, and a row that wraps rather than overflow at 360px."""
+    rules = [(sel, body) for sel, body in _RULE.findall(_css_without_comments())]
+
+    def styled(selector_part, declaration):
+        return any(selector_part in sel and re.search(declaration, body) for sel, body in rules)
+
+    assert styled(".portfolio-subnav a", r"border-bottom\s*:")
+    assert styled(".portfolio-subnav", r"flex-wrap\s*:\s*wrap")
+    assert any(
+        ".portfolio-subnav" in sel and 'aria-current="page"' in sel for sel, _ in rules
+    ), "the current Portfolio tab isn't marked"
+
+
+def test_portfolio_subnav_spans_the_page_and_clears_the_card_below():
+    """Regression: .page centres its children, so the Portfolio sub-nav sat in the middle of the
+    page, lined up with nothing, and its tabs' underline touched the Holdings card. Like the
+    account header, which also heads full-width cards with tabs, it takes the page's width, so
+    the tabs start at the cards' left edge, and keeps a gap and a rule between it and them."""
+    css = _css_without_comments()
+    body = "".join(b for sel, b in _RULE.findall(css) if sel.strip() == ".portfolio-subnav")
+
+    assert re.search(r"(?<![-\w])width\s*:\s*100%", body), "the sub-nav doesn't span the page"
+    assert re.search(r"margin-bottom\s*:\s*var\(--space-\d\)", body), "no gap above the card"
+    assert re.search(r"border-bottom\s*:", body), "no rule between the tabs and the card"
+
+
 def test_site_header_wraps_at_phone_width():
-    """The header holds the mark, three nav links, the user's name and a log-out button, which
-    is wider than a 360px phone. At phone width it must wrap, and the nav must take a row of its
-    own, rather than push the page sideways."""
+    """The header holds the mark, six nav links and the account menu (UX-4), which is wider than
+    a 360px phone. At phone width it must wrap, and the nav must take a row of its own, rather
+    than push the page sideways."""
     css = _css_without_comments()
     phone = re.search(r"@media \(max-width: 480px\)\s*\{(.*)\}\s*$", css, re.DOTALL)
     assert phone, "web.css has no phone-width media query"

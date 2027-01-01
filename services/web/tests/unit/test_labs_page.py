@@ -10,8 +10,10 @@ Like test_portfolio_page.py, it carries its own minimal fakes: only the calls th
 import json
 import logging
 import re
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -51,9 +53,10 @@ class FakeAuthClient:
 
 
 class FakePortfolioClient:
-    def __init__(self):
+    def __init__(self, holdings_mix_from):
+        self.holdings_mix_from = holdings_mix_from
         self.holdings = Holdings(holdings=(), totals=None)
-        self.list_holdings_error: Exception | None = None
+        self.get_holdings_mix_error: Exception | None = None
         self.backtest_result: Backtest | None = None
         self.backtest_error: Exception | None = None
         self.tickers = ["IWDA.AS", "VWRL.AS", "AAPL"]
@@ -62,6 +65,7 @@ class FakePortfolioClient:
         # Holdings and backtest calls, in order. The ticker list is counted apart, since it is
         # fetched alongside the holdings and its place among them isn't fixed.
         self.calls: list[tuple] = []
+        self.benchmarks: list[str] = []
 
     async def list_tickers(self):
         self.tickers_calls += 1
@@ -69,14 +73,31 @@ class FakePortfolioClient:
             raise self.tickers_error
         return self.tickers
 
-    async def list_holdings(self, *, user_id):
-        self.calls.append(("list_holdings", user_id))
-        if self.list_holdings_error:
-            raise self.list_holdings_error
-        return self.holdings
+    # {ticker: display_name} for tickers data-store tracks (UX-2); a test sets its own.
+    tracked_names: dict[str, str] = {}
+    tracked_error: Exception | None = None
 
-    async def backtest(self, *, assets, period):
+    async def list_tracked_tickers(self, *, requested_by=None, statuses=None, tickers=None):
+        if self.tracked_error:
+            raise self.tracked_error
+        return [
+            SimpleNamespace(ticker=ticker, display_name=name, status="ready")
+            for ticker, name in self.tracked_names.items()
+        ]
+
+    async def get_holdings_mix(self, *, user_id):
+        self.calls.append(("get_holdings_mix", user_id))
+        if self.get_holdings_mix_error:
+            raise self.get_holdings_mix_error
+        return self.holdings_mix_from(self.holdings.holdings)
+
+    async def list_saved_labs(self, *, user_id):
+        # Saved labs (LF-1) are test_saved_labs_pages.py's; none here.
+        return []
+
+    async def backtest(self, *, assets, period, benchmark, rebalance="none"):
         self.calls.append(("backtest", tuple(assets), period))
+        self.benchmarks.append(benchmark)
         if self.backtest_error:
             raise self.backtest_error
         return self.backtest_result
@@ -97,8 +118,8 @@ def _settings() -> Settings:
 
 
 @pytest.fixture
-def client():
-    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient()
+def client(holdings_mix_from):
+    fake_auth, fake_portfolio = FakeAuthClient(), FakePortfolioClient(holdings_mix_from)
     app = create_app(_settings())
     app.dependency_overrides[get_auth_client] = lambda: fake_auth
     app.dependency_overrides[get_portfolio_client] = lambda: fake_portfolio
@@ -246,7 +267,14 @@ def test_nav_has_a_labs_link_marked_current(client):
 
     nav = re.search(r'<nav class="site-nav".*?</nav>', _page(test_client), re.S).group(0)
 
-    assert re.findall(r">(\w+)</a>", nav)[:4] == ["Overview", "Portfolio", "Labs", "Accounts"]
+    assert re.findall(r">(\w+)</a>", nav)[:6] == [
+        "Overview",
+        "Portfolio",
+        "Labs",
+        "Risk",
+        "Macro",
+        "Accounts",
+    ]
     assert '<a href="/labs" aria-current="page">Labs</a>' in nav
 
 
@@ -276,7 +304,7 @@ def test_backtests_the_priced_holdings_weighted_by_market_value(client):
     _page(test_client)
 
     assert fake_portfolio.calls == [
-        ("list_holdings", "u1"),
+        ("get_holdings_mix", "u1"),
         ("backtest", (("IWDA.AS", Decimal("0.75")), ("VWRL.AS", Decimal("0.25"))), "1Y"),
     ]
 
@@ -432,7 +460,8 @@ def test_the_mix_names_the_assets_it_leaves_out_by_run_of_periods(client):
         "Over 5Y the mix leaves out IWDA.AS, VWRL.AS: not enough history.",
     ]
     between = html.split("</table>", 1)[1].split('<section class="labs-growth"', 1)[0]
-    assert '<span class="mono">IWDA.AS, VWRL.AS</span>' in between
+    # Each ticker its own element, so each can carry its name (UX-2).
+    assert '<span class="mono">IWDA.AS</span>, <span class="mono">VWRL.AS</span>' in between
 
 
 def test_no_left_out_note_when_the_mix_covers_every_asset(client):
@@ -538,7 +567,7 @@ def test_no_holdings_explains_there_is_nothing_to_backtest(client):
     assert "Nothing to backtest yet" in html
     assert '<a href="/accounts">' in html
     assert "<table" not in html
-    assert [c[0] for c in fake_portfolio.calls] == ["list_holdings"]
+    assert [c[0] for c in fake_portfolio.calls] == ["get_holdings_mix"]
 
 
 def test_only_unpriced_holdings_explains_and_names_them(client):
@@ -550,19 +579,19 @@ def test_only_unpriced_holdings_explains_and_names_them(client):
 
     assert "Nothing to backtest yet" in html
     assert "NEW.L" in re.search(r'<p class="labs-note"[^>]*>(.*?)</p>', html, re.S).group(1)
-    assert [c[0] for c in fake_portfolio.calls] == ["list_holdings"]
+    assert [c[0] for c in fake_portfolio.calls] == ["get_holdings_mix"]
 
 
 def test_a_holdings_failure_shows_a_notice_and_runs_no_backtest(client):
     test_client, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
-    fake_portfolio.list_holdings_error = PortfolioUnavailable("down")
+    fake_portfolio.get_holdings_mix_error = PortfolioUnavailable("down")
 
     html = _page(test_client)
 
     assert "Couldn't load your holdings." in html
     assert "Nothing to backtest yet" not in html
-    assert [c[0] for c in fake_portfolio.calls] == ["list_holdings"]
+    assert [c[0] for c in fake_portfolio.calls] == ["get_holdings_mix"]
 
 
 def test_a_backtest_failure_shows_a_notice_and_keeps_the_notes(client):
@@ -661,11 +690,12 @@ def _growth_section(html):
 
 def _period_links(html):
     """(period, href, current) for each period link, in order."""
-    nav = re.search(r'<nav class="chart-toggle labs-periods".*?</nav>', html, re.S).group(0)
+    nav = re.search(r'<div class="segmented labs-periods".*?</div>', html, re.S).group(0)
     return [
         (label, href.replace("&amp;", "&"), bool(current))
         for href, current, label in re.findall(
-            r'<a [^>]*href="([^"]*)"( aria-current="true")?[^>]*>(\w+)</a>', nav
+            r'<a [^>]*href="([^"]*)"( aria-current="true")?[^>]*>(?:<span class="mono">)?(\w+)<',
+            nav,
         )
     ]
 
@@ -719,7 +749,10 @@ def test_period_links_run_1m_to_max_and_mark_the_current_one(client):
     links = _period_links(_page(test_client, "?period=5Y"))
 
     assert [label for label, _, _ in links] == list(BACKTEST_PERIODS)
-    assert [href for _, href, _ in links] == [f"/labs?period={p}" for p in BACKTEST_PERIODS]
+    # Back at the growth chart, for a click that reloads the page (UX-10).
+    assert [href for _, href, _ in links] == [
+        f"/labs?period={p}#labs-growth" for p in BACKTEST_PERIODS
+    ]
     assert [label for label, _, current in links if current] == ["5Y"]
 
 
@@ -731,7 +764,7 @@ def test_period_links_keep_the_rest_of_the_query_string(client):
 
     links = _period_links(_page(test_client, "?a=1&period=3M&b=x+y&a=2"))
 
-    assert links[0][1] == "/labs?a=1&b=x+y&a=2&period=1M"
+    assert links[0][1] == "/labs?a=1&b=x+y&a=2&period=1M#labs-growth"
 
 
 def test_the_growth_section_follows_the_table(client):
@@ -769,10 +802,12 @@ def test_the_data_island_carries_every_series_for_the_period(client):
         "dates": ["2025-10-09", "2025-10-10", "2025-10-13"],
         "mix": [0.0, 0.02, -0.04],
         "assets": [
-            {"ticker": "IWDA.AS", "values": [0.0, 0.02, -0.04]},
-            {"ticker": "VWRL.AS", "values": None},
+            {"ticker": "IWDA.AS", "name": None, "values": [0.0, 0.02, -0.04]},
+            {"ticker": "VWRL.AS", "name": None, "values": None},
         ],
         "left_out": ["VWRL.AS"],
+        # This backtest has no risk section, so no benchmark (RK-14).
+        "benchmark": None,
     }
 
 
@@ -781,16 +816,24 @@ def test_the_canvas_sits_alone_in_its_sizing_frame_and_the_scripts_load_in_order
     _logged_in(test_client, fake_auth)
     _with_a_backtest(fake_portfolio)
 
-    section = _growth_section(_page(test_client))
+    html = _page(test_client)
+    section = _growth_section(html)
 
     assert re.search(
         r'<div class="chart-frame">\s*<canvas id="labs-chart"[^>]*></canvas>\s*</div>', section
     )
-    scripts = re.findall(r'<script src="([^"]+)" defer></script>', section)
-    assert scripts == [
+    # After the section, not in it: a period switch swaps the section in place, and htmx runs
+    # the scripts in what it swaps in (UX-10).
+    after = html.split(section, 1)[1]
+    scripts = [
+        src.split("?v=")[0] for src in re.findall(r'<script src="([^"]+)" defer></script>', after)
+    ]
+    assert "<script src" not in section
+    assert scripts[:4] == [
         "/static/vendor/chart.min.js",
         "/static/chart_theme.js",
         "/static/labs_chart.js",
+        "/static/labs_drawdown_chart.js",
     ]
 
 
@@ -995,8 +1038,149 @@ def test_the_ticker_field_suggests_every_tracked_ticker(client):
     form = _form(_page(test_client))
 
     datalist = re.search(r'<datalist id="labs-ticker-options">(.*?)</datalist>', form, re.S)[1]
-    assert re.findall(r'<option value="([^"]+)">', datalist) == ["IWDA.AS", "VWRL.AS", "AAPL"]
+    assert re.findall(r'<option value="([^"]+)"', datalist) == ["IWDA.AS", "VWRL.AS", "AAPL"]
     assert form.count('list="labs-ticker-options"') == 3
+
+
+def test_the_ticker_field_suggests_each_ticker_with_its_name(client):
+    """UX-2: an option can't hold the tooltip, so it carries the name itself. The value is still
+    the bare ticker, so that is what the form submits."""
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    fake_portfolio.tracked_names = {"IWDA.AS": "iShares Core MSCI World"}
+
+    form = _form(_page(test_client))
+
+    datalist = re.search(r'<datalist id="labs-ticker-options">(.*?)</datalist>', form, re.S)[1]
+    assert '<option value="IWDA.AS" label="IWDA.AS — iShares Core MSCI World">' in datalist
+    # No name, no label: the option reads as the ticker alone.
+    assert '<option value="AAPL">' in datalist
+
+
+# --- ticker names (UX-2) ------------------------------------------------------------------------
+
+
+def test_the_returns_table_names_each_asset(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    fake_portfolio.tracked_names = {"IWDA.AS": "iShares Core MSCI World"}
+
+    rows = _body_rows(_page(test_client))
+
+    named = next(r for r in rows if "IWDA.AS" in r)
+    assert '<span class="ticker" tabindex="0"><span class="mono">IWDA.AS</span>' in named
+    assert "iShares Core MSCI World" in named
+    unnamed = next(r for r in rows if "VWRL.AS" in r)
+    assert '<span class="mono">VWRL.AS</span>' in unnamed
+    assert 'class="ticker-name"' not in unnamed
+
+
+def test_a_not_backtested_asset_is_named(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_holdings(fake_portfolio, _holding("IWDA.AS", "750"), _holding("7203.T", "250"))
+    fake_portfolio.backtest_result = Backtest(
+        end_date=END,
+        mix=_row(None, "1", **{"1M": "0.02"}),
+        assets=(_row("IWDA.AS", "1", **{"1M": "0.02"}),),
+        growth=None,
+        statuses=(
+            _status("IWDA.AS"),
+            _status("7203.T", "no_fx_rate", "no JPY exchange rate"),
+        ),
+    )
+    fake_portfolio.tracked_names = {"7203.T": "Toyota Motor Corp"}
+
+    html = _page(test_client)
+
+    item = re.search(r"<li>(?:(?!</li>).)*7203\.T.*?</li>", html, re.S)[0]
+    assert "Toyota Motor Corp" in item
+    assert "no JPY exchange rate" in item
+
+
+def test_a_failed_name_lookup_leaves_the_page_with_bare_tickers(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    fake_portfolio.tracked_names = {"IWDA.AS": "iShares Core MSCI World"}
+    fake_portfolio.tracked_error = PortfolioUnavailable("down")
+
+    html = _page(test_client)
+
+    assert "iShares Core MSCI World" not in html
+    assert any("IWDA.AS" in r for r in _body_rows(html))
+
+
+# --- ticker names in the growth chart (UX-3) ----------------------------------------------------
+
+
+def _series_labels(html):
+    toggles = re.search(r'<fieldset class="labs-series" hidden>.*?</fieldset>', html, re.S)
+    return re.findall(r"<label[^>]*>(.*?)</label>", toggles.group(0), re.S)
+
+
+def test_the_growth_island_names_each_asset(client):
+    """The tooltip's "TICKER — Name" comes from the island, one name per line it draws."""
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    fake_portfolio.tracked_names = {"IWDA.AS": "iShares Core MSCI World"}
+
+    assets = _island(_page(test_client))["assets"]
+
+    assert {a["ticker"]: a["name"] for a in assets} == {
+        "IWDA.AS": "iShares Core MSCI World",
+        "VWRL.AS": None,
+    }
+
+
+def test_the_asset_toggles_name_each_asset(client):
+    """The label is already focusable through its box, so the ticker inside is no tab stop of
+    its own: the label opens the tooltip. An asset with no line is named too."""
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    _with_a_line_leaving_out_vwrl(fake_portfolio)
+    fake_portfolio.tracked_names = {
+        "IWDA.AS": "iShares Core MSCI World",
+        "VWRL.AS": "Vanguard FTSE All-World",
+    }
+
+    labels = _series_labels(_page(test_client))
+
+    assert '<span class="ticker"><span class="mono">IWDA.AS</span>' in labels[0]
+    assert "iShares Core MSCI World" in labels[0]
+    assert '<span class="ticker"><span class="mono">VWRL.AS</span>' in labels[1]
+    assert "Vanguard FTSE All-World" in labels[1] and "Not enough history" in labels[1]
+    assert not [label for label in labels if "tabindex" in label]
+
+
+def test_an_asset_toggle_with_no_name_is_the_bare_ticker(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    fake_portfolio.tracked_names = {"IWDA.AS": "iShares Core MSCI World"}
+
+    labels = _series_labels(_page(test_client))
+
+    unnamed = next(label for label in labels if "VWRL.AS" in label)
+    assert '<span class="mono">VWRL.AS</span>' in unnamed
+    assert 'class="ticker-name"' not in unnamed
+
+
+def test_a_failed_name_lookup_leaves_the_chart_with_bare_tickers(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    fake_portfolio.tracked_names = {"IWDA.AS": "iShares Core MSCI World"}
+    fake_portfolio.tracked_error = PortfolioUnavailable("down")
+
+    html = _page(test_client)
+
+    assert [a["name"] for a in _island(html)["assets"]] == [None, None]
+    assert not [label for label in _series_labels(html) if 'class="ticker-name"' in label]
 
 
 def test_each_asset_row_has_a_remove_button_naming_it(client):
@@ -1105,7 +1289,7 @@ def test_errors_with_no_last_mix_show_no_table(client):
 
     assert fake_portfolio.calls == []
     assert "<table" not in html
-    assert "Fix the rows marked below to see figures." in html
+    assert "Fix the marked rows in the mix to see figures." in html
     assert _hidden_last(html) == []
 
 
@@ -1147,7 +1331,7 @@ def test_removing_the_last_asset_leaves_an_empty_mix_not_the_default(client):
     assert response.headers["location"] == "/labs?ticker="
     html = _get(test_client, "ticker=")
     assert fake_portfolio.calls == []
-    assert "Add an asset below to backtest it." in html
+    assert "Add an asset to the mix to backtest it." in html
     assert "<table" not in html
     assert _form_rows(html) == [("", "")]
 
@@ -1177,7 +1361,7 @@ def test_a_ticker_list_failure_shows_a_notice_and_still_runs_the_mix(client):
 def test_a_holdings_failure_still_offers_an_empty_form(client):
     test_client, fake_auth, fake_portfolio = client
     _logged_in(test_client, fake_auth)
-    fake_portfolio.list_holdings_error = PortfolioUnavailable("down")
+    fake_portfolio.get_holdings_mix_error = PortfolioUnavailable("down")
 
     html = _page(test_client)
 
@@ -1190,7 +1374,9 @@ def test_the_page_loads_the_add_row_script(client):
     _logged_in(test_client, fake_auth)
     _with_a_backtest(fake_portfolio)
 
-    assert '<script src="/static/labs_form.js" defer></script>' in _page(test_client)
+    assert re.search(
+        r'<script src="/static/labs_form\.js\?v=\w+" defer></script>', _page(test_client)
+    )
 
 
 def test_logs_an_edited_mix_and_its_errors(client, caplog):
@@ -1232,3 +1418,170 @@ def test_remove_keeps_the_chosen_period(client):
     )
 
     assert response.headers["location"] == "/labs?ticker=AAPL&weight=60&period=5Y"
+
+
+# --- the editor first (UX-8) ------------------------------------------------------------------
+
+
+def _split(html):
+    match = re.search(r'<div class="split split-labs">(.*?)<!-- /split-labs -->', html, re.S)
+    assert match, "no split-labs container"
+    return match.group(1)
+
+
+def test_the_mix_editor_comes_before_the_results(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+
+    html = _page(test_client)
+
+    assert html.index('id="labs-form"') < html.index("<table")
+    assert html.index('id="edit-mix"') < html.index("<table")
+
+
+def test_the_editor_and_the_returns_table_share_the_split_in_that_order(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+
+    split = _split(_page(test_client))
+
+    assert 'id="labs-form"' in split and "<table" in split
+    assert split.index('id="labs-form"') < split.index("<table")
+    assert '<section class="labs-growth"' not in split
+
+
+def test_the_returns_card_is_headed(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+
+    split = _split(_page(test_client))
+
+    assert re.search(r'<h2 id="labs-returns-title">Returns</h2>', split)
+
+
+def test_the_empty_states_sit_in_the_split_beside_the_editor(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+
+    split = _split(_get(test_client, "ticker="))
+
+    assert "Add an asset to the mix to backtest it." in split
+
+
+def test_no_holdings_offers_a_mix_of_your_own(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+
+    html = _page(test_client)
+
+    assert "or try a mix of your own." in html
+    assert "below" not in _text(_split(html))
+
+
+def _rows_box(html):
+    match = re.search(r'<div class="labs-rows"[^>]*>', _form(html))
+    assert match, "no rows box"
+    return match.group(0)
+
+
+def test_a_short_mix_has_no_scrolling_rows_region(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+
+    box = _rows_box(_page(test_client))
+
+    assert "tabindex" not in box and "role=" not in box
+
+
+def test_a_long_mix_scrolls_in_a_labelled_focusable_region(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    fake_portfolio.tickers = [f"T{i:02d}" for i in range(9)]
+
+    html = _get(test_client, "&".join(f"ticker=T{i:02d}&weight=1" for i in range(9)))
+
+    box = _rows_box(html)
+    assert 'tabindex="0"' in box
+    assert 'role="region"' in box
+    assert 'aria-label="Mix rows"' in box
+    assert "data-labs-rows" in html
+
+
+# --- secondary detail folded (UX-7) -----------------------------------------------------------
+
+
+def _fold_after(html, heading) -> str:
+    start = html.index(heading)
+    opening = html.index("<details", start)
+    return html[opening : html.index("</details>", opening) + len("</details>")]
+
+
+def test_not_backtested_is_folded_under_its_heading_with_its_count(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    _with_holdings(
+        fake_portfolio,
+        _holding("IWDA.AS", "600"),
+        _holding("VWRL.AS", "200"),
+        _holding("7203.T", "200"),
+    )
+    result = fake_portfolio.backtest_result
+    fake_portfolio.backtest_result = replace(
+        result,
+        growth=None,
+        statuses=result.statuses + (_status("7203.T", "no_fx_rate", "no JPY exchange rate"),),
+    )
+
+    fold = _fold_after(_page(test_client), "<h2>Not backtested</h2>")
+
+    assert fold.startswith('<details class="fold">')
+    assert '<summary><span class="mono">1</span> asset</summary>' in fold
+    assert "7203.T" in fold and "no JPY exchange rate" in fold
+
+
+def test_the_holdings_left_out_of_the_mix_are_folded_with_their_count(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    _with_holdings(
+        fake_portfolio, _holding("IWDA.AS", "750"), _holding("NEW.L", None), _holding("ZZ", None)
+    )
+
+    fold = _fold_after(_page(test_client), "<h2>Left out</h2>")
+
+    assert '<summary><span class="mono">2</span> holdings</summary>' in fold
+    assert "NEW.L" in fold and "ZZ" in fold and "no price yet" in fold
+
+
+def test_no_left_out_heading_when_every_holding_is_in_the_mix(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+
+    assert "<h2>Left out</h2>" not in _page(test_client)
+
+
+# --- copy (UX-9) ---------------------------------------------------------------------------------
+
+
+def test_the_left_out_notes_dont_repeat_their_heading(client):
+    test_client, fake_auth, fake_portfolio = client
+    _logged_in(test_client, fake_auth)
+    _with_a_backtest(fake_portfolio)
+    _with_holdings(
+        fake_portfolio,
+        *(_holding(f"T{i:02d}", str(100 + i)) for i in range(53)),
+        _holding("NEW.L", None),
+    )
+
+    fold = _fold_after(_page(test_client), "<h2>Left out</h2>")
+
+    notes = [_text(n) for n in re.findall(r'<p class="labs-note">(.*?)</p>', fold, re.S)]
+    assert len(notes) == 2, notes
+    assert not any("Left out" in note for note in notes), notes

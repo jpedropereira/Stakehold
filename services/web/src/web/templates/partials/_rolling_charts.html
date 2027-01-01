@@ -1,0 +1,112 @@
+{% from "partials/_term.html" import term %}
+{% from "partials/_ticker.html" import ticker %}
+{% from "partials/_fold.html" import fold %}
+{# /risk's rolling charts (RK-25), built by risk_rolling_view.py and drawn by
+   static/risk_rolling_chart.js from each canvas's data island. Ink lines only: a volatility, a
+   Sharpe or a correlation isn't a gain or a loss. A gap's reason can't show on the canvas, so
+   each run of gaps is a note under its chart, and the summary says the chart in words for a
+   screen reader or with no JS. Each block folds under its heading (UX-7); its id stays outside
+   the fold, on the wrapper, so an old link still lands on it. static/risk_rolling_chart.js draws
+   a chart in a closed fold when the fold first opens. An empty block is one line, so it isn't
+   folded. #}
+
+{% macro figure(value, kind, se=none) -%}
+<span class="mono">{% if kind == "pct1" %}{{ value | pct1 }}{% else %}{{ value | ratio }}{% if se is not none %} ± {{ se | ratio }}{% endif %}{% endif %}</span>
+{%- endmacro %}
+
+{% macro series_block(series, what, heading=true) -%}
+<div class="risk-rolling-series">
+  {% if heading %}<h4>{{ term(series.label, series.anchor) }}</h4>{% endif %}
+  {% if series.payload %}
+  <div class="chart-frame">
+    <canvas id="{{ series.canvas_id }}" data-rolling="{{ series.data_id }}" role="img" aria-label="Rolling {{ series.label | lower }} of {{ what }}"></canvas>
+  </div>
+  <script id="{{ series.data_id }}" type="application/json">{{ series.payload | tojson }}</script>
+  {% set s = series.summary %}
+  <p class="chart-note">Latest, to <span class="mono">{{ s.latest.end | date }}</span>: {{ figure(s.latest.value, series.kind, s.latest.standard_error) }}. Lowest {{ figure(s.low.value, series.kind) }} (to <span class="mono">{{ s.low.end | date }}</span>), highest {{ figure(s.high.value, series.kind) }} (to <span class="mono">{{ s.high.end | date }}</span>).</p>
+  {% endif %}
+  {% if series.gaps %}
+  <ul class="risk-rolling-gaps">
+    {% for gap in series.gaps %}
+    <li>{% if gap.count == 1 %}No point for the window ending <span class="mono">{{ gap.last_end | date }}</span>{% else %}No point for the <span class="mono">{{ gap.count }}</span> windows ending <span class="mono">{{ gap.first_end | date }}</span> to <span class="mono">{{ gap.last_end | date }}</span>{% endif %}: {{ gap.reason }}.</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{# Rolling 1Y volatility and Sharpe of one section. `what` names the series for the canvas's
+   label: "your invested holdings" or "today's mix"; `anchor` is the block's id. #}
+{% macro rolling_block(charts, what, anchor) -%}
+{% if charts %}
+<div class="risk-rolling" id="{{ anchor }}">
+  <h3>Over time</h3>
+  {% if charts.empty_reason %}
+  <p class="entry-empty">{{ charts.empty_reason }}</p>
+  {% else %}
+  {% call fold("Rolling volatility and Sharpe · 1-year window") %}
+  <p class="labs-note">Each point is the {{ term("1-year window", "rolling-window") }} ending that month: how {{ what }} behaved at different times, historically{% if charts.series | selectattr("key", "equalto", "sharpe") | selectattr("payload") | list %}; the shaded band around the Sharpe is ± 1 s.e.{% endif %}.</p>
+  {% for series in charts.series %}
+  {{ series_block(series, what) }}
+  {% endfor %}
+  {% endcall %}
+  {% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{# One side of the pair in its <select>. A select can't hold the name tooltip, so the name goes
+   in the option's text, "AAPL — Apple Inc." (UX-3); the value stays the bare ticker. #}
+{% macro pair_option(o, names) -%}
+{%- set name = names.get(o.value) if names else none -%}
+<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}{% if name %} — {{ name }}{% endif %}{% if o.benchmark %} (benchmark){% endif %}</option>
+{%- endmacro %}
+
+{# The rolling correlation of a pair, with the GET form that picks it. The form re-sends the
+   rest of the query, so changing the pair changes nothing else. `names` is the page's
+   ticker_names: the chart's one line is "Correlation", so the note above it is what names the
+   pair (UX-3). #}
+{% macro pair_block(chart, names=none) -%}
+{% if chart %}
+<div class="risk-rolling" id="risk-rolling-correlation">
+  <h3>{{ term("Correlation over time", "rolling-correlation") }}</h3>
+  {#- The summary is a button to a screen reader, so its tickers are no tab stops of their own. #}
+  {% set pair_summary %}{{ ticker(chart.a, names, focusable=false) }} against {% if chart.b_label == "the portfolio" %}the portfolio{% else %}{{ ticker(chart.b_label, names, focusable=false) }}{% endif %} · 52 weeks{% endset %}
+  {% call fold(pair_summary, open=chart.open) %}
+  <p class="labs-note">{{ ticker(chart.a, names) }} against {% if chart.b_label == "the portfolio" %}the portfolio{% else %}{{ ticker(chart.b_label, names) }}{% endif %}, over the 52 weeks ending each Friday, historically: noisy, about ± <span class="mono">0.14</span> (1 s.e.).</p>
+  {% if chart.dropped %}
+  <p class="labs-note">The pair in the link wasn't used: {{ chart.dropped }}, so this is the default.</p>
+  {% endif %}
+  <form method="get" action="/risk/ex-ante#risk-rolling-correlation" class="benchmark-form rolling-pair" id="risk-rolling-pair">
+    {% for name, value in chart.kept %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <div class="benchmark-row">
+      <div class="field">
+        <label for="risk-corr-a">Holding</label>
+        <select id="risk-corr-a" name="corr_a" class="mono">
+          {% for o in chart.options_a %}
+          {{ pair_option(o, names) }}
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="risk-corr-b">Against</label>
+        <select id="risk-corr-b" name="corr_b" class="mono">
+          {% for o in chart.options_b %}
+          {{ pair_option(o, names) }}
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-secondary">Show</button>
+    </div>
+  </form>
+  {% if chart.series %}
+  {{ series_block(chart.series, chart.a ~ " against " ~ chart.b_label, heading=false) }}
+  {% else %}
+  <p class="entry-empty">No rolling correlation: {{ chart.reason }}.</p>
+  {% endif %}
+  {% endcall %}
+</div>
+{% endif %}
+{%- endmacro %}

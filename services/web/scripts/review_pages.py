@@ -3,6 +3,7 @@ LY-4, LY-6).
 
     uv run python services/web/scripts/review_pages.py [--out DIR] [--only NAME ...]
         [--width NAME ...]
+    uv run python services/web/scripts/review_pages.py --serve [--port N]
 
 The widths are phone (360px), tablet (768px), desktop (1280px), laptop (1440px, just under the
 split breakpoint) and wide (1920px).
@@ -17,26 +18,31 @@ For a person to review, not a pixel-diff gate: the screenshots land in services/
 - every summary tile figure on one line, inside its tile's content box;
 - WCAG AA contrast for every piece of visible text against what's actually behind it;
 - a visible focus indicator on everything Tab reaches, and Tab never getting stuck;
-- no console errors, CSP violations included.
+- no console errors, CSP violations included;
+- for a section switch (UX-10): the page keeps its place, the URL records the choice, focus
+  lands on the new selection, the section's charts are redrawn, and Back undoes it.
 
 The run exits non-zero if any check fails.
 
-The app runs in-process against fake auth and portfolio clients, so the run needs no stack and
-never touches a database, and the pages show the same data every run. The data is chosen to
+--serve runs no review: it keeps the same app running on 127.0.0.1 and prints its URL and the
+logins (a person's browser, or an agent's through the Playwright MCP), until Ctrl-C.
+
+The app runs in-process against fake auth, portfolio and data-store clients (review_fakes.py,
+review_macro.py), so the run
+needs no stack and never touches a database, and the pages show the same data every run. The
+data is chosen to
 exercise every state worth seeing: a gain, a loss, a holding whose prices are still loading, a
 non-EUR transaction, a long broker reference, an instrument waiting for a mapping, return
 history for the chart, and tracked tickers in every status.
 """
 
 import argparse
-import math
+import signal
 import socket
 import sys
 import threading
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
 from pathlib import Path
 
 _WEB_DIR = Path(__file__).resolve().parents[1]
@@ -55,6 +61,15 @@ class Page:
     # Clicked once the page has loaded, for a state only a click reaches (an open dialog). A
     # tuple is clicked in order.
     click: str | tuple[str, ...] | None = None
+    # UX-7: after the clicks and any swap, open every fold (`details.fold`) as a reader would,
+    # by clicking each visible closed summary, outer before inner, until none is left.
+    open_folds: bool = False
+    # A section switch's option, clicked after `click` (UX-10): it swaps only its own section,
+    # and the swap is checked (_swap_problems). The screenshot shows the swapped page.
+    swap: str | None = None
+    # PD-25: opens Pedro's panel on the page (the stakehold_pedro cookie), in one of
+    # review_pedro.py's states: "chat" (a conversation), "empty", or "down" (agent unavailable).
+    pedro: str | None = None
 
 
 PAGES = [
@@ -62,12 +77,17 @@ PAGES = [
     Page("signup", "/signup", "anon"),
     Page("overview", "/", "admin"),
     Page("overview-market-value", "/", "admin", click="[data-chart-view=market_value_eur]"),
+    # The header's account menu (UX-4), open: with Admin, and without it for a user.
+    Page("account-menu-admin", "/", "admin", click=".account-menu > summary"),
+    Page("account-menu-user", "/", "user", click=".account-menu > summary"),
     Page("portfolio", "/portfolio", "admin"),
     # The first holding's per-account breakdown, opened.
     Page("portfolio-breakdown", "/portfolio", "admin", click=".ticker-toggle"),
     Page(
         "portfolio-market-value", "/portfolio", "admin", click="[data-chart-view=market_value_eur]"
     ),
+    # CT-5/CT-6: tiles, the monthly chart (a withdrawal month below zero) and the list.
+    Page("contributions", "/portfolio/contributions", "admin"),
     Page("accounts", "/accounts", "admin"),
     Page("accounts-delete-dialog", "/accounts", "admin", click="a[data-confirm]"),
     Page("accounts-delete", "/accounts/delete?account=main", "admin"),
@@ -79,6 +99,12 @@ PAGES = [
         click="[data-chart-view=market_value_eur]",
     ),
     Page("transactions", "/transactions?account=main", "admin"),
+    # TA-3: a filter that can't be read lists nothing and marks the field.
+    Page(
+        "transactions-filter-error",
+        "/transactions?account=main&from=2026-02-01&to=2026-01-01&type=BUY",
+        "admin",
+    ),
     Page(
         "transactions-delete-dialog",
         "/transactions?account=main",
@@ -86,11 +112,18 @@ PAGES = [
         click="a[data-confirm]",
     ),
     Page("transactions-delete", "/transactions/delete?account=main&ref=buy-0904", "admin"),
+    Page(
+        "transactions-edit",
+        "/transactions/edit?account=main&ref=c0a8f5e2-9b1d-4e7a-8f3c-2d6b9e1a7f40",
+        "admin",
+    ),
     Page("transactions-new", "/transactions/new?account=main", "admin"),
     Page("transactions-import", "/transactions/import?account=main", "admin"),
     Page("tickers", "/tickers", "admin"),
     Page("tickers-user", "/tickers", "user"),
     Page("tickers-new", "/tickers/new?symbol=SXR8.DE", "user"),
+    # Back from an add (UX-11): the banner, and the new row in the list beside the form.
+    Page("tickers-new-added", "/tickers/new?added=NEWCO.DE", "user"),
     Page("labs", "/labs", "user"),
     # LB-7: an edited mix whose weights add up to 120%, a form with an error of every kind
     # (the table keeps the last mix that worked), and a row added in place by labs_form.js.
@@ -103,11 +136,80 @@ PAGES = [
         "user",
     ),
     Page("labs-added-row", "/labs", "user", click="[data-labs-add]"),
+    # LF-1: the saved labs fold open after a save, with labs-edited's mix marked shown; saving
+    # that mix again under its name (the prefilled field), which asks to replace; the delete's
+    # confirmation page, and its dialog over /labs.
+    Page("labs-saved", "/labs?ticker=VWCE.DE&weight=70&ticker=AAPL&weight=50&saved=1", "user"),
+    Page(
+        "labs-save-conflict",
+        "/labs?ticker=VWCE.DE&weight=70&ticker=AAPL&weight=50",
+        "user",
+        click="form.labs-save button[type=submit]",
+    ),
+    Page("labs-saved-delete", "/labs/saved/delete?name=Core", "user"),
+    Page("labs-saved-delete-dialog", "/labs?lab_deleted=1", "user", click="[data-confirm]"),
+    # UX-8: a long mix scrolls in its rows box. Rows added in place make labs_form.js mark the
+    # box a region; a 12-row URL the fake doesn't track makes the server do it, with an error
+    # under every row and the table keeping the last mix.
+    Page("labs-long-mix-added", "/labs", "user", click=("[data-labs-add]",) * 9),
+    Page(
+        "labs-long-mix",
+        "/labs?"
+        + "&".join(f"ticker=LONG{i}&weight=8" for i in range(12))
+        + "&last_ticker=VWCE.DE&last_weight=60&last_ticker=AAPL&last_weight=40",
+        "user",
+    ),
+    # UX-8: the risk figures' fold opened by hand on the default page.
+    Page("labs-risk-open", "/labs", "user", click=".labs-risk-fold > summary"),
+    # UX-7: every fold open, with NEWCO.DE, which the fake can't backtest over every period.
+    Page(
+        "labs-folds-open",
+        "/labs?ticker=VWCE.DE&weight=60&ticker=NEWCO.DE&weight=40",
+        "user",
+        open_folds=True,
+    ),
     # The longest period, and an asset's line shown beside the mix's (LB-8).
     Page("labs-max", "/labs?period=Max", "user"),
+    # LF-2: the rebalancing switch on Monthly, the intro and the risk label naming it.
+    Page("labs-rebalanced", "/labs?rebalance=monthly", "user"),
     # AAPL doesn't cover 5Y, so the mix's figure and line leave it out, and say so (LB-10).
     Page("labs-left-out", "/labs?period=5Y", "user"),
     Page("labs-asset-line", "/labs", "user", click='.labs-series input[data-series="AAPL"]'),
+    # UX-10: each switch swaps its own section in place.
+    Page("labs-period-swap", "/labs", "user", swap='#labs-periods a[href*="period=5Y"]'),
+    Page(
+        "labs-window-swap",
+        "/labs",
+        "user",
+        click=".labs-risk-fold > summary",
+        swap='#labs-risk-windows a[href*="risk_window=3Y"]',
+    ),
+    Page(
+        "risk-ex-ante-window-swap",
+        "/risk/ex-ante",
+        "user",
+        swap='#risk-ex-ante .segmented a[href*="ex_ante_window=5Y"]',
+    ),
+    # UX-7: the same swap, then every fold opened, so the swapped-in charts draw on opening.
+    Page(
+        "risk-ex-ante-window-swap-folds-open",
+        "/risk/ex-ante",
+        "user",
+        swap='#risk-ex-ante .segmented a[href*="ex_ante_window=5Y"]',
+        open_folds=True,
+    ),
+    Page(
+        "risk-ex-ante-exclude-swap",
+        "/risk/ex-ante?ex_ante_window=Max",
+        "user",
+        swap='#risk-ex-ante p a[hx-get*="exclude="]',
+    ),
+    Page(
+        "risk-ranking-order-swap",
+        "/risk/what-if?rank_weight=5",
+        "user",
+        swap='#risk-ranking .segmented a[href*="rank_by=diversification_ratio"]',
+    ),
     # Both assets' Max lines, labelled at their ends: AAPL's starts late, and the two end close
     # enough that their labels are pushed apart (LB-10).
     Page(
@@ -119,6 +221,195 @@ PAGES = [
             '.labs-series input[data-series="AAPL"]',
         ),
     ),
+    # RK-12: 1Y, 3Y and Max measured, 5Y and 10Y greyed, flags and their legend, a greyed
+    # Sharpe, and a holding left out.
+    # MC-3: both regions over 10 years (the default), the US alone, and every year stored.
+    Page("macro", "/macro", "user"),
+    Page("macro-us", "/macro", "user", click="[data-macro-region=US]"),
+    Page("macro-max", "/macro", "user", click="[data-macro-range=max]"),
+    Page("risk", "/risk", "user"),
+    # UX-6: a link to an old in-page section goes on to its sub-page (risk_anchor.js), so this
+    # one should show Concentration, not ex-post.
+    Page("risk-old-anchor", "/risk#risk-concentration", "user"),
+    # RK-14: the benchmark field, IWDA.AS's long history covering every relative figure, a
+    # ticker the fake doesn't track (the group says why once), and an over-long field.
+    Page("risk-benchmark", "/risk?benchmark=IWDA.AS", "user"),
+    Page("risk-benchmark-unavailable", "/risk?benchmark=NOPE.XX", "user"),
+    Page("risk-benchmark-too-long", "/risk?benchmark=ABCDEFGHIJKLMNOPQRSTU", "user"),
+    # RK-18: the ex-ante section. 3Y (the default) names AAPL as outsized; 1Y greys the
+    # decomposition and the squares; Max is limited by AAPL, and excluding it offers it back;
+    # IWDA.AS adds the benchmark as its own row; 10Y is the fake's failure. RK-26's FX table
+    # has AAPL's row on 3Y, its correlation greyed on 1Y, and the all-EUR note once AAPL is
+    # excluded.
+    Page("risk-ex-ante", "/risk/ex-ante", "user"),
+    Page("risk-ex-ante-1y", "/risk/ex-ante?ex_ante_window=1Y#risk-ex-ante", "user"),
+    Page("risk-ex-ante-max", "/risk/ex-ante?ex_ante_window=Max#risk-ex-ante", "user"),
+    Page(
+        "risk-ex-ante-excluded",
+        "/risk/ex-ante?ex_ante_window=Max&exclude=AAPL#risk-ex-ante",
+        "user",
+    ),
+    Page("risk-ex-ante-benchmark", "/risk/ex-ante?benchmark=IWDA.AS#risk-ex-ante", "user"),
+    Page("risk-ex-ante-unavailable", "/risk/ex-ante?ex_ante_window=10Y#risk-ex-ante", "user"),
+    # RK-25: the rolling charts. Ex-post's with two greyed months; ex-ante's with the default
+    # pair (the heaviest holding against the portfolio); a pair against a ticker; a pair whose
+    # benchmark side isn't tracked (its reason, no chart); a stale link whose holding is
+    # excluded (the default, and a note); and 5Y's rolling Sharpe greyed throughout. UX-7 folds
+    # them: these states open every fold, so each chart is drawn on opening; a chosen pair's fold
+    # starts open.
+    Page("risk-rolling", "/risk#risk-ex-post-rolling", "user", open_folds=True),
+    Page("risk-rolling-ex-ante", "/risk/ex-ante#risk-ex-ante-rolling", "user", open_folds=True),
+    Page(
+        "risk-rolling-pair",
+        "/risk/ex-ante?corr_a=AAPL&corr_b=VWCE.DE#risk-rolling-correlation",
+        "user",
+    ),
+    Page(
+        "risk-rolling-pair-unavailable",
+        "/risk/ex-ante?benchmark=NOPE.XX&corr_a=AAPL&corr_b=NOPE.XX#risk-rolling-correlation",
+        "user",
+    ),
+    Page(
+        "risk-rolling-stale-pair",
+        "/risk/ex-ante?ex_ante_window=Max&exclude=AAPL&corr_a=AAPL#risk-rolling-correlation",
+        "user",
+    ),
+    Page(
+        "risk-rolling-no-rf",
+        "/risk/ex-ante?ex_ante_window=5Y#risk-ex-ante-rolling",
+        "user",
+        open_folds=True,
+    ),
+    # RK-28: the regime tables, each dimension a group closed by default; then ex-post's first
+    # two groups and ex-ante's first opened. Ex-post's since 2023, partial and ongoing regimes
+    # among them; ex-ante's since AAPL's 2015 start, older regimes greyed for VWCE.DE's 2019
+    # start, and every one measured against IWDA.AS; an untracked benchmark; the fetch failing;
+    # and no regimes loaded. UX-7 folds the block: the states that show a table open it first.
+    Page("risk-regimes", "/risk#risk-ex-post-regimes", "user"),
+    Page(
+        "risk-regimes-open",
+        "/risk#risk-ex-post-regimes",
+        "user",
+        click=(
+            "#risk-ex-post-regimes > .fold > summary",
+            "#risk-ex-post-regimes .risk-regime-group:nth-of-type(1) summary",
+            "#risk-ex-post-regimes .risk-regime-group:nth-of-type(2) summary",
+        ),
+    ),
+    Page(
+        "risk-regimes-ex-ante-open",
+        "/risk/ex-ante#risk-ex-ante-regimes",
+        "user",
+        click=(
+            "#risk-ex-ante-regimes > .fold > summary",
+            "#risk-ex-ante-regimes .risk-regime-group:nth-of-type(1) summary",
+        ),
+    ),
+    Page(
+        "risk-regimes-ex-ante",
+        "/risk/ex-ante?ex_ante_window=Max#risk-ex-ante-regimes",
+        "user",
+        click="#risk-ex-ante-regimes > .fold > summary",
+    ),
+    Page(
+        "risk-regimes-iwda",
+        "/risk/ex-ante?benchmark=IWDA.AS#risk-ex-ante-regimes",
+        "user",
+        click="#risk-ex-ante-regimes > .fold > summary",
+    ),
+    Page(
+        "risk-regimes-unavailable",
+        "/risk?benchmark=NOPE.XX#risk-ex-post-regimes",
+        "user",
+        click="#risk-ex-post-regimes > .fold > summary",
+    ),
+    Page("risk-regimes-failed", "/risk?benchmark=REGIMES.FAIL#risk-ex-post-regimes", "user"),
+    Page("risk-regimes-none-loaded", "/risk?benchmark=REGIMES.NONE#risk-ex-post-regimes", "user"),
+    # RK-23: the concentration section, with the unmapped note, the currency table's two views
+    # and greyed buckets; then with every "show all" open.
+    Page("risk-concentration", "/risk/concentration", "user"),
+    # UX-7: every fold on each sub-page opened, so nothing folded escapes the checks.
+    Page("risk-folds-open", "/risk", "user", open_folds=True),
+    Page("risk-ex-ante-folds-open", "/risk/ex-ante?exclude=AAPL", "user", open_folds=True),
+    Page("risk-what-if-folds-open", "/risk/what-if?rank_weight=5", "user", open_folds=True),
+    Page("risk-concentration-folds-open", "/risk/concentration", "user", open_folds=True),
+    Page(
+        "risk-concentration-all",
+        "/risk/concentration",
+        "user",
+        # Each click opens the first one still closed: currency, sector, country and names.
+        click=(".lt-more:not([open]) > summary",) * 4,
+    ),
+    # RK-20: the what-if. The empty form; EGLN.L pro-rata with its threshold; replacing AAPL
+    # with more than it weighs (capped, no threshold); MSFT, priced through a fund, which
+    # shortens the window (R14's warning and markers on every after figure); a candidate that
+    # can't be measured; inline errors on every field; and the fake's failure.
+    Page("risk-what-if-empty", "/risk/what-if#risk-what-if", "user"),
+    Page(
+        "risk-what-if-pro-rata",
+        "/risk/what-if?candidate=EGLN.L&candidate_weight=10&funding=pro_rata#risk-what-if",
+        "user",
+    ),
+    Page(
+        "risk-what-if-replace-capped",
+        "/risk/what-if?candidate=EGLN.L&candidate_weight=60&funding=replace:AAPL#risk-what-if",
+        "user",
+    ),
+    Page(
+        "risk-what-if-survivorship-shortened",
+        "/risk/what-if?candidate=MSFT&candidate_weight=5#risk-what-if",
+        "user",
+    ),
+    Page(
+        "risk-what-if-nothing",
+        "/risk/what-if?candidate=0700.HK&candidate_weight=5#risk-what-if",
+        "user",
+    ),
+    Page(
+        "risk-what-if-form-error",
+        "/risk/what-if?candidate=AAPL&candidate_weight=150&funding=replace:MSFT#risk-what-if",
+        "user",
+    ),
+    Page(
+        "risk-what-if-unavailable",
+        "/risk/what-if?candidate=FAIL.XX&candidate_weight=5#risk-what-if",
+        "user",
+    ),
+    # RK-29: the ranking. The unsent form; 5% ranked by volatility and by diversification ratio
+    # (a gap-flagged row, a greyed one, a too-young and an unmeasurable ticker, three past the
+    # cap); 3% without a risk-free rate; 1Y's note; an inline error; nothing to rank (2%); and
+    # the fake's failure (9%).
+    Page("risk-ranking-empty", "/risk/what-if#risk-ranking", "user"),
+    Page("risk-ranking", "/risk/what-if?rank_weight=5#risk-ranking", "user"),
+    Page(
+        "risk-ranking-by-ratio",
+        "/risk/what-if?rank_weight=5&rank_by=diversification_ratio#risk-ranking",
+        "user",
+    ),
+    Page("risk-ranking-no-rf", "/risk/what-if?rank_weight=3#risk-ranking", "user"),
+    Page("risk-ranking-1y", "/risk/what-if?rank_weight=5&ex_ante_window=1Y#risk-ranking", "user"),
+    Page("risk-ranking-form-error", "/risk/what-if?rank_weight=150#risk-ranking", "user"),
+    Page("risk-ranking-nothing", "/risk/what-if?rank_weight=2#risk-ranking", "user"),
+    Page("risk-ranking-unavailable", "/risk/what-if?rank_weight=9#risk-ranking", "user"),
+    # RK-9: the risk comparison over 3Y (AAPL's volatility has a gap note), over 10Y (not
+    # covered, so no table), a mix the fake answers with no risk-free data, and the drawdown
+    # chart over Max.
+    Page("labs-risk-window", "/labs?risk_window=3Y", "user"),
+    Page("labs-risk-uncovered", "/labs?risk_window=10Y", "user"),
+    Page("labs-risk-no-rf", "/labs?ticker=VWCE.DE&weight=60&ticker=NEWCO.DE&weight=40", "user"),
+    Page("labs-drawdown-max", "/labs?period=Max", "user"),
+    # RK-14: the benchmark. IWDA.AS covers every window and draws its line over Max; VWCE.DE
+    # (the default) starts after Max's first day, so the chart has no line and says why; a
+    # ticker the fake doesn't track greys the relative figures, said once per group.
+    Page("labs-benchmark", "/labs?benchmark=IWDA.AS&risk_window=3Y", "user"),
+    Page("labs-benchmark-max", "/labs?benchmark=IWDA.AS&period=Max", "user"),
+    Page(
+        "labs-benchmark-and-asset",
+        "/labs?benchmark=IWDA.AS&period=Max",
+        "user",
+        click='.labs-series input[data-series="AAPL"]',
+    ),
+    Page("labs-benchmark-unavailable", "/labs?benchmark=NOPE.XX", "user"),
     Page("glossary", "/glossary", "user"),
     # Followed from a holdings page's "Total return" header: the entry it lands on is marked.
     Page("glossary-total-return", "/glossary#total-return", "user"),
@@ -127,6 +418,21 @@ PAGES = [
     Page("forbidden", "/admin", "user"),
     Page("account-not-found", "/accounts/holdings?account=nope", "admin"),
     Page("not-found", "/no-such-page", "anon"),
+    # Pedro's chat (PD-25): the /pedro page, and the panel open in each state. The panel docks
+    # from 1440px, so laptop and wide review it docked, tablet and desktop as an overlay, phone
+    # full screen. Each page with a .split grid is reviewed docked (layout-ui.md).
+    Page("pedro", "/pedro?from=/risk", "user"),
+    Page("pedro-empty", "/pedro?from=/labs", "user", pedro="empty"),
+    Page("pedro-panel-chat", "/portfolio", "admin", pedro="chat"),
+    Page("pedro-panel-empty", "/risk", "user", pedro="empty"),
+    Page("pedro-panel-down", "/glossary", "user", pedro="down"),
+    Page("pedro-docked-overview", "/", "admin", pedro="chat"),
+    Page("pedro-docked-accounts", "/accounts", "admin", pedro="chat"),
+    Page("pedro-docked-holdings", "/accounts/holdings?account=main", "admin", pedro="chat"),
+    Page("pedro-docked-transactions-new", "/transactions/new?account=main", "admin", pedro="chat"),
+    Page("pedro-docked-tickers-new", "/tickers/new?symbol=SXR8.DE", "user", pedro="empty"),
+    Page("pedro-docked-labs", "/labs", "user", pedro="chat"),
+    Page("pedro-docked-admin-mappings", "/admin/mappings", "admin", pedro="empty"),
 ]
 
 # Run in the page. For each visible element with text of its own (and each form control), its
@@ -135,6 +441,12 @@ PAGES = [
 _CONTRAST_JS = """
 () => {
   const parse = (value) => {
+    // color-mix() computes to color(srgb r g b / a), its channels 0-1 (RK-18's heatmap).
+    const srgb = value.match(/color\\(srgb ([^)]+)\\)/);
+    if (srgb) {
+      const parts = srgb[1].split(/[ \\/]+/).filter(Boolean).map(Number);
+      return [parts[0] * 255, parts[1] * 255, parts[2] * 255, parts.length > 3 ? parts[3] : 1];
+    }
     const m = value.match(/rgba?\\(([^)]+)\\)/);
     if (!m) return null;
     const parts = m[1].split(/[ ,\\/]+/).filter(Boolean).map(Number);
@@ -300,6 +612,8 @@ _CHART_SIZE_JS = """
 ([low, high]) => {
   const failures = [];
   for (const canvas of document.querySelectorAll("canvas")) {
+    // A chart in a closed fold isn't drawn until the fold opens (UX-7): nothing to size yet.
+    if (canvas.closest("details:not([open])")) continue;
     const frame = canvas.parentElement;
     const rect = canvas.getBoundingClientRect();
     if (!frame.classList.contains("chart-frame")) {
@@ -319,483 +633,38 @@ _CHART_SIZE_JS = """
 }
 """
 
-_MAX_TABS = 120
+# Only a cap on the walk, not the trap check (that is _MAX_TABS_ON_ONE). /risk passed 120 once
+# UX-2 made each named ticker a tab stop; UX-6 splits it into sub-pages.
+_MAX_TABS = 200
 # A date/time input takes one Tab per part (day, month, year, hours, minutes...) without focus
 # leaving the element, so only this many Tabs in a row on one element count as stuck.
 _MAX_TABS_ON_ONE = 8
 
 
-# ---- fake upstreams ----------------------------------------------------------------------------
+# ---- the app, on the fake upstreams (review_fakes.py) ------------------------------------------
 
 
-def _fakes():
-    """Fake auth and portfolio clients serving the review data. Imported here rather than at
-    module level, so the page list above can be read without the web package's dependencies."""
-    from web.auth_client.base import AuthResult, AuthUser
-    from web.auth_client.errors import SessionInvalid
-    from web.portfolio_client.base import (
-        BACKTEST_PERIODS,
-        Account,
-        Backtest,
-        BacktestAssetStatus,
-        BacktestGrowth,
-        BacktestPeriodReturn,
-        BacktestRow,
-        Broker,
-        Holding,
-        HoldingAccount,
-        Holdings,
-        HoldingsTotals,
-        PortfolioReturns,
-        PortfolioSeriesPoint,
-        Position,
-        Return,
-        TickerLookup,
-        TickerMapping,
-        TrackedTicker,
-        Transaction,
-        UnmappedInstrument,
-    )
-    from web.portfolio_view import aggregate_portfolio_returns
-
-    users = {
-        "admin-tok": AuthUser("u1", "ann@example.com", "Ann", is_admin=True),
-        "user-tok": AuthUser("u2", "bo@example.com", "Bo"),
-    }
-    today = date(2026, 10, 9)
-
-    class Auth:
-        async def validate_session(self, *, cookie_header):
-            for token, user in users.items():
-                if f"stakehold_session={token}" in (cookie_header or ""):
-                    return AuthResult(user=user, set_cookie=f"stakehold_session={token}; Path=/")
-            raise SessionInvalid("no session")
-
-    # (ticker, quantity, average cost, currency, market value or None while waiting for prices)
-    holdings = [
-        ("VWCE.DE", "42", "98.40", "EUR", "5124.84"),
-        ("AAPL", "12.5", "182.10", "USD", "1978.40"),
-        ("NEWCO.DE", "3", "20.00", "EUR", None),
-    ]
-
-    def latest(ticker, quantity, cost, value, on):
-        cost_basis = Decimal(quantity) * Decimal(cost)
-        unrealized = Decimal(value) - cost_basis
-        dividends = Decimal("31.20") if ticker == "VWCE.DE" else Decimal("0")
-        return Return(
-            account_id=1,
-            canonical_ticker=ticker,
-            price_date=on,
-            quantity=Decimal(quantity),
-            market_value_native=Decimal(value),
-            market_value_eur=Decimal(value),
-            cost_basis_eur=cost_basis,
-            unrealized_return_eur=unrealized,
-            unrealized_return_pct=unrealized / cost_basis,
-            dividends_received_eur=dividends,
-            total_return_eur=unrealized + dividends,
-            total_return_pct=(unrealized + dividends) / cost_basis,
-        )
-
-    def history():
-        """A year of daily rows for the priced holdings, wandering around today's value."""
-        rows = []
-        for ticker, quantity, cost, _, value in holdings:
-            if value is None:
-                continue
-            for back in range(365, -1, -1):
-                drift = Decimal(str(round(1 + 0.08 * math.sin(back / 40) - back / 4000, 4)))
-                on = today - timedelta(days=back)
-                rows.append(latest(ticker, quantity, cost, Decimal(value) * drift, on))
-        return rows
-
-    def tracked(ticker, name, status, *, origin="config", requested_by=None, error=None):
-        requested = datetime(2026, 9, 1, tzinfo=timezone.utc)
-        return TrackedTicker(
-            ticker=ticker,
-            display_name=name,
-            asset_type="ETF" if ticker.endswith(".DE") else "EQUITY",
-            currency="USD" if ticker == "AAPL" else "EUR",
-            exchange="NMS" if ticker == "AAPL" else "GER",
-            origin=origin,
-            status=status,
-            enabled=True,
-            attempts=3 if status == "failed" else 1,
-            last_error=error,
-            requested_by=requested_by,
-            requested_at=requested,
-            ready_at=requested if status == "ready" else None,
-        )
-
-    # Every status a ticker can show, the last two added by the plain user ("u2").
-    tracked_tickers = [
-        tracked("VWCE.DE", "Vanguard FTSE All-World", "ready"),
-        tracked("AAPL", "Apple Inc.", "ready"),
-        tracked("NEWCO.DE", "Newco AG", "backfilling", origin="request", requested_by="u2"),
-        tracked(
-            "OLDCO.DE",
-            "Oldco AG",
-            "failed",
-            origin="request",
-            requested_by="u2",
-            error="no price history returned",
-        ),
-    ]
-
-    def txn(ref, kind, day, amount, *, identifier=None, quantity=None, price=None, currency="EUR"):
-        native = Decimal(amount)
-        return Transaction(
-            account_id=1,
-            broker_transaction_ref=ref,
-            transaction_type=kind,
-            trade_datetime=datetime(2026, 9, day, 9, 30, tzinfo=timezone.utc),
-            instrument_identifier=identifier,
-            instrument_identifier_kind="TICKER" if identifier else None,
-            quantity=None if quantity is None else Decimal(quantity),
-            price=None if price is None else Decimal(price),
-            native_currency=currency,
-            native_amount=native,
-            eur_amount=native * (Decimal("0.92") if currency == "USD" else 1),
-            fx_rate=Decimal("0.92") if currency == "USD" else None,
-            fx_rate_source="ECB" if currency == "USD" else None,
-            fees_native=Decimal("1.00") if quantity else None,
-        )
-
-    class Portfolio:
-        async def list_accounts(self, *, user_id):
-            return [
-                Account(1, "main", "acme", "2026-01-01T00:00:00Z"),
-                Account(2, "pension", "globex", "2026-02-01T00:00:00Z"),
-            ]
-
-        async def list_brokers(self):
-            return [
-                Broker("acme", ("transactions", "cashflow")),
-                Broker("globex", ("transactions",)),
-            ]
-
-        async def list_tickers(self):
-            return ["AAPL", "VWCE.DE", "NEWCO.DE"]
-
-        async def list_positions(self, *, user_id, account_label):
-            return [
-                Position(
-                    1,
-                    ticker,
-                    today,
-                    Decimal(qty),
-                    Decimal(cost),
-                    currency,
-                    Decimal(cost),
-                    Decimal(qty) * Decimal(cost),
-                )
-                for ticker, qty, cost, currency, _ in holdings
-            ]
-
-        async def list_latest_returns(self, *, user_id, account_label):
-            return [
-                latest(ticker, qty, cost, value, today)
-                for ticker, qty, cost, _, value in holdings
-                if value is not None
-            ]
-
-        async def list_returns(self, *, user_id, account_label):
-            return history()
-
-        async def list_portfolio_returns(self, *, user_id):
-            """The per-account page's year of history, as portfolio's one series across
-            accounts."""
-            series = tuple(
-                PortfolioSeriesPoint(
-                    p.price_date,
-                    p.market_value_eur,
-                    p.cost_basis_eur,
-                    p.dividends_received_eur,
-                    p.total_return_eur,
-                    p.total_return_pct,
-                )
-                for p in aggregate_portfolio_returns(history())
-            )
-            return PortfolioReturns(series=series)
-
-        async def list_transactions(self, *, user_id, account_label):
-            return [
-                txn(
-                    "c0a8f5e2-9b1d-4e7a-8f3c-2d6b9e1a7f40",
-                    "BUY",
-                    28,
-                    "-2276.25",
-                    identifier="AAPL",
-                    quantity="12.5",
-                    price="182.1000",
-                    currency="USD",
-                ),
-                txn("div-0917", "DIVIDEND", 17, "31.20", identifier="VWCE.DE"),
-                txn(
-                    "buy-0904",
-                    "BUY",
-                    4,
-                    "-4133.80",
-                    identifier="VWCE.DE",
-                    quantity="42",
-                    price="98.4000",
-                ),
-                txn("dep-0901", "DEPOSIT", 1, "10000.00"),
-            ]
-
-        async def list_holdings(self, *, user_id):
-            """The review holdings summed across accounts: VWCE.DE held in both accounts, AAPL
-            in two currencies (so its native cells read "Mixed currencies"), and NEWCO.DE still
-            waiting for prices."""
-
-            def part(label, ticker, qty, cost, currency, value):
-                cost_eur = Decimal(qty) * Decimal(cost)
-                value_eur = None if value is None else Decimal(value)
-                return HoldingAccount(
-                    label,
-                    Decimal(qty),
-                    currency,
-                    Decimal(cost),
-                    cost_eur,
-                    value_eur,
-                    value_eur,
-                    None if value_eur is None else value_eur - cost_eur,
-                )
-
-            def holding(ticker, parts, currency, dividends="0"):
-                priced = all(p.market_value_eur is not None for p in parts)
-                quantity = sum((p.quantity for p in parts), Decimal("0"))
-                cost = sum((p.cost_basis_eur for p in parts), Decimal("0"))
-                value = sum((p.market_value_eur or 0 for p in parts), Decimal("0"))
-                unrealized = value - cost
-                total = unrealized + Decimal(dividends)
-                return Holding(
-                    canonical_ticker=ticker,
-                    quantity=quantity,
-                    average_cost_eur=cost / quantity,
-                    cost_basis_eur=cost,
-                    native_currency=currency,
-                    mixed_currency=currency is None,
-                    average_cost_native=None if currency is None else cost / quantity,
-                    market_value_native=None if currency is None or not priced else value,
-                    priced=priced,
-                    price_date=today if priced else None,
-                    market_value_eur=value if priced else None,
-                    unrealized_return_eur=unrealized if priced else None,
-                    unrealized_return_pct=unrealized / cost if priced else None,
-                    dividends_received_eur=Decimal(dividends) if priced else None,
-                    total_return_eur=total if priced else None,
-                    total_return_pct=total / cost if priced else None,
-                    accounts=tuple(parts),
-                )
-
-            rows = (
-                holding(
-                    "AAPL",
-                    [
-                        part("main", "AAPL", "12.5", "182.10", "USD", "1978.40"),
-                        part("pension", "AAPL", "4", "150.00", "GBP", "633.10"),
-                    ],
-                    None,
-                ),
-                holding("NEWCO.DE", [part("main", "NEWCO.DE", "3", "20.00", "EUR", None)], "EUR"),
-                holding(
-                    "VWCE.DE",
-                    [
-                        part("main", "VWCE.DE", "42", "98.40", "EUR", "5124.84"),
-                        part("pension", "VWCE.DE", "10", "120.00", "EUR", "1220.20"),
-                    ],
-                    "EUR",
-                    dividends="31.20",
-                ),
-            )
-            priced = [r for r in rows if r.priced]
-            cost = sum((r.cost_basis_eur for r in priced), Decimal("0"))
-            total = sum((r.total_return_eur for r in priced), Decimal("0"))
-            return Holdings(
-                holdings=rows,
-                totals=HoldingsTotals(
-                    price_date=today,
-                    market_value_eur=sum((r.market_value_eur for r in priced), Decimal("0")),
-                    cost_basis_eur=cost,
-                    dividends_received_eur=Decimal("31.20"),
-                    total_return_eur=total,
-                    total_return_pct=total / cost,
-                ),
-            )
-
-        async def backtest(self, *, assets, period):
-            """The review holdings' mix (VWCE.DE and AAPL; NEWCO.DE has no price, so the page
-            leaves it out). AAPL's history starts in November 2021: too short for 5Y, so the
-            mix's 5Y figure and line are VWCE.DE's alone and name AAPL as left out, and its Max
-            starts after the mix's, which joins it then (LB-9). The two Max lines end close
-            together, so their labels are pushed apart. 7203.T was never requested: it is there
-            so the review shows the list of assets portfolio couldn't backtest. The growth lines
-            are smooth curves ending at the period's figure, one point per weekday, and the mix
-            is their buy and hold."""
-            returns = {
-                None: ("0.0123", "0.0410", "-0.0215", "0.1180", "0.2402", "0.4120", "0.4950"),
-                "VWCE.DE": ("0.0141", "0.0388", "-0.0102", "0.1305", "0.2650", "0.4120", "0.4380"),
-                "AAPL": ("0.0087", "0.0452", "-0.0440", "0.0930", "0.1910", None, "0.4310"),
-            }
-            starts = (
-                date(2026, 9, 9),
-                date(2026, 7, 9),
-                date(2026, 4, 9),
-                date(2025, 10, 9),
-                date(2024, 10, 9),
-                date(2021, 10, 9),
-                date(2019, 7, 25),  # Max: VWCE.DE's first day, so the mix's
-            )
-            # Each asset's own Max start, where it is later than the mix's.
-            max_starts = {"AAPL": date(2021, 11, 1)}
-            column = BACKTEST_PERIODS.index(period)
-
-            def figures_of(ticker):
-                # An edited mix can name a ticker the review data has no figures for.
-                return returns.get(ticker, returns["VWCE.DE"])
-
-            def left_out_of(p):
-                """The assets with no figure for period `p`, which the mix's leaves out."""
-                return tuple(
-                    t for t, _ in assets if figures_of(t)[BACKTEST_PERIODS.index(p)] is None
-                )
-
-            covered = [(t, w) for t, w in assets if t not in left_out_of(period)]
-
-            def row(ticker, weight):
-                figures = figures_of(ticker)
-                periods = {
-                    p: BacktestPeriodReturn(
-                        start=max_starts.get(ticker, start) if p == "Max" else start,
-                        end=today,
-                        covered=figure is not None,
-                        return_pct=None if figure is None else Decimal(figure),
-                        gaps=0,
-                        left_out=left_out_of(p) if ticker is None else (),
-                    )
-                    for p, start, figure in zip(BACKTEST_PERIODS, starts, figures, strict=True)
-                }
-                return BacktestRow(ticker=ticker, weight=weight, periods=periods)
-
-            total = sum((w for _, w in assets), Decimal("0"))
-            days = [
-                starts[column] + timedelta(days=n)
-                for n in range((today - starts[column]).days + 1)
-                if (starts[column] + timedelta(days=n)).weekday() < 5
-            ]
-
-            def line(ticker, wobble):
-                figure = figures_of(ticker)[column]
-                if figure is None:
-                    return None
-                # A late Max line is null before its own first day, then 0 on it.
-                first = 0
-                if period == "Max" and ticker in max_starts:
-                    first = next(i for i, d in enumerate(days) if d >= max_starts[ticker])
-                last = len(days) - 1 - first
-                return tuple(
-                    (
-                        None
-                        if i < first
-                        else Decimal(
-                            str(
-                                round(
-                                    float(figure) * (i - first) / last
-                                    + wobble * math.sin((i - first) / 9),
-                                    6,
-                                )
-                            )
-                        )
-                    )
-                    for i in range(len(days))
-                )
-
-            lines = {t: line(t, 0.004 * (k + 1) * (-1) ** k) for k, (t, _) in enumerate(assets)}
-
-            def mix_line():
-                """Buy and hold over the covered assets, split again by their weights each
-                time a late one joins."""
-                if not covered:
-                    return None
-                values, base, segment, weights = [], Decimal("1"), 0, {}
-                for i in range(len(days)):
-                    present = [(t, w) for t, w in covered if lines[t][i] is not None]
-                    if {t for t, _ in present} != set(weights):
-                        base = base if i == 0 else 1 + values[-1]
-                        segment = i
-                        held = sum((w for _, w in present), Decimal("0"))
-                        weights = {t: w / held for t, w in present}
-                    growth = sum(
-                        w * (1 + lines[t][i]) / (1 + lines[t][segment]) for t, w in weights.items()
-                    )
-                    values.append(base * growth - 1)
-                return tuple(values)
-
-            return Backtest(
-                end_date=today,
-                mix=row(None, Decimal("1")),
-                assets=tuple(row(t, w / total) for t, w in assets),
-                growth=BacktestGrowth(period, tuple(days), mix_line(), lines, left_out_of(period)),
-                statuses=tuple(BacktestAssetStatus(t, "included", None) for t, _ in assets)
-                + (
-                    BacktestAssetStatus(
-                        "7203.T", "no_fx_rate", "Stakehold has no JPY exchange rates."
-                    ),
-                ),
-            )
-
-        async def list_unmapped_instruments(self, *, user_id):
-            return [UnmappedInstrument("ISIN", "IE00B4L5Y983", None)]
-
-        async def list_all_unmapped_instruments(self):
-            return [
-                UnmappedInstrument("ISIN", "IE00B4L5Y983", None),
-                UnmappedInstrument("SYMBOL", "SXR8", "acme"),
-            ]
-
-        async def list_ticker_mappings(self):
-            updated = datetime(2026, 9, 2, tzinfo=timezone.utc)
-            return [
-                TickerMapping(1, "ISIN", "IE00BK5BQT80", None, "VWCE.DE", updated),
-                TickerMapping(2, "SYMBOL", "APC", "acme", "AAPL", updated),
-            ]
-
-        async def list_tracked_tickers(self, *, requested_by=None, statuses=None, tickers=None):
-            return [
-                t
-                for t in tracked_tickers
-                if (requested_by is None or t.requested_by == requested_by)
-                and (statuses is None or t.status in statuses)
-                and (tickers is None or t.ticker in tickers)
-            ]
-
-        async def lookup_ticker(self, ticker):
-            # Not tracked yet but on the provider: the lookup's confirm-and-add state.
-            return TickerLookup(
-                ticker=ticker,
-                outcome="available",
-                status=None,
-                display_name="iShares Core S&P 500",
-                currency="EUR",
-                exchange="GER",
-                asset_type="ETF",
-            )
-
-    return Auth(), Portfolio()
-
-
-def _serve():
-    """Start the app on a free local port in a background thread; return its base URL."""
+def _serve(port=0):
+    """Start the app on 127.0.0.1 in a background thread, on `port` or a free one; return its base
+    URL and a function that stops it."""
     import uvicorn
+    from review_fakes import fakes
+    from review_macro import FakeDataStore
+    from review_pedro import FakeAgent
     from web import settings as settings_module
     from web.api.app import create_app
-    from web.api.deps import get_auth_client, get_portfolio_client
+    from web.api.deps import (
+        get_agent_client,
+        get_auth_client,
+        get_datastore_client,
+        get_portfolio_client,
+    )
     from web.settings import Settings
 
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    if not port:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
     settings = Settings(
         auth_api_url="http://auth.invalid",
         internal_secret="review-script",  # pragma: allowlist secret
@@ -807,15 +676,63 @@ def _serve():
         api_port=port,
         http_timeout_seconds=5.0,
     )
-    auth, portfolio = _fakes()
+    auth, portfolio = fakes()
     app = create_app(settings)
     app.dependency_overrides[get_auth_client] = lambda: auth
     app.dependency_overrides[get_portfolio_client] = lambda: portfolio
+    agent = FakeAgent()
+    app.dependency_overrides[get_agent_client] = lambda: agent
+    data_store = FakeDataStore()
+    app.dependency_overrides[get_datastore_client] = lambda: data_store
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
-    threading.Thread(target=server.run, daemon=True).start()
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
     while not server.started:
         time.sleep(0.05)
-    return f"http://127.0.0.1:{port}"
+
+    def stop():
+        server.should_exit = True
+        thread.join()
+
+    return f"http://127.0.0.1:{port}", stop
+
+
+def _block():
+    """Wait until Ctrl-C."""
+    while True:
+        time.sleep(3600)
+
+
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def _serve_until_interrupted(port) -> int:
+    # Ctrl-C or SIGTERM stops it. An agent usually runs it in the background and ends it with
+    # SIGTERM, and a shell starts a background job with SIGINT ignored, so both are set here.
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, _interrupt)
+    base_url, stop = _serve(port)
+    try:
+        print(
+            f"Serving the review pages at {base_url} (fake data, no stack). Ctrl-C stops it.",
+            flush=True,
+        )
+        print(
+            f"Log in at {base_url}/login as ann@example.com (admin) or bo@example.com (user),"
+            " with any password.",
+            flush=True,
+        )
+        _block()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    print("Stopped.", flush=True)
+    return 0
 
 
 # ---- checks ------------------------------------------------------------------------------------
@@ -847,6 +764,75 @@ def _focus_problems(page) -> list[str]:
     return problems + [f"still tabbing after {_MAX_TABS} stops"]
 
 
+# Run in the page once a swap has settled: where focus went, and any canvas in the swapped
+# section left without a chart.
+_SWAP_STATE_JS = """
+(id) => {
+  const region = document.getElementById(id);
+  const focused = document.activeElement;
+  let focus = null;
+  if (!region.contains(focused)) {
+    focus = `outside the section, on ${focused.tagName.toLowerCase()}`;
+  } else if (focused.closest(".segmented") && focused.getAttribute("aria-current") !== "true") {
+    focus = "on an option that isn't the selected one";
+  }
+  const undrawn = [...region.querySelectorAll("canvas")]
+    // A chart in a closed fold is drawn when the fold opens (UX-7), not on the swap.
+    .filter((canvas) => !canvas.closest("details:not([open])"))
+    .filter((canvas) => !(window.Chart && Chart.getChart(canvas)))
+    .map((canvas) => canvas.id || canvas.dataset.rolling);
+  return { focus, undrawn };
+}
+"""
+
+# True once the swapped section is in and settled: not busy, and its change announced.
+_SWAP_DONE_JS = """
+(id) => {
+  const region = document.getElementById(id);
+  return region !== null && !region.hasAttribute("aria-busy")
+    && !region.classList.contains("htmx-request")
+    && document.getElementById("swap-status").textContent !== "";
+}
+"""
+
+
+def _swap(page, selector) -> tuple[list[str], dict]:
+    """Click a section switch's option and check the swap (UX-10). Returns the problems and what
+    _back_problems needs to check Back afterwards."""
+    option = page.locator(selector).first
+    region = option.get_attribute("hx-target").lstrip("#")
+    option.scroll_into_view_if_needed()
+    before, url_before = page.evaluate("window.scrollY"), page.url
+    option.click()
+    page.wait_for_function(_SWAP_DONE_JS, arg=region, timeout=15_000)
+    problems = []
+    after = page.evaluate("window.scrollY")
+    if abs(after - before) > 1:
+        problems.append(f"the page moved: scrollY {before} to {after}")
+    if page.url == url_before:
+        problems.append("the URL didn't record the choice")
+    state = page.evaluate(_SWAP_STATE_JS, region)
+    if state["focus"]:
+        problems.append(f"focus {state['focus']}")
+    if state["undrawn"]:
+        problems.append(f"no chart on {', '.join(state['undrawn'])}")
+    return problems, {"url": url_before, "selector": selector}
+
+
+def _back_problems(page, swapped) -> list[str]:
+    """Back after a swap: htmx keeps no snapshot (base.html), so the browser reloads the URL
+    before the switch, and the option clicked is no longer the selected one."""
+    # Back first changes the URL in place, then htmx reloads the page: wait for that load. Not
+    # by polling the page, which the reload would interrupt.
+    with page.expect_event("load", timeout=15_000):
+        page.go_back()
+    page.wait_for_load_state("networkidle")
+    if page.url != swapped["url"]:
+        return [f"Back went to {page.url}"]
+    current = page.locator(swapped["selector"]).first.get_attribute("aria-current")
+    return ["Back didn't restore the previous choice"] if current == "true" else []
+
+
 def _review(browser, base_url, page_spec, theme, width_name, out) -> list[str]:
     context = browser.new_context(
         color_scheme=theme, viewport={"width": WIDTHS[width_name], "height": 900}
@@ -854,6 +840,13 @@ def _review(browser, base_url, page_spec, theme, width_name, out) -> list[str]:
     if page_spec.viewer != "anon":
         token = f"{page_spec.viewer}-tok"
         context.add_cookies([{"name": "stakehold_session", "value": token, "url": base_url}])
+    if page_spec.pedro:
+        context.add_cookies(
+            [
+                {"name": "stakehold_pedro", "value": "open", "url": base_url},
+                {"name": "review_pedro", "value": page_spec.pedro, "url": base_url},
+            ]
+        )
     page = context.new_page()
     url = base_url + page_spec.path
     console = []
@@ -869,10 +862,16 @@ def _review(browser, base_url, page_spec, theme, width_name, out) -> list[str]:
     clicks = (page_spec.click,) if isinstance(page_spec.click, str) else page_spec.click or ()
     for selector in clicks:
         page.click(selector)
+    problems, swapped = _swap(page, page_spec.swap) if page_spec.swap else ([], None)
+    problems = [f"swap: {p}" for p in problems]
+    # After the swap, so a swapped-in chart in a fold is drawn on opening, as on a load.
+    if page_spec.open_folds:
+        closed = page.locator("details.fold:not([open]) > summary:visible")
+        while closed.count():
+            closed.first.click()
 
     # Before the checks: the focus walk scrolls whatever it tabs into.
     page.screenshot(path=out / f"{page_spec.name}-{theme}-{width_name}.png", full_page=True)
-    problems = []
     if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
         problems.append("scrolls sideways")
     problems += [f"table overflows its card: {f}" for f in page.evaluate(_TABLE_OVERFLOW_JS)]
@@ -881,6 +880,8 @@ def _review(browser, base_url, page_spec, theme, width_name, out) -> list[str]:
     problems += [f"tile figure: {f}" for f in page.evaluate(_TILE_FIGURE_JS)]
     problems += [f"contrast: {f}" for f in page.evaluate(_CONTRAST_JS)]
     problems += [f"focus: {p}" for p in _focus_problems(page)]
+    if swapped:
+        problems += [f"swap: {p}" for p in _back_problems(page, swapped)]
     problems += [f"console: {line}" for line in console]
     context.close()
     return problems
@@ -893,7 +894,13 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--width", nargs="+", choices=WIDTHS, metavar="NAME", help="review at just these widths"
     )
+    parser.add_argument(
+        "--serve", action="store_true", help="keep the app running to explore; review nothing"
+    )
+    parser.add_argument("--port", type=int, default=0, help="with --serve: port (default free)")
     args = parser.parse_args(argv)
+    if args.serve:
+        return _serve_until_interrupted(args.port)
 
     from playwright.sync_api import sync_playwright
 
@@ -909,7 +916,7 @@ def main(argv=None) -> int:
         f" screenshots to {args.out}"
     )
 
-    base_url = _serve()
+    base_url, stop = _serve()
     failed = 0
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -923,6 +930,7 @@ def main(argv=None) -> int:
                         print(f"       {problem}")
                     failed += bool(problems)
         browser.close()
+    stop()
 
     total = len(pages) * variants
     print(f"Done: {total - failed} of {total} passed, {failed} with problems.")

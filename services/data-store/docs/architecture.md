@@ -10,7 +10,8 @@ decisions that would otherwise look arbitrary. The read API's endpoints and thei
 
 Getting external financial data into Postgres, correctly and repeatably. Five things go in:
 
-- **ETF holdings** — scraped from a fund provider's website (iShares today).
+- **ETF holdings** — fetched from each fund's provider: iShares (the CSV export behind its fund
+  pages) and Vanguard (the GraphQL API behind its UK fund pages).
 - **Raw daily market data** — OHLCV prices, dividends and stock splits, for every ticker those
   holdings contain plus directly tracked ones. One fetch, one table (`raw_market_data`) —
   unprocessed, matching the source's own grain, not decomposed into a return calculation there.
@@ -18,8 +19,9 @@ Getting external financial data into Postgres, correctly and repeatably. Five th
   plus every enabled tracked ticker's currency, against its `base_currency`, landed in `fx_rates`. Kept separate from `raw_market_data`
   deliberately — an FX rate isn't a security's price and has no OHLC, dividends, or splits to
   carry.
-- **Macro indicators** — monthly/quarterly US inflation and GDP (FRED) and EU/euro-area
-  inflation and GDP growth (Eurostat), landed verbatim in `raw_macro_indicators`.
+- **Macro indicators** — monthly/quarterly US inflation, growth and labour (FRED) and euro-area
+  inflation, growth, labour and sentiment (Eurostat), plus daily policy rates, yields and US
+  inflation expectations (ECB and FRED), landed in `raw_macro_indicators`.
 - **Daily risk-free rates** — the ECB's euro overnight rates, €STR and the discontinued EONIA,
   landed verbatim in `risk_free_rates`. They're joined into one risk-free series on read
   (`risk_free/splice.py`, served by `GET /rates/risk-free`), so each stored number can still be
@@ -27,9 +29,10 @@ Getting external financial data into Postgres, correctly and repeatably. Five th
 
 Two things are derived, not fetched: **`market_returns`** — split-adjusted price and
 price/dividend/simple/log returns, rebuilt from `raw_market_data` by `calculate-returns` — and
-**`macro_indicator_rates`** — comparable year-over-year inflation/growth percentages, rebuilt from
-`raw_macro_indicators` by `calculate-macro-indicator-rates` (FRED's raw levels need the YoY
-computed; Eurostat's chosen dimension slices already are one, and pass through unchanged). Both
+**`macro_indicator_rates`** — one series per raw macro series, each labelled with its
+measure, rebuilt from `raw_macro_indicators` by `calculate-macro-indicator-rates`. FRED's raw
+levels need a YoY calculation. Unemployment and Eurostat's selected rates and sentiment index
+pass through. Both
 still fit the service's remit because they involve no judgment about portfolios or holdings — it's
 arithmetic on data already landed here, kept in this service so each raw table's sharp edges (the
 split-restatement behaviour below for prices; the level-vs-rate distinction for macro data) are
@@ -39,6 +42,27 @@ It does *not* value portfolios or decide what's worth owning — that belongs to
 reads `market_returns`. The dividing line is deliberate: this service's job is that the data in
 Postgres is a faithful, complete record of what the sources said, plus the one derived table close
 enough to that record to need no portfolio-level context.
+
+## Knowledge graph vocabulary
+
+The [financial ontology](../ontology/README.md) defines the proposed shared graph semantics
+(KG-1). It distinguishes listings, securities, fund share classes and organizations, with one
+canonical organization identity able to play both company and legal issuer roles. Dated holding
+reports reference a fund or share class directly. Sourced relationships carry dates, provenance
+and assertion status. The vocabulary is limited to the questions its README lists, each
+answered by an offline test. Terms no question needs, such as detailed fixed-income contracts
+and corporate-group structure, are not part of 0.1.0. Macro context is reached only through
+exposure geography, never legal domicile, so a fund's or issuer's domicile can't be mistaken
+for economic exposure.
+The [source audit](../ontology/docs/source-audit.md) records measured identity-resolution coverage,
+provider limitations and the first implementation slice. OWL/Turtle and offline SHACL tests
+provide a versioned contract for the vocabulary. The [graph schema](graph-schema.md) is the
+approved design for storing it (KG-2): Postgres is the system of record, and Neo4j a projection
+rebuilt from it, so losing Neo4j loses no facts. Neither the `kg_*` tables nor Neo4j exists yet.
+The ontology and research utility are repository development artifacts supporting the future
+graph implementation alongside the Postgres data store.
+Portfolio will own user-specific positions and exposure arithmetic, and the graph will supply
+public financial facts and explicitly qualitative economic context.
 
 ## Layering
 
@@ -55,29 +79,32 @@ flowchart TD
     subgraph orch["Orchestration"]
         JOBS["jobs.py<br/><i>runnable units: config + connection + one flow</i>"]
         PIPE["pipeline.py<br/><i>the run-level write flows; currency resolution</i>"]
-        READ["read_flows.py<br/><i>read-side composition: FX derivation, ticker info</i>"]
+        READ["read_flows.py<br/><i>read-side composition: FX derivation, ticker info, ETF holdings</i>"]
         ONB["ticker_onboarding.py<br/><i>tracked_tickers: YAML sync, onboarding</i>"]
     end
 
     subgraph domain["Domain modules"]
-        HOLD["holdings/<br/>scraper · parser · repository"]
+        HOLD["holdings/<br/>base · ishares_source (scraper · parser) · vanguard_source · vanguard_mapping · repository"]
         MKT["market_data/<br/>yfinance_source · repository"]
         FX["fx/<br/>yfinance_source · repository"]
         RET["returns/<br/>calculator · repository"]
         REG["regimes/<br/>loader · repository"]
-        MACRO["macro/<br/>fred_source · eurostat_source · repository · calculator"]
+        MACRO["macro/<br/>fred_source · eurostat_source · ecb_source · repository · calculator"]
         RF["risk_free/<br/>ecb_source · repository · splice"]
         TRK["tracked_tickers/<br/>yfinance_source (lookup) · repository"]
     end
 
     subgraph found["Foundation"]
         CONF["config_loader.py"]
+        MACROSPEC["macro/series.py<br/><i>catalogue types and treatment validation</i>"]
         SET["settings.py"]
         SCHEMA["db/schema.sql"]
         RESULT["run_result.py"]
         RETRY["yfinance_retry.py<br/><i>shared transient-error classifier</i>"]
+        ECB["ecb.py<br/>ECB Data Portal client"]
         PRETRY["provider_retry.py<br/><i>provider-agnostic retry loop</i>"]
         RESOLVE["ticker_resolution.py<br/><i>holding → provider ticker</i>"]
+        UNITS["currency_units.py<br/><i>minor → major currency unit</i>"]
     end
 
     subgraph ext_pkg["services/shared (workspace package)"]
@@ -85,7 +112,7 @@ flowchart TD
     end
 
     PG[("Postgres")]
-    EXT(["External: iShares, yfinance"])
+    EXT(["External: iShares, Vanguard, yfinance"])
     EXT2(["External: FRED, Eurostat, ECB"])
 
     DAGS -->|subprocess| CLI
@@ -95,6 +122,8 @@ flowchart TD
     JOBS --> READ
     JOBS --> ONB
     JOBS --> CONF
+    CONF --> MACROSPEC
+    MACRO --> MACROSPEC
     JOBS --> SET
     JOBS --> DB
     JOBS --> SCHEMA
@@ -110,20 +139,27 @@ flowchart TD
     READ --> RET
     READ --> HOLD
     READ --> TRK
+    READ --> REG
+    READ --> RF
+    READ --> MACRO
     READ --> RESOLVE
-    READ --> ONB
+    READ --> UNITS
     ONB --> TRK
+    ONB --> UNITS
+    MKT --> UNITS
     HOLD --> EXT
     MKT --> EXT
     FX --> EXT
     MACRO --> EXT2
-    RF --> EXT2
+    RF --> ECB
+    MACRO --> ECB
+    ECB --> EXT2
     TRK --> EXT
     TRK --> RETRY
     MKT --> RETRY
     FX --> RETRY
     MACRO --> PRETRY
-    RF --> PRETRY
+    ECB --> PRETRY
     HOLD --> PG
     MKT --> PG
     FX --> PG
@@ -199,14 +235,14 @@ Each domain follows the same split, and a new one should too:
 | `*_source.py` | Talking to one external provider; reshaping its response into long-form rows | Touch the database |
 | `repository.py` | Reading and writing one table | Know where the data came from |
 
-`holdings/` has an extra pair because scraping is two steps: `scraper.py` drives a real browser to
-resolve the download URL, and `parser.py` fetches and parses the CSV. They're split because only
-the first needs Playwright — the resolved URL is a plain unauthenticated GET, so the expensive
-browser dependency stays confined to the one function that genuinely needs it.
+`holdings/` has one source per provider behind `base.py`'s `HoldingsSource` Protocol, which returns
+the lines already in `etf_holdings`' columns plus the provider's report date. `ishares_source.py`
+is two steps: `scraper.py` drives a real browser to resolve the download URL, and `parser.py`
+fetches the CSV, a plain GET, so Playwright stays confined to the one step that needs it.
+`vanguard_source.py` makes plain HTTP requests; `vanguard_mapping.py` maps its lines.
 
-`column_mapping.py` is the single declaration of how provider CSV columns map to database columns
-and types. A provider renaming a column is a one-line change there, not a hunt through parsing
-code.
+`column_mapping.py` declares the stored columns, their types and iShares' CSV names for them, so
+an iShares column rename is a one-line change there.
 
 `returns/` deviates the other way: just `calculator.py` (pure arithmetic, no I/O) and
 `repository.py`. There is no `base.py` because there's no provider Protocol to satisfy, and no
@@ -216,21 +252,40 @@ instead of an external source is a shape the original three-file split didn't an
 
 `regimes/` has a similar two-file shape: `loader.py` (reads and validates a local CSV into
 `RegimeConfig` dataclasses, following the `config_loader.py` vocabulary for errors and validation)
-and `repository.py` (writes to the `regimes` table). There is no external provider — the only
-source is a hand-curated CSV in `config/`, updated manually — and no base Protocol.
+and `repository.py` (writes the `regimes` table, and reads it for `GET /regimes`). There is no
+external provider — the only source is a hand-curated CSV in `config/`, updated manually — and
+no base Protocol.
 
-`macro/` combines both patterns seen so far, because it has both a provider-backed raw table and
-a derived one: `base.py` (the `MacroIndicatorSource` Protocol, shared by both providers),
-`fred_source.py` and `eurostat_source.py` (one `*_source.py` per provider, not one — the two
-talk to genuinely different APIs, a fixed-series pull vs. a dimension-filtered dataset query —
-and `repository.py` (raw upsert plus the read-back `get_raw_indicators` the calculator needs),
-plus `calculator.py` (pure YoY-normalization arithmetic, no I/O, mirroring `returns/calculator.py`
-exactly). Both `*_source.py` files retry through `provider_retry.py`, a foundation module. It
-began as `macro/retry.py`, scoped to this domain while both its callers lived here. It moved out
-when `risk_free/` needed the same loop, for the same reason `yfinance_retry.py` left
-`market_data/`: one domain importing another's helper isn't a foundation to build on. Its
-classifier knows no provider's specific errors (unlike `yfinance_retry.py`'s), which is what
-lets a third provider share it.
+`macro/` has three implementations of `MacroIndicatorSource`. FRED takes a series ID,
+Eurostat takes dimension filters and the ECB takes a dotted Data Portal key. The ECB macro
+and risk-free sources share `ecb.py` for CSV parsing, HTTP status handling and retries through
+`provider_retry.py`. Macro fetches the complete history for each key. Risk-free ingestion
+requests a date range. Keeping those policies in the adapters lets both use the same client
+without either domain importing the other.
+
+`macro/repository.py` upserts raw observations, replaces derived rates and serves the macro
+read queries. `calculator.py` performs per-series arithmetic without I/O. `series.py` defines
+the catalogue types and treatment validation shared by the loader and calculator.
+
+**The YAML catalogue declares each macro series and its treatment.**
+`config_loader.load_macro_series` validates the catalogue before either macro job opens a
+database connection. Entries select the provider, source code, stored indicator code, region,
+category, frequency, raw unit, filters, an optional enabled flag and calculation treatment.
+Eurostat's geo filter must match the configured region (the aggregate region EA maps to EA21,
+or EA20 too for a disabled entry; see `schema.md`), preventing a mismatched geo selection from being stored under another region. The stored indicator code
+can differ from the provider's dataset code, allowing multiple filtered series from one
+Eurostat dataset to coexist under the existing database key.
+
+Both jobs load the same catalogue. Ingestion passes enabled entries to the appropriate source.
+Disabled entries keep their calculation treatments, so operators can pause ingestion while
+retaining the historical rates the read API serves. Calculation uses `series.build_series_treatments` to produce the
+`(source, indicator_code) -> SeriesTreatment` lookup. The catalogue requires consistent
+treatments across regions with the same source and indicator code, so historically ingested
+regions continue to calculate as long as their code is declared. `series.py` imports no
+provider at runtime. Treatment is explicit because labour contains both unemployment
+(a reported percentage) and payrolls (a level requiring a YoY percentage change).
+A raw series with no declared treatment is skipped with a warning and counted in
+`series_without_rates`, which marks the run partial.
 
 `fx/` follows the standard three-file shape exactly, and is the second implementation of it (after
 `market_data/`) rather than the first — deliberately kept as a *separate* domain rather than folded
@@ -247,9 +302,9 @@ the risk measures' risk-free rate), plus `splice.py`, the pure read-side rule th
 (see [`read-api.md`](read-api.md)). The splice sits in the domain package rather than in
 `read_flows.py` because the cutoff and the spread define the risk-free series. They aren't
 choices about orchestrating an HTTP read, and a pure function can be tested without faking a
-repository. It's a domain of its own rather than a third `macro/` provider,
-because the two don't fit the same interface. `MacroIndicatorSource.fetch` takes regions and
-returns monthly or quarterly indicators. A risk-free series has no region, and it's fetched by
+repository. It's a domain of its own rather than another `macro/` provider,
+because the two don't fit the same interface. `MacroIndicatorSource.fetch` takes series configurations and
+returns observations grouped by region and indicator. A risk-free series has no region, and it's fetched by
 date range like `fx/`. Some details:
 
 - **One series per call.** `RiskFreeRateSource.fetch` takes one series, so the flow can count a
@@ -258,7 +313,7 @@ date range like `fx/`. Some details:
 - **The source declares its series and which of them are closed** (`series`, `discontinued`).
   The flow then decides what to fetch without knowing it's talking to the ECB.
 - **Retries go through `provider_retry.py`, with one change.** `requests.HTTPError` is an
-  `OSError`, so the shared classifier would retry a 404. `ecb_source.py` re-raises a 4xx other
+  `OSError`, so the shared classifier would retry a 404. `ecb.py` reports a 4xx other
   than 429 as a non-retried type. This is kept local rather than changed in the classifier,
   because changing the classifier would change how Eurostat retries, outside RK-2's scope.
   **Known sharp edge:** the `eurostat` package also uses `requests`, so a permanent 4xx from
@@ -272,14 +327,15 @@ New providers are registry entries, not new branches. All five registries live a
 `pipeline.py`:
 
 ```python
-SCRAPERS              = {"ishares": get_holdings_csv_url}
+HOLDINGS_SOURCES      = {"ishares": ISharesHoldingsSource, "vanguard": VanguardHoldingsSource}
 MARKET_DATA_SOURCES   = {"yfinance": YFinanceMarketDataSource}
 FX_RATE_SOURCES       = {"yfinance": YFinanceFxRateSource}
-MACRO_INDICATOR_SOURCES = {"fred": FredMacroIndicatorSource, "eurostat": EurostatMacroIndicatorSource}
+MACRO_INDICATOR_SOURCES = {"ecb": EcbMacroIndicatorSource, "fred": FredMacroIndicatorSource, "eurostat": EurostatMacroIndicatorSource}
 RISK_FREE_RATE_SOURCES  = {"ecb": EcbRiskFreeRateSource}
 ```
 
-Adding a second market-data (or FX-rate) provider means writing a class satisfying
+A holdings provider is a class satisfying `holdings/base.py`'s `HoldingsSource`, selected by a
+fund's `provider:`. Adding a second market-data (or FX-rate) provider means writing a class satisfying
 `market_data/base.py`'s `MarketDataSource` (or `fx/base.py`'s `FxRateSource`) Protocol and adding
 one line. No flow function changes. `FX_RATE_SOURCES` has one entry today and, unlike
 `MARKET_DATA_SOURCES`, its key isn't selected from user config (`config/currencies.yaml` has no
@@ -287,12 +343,16 @@ per-currency `price_source` field — there was nothing to choose between yet) �
 and `backfill_fx_rates` both look it up under the literal `"yfinance"` key. Revisit that the day a
 second FX source actually exists.
 
-`MACRO_INDICATOR_SOURCES` is shaped differently from the other three registries: it isn't a
-*choice* between interchangeable providers for the same data — `fred` and `eurostat` cover
-disjoint regions (US vs. EU), so both are constructed unconditionally rather than one being
-looked up by a config-selected key. Whether each is actually *called*, though, depends on
-`eu_regions`: `ingest_macro_indicators` skips Eurostat's `fetch()` (and says so in its log) when
-`config/macro_regions.yaml` is absent or empty — see the `macro_regions.yaml` note below.
+`MACRO_INDICATOR_SOURCES` maps catalogue source names to provider implementations.
+The pipeline groups enabled entries by source and constructs only providers with enabled entries.
+Each provider fetches its own declared series and stamps the configured metadata on the returned
+observations. Eurostat applies the configured dimension filters and skips ambiguous slices with
+a warning, protecting the raw table's unique observation key. Provider-specific retries and
+source-level fetch/save isolation keep failures from discarding other sources' successful data.
+The pipeline compares the identities actually saved by the raw upsert with the enabled entries,
+reporting missing series in `series_failed` and logging their identities. This includes series
+whose returned values were all rejected by the repository. `sources_failed` counts sources
+with at least one failed series. A partial ingestion cannot unlock a rates rebuild.
 
 `RISK_FREE_RATE_SOURCES` is like `FX_RATE_SOURCES`: one entry, looked up under the literal
 `"ecb"` key, with no config choosing it. Which series to fetch is the source's own `series`, not
@@ -320,7 +380,7 @@ Ten live in `pipeline.py`. Two, the tracked-ticker sync and ticker onboarding, l
 
 | Flow | Command | Cadence | Reads | Writes |
 |---|---|---|---|---|
-| Holdings ingest | `ingest-holdings` | weekly | provider site | `etf_holdings` |
+| Holdings ingest | `ingest-holdings` | weekly | provider site or API | `etf_holdings` |
 | Market data ingest | `ingest-market-data` | daily, in parallel with regimes, FX and risk-free ingest | `etf_holdings` + `tracked_tickers` (`ready` rows only) | `raw_market_data` |
 | Market data backfill | `backfill-market-data` | manual | `raw_market_data` + `tracked_tickers` (every enabled row) | `raw_market_data` |
 | Returns calculation | `calculate-returns` | daily, immediately after market data ingest succeeds (same run) | `raw_market_data` | `market_returns` |
@@ -328,8 +388,8 @@ Ten live in `pipeline.py`. Two, the tracked-ticker sync and ticker onboarding, l
 | FX rates ingest | `ingest-fx-rates` | daily, in parallel with market data, regimes and risk-free ingest | `config/currencies.yaml` + `tracked_tickers` currencies | `fx_rates` |
 | FX rates backfill | `backfill-fx-rates` | manual | `fx_rates` | `fx_rates` |
 | Risk-free rates ingest | `ingest-risk-free-rates` | daily, in parallel with market data, regimes and FX ingest | ECB Data Portal + `risk_free_rates` (latest date per series) | `risk_free_rates` |
-| Macro indicators ingest | `ingest-macro-indicators` | monthly, own DAG | FRED + Eurostat + `config/macro_regions.yaml` | `raw_macro_indicators` |
-| Macro indicator rates | `calculate-macro-indicator-rates` | monthly, immediately after macro ingest succeeds (same run) | `raw_macro_indicators` | `macro_indicator_rates` |
+| Macro indicators ingest | `ingest-macro-indicators` | daily or monthly by frequency | ECB + FRED + Eurostat + `config/macro_series.yaml` | `raw_macro_indicators` |
+| Macro indicator rates | `calculate-macro-indicator-rates` | after either macro ingest passes its check | `raw_macro_indicators` + `config/macro_series.yaml` | `macro_indicator_rates` |
 | Tracked-ticker sync | `sync-tracked-tickers` | at the start of every market data ingest, backfill and onboarding run; also runnable on its own | `config/tracked_tickers.yaml` | `tracked_tickers` |
 | Ticker onboarding | `process-ticker-requests` | every 5 minutes, own DAG (`ticker_onboarding`) | `tracked_tickers` (due `pending` rows) | `raw_market_data`, `fx_rates`, `market_returns`, `tracked_tickers` |
 
@@ -358,6 +418,30 @@ several-hundred-percent move. When an ingested batch contains a non-zero `stock_
 therefore re-fetches that ticker's full stored range and rewrites it
 (`pipeline._refresh_split_histories`). This is the one place the daily flow issues an unbounded
 historical request rather than a windowed one; splits are rare enough that the cost is negligible.
+
+**Minor-unit prices are rescaled in the source, as they arrive (IQ-1).** yfinance quotes LSE, JSE
+and TASE listings in pence, cents or agorot, while `fx_rates` only has the major currency. Until
+IQ-1 those prices were stored as quoted, and portfolio's `quantity × split_adjusted_close ÷ rate`
+made every London position's market value 100× too high. `market_data/yfinance_source.py` now
+divides the money columns by 100 when the fetch's `history_metadata["currency"]` is a minor unit.
+It logs one line per fetch counting the tickers rescaled, and warns about a fetch with no currency.
+So `raw_market_data` holds major-unit prices whatever the listing.
+
+- *Why on ingestion, not on read:* the fetch is the only point that reliably knows the unit.
+  Holdings-priced tickers have no `tracked_tickers.currency`, iShares labels them `GBP`, and the
+  ticker suffix doesn't decide it (some `.L` lines quote in USD). A read-side fix would also have
+  had to be repeated in every consumer of `GET /prices`.
+- *Why not let yfinance do it:* `repair=True` converts only internally, then reverts to the quote
+  unit before returning (verified against yfinance 1.7.0's `scrapers/history.py`). It also turns
+  on price reconstruction this service doesn't want.
+- *The map lives in `currency_units.py`*, a foundation module, because ingestion
+  (`market_data/`), onboarding (`ticker_onboarding.py`, for the FX universe) and the read API
+  (`read_flows.py`, for `fx_currency`) all need it. Before IQ-1 it sat in `ticker_onboarding.py`,
+  which made `read_flows.py` import an orchestration sibling just for one function.
+- *Known sharp edge:* rows stored before the change stay in minor units until
+  `backfill-market-data --force-refresh` re-fetches them. If the daily ingest writes recent days
+  first, the history is left on two scales. See schema.md, "Prices are in the major currency
+  unit", for the repair order.
 
 **The daily ingests catch up after an outage instead of trusting a fixed window.**
 `ingest-market-data` and `ingest-fx-rates` fetch `today − days`, but a ticker or currency pair
@@ -425,14 +509,19 @@ manual-trigger counterpart, `backfill-fx-rates` (DAG `backfill_fx_rates`), mirro
 as the checkpoint via `get_earliest_fx_dates` — but without market data's split-restatement
 concern, since an FX rate has no split to restate.
 
-**Macro indicators get their own DAG (`macro_indicators`), scheduled `@monthly` rather than
-joining `daily_pipeline`.** CPI/HICP publish monthly and GDP quarterly — nothing here changes
-day to day, so a daily run would mostly re-save identical figures. `ingest-macro-indicators`
-lands `raw_macro_indicators`; `calculate-macro-indicator-rates` runs after, gated on the ingest's
-check succeeding, the same pattern as `calculate-returns` after `ingest-market-data`. No backfill
-counterpart exists: FRED and Eurostat both return a series' full available history in one call
-(unlike yfinance, there's no per-ticker rate-limit concern driving a slow, one-at-a-time backfill
-mode), so `ingest-macro-indicators` already fetches everything available each run.
+**Macro ingestion follows the frequency of each series.** An independent branch of
+`daily_pipeline` fetches daily rates, yields and inflation expectations. The monthly
+`macro_indicators` DAG fetches monthly and quarterly data. Each run refreshes the full
+history of its selected series so revisions propagate. The CLI selects all frequencies.
+The job checks for a FRED key only when the selection includes enabled FRED series.
+
+Both DAGs use the same external Python tasks. A successful `check_run` on ingestion gates
+the rebuild, and a second check verifies the rebuild. Each rebuild replaces the entire rates
+table, so it needs the complete catalogue and raw history across frequencies. The daily and
+monthly runs can coincide. A PostgreSQL transaction-scoped advisory lock serializes rebuilds
+from before the raw read through the replacement commit, including manual CLI runs. This
+prevents an older snapshot from overwriting a newer one while leaving API readers free to
+query the last committed rates.
 
 **Ticker onboarding gets its own DAG (`ticker_onboarding`), every 5 minutes, one run at a
 time.** A user who adds a ticker should wait minutes, not until tomorrow's `daily_pipeline`.
@@ -504,8 +593,14 @@ Airflow XCom — pickled in this service's interpreter and unpickled in Airflow'
 `data_store` is not importable. A dataclass, enum, `date` or numpy integer would fail there with
 `ModuleNotFoundError`. A test asserts the contract rather than trusting it.
 
-`ingest_holdings` is the exception: it stays a bare row count because it is a per-fund primitive,
-not a run. Run-level aggregation across funds belongs to its caller.
+`ingest_holdings` is the exception: a row count, or None for a skipped fund, because it is a
+per-fund primitive, not a run. Run-level aggregation belongs to its caller, which counts
+`funds_skipped`; a run that skipped every fund is `nothing_to_do`. The job attempts to roll back a failed fund's transaction before the
+next fund. If the connection has been lost, a rollback failure is logged and the remaining funds
+are still attempted, so the run reports its summary and partial status.
+
+Skipping a fund with nothing new, snapshot validation, and each provider's specifics are in
+[`holdings-providers.md`](holdings-providers.md).
 
 **They are deliberately independent.** The pricing flows read whatever ticker list is currently in
 `etf_holdings`; they never trigger a scrape. So a holdings scrape failing doesn't cascade into
@@ -543,6 +638,8 @@ Three things about this are intentional:
    simply had no trading activity. Refusing to guess is what keeps "no data" meaningful.
 2. **Resolution happens at fetch time, not at scrape time.** `etf_holdings.holding_ticker` stays
    exactly as scraped, so fixing a mapping takes effect on the next pricing run with no re-scrape.
+   The read API resolves on read for the same reason (`GET /tickers/{ticker}`'s currency, and
+   `GET /etf-holdings`' `yfinance_ticker`), with the same function and tables.
 3. **Tracked tickers bypass it entirely.** They're configured in provider-ready form already, so
    putting them through exchange resolution would corrupt them.
 
@@ -600,8 +697,8 @@ What follows from it:
   `INDEX`, `CURRENCY`. The first five can be held; an index or a currency pair can't.
 - **`currency` is per listing, and can be a minor unit.** `VOD.L` is `GBp` (pence), `VUSA.L` is
   `GBP` and `CSPX.L` is `USD`, all on the LSE. So a lookup has to show the currency for the user to
-  confirm. Nothing in the system rescales a minor-unit price yet; see `tasks.md`'s known
-  limitations.
+  confirm. Ingestion rescales a minor-unit price to the major unit (IQ-1, above), so the stored
+  price of `VOD.L` is in pounds.
 - **Symbols are case-insensitive** (`asml.as` works), and `history_metadata["symbol"]` returns the
   canonical spelling (`ASML.AS`), which is what should be stored.
 - `longName` can be `null` (`GC=F`), so a display name falls back to `shortName`.
@@ -617,17 +714,17 @@ exception. Its endpoints, and the design choices peculiar to them, are in
 
 ## Configuration
 
-Four files, split by whether they're personal or reference data:
+Configuration files include personal choices and shared reference data:
 
 | File | Committed? | Why |
 |---|---|---|
-| `config/etfs.yaml` | no — gitignored | Someone's actual holdings |
+| `config/etfs.yaml` | no — gitignored | Someone's actual holdings. A fund's optional `ticker` (e.g. `IWDA.AS`) links it to the ticker it trades under, for `GET /etf-holdings` ([`read-api.md`](read-api.md)) |
 | `config/tracked_tickers.yaml` | no — gitignored | Same, and optional. The platform's default tracked tickers, synced into the `tracked_tickers` table rather than read directly |
 | `config/currencies.yaml` | no — gitignored | Someone's own base/tracked currencies |
 | `config/yfinance_exchange_suffixes.yaml` | **yes** | Generic reference data, useful to everyone |
-| `config/macro_regions.yaml` | no — gitignored | Someone's own choice of EU regions, and optional |
+| `config/macro_series.yaml` | no — gitignored | Required catalogue for macro jobs; controls provider, series and region selection and calculation treatment |
 
-`.example` templates are committed for the first three. Paths are environment-overridable via
+`.example` templates are committed for each of the gitignored YAML files. Paths are environment-overridable via
 `settings.py`, which is also where `DATABASE_URL` comes from — no credential is ever read from a
 config file or hardcoded.
 
@@ -637,9 +734,9 @@ nobody can convert into the base currency can't be valued, so `currencies_with_t
 ingest, FX backfill and `GET /fx` use the list. That way adding a Johannesburg stock doesn't also
 need someone to edit a file on the server.
 
-- Minor units map to their major currency first (`GBp`→`GBP`, `ZAc`→`ZAR`, `ILA`→`ILS`), since
-  FX rates exist only for the major one. That picks the pair only: a pence-quoted price is still
-  stored in pence, and nothing rescales it yet (a known limitation, in `tasks.md`).
+- Minor units map to their major currency first (`GBp`→`GBP`, `ZAc`→`ZAR`, `ILA`→`ILS`,
+  `currency_units.major_currency`), since FX rates exist only for the major one. Stored prices
+  are already in that major unit (IQ-1), so the pair applies to them directly.
 - **A currency the YAML explicitly disables stays disabled**, with a warning naming the tickers
   it leaves unconvertible. `enabled: false` is an operator decision, and the ticker list
   shouldn't override it silently.
@@ -652,6 +749,12 @@ not optional (`load_currencies` raises `ConfigError` on a missing file, the same
 list an FX ingest needs to run at all. It names one `base_currency` and every other enabled
 currency is tracked as a rate against it; see [`schema.md`](schema.md)'s `fx_rates` section for
 the exact convention.
+
+The internal `GET /currencies` endpoint reads the enabled codes in YAML order for manual
+transaction entry via portfolio. The list includes the configured base currency and comes
+directly from the file, so a change takes effect on the next read without querying Postgres
+or incorporating currencies inferred from tracked tickers. The isolated worktree market API
+reads the checked-in example so the demo forms have suggestions.
 
 `config_loader.py` validates on load and raises `ConfigError` with the specific problem. Two
 loaders read the same file: `load_exchange_suffixes` and `load_ticker_overrides` take different
@@ -670,19 +773,26 @@ via `POST /tracked-tickers`. It's a behavioural setting rather than a credential
 environment like the rest because it's per deployment. `load_settings` refuses a value that isn't
 a non-negative integer, rather than letting the API fall back to some default.
 
-**`FRED_API_KEY`** follows the identical pattern: `Settings.fred_api_key: str | None`, optional at
-the `Settings` level (only `ingest-macro-indicators` needs it), but `run_ingest_macro_indicators`
-raises `SettingsError` at its own point of use if it's unset — the same "fail loudly at the one
-call site that needs it, not at every caller" shape as `INTERNAL_API_SECRET`.
+**`FRED_API_KEY`** is optional in `Settings`. `run_ingest_macro_indicators` raises
+`SettingsError` when the selected frequencies include enabled FRED series and the key is missing.
 
-**`config/macro_regions.yaml` is optional, unlike `config/currencies.yaml`.** `load_macro_regions`
-itself returns `[]` for a missing or empty file, rather than splitting that check into `jobs.py`
-the way `tracked_tickers.yaml` does — a deliberately simpler version of the same "not configured
-yet" tolerance, since there was no second caller here that needed the file-existence check
-separated out. FRED's US data ingests regardless; only the Eurostat half of a run is skipped
-(and says so in its log) when this file is absent.
+**`config/macro_series.yaml`** is required by macro ingestion and rate calculation, with an
+example containing seven US and two euro-area series. Both jobs fail with `ConfigError` for a
+missing, empty or invalid catalogue. `DATA_STORE_MACRO_SERIES_PATH` overrides its service-relative
+default. The catalogue replaces the former `macro_regions.yaml` configuration, including its
+region choices. See the [README](../README.md#loading-macro-indicators-inflation-growth-and-labour)
+for setup and migration. Existing raw data stays available, and an operator should keep the
+same stored indicator codes when migrating. To change a stored series' provider code or filter
+definition, assign a new indicator code and disable the old entry to retain its history. The raw
+upsert key does not encode the provider selection, so reusing a code for a different definition
+would combine observations from both.
 
 ## Deployment
+
+The [linked worktree workflow](../../../docs/contributor-harnesses.md#isolated-worktrees)
+uses the existing service image in a worktree-owned Compose project. Each worktree has its own Postgres instance with synthetic market history loaded through
+the normal repositories. The optional Airflow profile uses a separate metadata database
+and starts with DAGs paused.
 
 ```mermaid
 flowchart TB
@@ -826,7 +936,8 @@ is fatal, because it will fail identically on every retry.
 or whose ticker is newly followed, but a row removed from `raw_market_data` leaves an orphaned row
 behind in `market_returns` rather than being cleaned up. Not a normal occurrence today (rows aren't
 currently deleted from `raw_market_data`), but worth stating plainly rather than overselling "full
-rebuild" as a complete self-healing guarantee.
+rebuild" as a complete self-healing guarantee. `macro_indicator_rates` doesn't have this gap: it is
+small enough to delete and rewrite whole in one transaction.
 
 The post-split history refresh sits deliberately *outside* its group's `try`/`except`, as its own
 isolation boundary. A repair fetch failing is not the group failing: the group's own rows are

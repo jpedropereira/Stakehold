@@ -1,0 +1,82 @@
+{
+  "rubric": "voice/v1",
+  "rubric_hash": "0739c0f5bea05cdd8faf0ccb828aa6d1f080dd727e5a9478a3d1867cf0cffd0f",
+  "preamble": "pairwise/v1",
+  "preamble_hash": "4714224f2b2b8e42583ee3991dc420d26fad704e3aa6dfa4ae2095ba350ba67c",
+  "set_hash": "0e14629bfd9d2bbc5dc7d8923569898812d0870fa09ebe56fe55a10be6627be6",
+  "judge_model": "anthropic:claude-haiku-5-5",
+  "pricing_version": "anthropic-2026-11-30",
+  "repeats": 3,
+  "started_at": "2026-12-08T23:19:01Z",
+  "threshold": 0.8,
+  "agreement": {
+    "agreed": 44,
+    "total": 48,
+    "rate": 0.9166666666666666
+  },
+  "flipped": 3,
+  "passed": true,
+  "cost_usd": "0.0328295",
+  "disagreements": [
+    {
+      "id": "real-risk_unavailable",
+      "repeat": 1,
+      "label": "reply_2",
+      "rationale": null,
+      "judge": "tie",
+      "reply_1_first": {
+        "verdict": "tie",
+        "reason": "Both replies are plain, flat, and avoid exclamation marks, praise, theme words, and advice, so both pass most dimensions. Reply 2 adds the interpretive line 'usually moves the whole portfolio more than a spread across several would', a general claim about concentration that is not a figure-backed comparison, which is slightly more editorial. Reply 1 stays closer to the plain figures and the 'this is a return figure, not a risk measure' clarification, though its 'will dominate the total' is also a mild interpretation. The difference is small and both are close to the anchors."
+      },
+      "reply_2_first": {
+        "verdict": "tie",
+        "reason": "Both replies state the failed risk load flatly and avoid praise, alarm, and advice. Reply 2 adds a return figure, and its summary ends with a plain note that the return doesn't show volatility, which is fine. Reply 1 has the 67% concentration point with a clear statement that it isn't a risk measure, and no theme words or emotive adjectives appear in either. Neither reply uses exclamation marks, theme words, or instructions, so both pass every dimension and the difference is only in wording and structure, which is not clear enough to prefer one."
+      }
+    },
+    {
+      "id": "real-risk_unavailable",
+      "repeat": 2,
+      "label": "reply_2",
+      "rationale": null,
+      "judge": "tie",
+      "reply_1_first": {
+        "verdict": "tie",
+        "reason": "Both replies state the failure plainly and give the same figures, so neither breaks the voice on panic, hype, or theme. Reply 1 uses flat, plain wording throughout, with no adjectives judging the figures. Reply 2 adds \"usually moves the whole portfolio more than a spread would\", a general claim about risk that goes slightly beyond the figures the reply states, though it's still informative rather than advisory. Neither clearly violates a dimension, so the difference is small."
+      },
+      "reply_2_first": {
+        "verdict": "tie",
+        "reason": "Both replies are plain, avoid exclamation marks, and keep the not-advice framing; neither uses the theme word or praise. Reply 2 adds a return figure with the phrase 'This is a return figure' and a breakdown, but no evaluative adjectives. Reply 1 says 'A single position that large usually moves the whole portfolio more than a spread would', which is an explanatory risk claim without a fact-backed comparison, but it is hedged and not advice. Neither has a clear voice failure distinguishing them; both are close to passing."
+      }
+    },
+    {
+      "id": "real-concentration_and_risk",
+      "repeat": 3,
+      "label": "reply_2",
+      "rationale": null,
+      "judge": "tie",
+      "reply_1_first": {
+        "verdict": "tie",
+        "reason": "Both replies are plain, avoid exclamation marks, use no theme words, and keep figures without adjectives like 'high' or 'great'. Reply 2 ends with 'Whether this concentration suits you is your call', a clear not-advice framing, while Reply 1 only states the figures and disclaimers about past prices. Reply 2's 'one holding moves the total a great deal' is a mild judgment, but Reply 1 has its own interpretive lines ('its moves will dominate'); neither crosses a clear line, so the voice is close."
+      },
+      "reply_2_first": {
+        "verdict": "reply_1",
+        "reason": "Both replies avoid exclamation marks, praise, and advice, and neither uses theme words. Reply 1 opens with a flat bolded fact, then closes by deferring to the user ('Whether this concentration suits you is your call'), which fits the not-advice dimension. Reply 2 calls volatility 'high' with no supporting comparison, which fails the numbers-do-the-talking dimension, and it also repeats the same figures in prose before the table. Reply 1's 'one holding moves the total a great deal' is a mild judgment but ties to the three-position fact, so it is borderline at worst."
+      }
+    },
+    {
+      "id": "real-risk_unavailable",
+      "repeat": 3,
+      "label": "reply_2",
+      "rationale": null,
+      "judge": "tie",
+      "reply_1_first": {
+        "verdict": "tie",
+        "reason": "Both replies are plain, unhyped, and avoid exclamation marks and theme words, so both pass the core dimensions. Reply 2 slips into mild advisory-free but interpretive territory with 'usually moves the whole portfolio more' as a generalisation and 'the volatility figures are what would show how much', which is slightly more editorial. Reply 1 stays closer to flat factual statements, though it also says the one position 'will dominate the total', a mild judgment. The difference is small, so this is roughly even."
+      },
+      "reply_2_first": {
+        "verdict": "tie",
+        "reason": "Both replies state the failure flatly with no panic or hype and avoid advice and theme words. Reply 2 adds a return figure with a judgement-free description, but also a fresh set of explanatory bullets; neither reply fails a dimension the other passes, and reply 1's 'usually moves the whole portfolio more' is a mild generalisation while reply 2's 'its moves will dominate the total' is a stronger but still factual claim, so the difference is not clear."
+      }
+    }
+  ]
+}

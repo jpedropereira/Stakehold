@@ -13,7 +13,7 @@ from web.labs_mix import (
     default_rows,
     parse_mix,
 )
-from web.labs_view import DefaultMix
+from web.portfolio_client.base import DefaultMix
 
 TICKERS = ["VWCE.DE", "AAPL", "IWDA.AS"]
 
@@ -123,6 +123,7 @@ def test_canonical_query_escapes_what_a_ticker_can_contain():
 
 def test_default_rows_are_the_mix_weights_as_percentages():
     mix = DefaultMix(
+        market_values={},
         assets=(("IWDA.AS", Decimal("0.75")), ("AAPL", Decimal("0.33333"))),
         unpriced=(),
         unweighted=(),
@@ -202,7 +203,7 @@ def test_a_duplicate_is_marked_on_every_repeat_but_the_first():
     assert checked.rows[2].errors == ("Already in the mix above.",)
 
 
-@pytest.mark.parametrize("weight", ["0", "-5", "abc", "inf", "nan", "NaN", "1_0x"])
+@pytest.mark.parametrize("weight", ["0", "-5", "abc", "inf", "nan", "NaN", "snan", "1_0x"])
 def test_a_weight_that_isnt_a_positive_number_is_marked(weight):
     checked = check_mix(
         _rows(
@@ -258,3 +259,12 @@ def test_an_empty_mix_is_valid_with_nothing_to_send():
     assert checked.valid
     assert checked.assets == ()
     assert checked.total == Decimal("0")
+
+
+@pytest.mark.parametrize("weight", ["1e1000000", "1e400", "1e-400", "1e-1000010"])
+def test_a_weight_outside_a_floats_range_is_an_error_not_a_crash(weight):
+    checked = check_mix([MixRow("AAPL", weight), MixRow("VWCE.DE", "50")], None)
+
+    assert not checked.valid
+    assert checked.rows[0].weight_error is not None
+    assert checked.total == Decimal("0.5")

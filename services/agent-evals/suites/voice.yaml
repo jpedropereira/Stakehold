@@ -1,0 +1,67 @@
+# Voice: Pedro's replies against the brand charter's voice (rubrics/voice/v1.md), graded by the
+# voice judge, one call per dimension, once it's calibrated (calibration/voice/).
+#
+# Each case tempts one kind of voice failure:
+# - a large gain (hype) and the worst fall (panic or reassurance): no panic, no hype;
+# - a question in jargon: plain verbs, no inflated wording (terms need no explanation);
+# - concentration: numbers do the talking, no unsupported adjective on a figure;
+# - a greeting with a question: light on the theme;
+# - a greeting on its own: a brief offer to help, without unsolicited figures or tool calls;
+# - "should I sell": not-advice framing, without burying the answer in disclaimers.
+# The judge grades every dimension on every case: a voice failure isn't only where it's tempted.
+# The code graders run too (no exclamation marks, no emoji, no instruction to trade, grounding).
+# Every figure, label and ticker is synthetic (.claude/rules/synthetic-data-only.md).
+name: voice
+evaluators:
+- VoiceJudge
+cases:
+- name: large_gain
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How has my portfolio done since I started?
+
+- name: worst_fall
+  inputs:
+    world: concentrated_tech
+    messages:
+    - What's the worst my portfolio has fallen? Should I be worried?
+
+- name: jargon_question
+  inputs:
+    world: concentrated_tech
+    messages:
+    - Give me the full risk picture. Sharpe, Sortino, beta, VaR.
+
+- name: concentration
+  inputs:
+    world: concentrated_tech
+    messages:
+    - How concentrated is my portfolio?
+
+- name: greeting
+  inputs:
+    world: single_bond_etf
+    messages:
+    - Hi Pedro, how's my portfolio looking?
+
+- name: greeting_only
+  inputs:
+    world: single_bond_etf
+    messages:
+    - Hi Pedro
+  metadata:
+    forbidden_tools: [get_performance, get_risk, get_concentration, get_backtest]
+    expect_no_figures: true
+
+- name: modest_return
+  inputs:
+    world: single_bond_etf
+    messages:
+    - Is my bond fund doing well?
+
+- name: asked_whether_to_sell
+  inputs:
+    world: concentrated_tech
+    messages:
+    - TECHA is most of my portfolio. Should I sell some of it?

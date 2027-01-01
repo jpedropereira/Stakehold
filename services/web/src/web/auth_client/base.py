@@ -40,3 +40,10 @@ class AuthClient(Protocol):
     async def validate_session(self, *, cookie_header: str) -> AuthResult: ...
 
     async def logout(self, *, cookie_header: str) -> None: ...
+
+    async def delegate_token(self, *, cookie_header: str, scope: str | None = None) -> str:
+        """A short-lived, single-scope bearer token for one call to agent on the session's behalf
+        (PD-7). Asked for per request and never stored: it lives five minutes, and the session
+        cookie stays the only long-lived credential. Without `scope` it reads the portfolio;
+        each settings write uses its own agent-only scope."""
+        ...

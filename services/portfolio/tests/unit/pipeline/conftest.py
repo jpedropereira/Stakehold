@@ -1,9 +1,10 @@
 """Fakes and fixtures shared by the pipeline unit tests in this directory (test_pipeline.py,
-test_pipeline_rebuilds.py, test_pipeline_deletes.py): in-memory stand-ins for the repositories
-pipeline.py composes, patched onto the module by the `repos`/`returns_repo` fixtures.
+test_pipeline_rebuilds.py, test_pipeline_deletes.py, test_pipeline_updates.py): in-memory
+stand-ins for the repositories pipeline.py composes, patched onto the module by the
+`repos`/`returns_repo` fixtures.
 
 They live in a conftest, not a helper module, because test directories aren't packages (see
-CLAUDE.md's "Never add an `__init__.py` under a service's `tests/`"), so a sibling helper module
+AGENTS.md's "Never add an `__init__.py` under a service's `tests/`"), so a sibling helper module
 can't be imported. Putting them here rather than in `tests/unit/conftest.py` keeps them scoped
 to the pipeline tests.
 """
@@ -71,6 +72,21 @@ class FakeAccountsRepo:
                 return 1
         return 0
 
+    def rename_account(self, conn, *, user_id, account_id, new_label):
+        for key, account in list(self.by_key.items()):
+            if account.id == account_id and account.user_id == user_id:
+                del self.by_key[key]
+                renamed = Account(
+                    id=account.id,
+                    user_id=account.user_id,
+                    broker=account.broker,
+                    account_label=new_label,
+                    created_at=account.created_at,
+                )
+                self.by_key[(user_id, new_label)] = renamed
+                return 1
+        return 0
+
 
 class FakeTransactionsRepo:
     """Standing in for the real repository's SQL join to `accounts` -- given a reference to the
@@ -82,6 +98,7 @@ class FakeTransactionsRepo:
         self.saved = []
         self._accounts_repo = accounts_repo
         self.list_by_accounts_calls: list[list[int]] = []
+        self.list_page_calls: list[tuple[int, dict]] = []
 
     def insert_transactions(self, conn, transactions):
         existing = {(t.account_id, t.broker_transaction_ref) for t in self.saved}
@@ -101,7 +118,14 @@ class FakeTransactionsRepo:
             account = self._accounts_repo.get_by_id(txn.account_id)
             if account is None or account.user_id != user_id:
                 continue
-            pairs.add((txn.instrument_identifier_kind, txn.instrument_identifier, account.broker))
+            pairs.add(
+                (
+                    txn.instrument_identifier_kind,
+                    txn.instrument_identifier,
+                    account.broker,
+                    account.account_label,
+                )
+            )
         return sorted(pairs)
 
     def list_distinct_instruments_all(self, conn):
@@ -156,10 +180,36 @@ class FakeTransactionsRepo:
         self.saved = [t for t in self.saved if t.account_id != account_id]
         return before - len(self.saved)
 
+    def get_one(self, conn, *, account_id, broker_transaction_ref):
+        return next(
+            (
+                t
+                for t in self.saved
+                if (t.account_id, t.broker_transaction_ref) == (account_id, broker_transaction_ref)
+            ),
+            None,
+        )
+
+    def update_one(self, conn, txn):
+        for i, t in enumerate(self.saved):
+            if (t.account_id, t.broker_transaction_ref) == (
+                txn.account_id,
+                txn.broker_transaction_ref,
+            ):
+                self.saved[i] = txn
+                return 1
+        return 0
+
     def list_by_account(self, conn, account_id, *, transaction_types=None):
         return self.list_by_accounts(conn, [account_id], transaction_types=transaction_types).get(
             account_id, []
         )
+
+    def list_page(self, conn, account_id, **options):
+        # The filtering and paging themselves are SQL, covered against Postgres in
+        # tests/integration/test_list_transactions.py; this records what the pipeline asked for.
+        self.list_page_calls.append((account_id, options))
+        return self.list_by_account(conn, account_id)
 
 
 class FakePositionsRepo:

@@ -39,6 +39,7 @@ from web.auth_client.errors import (
 from web.portfolio_client.base import (
     PortfolioClient,
     TransactionDeleteResult,
+    TransactionUpdateResult,
     TransactionWriteResult,
 )
 from web.portfolio_client.errors import (
@@ -50,6 +51,7 @@ from web.portfolio_client.errors import (
 )
 from web.rebuild_outcome import rebuild_outcome
 from web.settings import Settings
+from web.ticker_names import load_names
 from web.transaction_counts import load_transaction_counts
 
 logger = logging.getLogger(__name__)
@@ -96,13 +98,6 @@ _FIELD_REQUIRED_FOR: dict[str, tuple[str, ...]] = {
     "quantity": _TRADE_TYPES,
     "price": _TRADE_TYPES,
 }
-# The currency field's suggestions, EUR first as the default. A web-side constant because
-# nothing exposes data-store's own list (its config/currencies.yaml): neither data-store nor
-# portfolio has an endpoint for it, and this chunk adds none. Suggestions only -- the field
-# still takes any code, and portfolio accepts any ISO 4217 currency given an FX rate -- so a
-# deployment tracking a different set only gets a less useful list, never a blocked entry.
-_SUGGESTED_CURRENCIES = ("EUR", "USD", "GBP", "CHF", "PLN")
-
 # Matches portfolio's own cap (portfolio/api/routes.py's _MAX_UPLOAD_BYTES) -- read here, before
 # the bytes are ever forwarded, so an oversized upload doesn't sit fully buffered in web's memory
 # only to be rejected one hop later.
@@ -181,7 +176,12 @@ _ERROR_LEADS = {
     "tickers_new.html": "Couldn't add the ticker.",
     "tickers.html": "Couldn't change the ticker.",
     "transaction_delete.html": "Couldn't delete.",
+    "transaction_edit.html": "Couldn't save.",
     "account_delete.html": "Couldn't delete.",
+    "account_rename.html": "Couldn't rename.",
+    "labs_save.html": "Couldn't save the lab.",
+    "labs_saved_delete.html": "Couldn't delete.",
+    "settings.html": "Couldn't save.",
 }
 
 
@@ -900,6 +900,8 @@ async def accounts_page(
             # Set by deletion.py's redirect: 1 if it deleted the account, 0 if it was gone.
             "deleted": _query_int(request, "deleted"),
             "deleted_transactions": _query_int(request, "transactions") or 0,
+            # Set by account_rename.py's redirect: 1 renamed, same (label unchanged), 0 gone.
+            "renamed": request.query_params.get("renamed"),
         },
     )
 
@@ -991,64 +993,12 @@ async def accounts_submit(
 
 
 # --- transactions: list ------------------------------------------------------
+# The log itself is api/transactions_list.py (TA-3). The add form's recent list below shares
+# its outage message.
 
 _TRANSACTIONS_UNAVAILABLE = (
     "Can't reach the portfolio service right now — the transactions can't be shown."
 )
-
-
-@router.get("/transactions")
-async def transactions_page(
-    request: Request,
-    response: Response,
-    account: str = Query(..., min_length=1),
-    settings: Settings = Depends(get_settings),
-    templates=Depends(get_templates),
-    user: AuthUser = Depends(require_user),
-    portfolio_client: PortfolioClient = Depends(get_portfolio_client),
-):
-    """The account's transaction log, newest first (UI-8). portfolio returns it oldest first
-    and takes no paging or sort parameters, so the whole log is fetched and reversed here."""
-    csrf_token = ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure)
-    header, transactions = await asyncio.gather(
-        _account_header_context(portfolio_client, user.user_id, account),
-        portfolio_client.list_transactions(user_id=user.user_id, account_label=account),
-        return_exceptions=True,
-    )
-    if isinstance(header, BaseException):
-        raise header
-    if isinstance(transactions, AccountNotFound) or header["account_known"] is False:
-        return _render_account_not_found(
-            request, response, templates, user=user, csrf_token=csrf_token
-        )
-    error = None
-    if isinstance(transactions, PortfolioClientError):
-        # None, not []: the template must not read an outage as "no transactions yet".
-        logger.exception(
-            "portfolio service unavailable listing transactions.", exc_info=transactions
-        )
-        transactions, error = None, _TRANSACTIONS_UNAVAILABLE
-    elif isinstance(transactions, BaseException):
-        raise transactions
-    return _render(
-        request,
-        response,
-        templates,
-        "transactions.html",
-        {
-            "user": user,
-            "csrf_token": csrf_token,
-            "account_label": account,
-            "transactions": None if transactions is None else transactions[::-1],
-            "error": error,
-            # Set by deletion.py's redirect after a delete: 1 if it deleted the row, 0 if the
-            # row was already gone.
-            "deleted": _query_int(request, "deleted"),
-            "outcome": _write_outcome(request),
-            **_account_page_context("transactions"),
-            **header,
-        },
-    )
 
 
 # --- transactions: manual entry ----------------------------------------------
@@ -1074,17 +1024,59 @@ async def _load_tickers(portfolio_client: PortfolioClient) -> tuple[list[str], s
         return [], _TICKERS_UNAVAILABLE
 
 
+async def _load_currencies(portfolio_client: PortfolioClient) -> list[str]:
+    try:
+        return await portfolio_client.list_currencies()
+    except PortfolioClientError:
+        logger.exception("portfolio service unavailable listing currencies.")
+        return []
+
+
+# How many of the account's newest transactions sit beside the add form (UX-11): enough to see
+# what is already recorded, and the row just saved, without growing a second transactions page.
+_RECENT_TRANSACTIONS = 10
+
+
+async def _recent_transactions_context(
+    portfolio_client: PortfolioClient, user_id: str, account_label: str
+) -> dict:
+    """The add form's side list: the account's newest transactions, and their tickers' names.
+    It loads on its own: a failure leaves the form working beside a notice, and None (not [])
+    so the card never reads an outage as "no transactions yet". An unknown account is the
+    header's 404 to report, so it shows no list and no notice."""
+    try:
+        transactions = await portfolio_client.list_transactions(
+            user_id=user_id, account_label=account_label
+        )
+    except AccountNotFound:
+        return {"recent_transactions": None, "recent_error": None, "ticker_names": {}}
+    except PortfolioClientError as exc:
+        logger.exception("portfolio service unavailable listing transactions.", exc_info=exc)
+        return {
+            "recent_transactions": None,
+            "recent_error": _TRANSACTIONS_UNAVAILABLE,
+            "ticker_names": {},
+        }
+    recent = transactions[::-1][:_RECENT_TRANSACTIONS]
+    has_tickers = any(t.instrument_identifier_kind == "TICKER" for t in recent)
+    return {
+        "recent_transactions": recent,
+        "recent_error": None,
+        "ticker_names": await load_names(portfolio_client) if has_tickers else {},
+    }
+
+
 def _query_int(request: Request, name: str) -> int | None:
     raw = request.query_params.get(name, "")
     return int(raw) if raw.isdigit() else None
 
 
 def _with_rebuild_statuses(
-    url: str, result: TransactionWriteResult | TransactionDeleteResult
+    url: str, result: TransactionWriteResult | TransactionDeleteResult | TransactionUpdateResult
 ) -> str:
-    """The post-write (or post-delete) redirect, plus portfolio's follow-on rebuild statuses, so
-    the page it lands on can say what they did (UI-7). A status an older portfolio doesn't
-    report is left out."""
+    """The post-write (or post-edit, or post-delete) redirect, plus portfolio's follow-on rebuild
+    statuses, so the page it lands on can say what they did (UI-7). A status an older portfolio
+    doesn't report is left out."""
     statuses = {
         name: value
         for name, value in (
@@ -1116,7 +1108,9 @@ async def _transaction_new_context(
     saved: int | None = None,
     outcome: str = "",
 ) -> dict:
-    tickers, tickers_notice = await _load_tickers(portfolio_client)
+    (tickers, tickers_notice), currencies = await asyncio.gather(
+        _load_tickers(portfolio_client), _load_currencies(portfolio_client)
+    )
     return {
         "account_label": account_label,
         "transaction_types": _TRANSACTION_TYPES,
@@ -1125,9 +1119,13 @@ async def _transaction_new_context(
         # still be typed in. An error re-render gets a new one too, which is harmless: nothing
         # was saved under the old one.
         "reference": f"manual-{uuid4()}",
-        # datetime-local's own format, to the minute; the field is labelled UTC.
-        "default_datetime": _utcnow().strftime("%Y-%m-%dT%H:%M"),
-        "currencies": _SUGGESTED_CURRENCIES,
+        "reference_editable": True,
+        "values": {
+            # datetime-local's own format, to the minute; the field is labelled UTC.
+            "trade_datetime": _utcnow().strftime("%Y-%m-%dT%H:%M"),
+            "native_currency": "EUR",
+        },
+        "currencies": currencies,
         "field_types": _FIELD_TYPES,
         "field_required_for": _FIELD_REQUIRED_FOR,
         "tickers": tickers,
@@ -1148,7 +1146,7 @@ async def transaction_new_form(
     portfolio_client: PortfolioClient = Depends(get_portfolio_client),
 ):
     csrf_token = ensure_csrf_cookie(request, response, cookie_secure=settings.cookie_secure)
-    header, form = await asyncio.gather(
+    header, form, recent = await asyncio.gather(
         _account_header_context(portfolio_client, user.user_id, account),
         _transaction_new_context(
             portfolio_client,
@@ -1156,6 +1154,7 @@ async def transaction_new_form(
             saved=_query_int(request, "saved"),
             outcome=_write_outcome(request),
         ),
+        _recent_transactions_context(portfolio_client, user.user_id, account),
     )
     if header["account_known"] is False:
         return _render_account_not_found(
@@ -1173,6 +1172,7 @@ async def transaction_new_form(
             **_account_page_context("add"),
             **header,
             **form,
+            **recent,
         },
     )
 
@@ -1249,15 +1249,15 @@ async def transaction_new_submit(
     user: AuthUser = Depends(require_user),
     portfolio_client: PortfolioClient = Depends(get_portfolio_client),
 ):
-    form_context = {
-        "user": user,
-        **_account_page_context("add"),
-        **await _transaction_new_context(portfolio_client, account_label),
-    }
+    page_context = {"user": user, **_account_page_context("add")}
 
-    async def load_account_header() -> dict:
-        # Lazy, like accounts_submit's loader: only a full-page error re-render shows the header.
-        return await _account_header_context(portfolio_client, user.user_id, account_label)
+    async def load_page_context() -> dict:
+        header, recent, form = await asyncio.gather(
+            _account_header_context(portfolio_client, user.user_id, account_label),
+            _recent_transactions_context(portfolio_client, user.user_id, account_label),
+            _transaction_new_context(portfolio_client, account_label),
+        )
+        return {**header, **recent, **form}
 
     csrf_error = await _check_csrf(
         request,
@@ -1267,8 +1267,8 @@ async def transaction_new_submit(
         "transactions_new.html",
         "add_transaction",
         csrf_token,
-        extra_context_loader=load_account_header,
-        **form_context,
+        extra_context_loader=load_page_context,
+        **page_context,
     )
     if csrf_error is not None:
         return csrf_error
@@ -1290,8 +1290,8 @@ async def transaction_new_submit(
             "transactions_new.html",
             "Enter a valid date/time and numeric fields.",
             status.HTTP_400_BAD_REQUEST,
-            extra_context_loader=load_account_header,
-            **form_context,
+            extra_context_loader=load_page_context,
+            **page_context,
         )
 
     return await _submit_portfolio_form(
@@ -1323,8 +1323,8 @@ async def transaction_new_submit(
                 result,
             ),
         ),
-        extra_context_loader=load_account_header,
-        **form_context,
+        extra_context_loader=load_page_context,
+        **page_context,
     )
 
 

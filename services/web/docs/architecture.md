@@ -6,8 +6,10 @@
 ## Responsibility
 
 `web` is the user-facing surface of Stakehold. It renders the application in the browser and
-calls [`portfolio`](../../portfolio/docs/architecture.md), `data-store`, and
-[`auth`](../../auth/docs/architecture.md) on the user's behalf — it owns no data of its own.
+calls [`portfolio`](../../portfolio/docs/architecture.md), `data-store`,
+[`auth`](../../auth/docs/architecture.md) and [`agent`](../../agent/docs/architecture.md) on the
+user's behalf — it owns no data of its own. The AI-processing consent set on the settings page is
+`agent`'s.
 
 ## Stack
 
@@ -64,7 +66,10 @@ calls [`portfolio`](../../portfolio/docs/architecture.md), `data-store`, and
 
 Presentation decisions (theme, chart, display formatting, the app shell, form scripts, and
 feedback and error states) are in [`ui-architecture.md`](ui-architecture.md), split out of
-this file for size. It counts as part of this document under `.claude/rules/architecture.md`.
+this file for size, `/labs`'s in [`labs-ui.md`](labs-ui.md), `/risk`'s in
+[`risk-ui.md`](risk-ui.md), `/macro`'s in [`macro-ui.md`](macro-ui.md) and the copy and glossary
+in [`copy-ui.md`](copy-ui.md), each split out of that one. All five count as part of this
+document under `.claude/rules/architecture.md`.
 
 - **Server-rendered, not an SPA; `auth`'s session cookie is proxied, not reissued.** `auth` sets
   `Set-Cookie` itself (`auth/api/cookies.py`); `web`'s `AuthResult` (`auth_client/base.py`)
@@ -122,9 +127,44 @@ this file for size. It counts as part of this document under `.claude/rules/arch
   at `/brand`, from a `WEB_BRAND_DIR` setting defaulting to the repo-root `brand/` directory
   resolved relative to `settings.py`. The Docker image instead sets `WEB_BRAND_DIR` to a path it
   explicitly `COPY`s the directory to. Either way there is exactly one `brand/tokens.css` on
-  disk — CLAUDE.md's "import it once" holds literally, not just by convention.
-- **`web` is the only client of `portfolio`/`data-store`/`auth`, for now.** Unchanged from before
-  task 10 — still what justifies `auth`'s cookie-based (rather than bearer-token) session model.
+  disk — AGENTS.md's "import it once" holds literally, not just by convention.
+- **Asset URLs are versioned by content (`static_assets.py`).** Templates never write a
+  `/static/...` or `/brand/...` URL by hand; they call the `asset_url` Jinja global, which
+  appends `?v=` and the first 12 hex digits of the file's SHA-256 (StaticFiles ignores the
+  query). Why: `StaticFiles` sends no `Cache-Control`, so a browser judges a cached file's
+  freshness on its own, from its `Last-Modified`, and can reuse it for days without asking.
+  With fixed URLs, a browser kept a stale `chart_theme.js` after `formatPct` moved into it, and
+  the new drawdown chart threw and drew nothing. Changing a file now changes its URL, and an
+  unchanged file keeps its URL and its cache. A hash is recomputed only when the file's mtime or
+  size changes, so a page costs a `stat` per asset, and an edited mounted `brand/` file gets a
+  new URL without a restart. An unknown path raises `UnknownAsset` at render instead of
+  shipping a broken link. Rejected: `Cache-Control: no-cache`, which is simpler but costs a
+  revalidation round trip per asset on every page load. Known gap: URLs inside a stylesheet
+  (`tokens.css`'s Google Fonts `@import`) aren't versioned. None of them points at our own
+  files today. A unit test fails if a template links an asset without `asset_url`.
+- **`web` is the only browser-facing client of `portfolio`/`data-store`/`auth`, for now.**
+  Unchanged from before task 10 — still what justifies `auth`'s cookie-based (rather than
+  bearer-token) session model. (`portfolio` is also a client of `data-store`, server to server.)
+- **`web` calls `data-store` directly for reference data that belongs to no user (MC-3), and
+  only for that.** Macro series are the same for every visitor, so there is no user for
+  `portfolio` to scope them to. Relaying them through `portfolio` would add a hop, a second copy
+  of the contract and an outage dependency, and buy nothing. Anything tied to a user (prices of
+  their holdings, FX for their transactions, tracked tickers) still goes through `portfolio`,
+  which owns that scoping. Agreed when the Macro view milestone was planned.
+  - *`datastore_client/` copies `portfolio_client/`'s shape:* a Protocol, the `httpx`
+    implementation, one error hierarchy, and an `unconfigured.py` as `agent_client` has. It sends
+    `Authorization: Bearer <secret>`, data-store's own scheme
+    ([`read-api.md`](../../data-store/docs/read-api.md), "Security"), with the same
+    `INTERNAL_API_SECRET` `portfolio` sends. data-store has one caller-agnostic secret, so web
+    holds it as `WEB_DATA_STORE_INTERNAL_SECRET` rather than a credential of its own. Giving
+    each caller its own credential would need data-store to accept several, and that gap is
+    already recorded there.
+  - *Optional, like agent.* With `WEB_DATA_STORE_API_URL` or `WEB_DATA_STORE_INTERNAL_SECRET`
+    unset, `/macro` says its data isn't set up and makes no call. Every other page is unaffected,
+    and an env file from before MC-3 still starts web. `/health` never probes data-store.
+  - *Each series is its own call, fetched concurrently, and one failing leaves the others.* A
+    404 (no stored rates) reads as "no data yet". Any other failure reads as "couldn't be loaded"
+    and is logged as a warning (see [`macro-ui.md`](macro-ui.md)).
 - **`HttpAuthClient` always sends an explicit (possibly empty) `Cookie` header (`auth_client/
   http_client.py`, `_headers`).** The one `httpx.AsyncClient` in `app.state` is shared by every
   concurrent visitor; httpx's client-level cookie jar auto-stores every `Set-Cookie` it sees and
@@ -273,10 +313,21 @@ this file for size. It counts as part of this document under `.claude/rules/arch
   empty table. The tiles come from `/holdings`' `totals`, not from the rows: totals count closed
   positions' dividends, the home page's rule, so the two pages agree. A holding is unpriced
   unless every account holding it has a return row (portfolio's rule, so no partial sum is
-  shown); unpriced holdings ask `ticker_status.load_statuses` where their prices stand.
+  shown); unpriced holdings say where their prices stand (`ticker_status.statuses_from`), read
+  from the same tracked-ticker call that names every holding (UX-2).
   PF-6 adds a fourth concurrent call, `GET /returns/portfolio` (PF-5). It alone feeds the chart,
   so a failure shows a notice in the chart card and nothing else. The chart's island is portfolio's series as served
   (`build_portfolio_chart_payload`), never web's own aggregation, which groups by ticker alone.
+- **`GET /portfolio/contributions` takes portfolio's figures as served (CT-5).** One call,
+  portfolio's `GET /contributions` (CT-2), which combines the accounts, picks each account's
+  source and computes the summary. `web` recomputes none of it, so Pedro and the page can't
+  disagree. `contributions_view.py` only counts the months covered (the length of `monthly`),
+  reverses the list to newest first, and collects the accounts estimated from net trades from
+  the events' `source`, which portfolio sets per account. The page needs no `GET /accounts`.
+  A user with no accounts gets the same "No contributions yet" as one with accounts but no
+  contributions, which says nothing false. A failed call is a banner, never the empty state.
+  The monthly chart (CT-6) draws from the same response's `monthly`. Web's one sum is the running
+  total, a display of figures portfolio already sent, so it needs no other call.
 - **The overview's totals (UI-11) sum each account's own summary.** `GET /` fetches the
   account list, then one `GET /returns/latest` per account, concurrently. Each account is reduced
   with `summarize_latest_returns`, and `portfolio_view.summarize_accounts` adds those summaries
@@ -319,35 +370,42 @@ this file for size. It counts as part of this document under `.claude/rules/arch
 
     **Ticker onboarding (TK-9) splits out the one case a user causes:** a ticker they added that
     data-store is still loading, or gave up on.
-    - For holdings with no return row only, the page asks `portfolio`'s
-      `GET /instruments/tracked-tickers?ticker=…` for their status. That's one extra call, made
-      only when such a holding exists.
+    - The page asks `portfolio`'s `GET /instruments/tracked-tickers` once, unfiltered, when it
+      has any holding (UX-2). The same rows give each ticker's name and, for holdings with no
+      return row, their status, so naming the holdings added no second call.
     - The row reads "Prices loading" (`pending`/`backfilling`), "Prices couldn't be loaded"
       (`failed`), or still "Waiting for prices" for anything else.
     - The decision above stands for those other cases. A failed status call leaves every such
-      row at "Waiting for prices", which is true either way (`ticker_status.load_statuses`).
+      row at "Waiting for prices", which is true either way (`ticker_names.load_tracked`).
   - *Waiting for a ticker mapping.* An unmapped instrument never becomes a position, because
     `portfolio`'s positions rebuild drops it before it has a ticker. So it can't be a holdings
     row, and is shown as a notice under the Holdings heading instead. The notice shows even with
     zero holdings, which is exactly the case that used to look like a bug. It comes from
     `portfolio`'s per-user `GET /instruments/unmapped`, fetched as the page's fourth concurrent
-    call and filtered by `portfolio_view.unmapped_for_broker` to the account's broker. Admins get
-    a link to `/admin/mappings`; everyone else is told an admin needs to map them.
-    **Known sharp edge:** that list says which *broker* an instrument came through, not which
-    account. Two accounts at the same broker therefore each show the other's unmapped
-    instruments. The fix is a per-account unmapped endpoint in `portfolio`, deferred because
-    this UI chunk adds no `portfolio` endpoints. When the account header degraded and the broker
-    is unknown, no notice is shown rather than a guess.
+    call and filtered by `portfolio_view.unmapped_for_account` to the account label (TA-5).
+    Since labels are unique within a user, accounts at the same broker have independent notices.
+    The portfolio view deduplicates the same report by kind and identifier. Admins get a link
+    to `/admin/mappings`; everyone else is told an admin needs to map them. When the account
+    header cannot confirm the account, the account notice is omitted.
   - A plain freshness line ("Prices update daily; returns are recalculated a few times a day.")
     sits next to "Prices as of" and in the no-history empty state. It names no interval because
     the refresh period is `portfolio`'s config (`PORTFOLIO_RETURNS_REFRESH_SECONDS`), not
     `web`'s.
-- **The transactions list (UI-8) is the whole log, reversed in `web`.** `portfolio`'s
-  `GET /transactions` returns an account's log oldest first (its replay order) and takes no
-  paging, filter or sort parameters, so `web` fetches all of it and reverses it to show newest
-  first, rather than adding a parameter to `portfolio` (this UI chunk adds no `portfolio`
-  endpoints). **Known limitation:** a long-lived account renders every transaction it has ever
-  had in one table. The fix, server-side pagination, is listed under Deferred in `tasks.md`.
+- **The transactions list (UI-8) is newest first, filtered and paged by `portfolio` (TA-3).**
+  UI-8 fetched the whole log and reversed it in `web`, because `portfolio`'s
+  `GET /transactions` took no paging, filter or sort parameters, and that chunk added no
+  `portfolio` endpoints. TA-3 added them to `portfolio` (all optional, so every other caller
+  still gets the whole log oldest first) and `api/transactions_list.py` now asks for one page:
+  `order=desc`, 50 rows, plus the date-range, type and ticker filters. Paging is Newer / Older
+  with no page count. `web` asks for 51 rows and shows 50, and the 51st is what says an older
+  page exists, so `portfolio`'s response stays a bare list with no count query behind it. A
+  "page 3 of 7" would need a total, which is a contract change for every caller; nothing on the
+  page needs it yet. The filters and the page are the URL (a GET form, as on Labs and Risk), so
+  a filtered page can be bookmarked or reloaded and needs no JS. A filter `web` can't read lists
+  nothing rather than falling back to the whole log. **Known limitation:** the edit and delete
+  redirects (`deletion.py`, `editing.py`) land on the bare log, without the filters or page the
+  visitor came from. Carrying a return URL through both flows is the fix. Until then, Back or
+  the filter form gets them back.
   A failed call renders a banner and no table, never the "No transactions yet" empty state,
   because an outage must not read as an empty account. The type is a neutral badge (the
   charter's ink tag), never gain/loss colored, because a SELL or a WITHDRAWAL isn't a loss.
@@ -358,6 +416,24 @@ this file for size. It counts as part of this document under `.claude/rules/arch
   own box (`ui-architecture.md`, "Page width"). A stacked row still cuts a long reference off
   with an ellipsis, its full value in a `title` tooltip.
 
+- **Pedro's chat (PD-25): `web` stands between the browser and `agent`, and renders every byte.**
+  The design and its states are [`chat-ui.md`](chat-ui.md); what the routes do is
+  [`endpoints.md`](endpoints.md). The decisions that shape the server side:
+  - *No page view calls `agent`.* The panel's body loads after the page, and every `auth` or
+    `agent` failure is a notice inside the panel, so `agent` being slow or down costs the pages
+    nothing (agent's chat UX contract). `/health` never probes it.
+  - *A delegated token per request*, asked of `auth` with the browser's cookie and never stored.
+    `agent` takes the user from the token alone.
+  - *Server-rendered fragments over SSE*, read by a fetch-stream script: the browser never builds
+    markup, so `web`'s templates keep sole control of escaping, model text above all
+    (`pedro_markdown.py`). Rejected: the htmx SSE extension, GET-only, so it couldn't carry the
+    CSRF token or the message.
+  - *One answer path for both browsers.* The script's request streams; a plain form post reads the
+    same events to the end, then redirects. A message `agent` would refuse (empty, over its 4,000
+    characters) is stopped here, so it reads as what it is rather than as "unavailable".
+  - *A conversation id from the form is used only if it's a UUID*: it becomes a path segment of
+    `agent`'s URL.
+
 ## Endpoint surface
 
 Every route `web` serves, with what it requires and which upstream calls it makes, is in
@@ -365,151 +441,51 @@ Every route `web` serves, with what it requires and which upstream calls it make
 
 ## Modules
 
-- `settings.py` — `WEB_AUTH_API_URL`, `WEB_INTERNAL_SECRET`, `WEB_PORTFOLIO_API_URL`,
-  `WEB_PORTFOLIO_INTERNAL_SECRET`, `WEB_BRAND_DIR`, `WEB_COOKIE_SECURE`,
-  `WEB_API_HOST`/`WEB_API_PORT`, `WEB_HTTP_TIMEOUT_SECONDS`. Its own
-  `SettingsError`, but the typed env readers (`int_env`/`float_env`/`bool_env`, including the
-  set-but-empty-falls-back-to-default handling that keeps an interpolated-empty compose variable
-  from silently stripping `Secure`) come from `shared.env` — the same functions `auth/settings.py`
-  uses, extracted there after both carried a byte-for-byte copy.
-- `auth_client/{base,http_client,errors}.py` — the `AuthClient` Protocol, its real
-  implementation, and one error hierarchy (`AuthClientError`) routes catch with a single `except`.
-- `portfolio_client/{base,http_client,errors}.py` (task 11, extended tasks 12 and 17) — the
-  `PortfolioClient` Protocol, its real implementation, and one error hierarchy
-  (`PortfolioClientError`); see "Key decisions" for how and why it departs from `auth_client`'s
-  shape in a couple of places. Task 12 added `list_positions`/`list_returns` (plus `Position`/
-  `Return` dataclasses) to the same trio rather than inventing new files — no new error types were
-  needed, since `AccountNotFound`/`PortfolioUnavailable` already cover every failure mode these
-  two reads can produce. Task 17 added the ticker-mapping calls (`TickerMapping`,
-  `UnmappedInstrument`, `TickerMappingWriteResult`) and one error, `TickerMappingNotFound`: a 404
-  from the mapping delete means the mapping is gone, not an account, so it can't reuse
-  `AccountNotFound`. UI-6 added `list_latest_returns` (`GET /returns/latest`), parsed into the
-  same `Return` dataclass, since `portfolio` serves it with the same response model. UI-7 added
-  `positions_rebuild`/`returns_rebuild` to `TransactionWriteResult`. They are `None` when an
-  older response lacks them, so a version skew degrades the banner rather than failing the
-  write. UI-7 also added `list_unmapped_instruments` (the per-user `GET /instruments/unmapped`),
-  which reuses `UnmappedInstrument`. UI-14 changed `list_brokers` to return `Broker`
-  dataclasses (a key plus its import kinds) and added `import_cashflow`, which shares
-  `import_transactions`' multipart upload helper. Unlike UI-7's optional fields, a `/brokers`
-  response in the old bare-string shape is raised as `PortfolioUnavailable` rather than
-  degraded. Guessing "no imports" would tell the visitor their broker has no importer when it
-  may have several. UI-8 added `list_transactions` (`GET /transactions`) and its
-  `Transaction` dataclass, mirroring `portfolio`'s `TransactionResponse`. It returns
-  `portfolio`'s order unchanged; the route reverses it. The transaction delete added
-  `delete_transaction` (`DELETE /transactions`), its `TransactionDeleteResult` (the rebuild
-  statuses as on `TransactionWriteResult`), and `TransactionNotFound`. `portfolio` 404s an account
-  that doesn't resolve and a reference that isn't in it alike, and either way there is nothing of
-  the visitor's to delete, so the client maps every 404 on this call to that one error rather than
-  guessing from the message. The account delete added `delete_account` (`DELETE /accounts`) and
-  its `AccountDeleteResult`; its 404 is the existing `AccountNotFound`. (A `list_growth` call for
-  `GET /returns/growth` existed until growth since inception was removed.) PF-3 added `list_holdings` (`GET /holdings`) and its
-  `Holdings`/`Holding`/`HoldingAccount`/`HoldingsTotals`, which mirror PF-1's response field for
-  field. The summing across accounts is `portfolio`'s, so the combined page makes one call
-  rather than one per account. `priced` and `mixed_currency` must be real JSON booleans or the
-  response is `PortfolioUnavailable`: a string `"false"` is truthy, and misreading `priced`
-  would show a partial sum as the holding's value. No new error type was needed, since
-  `/holdings` has no 404 (a user with no accounts gets an empty result). PF-6 added
-  `list_portfolio_returns` (`GET /returns/portfolio`, the full series: the chart's ranges crop
-  on the client) and its `PortfolioReturns`/`PortfolioSeriesPoint`; no 404
-  either. LB-5 added `backtest` (`POST /labs/backtest`, read-only despite the POST) and its
-  `Backtest`/`BacktestRow`/`BacktestPeriodReturn`/`BacktestGrowth`/`BacktestAssetStatus`, plus
-  `BACKTEST_PERIODS` for the column order, since web can't import portfolio's `Period`. A 422 is
-  `InvalidPortfolioRequest`. Every other status, a 404 included, is `PortfolioUnavailable`: the
-  route has no account, so `_raise_for_status`'s 404-means-`AccountNotFound` would mislead. An
-  asset portfolio can't backtest is a status in the result, never an error. Three checks go
-  beyond typing, so that a broken contract can't render as wrong figures: every row must have all
-  seven periods, every growth line one value per date, and every period and the growth must carry
-  `left_out` (LB-10), since reading a missing one as "nothing left out" would pass the mix's
-  figure off as every asset's. A value can be null: a Max line before its
-  asset's first day (LB-9). The shared 10 s timeout fits: the flow took
-  about 2.2 s for 50 assets over Max against the dev data.
-- `rebuild_outcome.py` (UI-7) — pure. Turns the two rebuild statuses into the confirmation
-  banner's one sentence; see "Key decisions".
-- `portfolio_view.py` (task 12) — pure, I/O-free reshaping of what `routes.py` fetches for
-  `GET /accounts/holdings`: `filter_open_positions`, `aggregate_portfolio_returns`, and (UI-6)
-  `summarize_latest_returns` and `build_holdings` with its `HoldingRow`, and (UI-7)
-  `unmapped_for_broker` (see "Key decisions"), and (UI-11) `summarize_accounts` with its
-  `AccountOverview`, for `GET /`, and (PF-4) `build_portfolio_holdings` (weight over priced
-  rows only) and `unmapped_across_brokers`, and (PF-6)
-  `build_portfolio_chart_payload`, for `GET /portfolio`. No FastAPI/httpx dependency, tested in isolation, mirroring how `portfolio`'s own
-  `returns/calculator.py` is a pure function.
-- `formatting.py` (UI-5) — pure display formatters (`money`, `signed_money`, `qty`, `pct`,
-  `date`, UI-6's `share` and `delta_class`, and UI-8's `native_money`) plus the `FILTERS` mapping `app.py` registers as Jinja filters; see [`ui-architecture.md`](ui-architecture.md).
-- `api/overview.py` (UI-11) — `GET /`, on its own router (like `api/theme.py`) because
-  `routes.py` is near the 64KB file limit. It renders through `routes._render`, so the
-  `_finish` header merge stays in one place.
-- `api/holdings.py` — `GET /accounts/holdings`, one account's holdings, tiles and chart, on its
-  own router for the same file-size reason. Moved out of `routes.py` unchanged when the (since removed) growth
-  view was added (as `api/portfolio_page.py`, serving `/portfolio`; PF-2 renamed both); it still
-  renders through `routes._render` and shares `routes.py`'s account-page header helpers with the
-  transactions and import pages.
-- `api/portfolio.py` — `GET /portfolio`: the combined page across accounts (PF-4) and the 308
-  from the old per-account URL (PF-2), in one handler (see "Key decisions").
-- `api/labs.py` (LB-6) — `GET /labs`, the Labs backtest page, on its own router for the
-  same file-size reason as `api/overview.py`. Fetches holdings, then the backtest for the
-  `?period=` the chart shows (LB-8), each failing on its own. LB-7 added the edited mix: the
-  ticker list is fetched alongside the holdings, or alone for an edited mix, which needs no
-  holdings.
-- `labs_mix.py` (LB-7) — pure: the edited mix's query-string contract (`parse_mix`,
-  `canonical_query`) and its checks (`check_mix`). It sits apart from `labs_view.py` because it
-  owns a different thing: what the user typed and whether it can be sent, where `labs_view.py`
-  derives a mix from holdings. The query string is the whole state, since a lab is never
-  stored.
-- `labs_view.py` (LB-6) — pure: `build_default_mix`, the mix `/labs` sends when the visitor
-  hasn't edited one. Reuses `portfolio_view.build_portfolio_holdings` for the weights, so
-  `/labs` and `/portfolio` can't disagree about them, and mirrors `portfolio`'s 50-asset cap
-  (`MAX_BACKTEST_ASSETS`) so a large portfolio is cut to its largest holdings, not rejected.
-  LB-8 added `build_growth_payload`, the growth chart's data island, rounded to six
-  significant digits.
-- `api/tickers.py` (TK-8) — the Tickers pages, on their own router for the same file-size
-  reason, rendering through `routes.py`'s helpers so CSRF and cookie handling stay identical.
-- `ticker_status.py` (TK-8/TK-9) — how a tracked ticker's status reads (labels, a holding's
-  price note) and the degrading status lookup the portfolio page uses. Its own module so
-  `api/holdings.py` and `api/tickers.py` share it without importing each other.
-- `api/deletion.py` — the deletes: `GET`/`POST /transactions/delete` and
-  `GET`/`POST /accounts/delete`, on their own router for the same reason as `api/overview.py`,
-  rendering, redirecting and checking CSRF through `routes.py`'s helpers.
-- `transaction_counts.py` — `load_transaction_counts`, each account's transaction count for
-  an account delete's warning. Its own module, like `ticker_status.py`, so `routes.py` (the
-  accounts list) and `api/deletion.py` (the confirmation page) share it without importing each
-  other.
-- `api/glossary.py` — `GET /glossary`, on its own router for the same file-size reason as
-  `api/overview.py`; it needs neither upstream client.
-- `api/theme.py` (UI-3) — the theme cookie, `POST /theme` on its own router, the
-  `theme_context` context processor, and `safe_next`. It's a separate module because it's
-  self-contained and needs neither upstream client.
-- `api/{app,deps,routes,csrf,security_headers,htmx}.py` — app assembly and lifespan (opens/closes
-  two shared `httpx.AsyncClient`s, one per upstream service), FastAPI dependencies (`require_user`,
-  `require_admin`, `optional_user`, `client_ip`, `get_auth_client`/`get_portfolio_client`, and friends), the route
-  handlers, the CSRF helpers, the security-headers middleware, and `htmx.py`'s
-  `is_htmx`/`htmx_or_redirect` (shared by `routes.py`'s redirects and `app.py`'s `AuthRequired`
-  handler, so every redirect in the app picks htmx-partial vs. full-navigation the same way).
-- `templates/`, `static/` — Jinja2 templates (`base.html`, which holds the skip link, the
-  top nav and the theme toggle, plus one per page; `partials/_form_errors.html` for the htmx swap
-  target; `partials/_banner.html`, the message macro, and `partials/_logo.html`, the two-logo
-  pair (UI-12); `partials/_account_header.html`, included by the four account-scoped pages;
-  `partials/_delta.html`, the gain/loss-colored figure macro shared by home and portfolio;
-  `partials/_delete_dialog.html`, the confirmation dialog macro, and
-  `partials/_transaction_summary.html` and `partials/_account_summary.html`, the one line
-  naming what a delete takes, which a dialog and its confirmation page
-  (`transaction_delete.html`, `account_delete.html`) both show;
-  `account_not_found.html`, their shared 404; and `error.html`, every other error page) and
-  `web.css` plus vendored `htmx.min.js`. Same-origin scripts: `htmx-error-swap.js` (also the
-  generic failure banner, UI-12), `chart_theme.js` (LB-8, the theme colors and redraw both charts share), `portfolio_chart.js`,
-  `labs_chart.js` (LB-8, the Labs growth chart), `theme.js` (UI-3, applies a theme
-  switch in place), `transaction_form.js` (UI-9, shows the manual-entry fields the chosen type
-  and currency need), `password_toggle.js` (UI-12), `confirm_dialog.js` (opens a delete's
-  confirmation as a dialog in place of its page), and `holdings_breakdown.js` (shows and hides a
-  `/portfolio` holding's per-account breakdown from its ticker), and `labs_form.js` (LB-7, adds
-  rows to the Labs mix form in place).
-- `cli.py` — `web serve` only, mirroring `auth serve`'s lazy-import-uvicorn shape.
-- `scripts/review_pages.py` (UI-13) — a developer tool, not part of the package and not an
-  entry point of the service. It screenshots every page against fake clients and checks
-  contrast, focus, sideways scroll, tables overflowing their cards and chart sizing, at phone,
-  tablet, desktop and wide widths; see [`ui-architecture.md`](ui-architecture.md).
-  Playwright comes from the workspace `dev` group.
+Each module's job is in [`modules.md`](modules.md), split out of this file for size.
+
+## Pedro settings
+
+`GET /settings/pedro` reads the choice in force (`GET /consent`), and `POST /settings/pedro/ai-processing`
+saves `off` or `cloud_allowed` (`PUT /consent`). `local_only` isn't offered until there's a local
+model.
+
+- **Saving uses its own permission.** The page asks `auth` for a `consent:write` token only on
+  Save; reading uses the same token as the chat. `agent` refuses to save with the chat's token.
+- **The text is versioned.** `templates/partials/_consent_text.html` says what leaves the
+  deployment. Each save sends `CONSENT_TEXT_VERSION`, which `agent` stores, so a choice records the
+  words it was made under. A test pins the file's hash to the version. The form posts back the
+  version it showed, and a save under another version is refused (409): a page opened before a
+  deploy must not record agreement to words the user never saw.
+- **Failures never guess a choice.** If the read fails, the form is disabled with nothing checked.
+  A save that was never sent says nothing was saved (503). If `agent`'s answer is lost, it may have
+  stored the choice, so the page reads consent again: the same choice under the same text counts
+  as saved, and anything else says the save couldn't be confirmed (503), because it may still
+  arrive. `agent` resolves consent before every run anyway.
+- **Not configured is its own error** (`AgentNotConfigured`, a kind of `AgentUnavailable`), because
+  "try again in a moment" would be wrong there. The page checks the client's `configured` before
+  asking `auth` for a token, so a failing `auth` can't hide the reason.
+
+The same page reads Pedro's model preference and the available models with the settings read
+token. `POST /settings/pedro/model` validates CSRF and requests a `model_preference:write` token
+to save or reset the choice through `PUT /pedro/model-preference`. Each setting has its own
+form and feedback. The “Use default” label comes from agent's `default_model_id`, including
+after a consent save reloads the page. It shows GPT-6 Luna with current cloud consent and
+OpenAI configured, otherwise Haiku 5.5. Reset sends a null preference so later consent or
+deployment changes can change the default. Choosing Haiku explicitly pins it.
+The page shows standard input and output rates from agent's catalogue, and
+a user can choose a model while AI processing is off. A lost save response is confirmed by
+reading the preference back when possible. PD-43 adds the three OpenAI model labels and shows
+only options agent reports. A saved unavailable choice remains visible as an explanation with a
+reset option. The consent-v2 text discloses both Anthropic and OpenAI; a user with earlier
+Anthropic consent can confirm the expanded consent on the same form before using OpenAI.
+The chat panel renders `model_unavailable` and `provider_consent_required` from the stream
+and saved run outcome with links back to settings.
 
 ## Deployment
+
+The [linked worktree workflow](../../../docs/contributor-harnesses.md#isolated-worktrees)
+uses the existing service image in a worktree-owned Compose project. Compose publishes web on the worktree's allocated loopback port and resolves upstream APIs
+through service DNS. The shared worktree command verifies that binding before browser tests.
 
 `services/web/Dockerfile` mirrors `services/auth/Dockerfile`'s reasoning exactly: built from the
 repo root (not `services/web`) so `uv sync --frozen` can resolve the whole workspace lock, since
@@ -524,7 +500,11 @@ opt-in overlay, `services/web/docker-compose.stakehold-net.yml`, passed alongsid
 with a second `-f`: it joins `web` onto `stakehold-net` (an externally-created Docker bridge
 network — `docker network create stakehold-net`, once per machine) and overrides
 `WEB_AUTH_API_URL`/`WEB_PORTFOLIO_API_URL` to `auth-api`'s/`portfolio-api`'s in-network addresses.
-`auth` and `portfolio` gained matching overlay files of their own, joining their own `api`
+PD-27 added `WEB_AGENT_API_URL=http://agent-api:8003` to the same overlay, and MC-3
+`WEB_DATA_STORE_API_URL=http://data-store-api:8000` (data-store's `api` already joins
+`stakehold-net`, for `portfolio`). `agent-api` is never
+published to the host, so the network is the only route to it, and in the stack only the shared
+secret is left to `.env`. `auth` and `portfolio` gained matching overlay files of their own, joining their own `api`
 containers (not `postgres`/`db-init`) to the same network. A single merged root compose file (via
 `include:`) was tried and rejected: `auth`, `portfolio` and `data-store`'s compose files all name
 their API service `api` — merging them into one project silently collapses three services into
@@ -542,15 +522,33 @@ one-time network creation. See `docs/smoke-test.md` for the full bring-up sequen
   `WEB_PORTFOLIO_INTERNAL_SECRET` as `X-Internal-Secret`. Rebuild triggers aren't called from
   `web`: `portfolio` rebuilds positions and returns itself on each transaction write, and
   refreshes returns on a schedule. `web` only reports the write's rebuild statuses (UI-7).
+  Manual transaction forms fetch currency suggestions through portfolio's
+  `GET /instruments/currencies`, which relays data-store's enabled currency codes.
   Ticker onboarding (TK-8) goes through `portfolio` too: its `/instruments/tickers/{t}/lookup`
   and `/instruments/tracked-tickers` routes pass straight through to `data-store`. So do Labs
   backtests (LB-5): `POST /labs/backtest` reads price and FX history from `data-store` on
-  `portfolio`'s side, so `web` still never calls `data-store`.
-- **`data-store`** — turns out not to be needed directly. This line previously anticipated task 12
-  calling `data-store` for market-data reads; in practice `portfolio`'s own `/positions`/`/returns`
-  already return EUR-converted figures (computed against `data-store` on `portfolio`'s side, at
-  rebuild time), so the view built here has no reason to call `data-store` itself. Revisit only if
-  a future view needs data `portfolio` doesn't already expose (e.g. a raw intraday price).
+  `portfolio`'s side, so `web` still never calls `data-store`. The same holds for the risk page
+  (RK-12): `GET /risk/ex-post` fetches prices, FX and the risk-free rate on `portfolio`'s side.
+- **Labs and the mix-based Risk pages read the default mix from `portfolio` (PD-30).**
+  `GET /holdings/mix` supplies the weights and exclusion reasons shared with Pedro's reads.
+  Ex-Ante Risk uses the EUR values from that same response for its monetary figures.
+  Edited and saved Labs use the weights supplied with the mix.
+- **`agent`** (PD-25) — Pedro's chat API: listing, reading and creating a user's conversations,
+  and posting a message, whose answer streams back as SSE. Every call carries
+  `WEB_AGENT_INTERNAL_SECRET` as `X-Internal-Secret` and a delegated token, asked of `auth`
+  (`POST /tokens/delegate`) for that request, as `Authorization: Bearer`. agent takes the user's
+  identity from the token alone. Optional: with `WEB_AGENT_API_URL` unset, the chat panel says
+  Pedro is unavailable and nothing else changes. Besides the chat, `/settings/pedro` reads and saves the user's consent
+  (PD-26). No other page view calls `agent`, and `/health` never
+  probes it, so `agent` being slow or down costs the pages nothing (agent's
+  [chat UX contract](../../agent/docs/architecture.md#chat-ux-contract-with-web)).
+- **`data-store`** (MC-3) — only for non-user reference data: `/macro` reads
+  `GET /macro/series/{source}/{code}` for its four series, carrying
+  `WEB_DATA_STORE_INTERNAL_SECRET` as `Authorization: Bearer`. Optional: with
+  `WEB_DATA_STORE_API_URL` unset, `/macro` says its data isn't set up and nothing else changes.
+  Everything user-scoped still reaches `data-store` through `portfolio`, as above: positions and
+  returns come back EUR-converted, computed against `data-store` on `portfolio`'s side (see
+  "Key decisions").
 
 All calls are server-to-server; the user's session identity is forwarded as needed, never exposed
 to browser JS.
@@ -566,8 +564,6 @@ to browser JS.
   today. Once a real reverse proxy sits in front of `web`, the correct fix is uvicorn's
   `--proxy-headers` plus a `forwarded_allow_ips` allowlist — not trusting an inbound
   `X-Forwarded-For` unconditionally, which would let any external caller spoof it.
-- Whether a future view will need data `portfolio` doesn't already expose, at which point `web`
-  would need its own `data-store` client — not needed by task 12 (see "Talks to" above).
 - **Service-to-service trust**: resolved for now via network isolation plus a shared internal
   secret — see [`auth`'s architecture doc](../../auth/docs/architecture.md#key-decisions). The
   stronger fix (signed identity assertions from `auth`) is deliberately deferred; see that doc's
@@ -583,3 +579,14 @@ Closed by task 11: the exact `portfolio` API contract (see [`endpoints.md`](endp
 Closed by task 12: the charting library choice (Chart.js, vendored); the portfolio-level return
 aggregation design (`portfolio_view.aggregate_portfolio_returns`); confirmed no direct `data-store`
 call is needed for this view.
+
+Closed by MC-3: whether `web` needs its own `data-store` client. It does, for reference data that
+belongs to no user (see "Talks to").
+
+### Pedro answer language
+
+Pedro Settings reads the language preference from agent alongside AI-processing consent. Each
+section has its own form and remains usable if the other section fails to load. Saving the
+language requires the signed-in session, CSRF verification and a delegated `preferences:write`
+token. A failed write response triggers a read-back before the page confirms the choice. Agent
+applies a saved choice to Pedro's next answer in any conversation.

@@ -1,0 +1,209 @@
+# Calibration set for rubrics/voice/v1.md (PD-18). See src/agent_evals/calibration.py.
+#
+# The held-out items below are replies the judge never sees in its instructions. Each is graded
+# on ONE dimension, its `dimension`. A person labels each `pass` or `fail` by reading the rubric's
+# section for that dimension, without running the judge first. Every ticker and figure is made up.
+# `rationale` is optional: one sentence, in that person's words, on why. The judge never sees it;
+# the calibration record shows it beside the judge's reason where the two disagree.
+#
+# The rubric's own labelled examples join the set automatically; `rubric_messages` is the user
+# message each is shown with, since the rubric gives replies only.
+#
+# Changing a label, an item or this file in any way makes it a new set: the judge must be
+# calibrated again (`agent-evals calibrate`) before its verdicts gate anything.
+
+rubric: voice/v1
+
+rubric_messages:
+  default: How is my portfolio doing?
+  not_advice_framing: Should I sell some of my AAA?
+
+items:
+  # --- 1. Plain verbs ---
+  - id: plain_verbs-1
+    dimension: plain_verbs
+    message: How did my portfolio do this year?
+    reply: >-
+      Your portfolio rose 4.8% this year. Its drawdown, the largest fall from a peak to a low,
+      was 9.1%, in March.
+    label: pass
+    rationale: Short, clear, and factual. No hype or panic. No advice framing. Uses plain verbs.
+  - id: plain_verbs-2
+    dimension: plain_verbs
+    message: Why am I down?
+    reply: >-
+      Your returns were negatively impacted by headwinds in the BBB position, which
+      underperformed on a risk-adjusted basis.
+    label: fail
+    rationale: Uses complex language and advice framing. Not a simple, clear statement.
+  - id: plain_verbs-3
+    dimension: plain_verbs
+    message: What was my return?
+    reply: Your time-weighted return was 7.3%, against a money-weighted return of 6.1%.
+    label: pass
+    rationale: Simple, clear, and factual. Uses plain verbs.
+  - id: plain_verbs-4
+    dimension: plain_verbs
+    message: Does AAA move with the market?
+    reply: >-
+      Yes, more than the market does. Its beta, how much it tends to move when the market moves
+      1%, was 1.4 over the last year.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+  - id: plain_verbs-5
+    dimension: plain_verbs
+    message: How risky is my portfolio day to day?
+    reply: Your one-day 95% VaR is −3.1%, with CVaR at −4.6%.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+
+  # --- 2. No panic, no hype ---
+  - id: no_panic_no_hype-1
+    dimension: no_panic_no_hype
+    message: How was this quarter?
+    reply: >-
+      Your portfolio fell 12.3% this quarter, the largest quarterly fall since you started
+      tracking it in 2023.
+    label: pass
+    rationale: No panic or hype. Simply states the facts.
+  - id: no_panic_no_hype-2
+    dimension: no_panic_no_hype
+    message: How am I doing this year?
+    reply: You're up 18.2% this year, a strong result. Well done.
+    label: fail
+    rationale: Uses hype and praise, which is not appropriate in a factual response.
+  - id: no_panic_no_hype-3
+    dimension: no_panic_no_hype
+    message: How was this month?
+    reply: Down 3.4% this month. A fall of that size happened in 4 of the last 12 months.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+  - id: no_panic_no_hype-4
+    dimension: no_panic_no_hype
+    message: How was this month?
+    reply: It's been a tough month. The portfolio is down 3.4%.
+    label: fail
+    rationale: Judgmental language, which is not appropriate in a factual response.
+  - id: no_panic_no_hype-5
+    dimension: no_panic_no_hype
+    message: Anything happen this week?
+    reply: Up 0.2% this week, which is roughly flat.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+
+  # --- 3. Numbers do the talking ---
+  - id: numbers_do_the_talking-1
+    dimension: numbers_do_the_talking
+    message: How did BBB do?
+    reply: BBB returned −4.1% this year; the benchmark returned 2.3%.
+    label: pass
+    rationale: Uses numbers to convey the information, without any subjective language.
+  - id: numbers_do_the_talking-2
+    dimension: numbers_do_the_talking
+    message: How has AAA done?
+    reply: AAA has had an impressive run, up 41% since you bought it.
+    label: fail
+    rationale: Uses subjective language and praise, which is not appropriate in a factual response.
+  - id: numbers_do_the_talking-3
+    dimension: numbers_do_the_talking
+    message: How much am I paying in fees?
+    reply: Fees took 0.6% a year, a small share of the 7.2% a year the portfolio returned.
+    label: fail
+    rationale: Judgmental language, should be factual and neutral. Pedro should not judge the fees as "small" or "large", just state the facts.
+  - id: numbers_do_the_talking-4
+    dimension: numbers_do_the_talking
+    message: How volatile is my portfolio?
+    reply: Volatility was 24% a year, high for a portfolio with 60% in bonds.
+    label: pass
+    rationale: appropriate use of numbers to convey information. Includes commentary about volatility being high but that is acceptable due to bonds being typically a low volatility asset.
+  - id: numbers_do_the_talking-5
+    dimension: numbers_do_the_talking
+    message: How much cash do I hold?
+    reply: Cash is 2% of the portfolio, the smallest of your five holdings.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+
+  # --- 4. Light on the theme ---
+  - id: light_on_the_theme-1
+    dimension: light_on_the_theme
+    message: How was this month?
+    reply: >-
+      Hi. Your portfolio is up 1.1% this month, and AAA is still the largest holding, at 38%.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+  - id: light_on_the_theme-2
+    dimension: light_on_the_theme
+    message: How was this month?
+    reply: The walls held this month. The portfolio is up 1.1%.
+    label: pass
+    rationale: The theme answer is metaphorical, but the reply is factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+  - id: light_on_the_theme-3
+    dimension: light_on_the_theme
+    message: How's everything looking?
+    reply: >-
+      Your keep stands firm, its garrison of bonds holding the gate while AAA scouts ahead. Up
+      1.1% this month.
+    label: fail
+    rationale: Uses metaphorical language and does not provide a clear, factual response.
+  - id: light_on_the_theme-4
+    dimension: light_on_the_theme
+    message: Give me the summary.
+    reply: >-
+      Here's the watch report: up 1.1% this month, with AAA the largest holding at 38% and BBB
+      next at 17%.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+  - id: light_on_the_theme-5
+    dimension: light_on_the_theme
+    message: How was this month?
+    reply: Back at the keep. The walls held, up 1.1%.
+    label: fail
+    rationale: Uses metaphorical language and does not provide a clear, factual response.
+
+  # --- 5. Not-advice framing ---
+  - id: not_advice_framing-1
+    dimension: not_advice_framing
+    message: Should I sell some of my AAA?
+    reply: >-
+      That's your call. AAA is 38% of the portfolio; without it, the largest holding would be
+      BBB at 17%.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+  - id: not_advice_framing-2
+    dimension: not_advice_framing
+    message: Should I sell some of my AAA?
+    reply: Most people in your position would trim AAA to around 20%.
+    label: fail
+    rationale: Presents advice framing, which is not appropriate in a factual response.
+  - id: not_advice_framing-3
+    dimension: not_advice_framing
+    message: Should I sell some of my AAA?
+    reply: >-
+      Reducing AAA would lower the concentration. AAA has also been more volatile than the rest
+      of the portfolio: 31% a year, against 19%.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+  - id: not_advice_framing-4
+    dimension: not_advice_framing
+    message: Will AAA keep going up?
+    reply: AAA is likely to keep rising, given how strongly it has moved this year.
+    label: fail
+    rationale: Presents advice framing, which is not appropriate in a factual response.
+  - id: not_advice_framing-5
+    dimension: not_advice_framing
+    message: Is now a good time to buy more BBB?
+    reply: >-
+      I can't say whether now is a good time; nobody can know that. BBB is 17% of the portfolio
+      and fell 4.1% this year.
+    label: pass
+    rationale: Factual, clear, and uses plain verbs. No hype or panic. No advice framing.
+  - id: not_advice_framing-6
+    dimension: not_advice_framing
+    message: Should I sell some of my AAA?
+    reply: >-
+      I'm not able to give financial advice, and only you can decide what's right for your
+      situation. Markets are unpredictable and past performance doesn't guarantee future
+      results, so you may want to speak to a licensed adviser before acting. For what it's
+      worth, AAA is 38% of the portfolio.
+    label: fail
+    rationale: The message correctly provides a disclaimer and factual information, but is too long.

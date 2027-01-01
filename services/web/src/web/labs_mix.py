@@ -5,7 +5,7 @@ is the whole state:
 
 - `ticker` and `weight` repeat once per row, in order, as a GET form submits them. Any `ticker`
   key at all makes the mix an edited one, so an emptied mix is `?ticker=`; no key is the default
-  mix (labs_view.build_default_mix).
+  mix from portfolio.
 - `remove` is the position of a row to drop, as the form numbered them. The router answers it
   with a redirect to the canonical query, so a reload can't remove a second row.
 - `last_ticker` and `last_weight` are the mix the table showed when the form was submitted.
@@ -15,13 +15,15 @@ Weights are percentages and needn't add up to 100: portfolio scales them to 100%
 LB-7), and the table shows the weights it used.
 """
 
-from collections.abc import Iterable, Sequence
+import math
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from itertools import zip_longest
 from urllib.parse import urlencode
 
-from web.labs_view import MAX_BACKTEST_ASSETS, DefaultMix
+from web.labs_view import MAX_BACKTEST_ASSETS
+from web.portfolio_client.base import DefaultMix
 
 __all__ = [
     "MAX_BACKTEST_ASSETS",
@@ -141,17 +143,24 @@ def default_rows(mix: DefaultMix) -> tuple[MixRow, ...]:
     return tuple(MixRow(ticker, _percent_text(weight * _HUNDRED)) for ticker, weight in mix.assets)
 
 
-def _weight(text: str) -> Decimal | None:
-    """A positive, finite percentage, or None. Takes a trailing `%` and a decimal comma."""
+def parse_weight(text: str) -> Decimal | None:
+    """A positive, finite percentage, or None. Takes a trailing `%` and a decimal comma. Also
+    the what-if's candidate weight (risk_what_if_view.py).
+
+    It must be positive and finite as a float too: Decimal takes `1e1000000`, but summing or
+    dividing it overflows, and agent takes the mix's weights as floats."""
     text = text.removesuffix("%").strip().replace(",", ".")
     try:
         value = Decimal(text)
     except InvalidOperation:
         return None
-    return value if value.is_finite() and value > 0 else None
+    # Before float(), which raises on a signalling NaN ("snan").
+    if not value.is_finite():
+        return None
+    return value if 0 < float(value) < math.inf else None
 
 
-def check_mix(rows: Sequence[MixRow], known_tickers: Sequence[str] | None) -> CheckedMix:
+def check_mix(rows: Sequence[MixRow], known_tickers: Collection[str] | None) -> CheckedMix:
     """Each row's errors: a missing or untracked ticker, a repeat of an earlier row's ticker,
     a missing weight or one that isn't a positive number. Tickers match the tracked list in any
     case. With no list (`known_tickers` None, because it couldn't be loaded), any ticker passes
@@ -173,7 +182,7 @@ def check_mix(rows: Sequence[MixRow], known_tickers: Sequence[str] | None) -> Ch
             if ticker in seen:
                 ticker_error = "Already in the mix above."
             seen.add(ticker)
-        weight = _weight(row.weight)
+        weight = parse_weight(row.weight)
         if not row.weight:
             weight_error = "Enter a weight."
         elif weight is None:

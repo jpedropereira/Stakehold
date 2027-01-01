@@ -15,9 +15,12 @@ from portfolio.risk.risk_free import RatePoint
 from portfolio.risk.single_series import (
     calmar_figure,
     drawdown_figures,
+    regime_figures,
     return_figures,
     tail_figures,
+    weekly_excess,
     weekly_figures,
+    weekly_figures_without_rf,
 )
 from portfolio.risk.types import Flag, Frequency, ReturnSeries, RiskFigure, Window
 from portfolio.risk.weekly import to_weekly
@@ -230,16 +233,18 @@ def test_sharpe_carries_its_standard_error():
     assert sharpe.standard_error > 0
 
 
-def test_the_weekly_window_snaps_to_whole_weeks_and_rf_spans_each_week():
+def test_the_weekly_window_takes_the_weeks_ending_inside_it_and_rf_spans_each_week():
     # Each week returns exactly its risk-free return plus +-1%, so the mean excess return is 0
     # and so is the Sharpe -- unless rf were taken over a different span than the week's.
     daily_base = FRIDAY
-    # 61 weeks; the first is outside the snapped window, leaving 30 of each sign.
+    # 61 weeks; the first ends on Friday 01-10, inside the window, so it counts; the last ends
+    # after the window does, leaving 30 of each sign.
     weekly_values = [RF_WEEK + e for e in _alternating(61)]
     weekly = _weekly(weekly_values, base=daily_base)
-    window = Window("t", date(2020, 1, 7), weekly.last_date + timedelta(days=5))
-    # Tuesday 01-07 snaps forward to Friday 01-10; the end snaps back to the last Friday.
-    expected_start, expected_end = date(2020, 1, 10), weekly.last_date
+    window = Window("t", date(2020, 1, 7), weekly.last_date - timedelta(days=2))
+    # Tuesday 01-07 snaps back to Friday 01-03, where the week ending 01-10 starts; the end
+    # snaps back to the Friday before the last.
+    expected_start, expected_end = date(2020, 1, 3), weekly.last_date - timedelta(weeks=1)
 
     figures = weekly_figures(weekly, window, RATES, FIRST_PUBLISHED)
 
@@ -249,6 +254,19 @@ def test_the_weekly_window_snaps_to_whole_weeks_and_rf_spans_each_week():
     )
     assert figures.sharpe.n_obs == 60
     assert figures.sharpe.value == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_one_year_window_ending_midweek_has_its_52_weeks():
+    """A 1Y window ending on a Wednesday used to keep 51 whole weeks, under the 52-week
+    minimum, so every 1Y weekly figure was greyed."""
+    weekly = _weekly(_alternating(200))
+    end = weekly.last_date - timedelta(days=2)  # a Wednesday
+    window = Window("1Y", years_before(end, 1), end)
+
+    figures = weekly_figures(weekly, window, RATES, FIRST_PUBLISHED)
+
+    assert figures.volatility.n_obs == 52
+    assert figures.volatility.value is not None
 
 
 def test_a_window_inside_one_week_has_no_weekly_figures():
@@ -281,6 +299,42 @@ def test_flat_excess_returns_grey_the_ratios_with_a_reason():
     assert figures.sharpe.reason == "no variation in excess returns"
     assert figures.sortino.value is None
     assert figures.sortino.reason == "no returns below the risk-free rate"
+
+
+# --- no risk-free data (RK-4: greyed, never rf = 0) ---
+
+
+def test_without_rf_volatility_stands_and_the_excess_measures_are_greyed():
+    weekly = _weekly(_alternating(60))
+    with_rf = weekly_figures(weekly, _whole(weekly), RATES, FIRST_PUBLISHED)
+
+    figures = weekly_figures_without_rf(weekly, _whole(weekly), "no risk-free rate data")
+
+    assert figures.volatility == with_rf.volatility
+    for figure in (figures.downside_deviation, figures.sharpe, figures.sortino):
+        assert figure.value is None
+        assert figure.reason == "no risk-free rate data"
+        assert figure.standard_error is None
+        assert figure.frequency is Frequency.WEEKLY
+        assert figure.n_obs == 60
+        assert Flag.RF_PARTIAL not in figure.flags
+
+
+def test_without_rf_insufficient_history_is_the_reason_given():
+    weekly = _weekly(_alternating(51))
+
+    figures = weekly_figures_without_rf(weekly, _whole(weekly), "no risk-free rate data")
+
+    for figure in (figures.volatility, figures.downside_deviation, figures.sharpe, figures.sortino):
+        assert figure.value is None
+        assert figure.reason == "insufficient history (have 51, need 52)"
+
+
+def test_without_rf_refuses_a_daily_series():
+    daily = _daily(_alternating(300))
+
+    with pytest.raises(ValueError, match="weekly"):
+        weekly_figures_without_rf(daily, _whole(daily), "no risk-free rate data")
 
 
 def test_weekly_figures_from_to_weekly_line_up_with_its_fridays():
@@ -384,3 +438,110 @@ def test_var_keeps_only_days_every_asset_traded_and_counts_nulls_on_them():
 
     # 10 days the other exchange was closed are dropped; the NULL day is shared, so a gap.
     assert (figures.var_95.n_obs, figures.var_95.n_gaps) == (290, 1)
+
+
+# --- weekly_excess (RK-19) -----------------------------------------------------------------------
+
+
+def test_weekly_excess_is_what_the_sharpe_measures():
+    values = list(np.random.default_rng(4).normal(0.002, 0.02, 60))
+    values[7] = None
+    weekly = _weekly(values)
+    window = _whole(weekly)
+
+    x = weekly_excess(weekly, window, RATES, FIRST_PUBLISHED)
+
+    assert len(x) == 60
+    assert np.isnan(x[7])
+    assert x[0] == pytest.approx(values[0] - RF_WEEK)
+    observed = x[~np.isnan(x)]
+    sharpe = weekly_figures(weekly, window, RATES, FIRST_PUBLISHED).sharpe
+    assert sharpe.value == pytest.approx(observed.mean() / observed.std(ddof=1) * np.sqrt(52))
+
+
+def test_weekly_excess_refuses_a_daily_series():
+    with pytest.raises(ValueError, match="weekly"):
+        weekly_excess(_daily([0.01, 0.02]), Window("Max", FRIDAY, FRIDAY), RATES, FIRST_PUBLISHED)
+
+
+# --- regime_figures (RK-28): no §4.5 minimum beyond one return, `short_regime` under 200 ---
+
+
+def test_regime_figures_give_the_cumulative_return_and_max_drawdown_inside_the_window():
+    daily = _daily([0.10, -0.20, 0.05])
+
+    figures = regime_figures(daily, _whole(daily))
+
+    # 1.10 × 0.80 × 1.05 − 1, and the fall from the 1.10 peak to 0.88.
+    assert figures.cumulative_return.value == pytest.approx(-0.076)
+    assert figures.max_drawdown.value == pytest.approx(-0.20)
+    assert figures.cumulative_return.frequency is Frequency.DAILY
+    assert figures.max_drawdown.n_obs == 3
+
+
+def test_regime_figures_measure_from_the_level_on_the_window_start():
+    # A drawdown regime starts on its peak close: the return dated that day is outside it.
+    daily = _daily([0.10, -0.20, 0.05])
+    window = Window("spx_bear", daily.dates[0], daily.dates[1])
+
+    figures = regime_figures(daily, window)
+
+    assert figures.cumulative_return.value == pytest.approx(-0.20)
+    assert figures.max_drawdown.value == pytest.approx(-0.20)
+    assert figures.max_drawdown.n_obs == 1
+
+
+def test_a_regime_max_drawdown_under_200_obs_is_shown_and_flagged_short_regime():
+    daily = _daily(_alternating(199))
+
+    figures = regime_figures(daily, _whole(daily))
+
+    assert figures.max_drawdown.value < 0
+    assert figures.max_drawdown.flags == frozenset({Flag.SHORT_REGIME})
+    # Cumulative return has no minimum anywhere, so it isn't flagged.
+    assert Flag.SHORT_REGIME not in figures.cumulative_return.flags
+
+
+def test_a_regime_max_drawdown_at_200_obs_is_not_flagged():
+    daily = _daily(_alternating(200))
+
+    assert regime_figures(daily, _whole(daily)).max_drawdown.flags == frozenset()
+
+
+def test_a_regime_without_a_fall_has_a_max_drawdown_of_zero_not_a_greyed_one():
+    daily = _daily([0.01, 0.02])
+
+    figures = regime_figures(daily, _whole(daily))
+
+    assert figures.max_drawdown.value == 0.0
+    assert figures.max_drawdown.reason is None
+
+
+def test_a_null_return_inside_a_regime_is_excluded_not_read_as_zero():
+    daily = _daily([0.10, None, -0.20])
+
+    figures = regime_figures(daily, _whole(daily))
+
+    assert figures.cumulative_return.value == pytest.approx(1.10 * 0.80 - 1)
+    assert figures.cumulative_return.n_obs == 2
+    assert figures.cumulative_return.n_gaps == 1
+    assert Flag.DATA_GAPS in figures.max_drawdown.flags
+
+
+def test_a_regime_with_no_returns_inside_is_greyed():
+    daily = _daily([0.10, None, -0.20])
+    window = Window("one_gap", daily.dates[0], daily.dates[1])
+
+    figures = regime_figures(daily, window)
+
+    for figure in (figures.cumulative_return, figures.max_drawdown):
+        assert figure.value is None
+        assert figure.reason == "insufficient history (have 0, need 1)"
+        assert Flag.INSUFFICIENT_HISTORY in figure.flags
+
+
+def test_regime_figures_take_a_daily_series():
+    weekly = _weekly([0.01, 0.02])
+
+    with pytest.raises(ValueError, match="daily"):
+        regime_figures(weekly, _whole(weekly))

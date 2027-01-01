@@ -1,0 +1,204 @@
+@prefix kg:   <https://github.com/jpedropereira/Stakehold/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<https://github.com/jpedropereira/Stakehold/ontology/identity>
+    a owl:Ontology ;
+    rdfs:label "Identity and evidence"@en ;
+    owl:versionIRI <https://github.com/jpedropereira/Stakehold/ontology/0.1.0/identity> ;
+    owl:versionInfo "0.1.0" .
+
+# Classes
+
+kg:Identifier
+    a owl:Class ;
+    rdfs:label "Identifier"@en ;
+    rdfs:comment "A code in an explicit scheme and scope; assignment to a graph entity requires evidence."@en .
+
+kg:IdentifierScheme
+    a owl:Class ;
+    rdfs:label "Identifier scheme"@en .
+
+kg:NameAlias
+    a owl:Class ;
+    rdfs:label "Name alias"@en ;
+    rdfs:comment "A name as used in a stated context, which may refer to several different entities."@en ;
+    owl:disjointWith kg:Identifier .
+
+kg:Evidence
+    a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "Evidence"@en ;
+    rdfs:comment "A source document, response, or explicitly synthetic observation used to support a claim."@en .
+
+kg:RelationshipAssertion
+    a owl:Class ;
+    rdfs:subClassOf rdf:Statement, prov:Entity ;
+    rdfs:label "Relationship assertion"@en ;
+    rdfs:comment "A claim with subject, predicate, object, source and status. Only accepted claims support a direct factual edge."@en .
+
+kg:AssertionStatus
+    a owl:Class ;
+    rdfs:label "Assertion status"@en .
+
+# Assertion statuses
+
+kg:Accepted
+    a kg:AssertionStatus ;
+    rdfs:label "Accepted"@en .
+
+kg:Candidate
+    a kg:AssertionStatus ;
+    rdfs:label "Candidate"@en .
+
+kg:Disputed
+    a kg:AssertionStatus ;
+    rdfs:label "Disputed"@en .
+
+kg:Rejected
+    a kg:AssertionStatus ;
+    rdfs:label "Rejected"@en .
+
+# Properties
+
+kg:scheme
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Identifier ;
+    rdfs:range kg:IdentifierScheme ;
+    rdfs:label "identifier scheme"@en .
+
+kg:identifierValue
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:Identifier ;
+    rdfs:range xsd:string ;
+    rdfs:label "identifier value"@en .
+
+kg:identifierScope
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:Identifier ;
+    rdfs:range xsd:string ;
+    rdfs:label "identifier scope"@en ;
+    rdfs:comment "Namespace qualifier, such as a price provider or venue, including trading currency when needed."@en .
+
+kg:identifies
+    a owl:ObjectProperty ;
+    rdfs:domain kg:Identifier ;
+    rdfs:label "identifies"@en ;
+    kg:requiresAssertion true .
+
+kg:aliasText
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:NameAlias ;
+    rdfs:range xsd:string ;
+    rdfs:label "alias text"@en .
+
+kg:aliasScope
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:NameAlias ;
+    rdfs:range xsd:string ;
+    rdfs:label "alias context or naming source"@en .
+
+kg:aliasOf
+    a owl:ObjectProperty ;
+    rdfs:domain kg:NameAlias ;
+    rdfs:label "name alias of"@en ;
+    kg:requiresAssertion true .
+
+kg:assertionStatus
+    a owl:ObjectProperty ;
+    rdfs:domain kg:RelationshipAssertion ;
+    rdfs:range kg:AssertionStatus ;
+    rdfs:label "assertion status"@en .
+
+kg:sourceURL
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:Evidence ;
+    rdfs:range xsd:anyURI ;
+    rdfs:label "source URL"@en .
+
+kg:sourceLocator
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:Evidence ;
+    rdfs:range xsd:string ;
+    rdfs:label "source locator"@en ;
+    rdfs:comment "Document section, request identifiers, row reference or fixture location."@en .
+
+kg:retrievedOn
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:Evidence ;
+    rdfs:range xsd:date ;
+    rdfs:label "retrieved on"@en .
+
+kg:synthetic
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:Evidence ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "synthetic evidence"@en .
+
+kg:effectiveFrom
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:RelationshipAssertion ;
+    rdfs:range xsd:date ;
+    rdfs:label "effective from"@en .
+
+kg:effectiveUntil
+    a owl:DatatypeProperty ;
+    rdfs:domain kg:RelationshipAssertion ;
+    rdfs:range xsd:date ;
+    rdfs:label "effective until (exclusive)"@en .
+
+kg:observationDate
+    a owl:DatatypeProperty ;
+    rdfs:range xsd:date ;
+    rdfs:label "observation date"@en ;
+    rdfs:comment "Date or period start the underlying source describes, when known."@en .
+
+kg:requiresAssertion
+    a owl:AnnotationProperty ;
+    rdfs:label "requires qualified assertion"@en .
+
+kg:alignedWith
+    a owl:AnnotationProperty ;
+    rdfs:label "aligned with external concept"@en ;
+    rdfs:comment "Reviewed conceptual alignment; does not entail class equivalence or import external axioms."@en .
+
+# Identifier schemes
+
+kg:ISIN
+    a kg:IdentifierScheme ;
+    rdfs:label "ISIN (ISO 6166)"@en .
+
+kg:LEI
+    a kg:IdentifierScheme ;
+    rdfs:label "LEI (ISO 17442)"@en .
+
+kg:FIGI
+    a kg:IdentifierScheme ;
+    rdfs:label "Venue-level FIGI"@en .
+
+kg:CompositeFIGI
+    a kg:IdentifierScheme ;
+    rdfs:label "Composite FIGI"@en .
+
+kg:ShareClassFIGI
+    a kg:IdentifierScheme ;
+    rdfs:label "Share-class FIGI"@en .
+
+kg:ProviderTicker
+    a kg:IdentifierScheme ;
+    rdfs:label "Provider-scoped ticker"@en .
+
+kg:MIC
+    a kg:IdentifierScheme ;
+    rdfs:label "Market identifier code (ISO 10383)"@en .
+
+kg:CIK
+    a kg:IdentifierScheme ;
+    rdfs:label "SEC central index key"@en .
+
+kg:ISO3166Alpha2
+    a kg:IdentifierScheme ;
+    rdfs:label "ISO 3166-1 alpha-2"@en .

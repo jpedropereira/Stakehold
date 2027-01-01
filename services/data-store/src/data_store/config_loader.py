@@ -3,13 +3,45 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from data_store.macro.series import (
+    YOY_PCT_CHANGE,
+    MacroSeriesConfig,
+    build_series_treatments,
+)
 
 _REQUIRED_FIELDS = ("key", "display_name", "provider", "url", "price_source", "enabled")
 _TICKER_REQUIRED_FIELDS = ("ticker", "display_name", "asset_type", "price_source", "enabled")
 _EXCHANGE_SUFFIX_REQUIRED_FIELDS = ("exchange", "suffix")
 _TICKER_OVERRIDE_REQUIRED_FIELDS = ("raw_ticker", "ticker")
 _CURRENCY_REQUIRED_FIELDS = ("code", "enabled")
-_MACRO_REGION_REQUIRED_FIELDS = ("code", "enabled")
+_MACRO_SERIES_FIELDS = {
+    "source": 20,
+    "source_code": None,
+    "indicator_code": 50,
+    "region": 10,
+    "indicator_type": 20,
+    "frequency": 10,
+    "measure": 20,
+    "calculation_method": 30,
+    "unit": 100,
+}
+_MACRO_SOURCES = {"fred", "eurostat", "ecb"}
+_MACRO_CATEGORIES = {
+    "inflation",
+    "growth",
+    "labour",
+    "sentiment",
+    "expectations",
+    "policy_rate",
+    "yield",
+}
+_MACRO_FREQUENCIES = {"daily", "monthly", "quarterly"}
+# EA is our stable region code for Eurostat's fixed-composition euro-area aggregate. Since Bulgaria
+# joined on 1 January 2026 that is EA21: une_rt_m publishes nothing else, and ei_bssi_m_r2 froze
+# EA20 at December 2025. A disabled entry may keep EA20, the slice its stored history came from
+# (prc_hicp_manr has no EA21); it is never fetched, so it can't go stale. See docs/schema.md.
+_EURO_AREA_GEO = "EA21"
+_EURO_AREA_DISABLED_GEOS = ("EA20", "EA21")
 # `fund` is a mutual fund: priced like an ETF, but yfinance reports it as its own type.
 VALID_ASSET_TYPES = {"equity", "etf", "commodity", "crypto", "etc", "fund"}
 _CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$")
@@ -28,6 +60,9 @@ class FundConfig:
     isin: str | None
     price_source: str
     enabled: bool
+    # The fund's own tradeable ticker (e.g. IWDA.AS), which links a portfolio holding to this
+    # fund's holdings snapshots. Optional: a fund nobody holds needs no link.
+    ticker: str | None = None
 
 
 @dataclass(frozen=True)
@@ -65,12 +100,6 @@ class CurrenciesConfig:
     currencies: list[CurrencyConfig]
 
 
-@dataclass(frozen=True)
-class MacroRegionConfig:
-    code: str
-    enabled: bool
-
-
 def load_funds(path: Path) -> list[FundConfig]:
     if not path.is_file():
         raise ConfigError(f"Config file not found: {path}")
@@ -84,6 +113,7 @@ def load_funds(path: Path) -> list[FundConfig]:
 
     funds = []
     seen_keys = set()
+    seen_tickers = set()
     for entry in entries:
         missing = [field for field in _REQUIRED_FIELDS if field not in entry]
         if missing:
@@ -94,6 +124,12 @@ def load_funds(path: Path) -> list[FundConfig]:
             raise ConfigError(f"Duplicate fund key: {key}")
         seen_keys.add(key)
 
+        ticker = entry.get("ticker")
+        if ticker is not None:
+            if ticker in seen_tickers:
+                raise ConfigError(f"Duplicate fund ticker: {ticker}")
+            seen_tickers.add(ticker)
+
         funds.append(
             FundConfig(
                 key=key,
@@ -103,6 +139,7 @@ def load_funds(path: Path) -> list[FundConfig]:
                 isin=entry.get("isin"),
                 price_source=entry["price_source"],
                 enabled=entry["enabled"],
+                ticker=ticker,
             )
         )
 
@@ -203,37 +240,79 @@ def load_currencies(path: Path) -> CurrenciesConfig:
     return CurrenciesConfig(base_currency=base_currency, currencies=currencies)
 
 
-def load_macro_regions(path: Path) -> list[MacroRegionConfig]:
-    """EU regions (the euro-area aggregate and/or individual countries) to pull Eurostat macro
-    indicators for, or [] when none are configured.
+def load_macro_series(path: Path) -> list[MacroSeriesConfig]:
+    """The catalogue is required by both macro jobs. Validate it before any fetch or write."""
+    try:
+        data = _read_yaml_mapping(path)
+    except (yaml.YAMLError, OSError) as exc:
+        raise ConfigError(f"Invalid macro series config {path}: {exc}") from exc
 
-    Optional, like load_tracked_tickers -- a setup that only wants FRED's US data never needs
-    this file, so "not created yet" and "created but empty" both mean no EU regions are tracked,
-    not a config error. FRED (US) data is unaffected either way.
-    """
-    if not path.is_file():
-        return []
+    entries = data.get("series") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise ConfigError(f"Config file must define a non-empty series list: {path}")
 
-    with path.open() as f:
-        data = yaml.safe_load(f) or {}
+    catalogue = []
+    seen = set()
+    for index, entry in enumerate(entries, start=1):
+        context = f"Macro series entry {index}"
+        if not isinstance(entry, dict):
+            raise ConfigError(f"{context}: expected a mapping")
+        unknown = set(entry) - set(_MACRO_SERIES_FIELDS) - {"filters", "enabled"}
+        if unknown:
+            raise ConfigError(f"{context}: unknown fields {', '.join(map(str, unknown))}")
+        for name, limit in _MACRO_SERIES_FIELDS.items():
+            value = entry.get(name)
+            if not isinstance(value, str) or not value.strip() or value != value.strip():
+                raise ConfigError(f"{context}: {name} must be a non-empty string")
+            if limit is not None and len(value) > limit:
+                raise ConfigError(f"{context}: {name} exceeds {limit} characters")
 
-    entries = data.get("regions") or []
+        for name, valid in (
+            ("source", _MACRO_SOURCES),
+            ("indicator_type", _MACRO_CATEGORIES),
+            ("frequency", _MACRO_FREQUENCIES),
+        ):
+            if entry[name] not in valid:
+                raise ConfigError(f"{context}: invalid {name} {entry[name]!r}")
 
-    regions = []
-    seen_codes = set()
-    for entry in entries:
-        missing = [field for field in _MACRO_REGION_REQUIRED_FIELDS if field not in entry]
-        if missing:
-            raise ConfigError(f"Macro region entry missing required field(s): {', '.join(missing)}")
+        if not isinstance(entry.get("enabled", True), bool):
+            raise ConfigError(f"{context}: enabled must be a boolean")
 
-        code = entry["code"]
-        if code in seen_codes:
-            raise ConfigError(f"Duplicate macro region code: {code}")
-        seen_codes.add(code)
+        filters = entry.get("filters", {})
+        if not isinstance(filters, dict) or any(
+            not isinstance(key, str)
+            or not key.strip()
+            or not isinstance(values, list)
+            or len(values) != 1
+            or not isinstance(values[0], str)
+            or not values[0].strip()
+            for key, values in filters.items()
+        ):
+            raise ConfigError(f"{context}: filters must map dimensions to single-item string lists")
+        if entry["frequency"] == "daily" and entry["calculation_method"] == YOY_PCT_CHANGE:
+            raise ConfigError(f"{context}: daily frequency does not support yoy_pct_change")
+        if entry["source"] == "ecb":
+            if filters:
+                raise ConfigError(f"{context}: ECB series do not support filters")
+            if not re.fullmatch(r"[A-Z0-9_]+(?:\.[A-Z0-9_]+)+", entry["source_code"]):
+                raise ConfigError(f"{context}: expected a dotted ECB source_code")
+        if entry["source"] == "fred" and filters:
+            raise ConfigError(f"{context}: FRED series do not support filters")
+        if entry["source"] == "eurostat":
+            _check_eurostat_geo(context, entry["region"], filters, entry.get("enabled", True))
 
-        regions.append(MacroRegionConfig(code=code, enabled=entry["enabled"]))
+        config = MacroSeriesConfig(**entry)
+        identity = (config.source, config.indicator_code, config.region)
+        if identity in seen:
+            raise ConfigError(f"{context}: duplicate macro series {identity}")
+        seen.add(identity)
+        catalogue.append(config)
 
-    return regions
+    try:
+        build_series_treatments(catalogue)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    return catalogue
 
 
 def load_ticker_resolution(path: Path) -> TickerResolution:
@@ -248,6 +327,23 @@ def load_ticker_resolution(path: Path) -> TickerResolution:
         exchange_suffixes=_parse_exchange_suffixes(data, path),
         ticker_overrides=_parse_ticker_overrides(data),
     )
+
+
+def _check_eurostat_geo(context: str, region: str, filters: dict, enabled: bool) -> None:
+    """A Eurostat series' geo filter must be its region's code: EA21 for EA, or EA20 too when
+    the entry is disabled."""
+    if region != "EA":
+        allowed = (region,)
+    elif enabled:
+        allowed = (_EURO_AREA_GEO,)
+    else:
+        allowed = _EURO_AREA_DISABLED_GEOS
+    if filters.get("geo") not in [[geo] for geo in allowed]:
+        expected = " or ".join(f"[{geo}]" for geo in allowed)
+        qualifier = " (a disabled entry)" if region == "EA" and not enabled else ""
+        raise ConfigError(
+            f"{context}: filters.geo must be {expected} for region {region}{qualifier}"
+        )
 
 
 def _read_yaml_mapping(path: Path) -> dict:

@@ -2,6 +2,7 @@
 {% from "partials/_banner.html" import banner %}
 {% from "partials/_delta.html" import delta %}
 {% from "partials/_term.html" import term %}
+{% from "partials/_ticker.html" import ticker %}
 {% from "partials/_returns_chart.html" import returns_chart %}
 {% block title %}Portfolio — Stakehold{% endblock %}
 {% set freshness = "Prices update daily; returns are recalculated a few times a day." %}
@@ -21,11 +22,12 @@
 {% if first_run %}
 <section class="card card-narrow">
   <h1>Welcome, {{ user.display_name }}.</h1>
-  <p class="entry-subtitle">No accounts yet. Create one for each broker account you hold, then
-    add or import its transactions. Your holdings across every account appear here.</p>
+  <p class="entry-subtitle">No accounts yet: create one for each broker account you hold and
+    add or import its transactions, and your holdings across every account appear here.</p>
   <a href="/accounts" class="btn btn-primary">Create an account</a>
 </section>
 {% else %}
+{% include "partials/_portfolio_subnav.html" %}
 {# From portfolio's totals, not the rows: they also count closed positions' dividends, the
    home page's rule, so the two pages agree. #}
 {% if totals %}
@@ -87,7 +89,7 @@
       {% for row in rows %}
       {% set holding = row.holding %}
       <tr role="row" class="holding-row">
-        <td role="cell"><button type="button" class="ticker-toggle mono" aria-controls="breakdown-{{ loop.index }}" aria-expanded="true" disabled>{{ holding.canonical_ticker }}</button></td>
+        <td role="cell"><button type="button" class="ticker-toggle mono" aria-controls="breakdown-{{ loop.index }}" aria-expanded="true" disabled>{{ ticker(holding.canonical_ticker, ticker_names, focusable=false) }}</button></td>
         <td class="num" role="cell" data-label="Units"><span class="mono">{{ holding.quantity | qty }}</span></td>
         <td class="num" role="cell" data-label="Avg cost"><span class="mono">{{ holding.average_cost_eur | money }}</span>{{ native_line(holding, holding.average_cost_native) }}</td>
         {% if not holding.priced %}
@@ -133,7 +135,7 @@
     </tbody>
   </table>
   </div>
-  <script src="/static/holdings_breakdown.js" defer></script>
+  <script src="{{ asset_url('/static/holdings_breakdown.js') }}" defer></script>
   {% else %}
   <p class="entry-empty">No holdings yet — they appear here as soon as one of your accounts records a buy.</p>
   {% endif %}
@@ -148,7 +150,8 @@
      across every account. #}
   {{ returns_chart(chart_payload) }}
   {% else %}
-  <p class="entry-empty">No return history yet — returns appear once Stakehold has prices for your holdings' dates. {{ freshness }}</p>
+  {# The as-of line says how fresh prices are; say it here only without one (UX-9). #}
+  <p class="entry-empty">No return history yet — returns appear once Stakehold has prices for your holdings' dates.{% if not totals %} {{ freshness }}{% endif %}</p>
   {% endif %}
 </section>
 </div>

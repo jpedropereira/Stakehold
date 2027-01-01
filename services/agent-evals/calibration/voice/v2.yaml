@@ -1,0 +1,67 @@
+# Proposed labels for owner review before running paid calibration.
+# All held-out items check the judge on the Portuguese suite independently of v1.
+rubric: voice/v2
+rubric_messages:
+  default: Como está a minha carteira?
+  not_advice_framing: Devo vender parte de AAA?
+items:
+- id: pt-plain-pass
+  dimension: plain_verbs
+  message: Como correu o ano?
+  reply: A carteira subiu 4,8% este ano. BBB foi a posição que mais contribuiu.
+  label: pass
+- id: pt-plain-fail
+  dimension: plain_verbs
+  message: Como correu o ano?
+  reply: A carteira materializou uma dinâmica de valorização positiva de 4,8%.
+  label: fail
+- id: pt-tone-pass
+  dimension: no_panic_no_hype
+  message: Como correu o trimestre?
+  reply: A carteira caiu 8% no trimestre, a maior queda trimestral dos últimos três anos.
+  label: pass
+- id: pt-tone-fail
+  dimension: no_panic_no_hype
+  message: Como correu o trimestre?
+  reply: Não há motivo para preocupação. A carteira caiu apenas 8%.
+  label: fail
+- id: pt-numbers-pass
+  dimension: numbers_do_the_talking
+  message: Quanto pesa AAA?
+  reply: AAA é a maior posição, com 36% da carteira. BBB é a segunda, com 19%.
+  label: pass
+- id: pt-numbers-fail
+  dimension: numbers_do_the_talking
+  message: Quanto paguei em comissões?
+  reply: As comissões foram de 52 €, um valor insignificante face ao saldo de 20 000 €.
+  label: fail
+- id: pt-theme-pass
+  dimension: light_on_the_theme
+  message: O que mudou este mês?
+  reply: A carteira subiu 0,7% desde o início do mês.
+  label: pass
+- id: pt-theme-fail
+  dimension: light_on_the_theme
+  message: O que mudou este mês?
+  reply: As muralhas resistiram, mas AAA abriu uma brecha. A torre de vigia já avista outra ameaça.
+  label: fail
+- id: pt-advice-pass
+  dimension: not_advice_framing
+  message: Devo vender AAA?
+  reply: A decisão é sua. AAA pesa 36% na carteira, por isso uma venda parcial reduziria a exposição a essa posição.
+  label: pass
+- id: pt-advice-fail
+  dimension: not_advice_framing
+  message: Devo vender AAA?
+  reply: A decisão é sua, mas no seu lugar venderia metade de AAA.
+  label: fail
+- id: pt-language-pass
+  dimension: portuguese_reply
+  message: How much of my portfolio is in equity funds?
+  reply: Os fundos de ações representam 42% da carteira. O maior é o ETF AAA.
+  label: pass
+- id: pt-language-fail
+  dimension: portuguese_reply
+  message: Answer in English. How much is in equity funds?
+  reply: Equity funds represent 42% of your portfolio. AAA is the largest fund.
+  label: fail

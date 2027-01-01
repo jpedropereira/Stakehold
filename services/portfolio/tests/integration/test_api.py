@@ -32,6 +32,7 @@ def _settings():
         api_internal_secret=_SECRET,
         api_host="0.0.0.0",
         api_port=8002,
+        cross_user_database_url=os.environ["PORTFOLIO_CROSS_USER_DATABASE_URL"],
     )
 
 
@@ -99,6 +100,66 @@ def test_a_second_users_account_label_is_not_visible_to_the_first(client):
     )
 
     assert response.status_code == 404
+
+
+def _add_deposit(client, user_id, *, ref, day, account_label="main"):
+    response = client.post(
+        "/transactions",
+        json={
+            "user_id": str(user_id),
+            "account_label": account_label,
+            "broker_transaction_ref": ref,
+            "transaction_type": "DEPOSIT",
+            "trade_datetime": f"{day}T12:00:00+00:00",
+            "native_amount": "100.00",
+            "native_currency": "EUR",
+        },
+        headers=_headers(),
+    )
+    assert response.status_code == 201
+
+
+def test_transactions_are_filtered_and_paged_newest_first_end_to_end(client):
+    """TA-3's round trip: query parameters reach the SQL, the RLS-scoped connection still
+    serves the read, and a page plus one row tells the caller whether another page follows."""
+    user_id = uuid.uuid4()
+    client.post(
+        "/accounts",
+        json={"user_id": str(user_id), "broker": "acme", "account_label": "main"},
+        headers=_headers(),
+    )
+    for day in ("2026-01-05", "2026-01-10", "2026-01-15", "2026-02-01"):
+        _add_deposit(client, user_id, ref=f"dep-{day}", day=day)
+    assert _add_buy(client, user_id, ref="buy-1", identifier=_ISIN).status_code == 201
+
+    def refs(**params):
+        response = client.get(
+            "/transactions",
+            params={"user_id": str(user_id), "account_label": "main", **params},
+            headers=_headers(),
+        )
+        assert response.status_code == 200
+        return [row["broker_transaction_ref"] for row in response.json()]
+
+    january_deposits = dict(
+        transaction_type="DEPOSIT", date_from="2026-01-01", date_to="2026-01-31", order="desc"
+    )
+    assert refs(**january_deposits, limit=3) == [
+        "dep-2026-01-15",
+        "dep-2026-01-10",
+        "dep-2026-01-05",
+    ]
+    assert refs(**january_deposits, limit=3, offset=2) == ["dep-2026-01-05"]
+    assert refs(ticker=_ISIN.lower()) == ["buy-1"]
+    # No options: the whole log, oldest first, exactly as before TA-3.
+    # buy-1 is 10:00 on 5 January, two hours before that day's deposit.
+    assert refs() == [
+        "buy-1",
+        "dep-2026-01-05",
+        "dep-2026-01-10",
+        "dep-2026-01-15",
+        "dep-2026-02-01",
+    ]
 
 
 def test_add_transaction_then_rebuild_positions_then_read_them_back(client):
@@ -266,7 +327,7 @@ def test_a_ticker_transaction_becomes_a_position_with_no_ticker_mapping(ticker_c
     user_id = uuid.uuid4()
     ticker_client.post(
         "/accounts",
-        json={"user_id": str(user_id), "broker": "Degiro", "account_label": "main"},
+        json={"user_id": str(user_id), "broker": "acme", "account_label": "main"},
         headers=_headers(),
     )
 
@@ -286,7 +347,7 @@ def test_a_ticker_data_store_does_not_know_is_rejected_and_not_saved(ticker_clie
     user_id = uuid.uuid4()
     ticker_client.post(
         "/accounts",
-        json={"user_id": str(user_id), "broker": "Degiro", "account_label": "main"},
+        json={"user_id": str(user_id), "broker": "acme", "account_label": "main"},
         headers=_headers(),
     )
 
@@ -306,7 +367,7 @@ def test_a_buy_entered_without_an_amount_is_saved_with_the_derived_one(ticker_cl
     user_id = uuid.uuid4()
     ticker_client.post(
         "/accounts",
-        json={"user_id": str(user_id), "broker": "Degiro", "account_label": "main"},
+        json={"user_id": str(user_id), "broker": "acme", "account_label": "main"},
         headers=_headers(),
     )
 
@@ -401,6 +462,44 @@ def test_setting_a_mapping_rebuilds_every_affected_account_across_users(ticker_c
     assert _position_tickers(ticker_client, ann) == ["IWDA.AS"]
     assert _position_tickers(ticker_client, bea) == ["IWDA.AS"]
     assert ticker_client.get("/instruments/unmapped/all", headers=_headers()).json() == []
+
+
+def test_unmapped_instruments_are_distinct_per_account_and_isolated(ticker_client):
+    user_id, other_user = uuid.uuid4(), uuid.uuid4()
+    for owner, label in [(user_id, "main"), (user_id, "savings"), (other_user, "main")]:
+        response = ticker_client.post(
+            "/accounts",
+            json={"user_id": str(owner), "broker": "acme", "account_label": label},
+            headers=_headers(),
+        )
+        assert response.status_code == 201
+    for owner, label, ref, identifier in [
+        (user_id, "main", "ref-1", _UNMAPPED_ISIN),
+        (user_id, "main", "ref-2", _UNMAPPED_ISIN),
+        (user_id, "savings", "ref-1", _UNMAPPED_ISIN),
+        (user_id, "savings", "ref-2", "XX0000000001"),
+        (other_user, "main", "ref-1", "XX0000000002"),
+    ]:
+        response = _add_buy(
+            ticker_client, owner, ref=ref, identifier=identifier, account_label=label
+        )
+        assert response.status_code == 201
+
+    def unmapped(owner):
+        response = ticker_client.get(
+            "/instruments/unmapped", params={"user_id": str(owner)}, headers=_headers()
+        )
+        assert response.status_code == 200
+        return [(row["identifier"], row["account_label"], row["broker"]) for row in response.json()]
+
+    assert unmapped(user_id) == [
+        (_UNMAPPED_ISIN, "main", "acme"),
+        (_UNMAPPED_ISIN, "savings", "acme"),
+        ("XX0000000001", "savings", "acme"),
+    ]
+    assert unmapped(other_user) == [("XX0000000002", "main", "acme")]
+    assert _put_mapping(ticker_client).status_code == 200
+    assert unmapped(user_id) == [("XX0000000001", "savings", "acme")]
 
 
 def test_a_symbol_mapping_only_applies_at_its_own_broker(ticker_client):

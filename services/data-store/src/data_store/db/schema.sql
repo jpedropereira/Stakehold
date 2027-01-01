@@ -14,8 +14,14 @@ CREATE TABLE IF NOT EXISTS etf_holdings (
     location        VARCHAR(100),
     exchange        VARCHAR(100),
     currency        VARCHAR(10),
-    ingested_at     TIMESTAMPTZ  NOT NULL DEFAULT now()
+    ingested_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    report_date     DATE
 );
+
+-- The provider's own as-of date for the snapshot, beside as_of_date (the scrape date). Added
+-- after the table, so databases created before it gain it here; NULL on their older rows, as
+-- on any row whose provider gave no date that parsed.
+ALTER TABLE etf_holdings ADD COLUMN IF NOT EXISTS report_date DATE;
 
 -- Widens weight_percent on databases created before this change. NUMERIC(6,4) capped at
 -- 99.9999, so a >=100% line (a fully concentrated position, or a leveraged/derivative leg)
@@ -43,13 +49,13 @@ CREATE TABLE IF NOT EXISTS raw_market_data (
     price_date   DATE          NOT NULL,
     source       VARCHAR(20)   NOT NULL,
     asset_type   VARCHAR(20)   NOT NULL,
-    open         NUMERIC(18,4),
-    high         NUMERIC(18,4),
-    low          NUMERIC(18,4),
-    close        NUMERIC(18,4),
-    adj_close    NUMERIC(18,4),
+    open         NUMERIC(20,6),
+    high         NUMERIC(20,6),
+    low          NUMERIC(20,6),
+    close        NUMERIC(20,6),
+    adj_close    NUMERIC(20,6),
     volume       BIGINT,
-    dividends    NUMERIC(18,4)  NOT NULL DEFAULT 0,
+    dividends    NUMERIC(20,6)  NOT NULL DEFAULT 0,
     stock_splits NUMERIC(18,6)  NOT NULL DEFAULT 0,
     ingested_at  TIMESTAMPTZ    NOT NULL DEFAULT now(),
     PRIMARY KEY (ticker, price_date, source)
@@ -61,7 +67,7 @@ CREATE TABLE IF NOT EXISTS market_returns (
     ticker                VARCHAR(20)    NOT NULL,
     price_date            DATE           NOT NULL,
     source                VARCHAR(20)    NOT NULL,
-    split_adjusted_close  NUMERIC(18,4)  NOT NULL,
+    split_adjusted_close  NUMERIC(20,6)  NOT NULL,
     future_split_factor   NUMERIC(30,15) NOT NULL,
     price_return          NUMERIC(18,8),
     dividend_return       NUMERIC(18,8),
@@ -93,6 +99,34 @@ END
 $$;
 
 CREATE INDEX IF NOT EXISTS idx_market_returns_ticker_date ON market_returns (ticker, price_date);
+
+-- Widens the price columns on databases created before IQ-1. Prices quoted in minor units (GBp,
+-- ZAc, ILA) are now divided by 100 on ingestion, and a 4-decimal pence price needs 6 decimals
+-- in pounds to stay exact: 2.3456p is 0.023456 GBP, which NUMERIC(18,4) would round to 0.0235.
+-- NUMERIC(20,6) keeps the same 14 integer digits, so every value that fit before still fits.
+-- Guarded per column on the current scale, so a rerun is a no-op. Each ALTER rewrites its
+-- table, so run `db init` with the ingest DAGs paused.
+DO $$
+DECLARE
+    col RECORD;
+BEGIN
+    FOR col IN
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND numeric_scale = 4
+          AND (table_name, column_name) IN (
+              ('raw_market_data', 'open'), ('raw_market_data', 'high'),
+              ('raw_market_data', 'low'), ('raw_market_data', 'close'),
+              ('raw_market_data', 'adj_close'), ('raw_market_data', 'dividends'),
+              ('market_returns', 'split_adjusted_close'))
+    LOOP
+        EXECUTE format(
+            'ALTER TABLE %I ALTER COLUMN %I TYPE NUMERIC(20,6)', col.table_name, col.column_name
+        );
+    END LOOP;
+END
+$$;
 
 CREATE TABLE IF NOT EXISTS fx_rates (
     base_currency  VARCHAR(3)    NOT NULL,
@@ -150,16 +184,40 @@ CREATE TABLE IF NOT EXISTS raw_macro_indicators (
 CREATE INDEX IF NOT EXISTS idx_raw_macro_indicators_region_type
     ON raw_macro_indicators (region, indicator_type);
 
+-- Rebuilds macro_indicator_rates on databases created before MC-1, whose key was
+-- (source, region, indicator_type, observation_date) and so held one series per type and region
+-- (headline and core CPI couldn't both be stored). The new key needs a NOT NULL indicator_code
+-- that old rows can't be given, so the table is dropped rather than altered. Nothing is lost:
+-- the table is a full rebuild of raw_macro_indicators. Rerun `data-store
+-- calculate-macro-indicator-rates` after `db init`. Guarded on the column, so a rerun is a no-op.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT FROM information_schema.tables
+        WHERE table_schema = current_schema() AND table_name = 'macro_indicator_rates'
+    ) AND NOT EXISTS (
+        SELECT FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'macro_indicator_rates'
+          AND column_name = 'indicator_code'
+    ) THEN
+        DROP TABLE macro_indicator_rates;
+    END IF;
+END
+$$;
+
 CREATE TABLE IF NOT EXISTS macro_indicator_rates (
     source              VARCHAR(20)    NOT NULL,
+    indicator_code      VARCHAR(50)    NOT NULL,
     region              VARCHAR(10)    NOT NULL,
     indicator_type      VARCHAR(20)    NOT NULL,
+    measure             VARCHAR(20)    NOT NULL,
     observation_date    DATE           NOT NULL,
     frequency           VARCHAR(10)    NOT NULL,
     rate_value          NUMERIC(18,8)  NOT NULL,
     calculation_method  VARCHAR(30)    NOT NULL,
     calculated_at       TIMESTAMPTZ    NOT NULL DEFAULT now(),
-    PRIMARY KEY (source, region, indicator_type, observation_date)
+    PRIMARY KEY (source, indicator_code, region, observation_date)
 );
 
 CREATE INDEX IF NOT EXISTS idx_macro_indicator_rates_region_type

@@ -42,10 +42,34 @@
       "Edit(**/.env.ci)",
       "Edit(**/.env.dev)",
       "Edit(**/.env.prod)",
-      "Edit(**/.secrets.baseline)"
+      "Edit(**/.secrets.baseline)",
+      "Read(**/secrets/**)",
+      "Edit(**/secrets/**)"
     ]
   },
   "hooks": {
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/scripts/worktree\" claude-create",
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "WorktreeRemove": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/scripts/worktree\" claude-remove",
+            "timeout": 180
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",
@@ -53,6 +77,10 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-credential-files.sh\""
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-destructive-commands.sh\""
           }
         ]
       }

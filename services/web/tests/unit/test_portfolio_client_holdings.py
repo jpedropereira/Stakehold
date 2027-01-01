@@ -314,3 +314,48 @@ async def test_list_holdings_non_json_body_raises_portfolio_unavailable():
 
     with pytest.raises(PortfolioUnavailable):
         await client.list_holdings(user_id=USER_ID)
+
+
+async def test_get_holdings_mix_preserves_weights_values_and_exclusions():
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == "/holdings/mix"
+        assert request.url.params["user_id"] == USER_ID
+        assert request.headers["X-Internal-Secret"] == INTERNAL_SECRET
+        return httpx.Response(
+            200,
+            json={
+                "assets": [
+                    {
+                        "ticker": "IWDA.AS",
+                        "weight": "0.1234567890123456789",
+                        "market_value_eur": "14000.1234",
+                    }
+                ],
+                "excluded": [
+                    {"ticker": "NEW", "reason": "unpriced"},
+                    {"ticker": "ZERO", "reason": "non_positive_weight"},
+                    {"ticker": "SMALL", "reason": "over_cap"},
+                ],
+            },
+        )
+
+    mix = await _client(handler).get_holdings_mix(user_id=USER_ID)
+
+    assert mix.assets == (("IWDA.AS", Decimal("0.1234567890123456789")),)
+    assert mix.market_values == {"IWDA.AS": Decimal("14000.1234")}
+    assert (mix.unpriced, mix.unweighted, mix.dropped) == (("NEW",), ("ZERO",), ("SMALL",))
+
+
+async def test_get_holdings_mix_rejects_an_invalid_weight():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "assets": [{"ticker": "A", "weight": "NaN", "market_value_eur": "10"}],
+                "excluded": [],
+            },
+        )
+
+    with pytest.raises(PortfolioUnavailable, match="malformed portfolio response"):
+        await _client(handler).get_holdings_mix(user_id=USER_ID)

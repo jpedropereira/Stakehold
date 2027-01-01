@@ -23,13 +23,25 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from web import settings as settings_module
-from web.api import deletion, holdings, overview, portfolio, routes, tickers
+from web.api import (
+    deletion,
+    holdings,
+    overview,
+    pedro,
+    portfolio,
+    risk,
+    routes,
+    tickers,
+)
 from web.api.app import create_app
 from web.api.deps import get_auth_client, get_portfolio_client
 from web.auth_client.base import AuthResult, AuthUser
 from web.auth_client.errors import SessionInvalid
 from web.portfolio_client.base import (
     Account,
+    BenchmarkStatus,
+    DefaultMix,
+    ExPostRisk,
     Holding,
     HoldingAccount,
     Holdings,
@@ -80,6 +92,9 @@ class FakePortfolioClient:
     async def list_holdings(self, *, user_id):
         return self.holdings
 
+    async def get_holdings_mix(self, *, user_id):
+        return DefaultMix(assets=(), market_values={}, unpriced=(), unweighted=(), dropped=())
+
     async def list_portfolio_returns(self, *, user_id):
         return PortfolioReturns(series=())
 
@@ -98,7 +113,7 @@ class FakePortfolioClient:
     async def list_latest_returns(self, *, user_id, account_label):
         return self.latest_returns
 
-    async def list_transactions(self, *, user_id, account_label):
+    async def list_transactions(self, *, user_id, account_label, **_options):
         return self.transactions
 
     async def list_ticker_mappings(self):
@@ -106,6 +121,25 @@ class FakePortfolioClient:
 
     async def list_all_unmapped_instruments(self):
         return self.unmapped
+
+    async def ex_post_risk(self, *, user_id, benchmark):
+        return ExPostRisk(
+            label="ex-post · invested assets",
+            base_date=None,
+            end_date=None,
+            rf_available=False,
+            benchmark=BenchmarkStatus(
+                ticker=benchmark,
+                available=False,
+                reason="not fetched: nothing to measure",
+                first_date=None,
+            ),
+            windows=(),
+            excluded=(),
+        )
+
+    async def list_currencies(self):
+        return ["JPY", "CAD"]
 
     async def list_tickers(self):
         return ["VWCE.DE"]
@@ -490,6 +524,10 @@ def test_wide_table_pages_take_the_full_content_width(client, path, is_admin):
         "/transactions/new?account=main",
         "/transactions/import?account=main",
         "/tickers",
+        "/risk",
+        "/risk/ex-ante",
+        "/risk/what-if",
+        "/risk/concentration",
     ],
 )
 def test_no_page_sets_a_width_of_its_own(client, path):
@@ -525,7 +563,6 @@ def test_a_card_under_the_account_header_lines_up_with_its_left_edge():
 @pytest.mark.parametrize(
     "template",
     [
-        "transactions_new.html",
         "transactions_import.html",
         "account_delete.html",
         "transaction_delete.html",
@@ -538,6 +575,36 @@ def test_account_form_cards_are_siblings_of_the_account_header(template):
     after_header = source.split('{% include "partials/_account_header.html" %}', 1)[1]
     before_card = after_header.split('<section class="card">', 1)[0]
     assert "<div" not in before_card and "<section" not in before_card
+
+
+def test_the_add_transaction_split_sits_directly_under_the_account_header():
+    """Add transaction's form card is in a split beside the recent transactions (UX-11), so the
+    left-alignment rule doesn't reach it: the split fills the row instead, and it must be the
+    header's next sibling to start at its edge."""
+    source = (_WEB_DIR / "src" / "web" / "templates" / "transactions_new.html").read_text()
+    after_header = source.split('{% include "partials/_account_header.html" %}', 1)[1]
+    before_split = after_header.split('<div class="split split-form-start">', 1)[0]
+    assert "<div" not in before_split and "<section" not in before_split
+
+
+def test_admin_mappings_lists_come_before_the_form_beside_them(client):
+    """UX-11: the two tables in one column, then the form that changes them. The intro card,
+    with the outcome and any error, spans the page above both."""
+    test_client, fake_auth, _ = client
+    _logged_in(test_client, fake_auth, is_admin=True)
+
+    page_html = test_client.get("/admin/mappings").text
+
+    split = page_html.index('<div class="split split-form">')
+    column = page_html.index('<div class="split-form-column">')
+    assert page_html.index("<h1>Ticker mappings</h1>") < split < column
+    assert (
+        column
+        < page_html.index("<h2>Waiting for a mapping</h2>")
+        < page_html.index("<h2>Mappings</h2>")
+        < page_html.index('<section class="card split-form-card">')
+        < page_html.index("<h2>Add or change a mapping</h2>")
+    )
 
 
 def test_admin_tables_scroll_in_a_keyboard_reachable_region(client):
@@ -571,13 +638,16 @@ def test_admin_tables_scroll_in_a_keyboard_reachable_region(client):
 
 
 def _css():
-    return re.sub(r"/\*.*?\*/", "", _WEB_CSS_PATH.read_text(), flags=re.S)
+    """web.css and layout.css, the page grids (UX-11), without comments."""
+    text = "\n".join(p.read_text() for p in sorted(_WEB_CSS_PATH.parent.glob("*.css")))
+    return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
 
 
 def test_web_css_stacks_tables_at_phone_width():
     blocks = re.findall(r"@media \(max-width: 600px\) \{(.*?)\n\}", _css(), re.S)
     assert blocks, "no phone-width media block for stacked tables"
-    assert ".stack-table" in blocks[0]
+    # Any of them: each stylesheet has its own phone-width block (pedro.css's sorts first).
+    assert any(".stack-table" in block for block in blocks)
 
 
 def test_stacked_table_labels_are_hidden_from_screen_readers():
@@ -606,6 +676,8 @@ def test_date_input_keeps_a_focus_ring_on_its_calendar_button():
     rule = re.search(r'input\[type="datetime-local"\]:focus-within\s*\{([^}]*)\}', _css())
     assert rule, "no focus ring for a date input's calendar button"
     assert "var(--focus-ring)" in rule.group(1)
+    # The transaction log's From and To (TA-3) are plain date inputs, with the same button.
+    assert re.search(r'input\[type="date"\]:focus-within,\s*input\[type="datetime-local"\]', _css())
 
 
 def _review_script():
@@ -626,14 +698,43 @@ def test_review_script_covers_every_page():
             tickers.router,
             holdings.router,
             portfolio.router,
+            risk.router,
+            pedro.router,
         )
         for route in router.routes
-        if "GET" in route.methods
+        # /pedro/panel is a fragment, not a page: the panel-open states below review it.
+        if "GET" in route.methods and route.path != "/pedro/panel"
     }
 
     reviewed = {page.path.split("?", 1)[0] for page in _review_script().PAGES}
 
     assert page_routes <= reviewed, f"not reviewed: {sorted(page_routes - reviewed)}"
+
+
+def test_review_script_opens_pedros_panel_in_each_state():
+    """PD-25: the panel's contrast and focus are checked in both themes at every width, with a
+    conversation, empty, and with agent down."""
+    states = {page.pedro for page in _review_script().PAGES if page.pedro}
+
+    assert states == {"chat", "empty", "down"}
+
+
+def test_review_script_docks_pedro_beside_every_split_page():
+    """PD-25: a docked panel takes about 424px from the page, so each page with a .split grid is
+    reviewed with it open, which checks the grids' container queries (layout-ui.md)."""
+    split_pages = {
+        "/",
+        "/portfolio",
+        "/accounts",
+        "/accounts/holdings",
+        "/transactions/new",
+        "/tickers/new",
+        "/labs",
+        "/admin/mappings",
+    }
+    docked = {page.path.split("?", 1)[0] for page in _review_script().PAGES if page.pedro}
+
+    assert split_pages <= docked, f"not reviewed docked: {sorted(split_pages - docked)}"
 
 
 def test_review_script_covers_every_chart_view_on_both_chart_pages():

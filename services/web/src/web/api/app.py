@@ -9,23 +9,37 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from shared.logging_config import configure_logging
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from web.agent_client.http_client import HttpAgentClient
+from web.agent_client.unconfigured import UnconfiguredAgentClient
+from web.api.account_rename import router as account_rename_router
+from web.api.contributions import router as contributions_router
 from web.api.deletion import router as deletion_router
 from web.api.deps import AdminRequired, AuthRequired
+from web.api.editing import router as editing_router
 from web.api.glossary import router as glossary_router
 from web.api.holdings import router as holdings_router
 from web.api.htmx import htmx_or_redirect
 from web.api.labs import router as labs_router
+from web.api.macro import router as macro_router
 from web.api.overview import router as overview_router
+from web.api.pedro import router as pedro_router
 from web.api.portfolio import router as portfolio_router
+from web.api.risk import router as risk_router
 from web.api.routes import health_router, router
+from web.api.saved_labs import router as saved_labs_router
 from web.api.security_headers import SecurityHeadersMiddleware, apply_security_headers
+from web.api.settings_page import router as settings_page_router
 from web.api.theme import router as theme_router
 from web.api.theme import theme_context
 from web.api.tickers import router as tickers_router
+from web.api.transactions_list import router as transactions_list_router
 from web.auth_client.http_client import HttpAuthClient
+from web.datastore_client.http_client import HttpDataStoreClient
+from web.datastore_client.unconfigured import UnconfiguredDataStoreClient
 from web.formatting import FILTERS
 from web.portfolio_client.http_client import HttpPortfolioClient
 from web.settings import Settings, load_settings
+from web.static_assets import make_asset_url
 
 logger = logging.getLogger(__name__)
 
@@ -43,20 +57,51 @@ def _lifespan(settings: Settings):
             httpx.AsyncClient(
                 base_url=settings.portfolio_api_url, timeout=settings.http_timeout_seconds
             ) as portfolio_http_client,
+            # Its own client, so a long-running answer's stream never holds a connection in
+            # the pools the pages use. Unused (but harmless) when agent isn't configured.
+            httpx.AsyncClient(
+                base_url=settings.agent_api_url or "http://agent.invalid",
+                timeout=settings.http_timeout_seconds,
+            ) as agent_http_client,
+            # The macro page's reads (MC-3). Unused when data-store isn't configured.
+            httpx.AsyncClient(
+                base_url=settings.data_store_api_url or "http://data-store.invalid",
+                timeout=settings.http_timeout_seconds,
+            ) as datastore_http_client,
         ):
             app.state.settings = settings
             app.state.auth_client = HttpAuthClient(auth_http_client, settings.internal_secret)
             app.state.portfolio_client = HttpPortfolioClient(
                 portfolio_http_client, settings.portfolio_internal_secret
             )
+            if settings.agent_api_url and settings.agent_internal_secret:
+                app.state.agent_client = HttpAgentClient(
+                    agent_http_client,
+                    settings.agent_internal_secret,
+                    stream_timeout_seconds=settings.agent_stream_timeout_seconds,
+                )
+            else:
+                app.state.agent_client = UnconfiguredAgentClient()
+            if settings.data_store_api_url and settings.data_store_internal_secret:
+                app.state.datastore_client = HttpDataStoreClient(
+                    datastore_http_client, settings.data_store_internal_secret
+                )
+            else:
+                app.state.datastore_client = UnconfiguredDataStoreClient()
             app.state.templates = Jinja2Templates(
                 directory=_TEMPLATES_DIR, context_processors=[theme_context]
             )
             app.state.templates.env.filters.update(FILTERS)
+            app.state.templates.env.globals["asset_url"] = make_asset_url(
+                {"/static": _STATIC_DIR, "/brand": settings.brand_dir}
+            )
             logger.info(
-                "web api: started, auth_api_url=%s, portfolio_api_url=%s.",
+                "web api: started, auth_api_url=%s, portfolio_api_url=%s, agent_api_url=%s, "
+                "data_store_api_url=%s.",
                 settings.auth_api_url,
                 settings.portfolio_api_url,
+                settings.agent_api_url or "unset (Pedro unavailable)",
+                settings.data_store_api_url or "unset (macro page unavailable)",
             )
             yield
         logger.info("web api: http clients closed.")
@@ -101,12 +146,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(overview_router)
     app.include_router(holdings_router)
     app.include_router(portfolio_router)
+    app.include_router(contributions_router)
     app.include_router(labs_router)
+    app.include_router(saved_labs_router)
+    app.include_router(risk_router)
+    app.include_router(macro_router)
     app.include_router(router)
+    app.include_router(transactions_list_router)
     app.include_router(deletion_router)
+    app.include_router(editing_router)
+    app.include_router(account_rename_router)
     app.include_router(theme_router)
+    app.include_router(settings_page_router)
     app.include_router(tickers_router)
     app.include_router(glossary_router)
+    app.include_router(pedro_router)
 
     @app.exception_handler(AuthRequired)
     async def _auth_required(request: Request, _exc: AuthRequired) -> Response:

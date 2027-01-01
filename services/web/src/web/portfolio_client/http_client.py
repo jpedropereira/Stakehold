@@ -1,27 +1,34 @@
+import re
+from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 
 import httpx
 from web.portfolio_client.base import (
-    BACKTEST_PERIODS,
+    DEFAULT_REBALANCE,
     Account,
     AccountDeleteResult,
+    AccountRenameResult,
     AccountWriteResult,
     Backtest,
-    BacktestAssetStatus,
-    BacktestGrowth,
-    BacktestPeriodReturn,
-    BacktestRow,
     Broker,
+    CandidateRanking,
+    Contributions,
+    DefaultMix,
+    ExAnteRisk,
+    ExPostRisk,
     Holding,
     HoldingAccount,
     Holdings,
     HoldingsTotals,
+    LookThrough,
     PortfolioReturns,
     PortfolioSeriesPoint,
     Position,
     Return,
+    SavedLab,
+    SavedLabSaveResult,
     TickerLookup,
     TickerMapping,
     TickerMappingWriteResult,
@@ -29,8 +36,10 @@ from web.portfolio_client.base import (
     TrackedTickerAddResult,
     Transaction,
     TransactionDeleteResult,
+    TransactionUpdateResult,
     TransactionWriteResult,
     UnmappedInstrument,
+    WhatIf,
 )
 from web.portfolio_client.errors import (
     AccountLabelConflict,
@@ -38,6 +47,8 @@ from web.portfolio_client.errors import (
     InvalidPortfolioRequest,
     InvalidTickerRequest,
     PortfolioUnavailable,
+    SavedLabNameTaken,
+    SavedLabNotFound,
     TickerChangeRefused,
     TickerLimitReached,
     TickerMappingNotFound,
@@ -45,6 +56,15 @@ from web.portfolio_client.errors import (
     TickerProviderUnavailable,
     TrackedTickerNotFound,
     TransactionNotFound,
+)
+from web.portfolio_client.parsing import _bool, _contributions, _opt_date, _opt_decimal
+from web.portfolio_client.risk_parsing import (
+    _backtest,
+    _candidate_ranking,
+    _ex_ante_risk,
+    _ex_post_risk,
+    _look_through,
+    _what_if,
 )
 
 
@@ -124,6 +144,12 @@ def _tracked_ticker(item: dict) -> TrackedTicker:
         raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
 
 
+def _unexpected(response: httpx.Response) -> PortfolioUnavailable:
+    return PortfolioUnavailable(
+        f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
+    )
+
+
 def _json_body(response: httpx.Response):
     try:
         return response.json()
@@ -162,6 +188,13 @@ def _transaction_write_result(body: dict) -> TransactionWriteResult:
         raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
 
 
+def _account_rename_result(body: dict) -> AccountRenameResult:
+    try:
+        return AccountRenameResult(status=body["status"], accounts_renamed=body["accounts_renamed"])
+    except (KeyError, TypeError) as exc:
+        raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
+
+
 def _account_delete_result(body: dict) -> AccountDeleteResult:
     try:
         return AccountDeleteResult(
@@ -185,6 +218,18 @@ def _transaction_delete_result(body: dict) -> TransactionDeleteResult:
         raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
 
 
+def _transaction_update_result(body: dict) -> TransactionUpdateResult:
+    try:
+        return TransactionUpdateResult(
+            status=body["status"],
+            transactions_updated=body["transactions_updated"],
+            positions_rebuild=_opt_status(body, "positions_rebuild"),
+            returns_rebuild=_opt_status(body, "returns_rebuild"),
+        )
+    except (KeyError, TypeError) as exc:
+        raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
+
+
 def _opt_status(body: dict, key: str) -> str | None:
     """A rebuild status, or None when an older portfolio response doesn't carry it."""
     value = body.get(key)
@@ -193,18 +238,20 @@ def _opt_status(body: dict, key: str) -> str | None:
     return value
 
 
-def _unmapped_instrument(item: dict) -> UnmappedInstrument:
+def _unmapped_instrument(item: dict, *, account_scoped: bool = False) -> UnmappedInstrument:
+    account_label = item["account_label"] if account_scoped else None
+    if account_scoped and not isinstance(account_label, str):
+        raise TypeError("account_label is not a string")
     return UnmappedInstrument(
-        kind=item["kind"], identifier=item["identifier"], broker=item["broker"]
+        kind=item["kind"],
+        identifier=item["identifier"],
+        broker=item["broker"],
+        account_label=account_label,
     )
 
 
 def _decimal_str(value: Decimal | None) -> str | None:
     return None if value is None else str(value)
-
-
-def _opt_decimal(value) -> Decimal | None:
-    return None if value is None else Decimal(value)
 
 
 def _position(item: dict) -> Position:
@@ -241,19 +288,6 @@ def _return(item: dict) -> Return:
         )
     except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
         raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
-
-
-def _bool(item: dict, key: str) -> bool:
-    """A flag that must be a real JSON boolean. A string "false" is truthy, and misreading
-    `priced` would show a partial sum as the holding's value."""
-    value = item[key]
-    if not isinstance(value, bool):
-        raise TypeError(f"{key} is not a boolean")
-    return value
-
-
-def _opt_date(value) -> date | None:
-    return None if value is None else date.fromisoformat(value)
 
 
 def _holding_account(item: dict) -> HoldingAccount:
@@ -313,6 +347,42 @@ def _holdings(body: dict) -> Holdings:
         raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
 
 
+def _holdings_mix(body: dict) -> DefaultMix:
+    try:
+        assets: list[tuple[str, Decimal]] = []
+        market_values: dict[str, Decimal] = {}
+        for item in body["assets"]:
+            ticker = item["ticker"]
+            weight = Decimal(item["weight"])
+            value = Decimal(item["market_value_eur"])
+            if not isinstance(ticker, str) or not weight.is_finite() or weight <= 0:
+                raise ValueError("invalid holdings mix asset")
+            if not value.is_finite():
+                raise ValueError("invalid holdings mix market value")
+            assets.append((ticker, weight))
+            market_values[ticker] = value
+
+        excluded: dict[str, list[str]] = {
+            "unpriced": [],
+            "non_positive_weight": [],
+            "over_cap": [],
+        }
+        for item in body["excluded"]:
+            ticker = item["ticker"]
+            if not isinstance(ticker, str):
+                raise ValueError("invalid holdings mix exclusion")
+            excluded[item["reason"]].append(ticker)
+        return DefaultMix(
+            assets=tuple(assets),
+            market_values=market_values,
+            unpriced=tuple(excluded["unpriced"]),
+            unweighted=tuple(excluded["non_positive_weight"]),
+            dropped=tuple(excluded["over_cap"]),
+        )
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
+
+
 def _portfolio_returns(body: dict) -> PortfolioReturns:
     try:
         return PortfolioReturns(
@@ -326,88 +396,6 @@ def _portfolio_returns(body: dict) -> PortfolioReturns:
                     total_return_pct=_opt_decimal(item["total_return_pct"]),
                 )
                 for item in body["series"]
-            ),
-        )
-    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
-        raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
-
-
-def _int(item: dict, key: str) -> int:
-    value = item[key]
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{key} is not an integer")
-    return value
-
-
-def _tickers(item: dict, key: str) -> tuple[str, ...]:
-    """A required list of tickers. portfolio always sends `left_out`, so a missing key is a
-    contract break: reading it as "none left out" would let the mix's figure pass for every
-    asset's."""
-    value = item[key]
-    if not isinstance(value, list) or not all(isinstance(t, str) for t in value):
-        raise TypeError(f"{key} is not a list of tickers")
-    return tuple(value)
-
-
-def _backtest_period(item: dict) -> BacktestPeriodReturn:
-    return BacktestPeriodReturn(
-        start=date.fromisoformat(item["start"]),
-        end=date.fromisoformat(item["end"]),
-        covered=_bool(item, "covered"),
-        return_pct=_opt_decimal(item["return_pct"]),
-        gaps=_int(item, "gaps"),
-        left_out=_tickers(item, "left_out"),
-    )
-
-
-def _backtest_row(item: dict) -> BacktestRow:
-    periods = item["periods"]
-    missing = [p for p in BACKTEST_PERIODS if p not in periods]
-    if missing:
-        # The table has a column per period, so a row without one can't be shown truthfully.
-        raise ValueError(f"backtest row missing period(s) {', '.join(missing)}")
-    return BacktestRow(
-        ticker=item["ticker"],
-        weight=Decimal(item["weight"]),
-        periods={p: _backtest_period(periods[p]) for p in BACKTEST_PERIODS},
-    )
-
-
-def _growth_line(values, length: int) -> tuple[Decimal | None, ...] | None:
-    if values is None:
-        return None
-    # A null point is a Max asset line before its first day (LB-9).
-    line = tuple(None if v is None else Decimal(v) for v in values)
-    if len(line) != length:
-        # One value per date, or the chart would draw each point against the wrong day.
-        raise ValueError(f"growth line has {len(line)} values for {length} dates")
-    return line
-
-
-def _backtest_growth(item: dict) -> BacktestGrowth:
-    dates = tuple(date.fromisoformat(d) for d in item["dates"])
-    return BacktestGrowth(
-        period=item["period"],
-        dates=dates,
-        mix=_growth_line(item["mix"], len(dates)),
-        assets={t: _growth_line(v, len(dates)) for t, v in item["assets"].items()},
-        left_out=_tickers(item, "left_out"),
-    )
-
-
-def _backtest(body: dict) -> Backtest:
-    try:
-        mix, growth = body["mix"], body["growth"]
-        return Backtest(
-            end_date=_opt_date(body["end_date"]),
-            mix=None if mix is None else _backtest_row(mix),
-            assets=tuple(_backtest_row(item) for item in body["assets"]),
-            growth=None if growth is None else _backtest_growth(growth),
-            statuses=tuple(
-                BacktestAssetStatus(
-                    ticker=item["ticker"], status=item["status"], reason=item["reason"]
-                )
-                for item in body["statuses"]
             ),
         )
     except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
@@ -503,6 +491,17 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         return [_broker(item) for item in _json_body(response)]
+
+    async def list_currencies(self) -> list[str]:
+        response = await self._request("GET", "/instruments/currencies")
+        if response.status_code != 200:
+            _raise_for_status(response)
+        currencies = _json_body(response)
+        if not isinstance(currencies, list) or not all(
+            isinstance(code, str) and re.fullmatch(r"[A-Z]{3}", code) for code in currencies
+        ):
+            raise PortfolioUnavailable("malformed portfolio currency list")
+        return currencies
 
     async def list_tickers(self) -> list[str]:
         response = await self._request("GET", "/instruments/tickers")
@@ -617,10 +616,35 @@ class HttpPortfolioClient:
             _raise_for_status(response)
         return _transaction_write_result(_json_body(response))
 
-    async def list_transactions(self, *, user_id: str, account_label: str) -> list[Transaction]:
-        response = await self._request(
-            "GET", "/transactions", params={"user_id": user_id, "account_label": account_label}
-        )
+    async def list_transactions(
+        self,
+        *,
+        user_id: str,
+        account_label: str,
+        transaction_types: Sequence[str] | None = None,
+        ticker: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        newest_first: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[Transaction]:
+        # Only the options that are set: a bare call is the same request it was before TA-3.
+        params: list[tuple[str, str]] = [("user_id", user_id), ("account_label", account_label)]
+        params += [("transaction_type", kind) for kind in transaction_types or ()]
+        if ticker is not None:
+            params.append(("ticker", ticker))
+        if date_from is not None:
+            params.append(("date_from", date_from.isoformat()))
+        if date_to is not None:
+            params.append(("date_to", date_to.isoformat()))
+        if newest_first:
+            params.append(("order", "desc"))
+        if limit is not None:
+            params.append(("limit", str(limit)))
+        if offset:
+            params.append(("offset", str(offset)))
+        response = await self._request("GET", "/transactions", params=params)
         if response.status_code != 200:
             _raise_for_status(response)
         return [_transaction(item) for item in _json_body(response)]
@@ -655,13 +679,34 @@ class HttpPortfolioClient:
             _raise_for_status(response)
         return _holdings(_json_body(response))
 
+    async def get_holdings_mix(self, *, user_id: str) -> DefaultMix:
+        response = await self._request("GET", "/holdings/mix", params={"user_id": user_id})
+        if response.status_code != 200:
+            raise PortfolioUnavailable(
+                f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
+            )
+        return _holdings_mix(_json_body(response))
+
     async def list_portfolio_returns(self, *, user_id: str) -> PortfolioReturns:
         response = await self._request("GET", "/returns/portfolio", params={"user_id": user_id})
         if response.status_code != 200:
             _raise_for_status(response)
         return _portfolio_returns(_json_body(response))
 
-    async def backtest(self, *, assets: list[tuple[str, Decimal]], period: str) -> Backtest:
+    async def get_contributions(self, *, user_id: str) -> Contributions:
+        response = await self._request("GET", "/contributions", params={"user_id": user_id})
+        if response.status_code != 200:
+            _raise_for_status(response)
+        return _contributions(_json_body(response))
+
+    async def backtest(
+        self,
+        *,
+        assets: list[tuple[str, Decimal]],
+        period: str,
+        benchmark: str,
+        rebalance: str = DEFAULT_REBALANCE,
+    ) -> Backtest:
         response = await self._request(
             "POST",
             "/labs/backtest",
@@ -670,6 +715,8 @@ class HttpPortfolioClient:
                     {"ticker": ticker, "weight": _decimal_str(weight)} for ticker, weight in assets
                 ],
                 "period": period,
+                "benchmark": benchmark,
+                "rebalance": rebalance,
             },
         )
         if response.status_code == 422:
@@ -680,6 +727,131 @@ class HttpPortfolioClient:
                 f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
             )
         return _backtest(_json_body(response))
+
+    async def ex_post_risk(self, *, user_id: str, benchmark: str) -> ExPostRisk:
+        response = await self._request(
+            "GET", "/risk/ex-post", params={"user_id": user_id, "benchmark": benchmark}
+        )
+        if response.status_code != 200:
+            # Not _raise_for_status: its 404 means AccountNotFound, and this route has no account.
+            raise PortfolioUnavailable(
+                f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
+            )
+        return _ex_post_risk(_json_body(response))
+
+    async def ex_ante_risk(
+        self,
+        *,
+        assets: list[tuple[str, Decimal]],
+        window: str,
+        benchmark: str,
+        exclude: list[str],
+        rolling_pair: tuple[str, str | None] | None = None,
+    ) -> ExAnteRisk:
+        request = {
+            "assets": [
+                {"ticker": ticker, "weight": _decimal_str(weight)} for ticker, weight in assets
+            ],
+            "window": window,
+            "benchmark": benchmark,
+            # RK-18 shows the matrix in EUR only: a EUR investor's risk (spec §7.1).
+            "currency": "eur",
+            "exclude": exclude,
+        }
+        if rolling_pair is not None:
+            request["rolling_correlation"] = {"a": rolling_pair[0], "b": rolling_pair[1]}
+        response = await self._request("POST", "/risk/ex-ante", json=request)
+        if response.status_code == 422:
+            raise InvalidPortfolioRequest(_error_detail(response))
+        if response.status_code != 200:
+            # Not _raise_for_status: its 404 means AccountNotFound, and this route has no account.
+            raise PortfolioUnavailable(
+                f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
+            )
+        return _ex_ante_risk(_json_body(response))
+
+    async def what_if(
+        self,
+        *,
+        assets: list[tuple[str, Decimal]],
+        candidate: tuple[str, Decimal],
+        funding: str,
+        window: str,
+        exclude: list[str],
+    ) -> WhatIf:
+        candidate_ticker, candidate_weight = candidate
+        response = await self._request(
+            "POST",
+            "/risk/what-if",
+            json={
+                "assets": [
+                    {"ticker": ticker, "weight": _decimal_str(weight)} for ticker, weight in assets
+                ],
+                "candidate": {
+                    "ticker": candidate_ticker,
+                    "weight": _decimal_str(candidate_weight),
+                },
+                "funding": funding,
+                "window": window,
+                "exclude": exclude,
+            },
+        )
+        if response.status_code == 422:
+            raise InvalidPortfolioRequest(_error_detail(response))
+        if response.status_code != 200:
+            # Not _raise_for_status: its 404 means AccountNotFound, and this route has no account.
+            raise PortfolioUnavailable(
+                f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
+            )
+        return _what_if(_json_body(response))
+
+    async def rank_candidates(
+        self,
+        *,
+        assets: list[tuple[str, Decimal]],
+        weight: Decimal,
+        window: str,
+        exclude: list[str],
+        rank_by: str,
+    ) -> CandidateRanking:
+        response = await self._request(
+            "POST",
+            "/risk/what-if/ranking",
+            json={
+                "assets": [{"ticker": ticker, "weight": _decimal_str(w)} for ticker, w in assets],
+                "weight": _decimal_str(weight),
+                "window": window,
+                "exclude": exclude,
+                "rank_by": rank_by,
+            },
+        )
+        if response.status_code == 422:
+            raise InvalidPortfolioRequest(_error_detail(response))
+        if response.status_code != 200:
+            # Not _raise_for_status: its 404 means AccountNotFound, and this route has no account.
+            raise PortfolioUnavailable(
+                f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
+            )
+        return _candidate_ranking(_json_body(response))
+
+    async def look_through(self, *, assets: list[tuple[str, Decimal]]) -> LookThrough:
+        response = await self._request(
+            "POST",
+            "/risk/look-through",
+            json={
+                "assets": [
+                    {"ticker": ticker, "weight": _decimal_str(weight)} for ticker, weight in assets
+                ]
+            },
+        )
+        if response.status_code == 422:
+            raise InvalidPortfolioRequest(_error_detail(response))
+        if response.status_code != 200:
+            # Not _raise_for_status: its 404 means AccountNotFound, and this route has no account.
+            raise PortfolioUnavailable(
+                f"unexpected portfolio response {response.status_code}: {_error_detail(response)}"
+            )
+        return _look_through(_json_body(response))
 
     async def list_ticker_mappings(self) -> list[TickerMapping]:
         response = await self._request("GET", "/ticker-mappings")
@@ -692,7 +864,9 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         try:
-            return [_unmapped_instrument(item) for item in _json_body(response)]
+            return [
+                _unmapped_instrument(item, account_scoped=True) for item in _json_body(response)
+            ]
         except (KeyError, TypeError) as exc:
             raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
 
@@ -729,6 +903,22 @@ class HttpPortfolioClient:
             _raise_for_status(response)
         return _ticker_mapping_write_result(_json_body(response))
 
+    async def rename_account(
+        self, *, user_id: str, account_label: str, new_account_label: str
+    ) -> AccountRenameResult:
+        response = await self._request(
+            "PATCH",
+            "/accounts",
+            json={
+                "user_id": user_id,
+                "account_label": account_label,
+                "new_account_label": new_account_label,
+            },
+        )
+        if response.status_code != 200:
+            _raise_for_status(response)
+        return _account_rename_result(_json_body(response))
+
     async def delete_account(self, *, user_id: str, account_label: str) -> AccountDeleteResult:
         response = await self._request(
             "DELETE", "/accounts", params={"user_id": user_id, "account_label": account_label}
@@ -736,6 +926,45 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         return _account_delete_result(_json_body(response))
+
+    async def update_transaction(
+        self,
+        *,
+        user_id: str,
+        account_label: str,
+        broker_transaction_ref: str,
+        transaction_type: str,
+        trade_datetime: datetime,
+        native_amount: Decimal | None,
+        native_currency: str,
+        instrument_identifier: str | None = None,
+        instrument_identifier_kind: str | None = None,
+        quantity: Decimal | None = None,
+        price: Decimal | None = None,
+        fx_rate: Decimal | None = None,
+        fees_native: Decimal | None = None,
+    ) -> TransactionUpdateResult:
+        payload = {
+            "user_id": user_id,
+            "account_label": account_label,
+            "broker_transaction_ref": broker_transaction_ref,
+            "transaction_type": transaction_type,
+            "trade_datetime": trade_datetime.isoformat(),
+            "native_amount": _decimal_str(native_amount),
+            "native_currency": native_currency,
+            "instrument_identifier": instrument_identifier,
+            "instrument_identifier_kind": instrument_identifier_kind,
+            "quantity": _decimal_str(quantity),
+            "price": _decimal_str(price),
+            "fx_rate": _decimal_str(fx_rate),
+            "fees_native": _decimal_str(fees_native),
+        }
+        response = await self._request("PUT", "/transactions", json=payload)
+        if response.status_code == 404:
+            raise TransactionNotFound(_error_detail(response))
+        if response.status_code != 200:
+            _raise_for_status(response)
+        return _transaction_update_result(_json_body(response))
 
     async def delete_transaction(
         self, *, user_id: str, account_label: str, broker_transaction_ref: str
@@ -766,6 +995,62 @@ class HttpPortfolioClient:
         if response.status_code != 200:
             _raise_for_status(response)
         return _ticker_mapping_write_result(_json_body(response))
+
+    # --- saved labs (LF-1) ----------------------------------------------------------------------
+    # Not _raise_for_status: its 404 and 409 mean an account's, and these routes have their own.
+
+    async def list_saved_labs(self, *, user_id: str) -> list[SavedLab]:
+        response = await self._request("GET", "/labs/saved", params={"user_id": user_id})
+        if response.status_code != 200:
+            raise _unexpected(response)
+        try:
+            return [
+                SavedLab(
+                    name=item["name"],
+                    assets=tuple((a["ticker"], a["weight"]) for a in item["assets"]),
+                    updated_at=item["updated_at"],
+                )
+                for item in _json_body(response)
+            ]
+        except (KeyError, TypeError) as exc:
+            raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
+
+    async def save_lab(
+        self, *, user_id: str, name: str, assets: list[tuple[str, Decimal]], replace: bool
+    ) -> SavedLabSaveResult:
+        response = await self._request(
+            "POST",
+            "/labs/saved",
+            json={
+                "user_id": user_id,
+                "name": name,
+                # Fixed-point: str() would write a normalized 40 as "4E+1".
+                "assets": [{"ticker": t, "weight": format(w, "f")} for t, w in assets],
+                "replace": replace,
+            },
+        )
+        if response.status_code == 409:
+            raise SavedLabNameTaken(_error_detail(response))
+        if response.status_code == 422:
+            raise InvalidPortfolioRequest(_error_detail(response))
+        if response.status_code not in (200, 201):
+            raise _unexpected(response)
+        body = _json_body(response)
+        try:
+            return SavedLabSaveResult(
+                name=body["name"], created=body["created"], assets_saved=body["assets_saved"]
+            )
+        except (KeyError, TypeError) as exc:
+            raise PortfolioUnavailable(f"malformed portfolio response: {exc}") from exc
+
+    async def delete_saved_lab(self, *, user_id: str, name: str) -> None:
+        response = await self._request(
+            "DELETE", "/labs/saved", params={"user_id": user_id, "name": name}
+        )
+        if response.status_code == 404:
+            raise SavedLabNotFound(_error_detail(response))
+        if response.status_code != 200:
+            raise _unexpected(response)
 
     # --- tracked tickers (ticker onboarding) -----------------------------------------------------
 

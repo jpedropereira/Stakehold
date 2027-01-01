@@ -1,0 +1,31 @@
+# Optional trace backend. Apply with docker-compose.yml after the dedicated Phoenix role
+# and schema have been provisioned in app-postgres.
+services:
+  api:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://phoenix:6006
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+
+  phoenix:
+    image: arizephoenix/phoenix:version-22.0.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PHOENIX_HOST_PORT:-6006}:6006"
+    # PHOENIX_SQL_DATABASE_URL, PHOENIX_SECRET and PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD come
+    # from this file only (template: .env.phoenix.local.example), never from .env: .env is the agent
+    # containers' env_file, so a secret there would reach the process that runs model output.
+    # Compose refuses to start the overlay when the file is missing.
+    env_file:
+      - .env.phoenix.local
+    environment:
+      # Phoenix tries to create an explicitly configured schema. Use the role search path
+      # to select its existing schema without granting CREATE on the database.
+      PHOENIX_ENABLE_AUTH: "true"
+      PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
+      PHOENIX_TELEMETRY_ENABLED: "false"
+      PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE: "true"
+      PHOENIX_ENABLE_MCP_SERVER: "false"
+      PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: "30"
+    networks:
+      - default
+      - stakehold-app-db

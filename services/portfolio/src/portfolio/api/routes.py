@@ -4,8 +4,14 @@ cli.py has for every command. Nothing here touches SQL, pipeline.py, or a reposi
 account_label is always a query parameter or a request-body field, never a path segment --
 labels are user-chosen free text up to 100 chars and may contain '/', which no amount of
 path-segment escaping survives cleanly through a proxy. user_id is likewise explicit, matching
-cli.py's --user and docs/architecture.md's "user_id is trusted input" stance -- the internal
-secret proves a legitimate internal caller, not a specific user.
+cli.py's --user.
+
+Two routers, one per credential (api/security.py). `router` takes web's internal secret only,
+and user_id is trusted as sent: the secret proves a legitimate internal caller, not a specific
+user. `delegated_read_router` holds the read routes available to Pedro, and also takes agent's
+delegated token. There user_id comes from resolve_user_id, which takes it from the token's `sub`.
+A route moves to it only by a decision recorded in docs/architecture.md's "Inbound
+authentication"; test_delegated_tokens.py pins the set.
 """
 
 import logging
@@ -14,6 +20,7 @@ import tempfile
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from fastapi import (
@@ -24,29 +31,40 @@ from fastapi import (
     HTTPException,
 )
 from fastapi import Path as PathParam
-from fastapi import (
-    Query,
-    Request,
-    Response,
-    UploadFile,
-    status,
-)
-from portfolio import jobs
+from fastapi import Query, Request, Response, UploadFile, status
+from portfolio import jobs, risk_jobs, saved_lab_jobs
 from portfolio.api.models import (
     AccountCreateRequest,
     AccountDeleteResponse,
+    AccountRenameRequest,
+    AccountRenameResponse,
     AccountResponse,
+    AccountUnmappedInstrumentResponse,
     AccountWriteResponse,
     BacktestRequest,
     BacktestResponse,
     BrokerResponse,
+    ContributionsResponse,
+    ExAnteRiskRequest,
+    ExAnteRiskResponse,
+    ExPostRiskResponse,
+    HoldingsMixResponse,
     HoldingsResponse,
+    LookThroughRequest,
+    LookThroughResponse,
     PortfolioReturnsResponse,
+    PortfolioTwrResponse,
     PositionResponse,
+    RankingRequest,
+    RankingResponse,
     RebuildPositionsResponse,
     RebuildRequest,
     RebuildReturnsResponse,
     ReturnResponse,
+    SavedLabDeleteResponse,
+    SavedLabResponse,
+    SavedLabSaveRequest,
+    SavedLabSaveResponse,
     TickerLookupResponse,
     TickerMappingResponse,
     TickerMappingSetRequest,
@@ -59,12 +77,23 @@ from portfolio.api.models import (
     TransactionDeleteResponse,
     TransactionResponse,
     TransactionsWriteResponse,
+    TransactionUpdateRequest,
+    TransactionUpdateResponse,
     UnmappedInstrumentAnyBrokerResponse,
-    UnmappedInstrumentResponse,
+    WhatIfRequest,
+    WhatIfResponse,
 )
-from portfolio.api.security import get_settings, require_internal_secret
+from portfolio.api.security import (
+    authenticate_reader,
+    get_settings,
+    require_internal_secret,
+    resolve_user_id,
+)
+from portfolio.benchmark.base import DEFAULT_BENCHMARK
+from portfolio.risk.what_if import PRO_RATA, Funding
 from portfolio.run_result import STATUS_OK
 from portfolio.settings import Settings
+from portfolio.transactions.base import TRANSACTION_TYPES, TransactionQuery
 from shared.db.connection import get_connection
 from starlette.concurrency import run_in_threadpool
 
@@ -72,14 +101,16 @@ logger = logging.getLogger(__name__)
 
 # Unauthenticated on purpose -- a liveness/readiness probe must work before any secret is
 # provisioned, and before a caller could send one. Every other route depends on
-# require_internal_secret via this router.
+# require_internal_secret or authenticate_reader via one of the routers below.
 health_router = APIRouter()
 router = APIRouter(dependencies=[Depends(require_internal_secret)])
+# Never a write route: agent has no write path into portfolio (agent/docs/architecture.md).
+delegated_read_router = APIRouter(dependencies=[Depends(authenticate_reader)])
 
 # Cheap enough to run on every healthcheck tick: to_regclass is a catalogue lookup, not a scan,
 # and returns NULL rather than erroring for a table that doesn't exist. Unqualified table names
 # rely on the connecting role's own schema being first on its search_path -- see
-# jobs._ensure_role_and_schema's docstring.
+# shared.db.roles.ensure_role_and_schema's docstring.
 _SCHEMA_PROBE = (
     "SELECT to_regclass('accounts'), to_regclass('transactions'), "
     "to_regclass('position_snapshots'), to_regclass('return_snapshots'), "
@@ -90,6 +121,11 @@ _SCHEMA_PROBE = (
 # streamed to disk in chunks, never held in memory at once, but the temp file itself is not
 # unbounded.
 _MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+# The most transactions one GET /transactions page may ask for. web asks for 51 (a page of 50,
+# plus one to tell whether an older page exists); the cap only stops a caller asking for a
+# page so large it defeats the point of paging.
+_MAX_TRANSACTIONS_PAGE = 500
 
 
 @health_router.get("/health")
@@ -182,6 +218,20 @@ def create_account(
     return result
 
 
+@router.patch("/accounts", response_model=AccountRenameResponse)
+def rename_account(body: AccountRenameRequest, settings: Settings = Depends(get_settings)) -> dict:
+    """Renames the account; its transactions and snapshots follow, since they reference it by id.
+    200 with status nothing_to_do if the label is unchanged. A blank or too-long label is a 422,
+    a label another of the user's accounts has is a 409, and an unknown account, or another
+    user's, is a 404, all via app.py's handlers."""
+    return jobs.run_rename_account(
+        user_id=body.user_id,
+        account_label=body.account_label,
+        new_account_label=body.new_account_label,
+        settings=settings,
+    )
+
+
 @router.delete("/accounts", response_model=AccountDeleteResponse)
 def delete_account(
     user_id: UUID = Query(...),
@@ -199,7 +249,7 @@ def list_brokers() -> list[dict]:
     return result["brokers"]
 
 
-@router.get("/instruments/unmapped", response_model=list[UnmappedInstrumentResponse])
+@router.get("/instruments/unmapped", response_model=list[AccountUnmappedInstrumentResponse])
 def list_unmapped_instruments(
     user_id: UUID = Query(...), settings: Settings = Depends(get_settings)
 ) -> list[dict]:
@@ -217,6 +267,11 @@ def list_all_unmapped_instruments(settings: Settings = Depends(get_settings)) ->
 def list_tickers(settings: Settings = Depends(get_settings)) -> list[str]:
     """data-store's ticker list, passed through so web only ever talks to portfolio."""
     return jobs.get_tickers(settings=settings)
+
+
+@router.get("/instruments/currencies", response_model=list[str])
+def list_currencies(settings: Settings = Depends(get_settings)) -> list[str]:
+    return jobs.get_currencies(settings=settings)
 
 
 # --- tracked tickers ---
@@ -316,9 +371,46 @@ def delete_ticker_mapping(
 def list_transactions(
     user_id: UUID = Query(...),
     account_label: str = Query(...),
+    transaction_type: list[str] | None = Query(None),
+    ticker: str | None = Query(None),
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
+    order: Literal["asc", "desc"] = Query("asc"),
+    limit: int | None = Query(None, ge=1, le=_MAX_TRANSACTIONS_PAGE),
+    offset: int = Query(0, ge=0),
     settings: Settings = Depends(get_settings),
 ) -> list[dict]:
-    return jobs.get_transactions(user_id=user_id, account_label=account_label, settings=settings)
+    """One account's transactions. Every filter and paging option is optional: with none, the
+    whole log, oldest first, as before TA-3. `transaction_type` repeats to match any of several;
+    `ticker` matches the identifier as recorded, ignoring case; the dates are inclusive UTC
+    days. The response stays a bare list: a caller that pages asks for one row more than it
+    shows to learn whether another page follows, so no count query or envelope is needed."""
+    unknown = sorted(set(transaction_type or ()) - set(TRANSACTION_TYPES))
+    if unknown:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"transaction_type must be one of {TRANSACTION_TYPES}; got {unknown}",
+        )
+    if ticker is not None:
+        ticker = ticker.strip()
+        if not ticker:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "ticker must not be blank")
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "date_from must not be after date_to"
+        )
+    query = TransactionQuery(
+        transaction_types=tuple(transaction_type) if transaction_type else None,
+        instrument_identifier=ticker,
+        date_from=date_from,
+        date_to=date_to,
+        newest_first=order == "desc",
+        limit=limit,
+        offset=offset,
+    )
+    return jobs.get_transactions(
+        user_id=user_id, account_label=account_label, query=query, settings=settings
+    )
 
 
 @router.post("/transactions", response_model=TransactionsWriteResponse)
@@ -343,6 +435,30 @@ def create_transaction(
     )
     response.status_code = _write_status_code(result)
     return result
+
+
+@router.put("/transactions", response_model=TransactionUpdateResponse)
+def update_transaction(
+    body: TransactionUpdateRequest, settings: Settings = Depends(get_settings)
+) -> dict:
+    """200 whether or not the edit changed anything: `status` says which. An unknown account or
+    reference is a 404 via app.py's handlers."""
+    return jobs.run_update_transaction(
+        user_id=body.user_id,
+        account_label=body.account_label,
+        broker_transaction_ref=body.broker_transaction_ref,
+        transaction_type=body.transaction_type,
+        trade_datetime=body.trade_datetime,
+        native_amount=body.native_amount,
+        native_currency=body.native_currency,
+        instrument_identifier=body.instrument_identifier,
+        instrument_identifier_kind=body.instrument_identifier_kind,
+        quantity=body.quantity,
+        price=body.price,
+        fx_rate=body.fx_rate,
+        fees_native=body.fees_native,
+        settings=settings,
+    )
 
 
 @router.delete("/transactions", response_model=TransactionDeleteResponse)
@@ -450,12 +566,20 @@ def rebuild_positions(
 # --- holdings ---
 
 
-@router.get("/holdings", response_model=HoldingsResponse)
+@delegated_read_router.get("/holdings", response_model=HoldingsResponse)
 def list_holdings(
-    user_id: UUID = Query(...),
+    user_id: UUID = Depends(resolve_user_id),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     return jobs.get_holdings(user_id=user_id, settings=settings)
+
+
+@delegated_read_router.get("/holdings/mix", response_model=HoldingsMixResponse)
+def get_holdings_mix(
+    user_id: UUID = Depends(resolve_user_id),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return jobs.get_holdings_mix(user_id=user_id, settings=settings)
 
 
 # --- returns ---
@@ -489,14 +613,98 @@ def list_latest_returns(
     return jobs.get_latest_returns(user_id=user_id, account_label=account_label, settings=settings)
 
 
-@router.get("/returns/portfolio", response_model=PortfolioReturnsResponse)
+@delegated_read_router.get("/returns/portfolio", response_model=PortfolioReturnsResponse)
 def list_portfolio_returns(
-    user_id: UUID = Query(...),
+    user_id: UUID = Depends(resolve_user_id),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     return jobs.get_portfolio_returns(user_id=user_id, start=start, end=end, settings=settings)
+
+
+@delegated_read_router.get("/contributions", response_model=ContributionsResponse)
+def get_contributions(
+    user_id: UUID = Depends(resolve_user_id),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return jobs.get_contributions(user_id=user_id, settings=settings)
+
+
+@delegated_read_router.get("/returns/portfolio/twr", response_model=PortfolioTwrResponse)
+def get_portfolio_twr(
+    user_id: UUID = Depends(resolve_user_id),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return jobs.get_portfolio_twr(user_id=user_id, settings=settings)
+
+
+@delegated_read_router.get("/risk/ex-post", response_model=ExPostRiskResponse)
+def get_ex_post_risk(
+    user_id: UUID = Depends(resolve_user_id),
+    benchmark: str = Query(default=DEFAULT_BENCHMARK, min_length=1, max_length=20),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return risk_jobs.get_ex_post_risk(user_id=user_id, benchmark=benchmark, settings=settings)
+
+
+@delegated_read_router.post("/risk/ex-ante", response_model=ExAnteRiskResponse)
+def get_ex_ante_risk(body: ExAnteRiskRequest, settings: Settings = Depends(get_settings)) -> dict:
+    """A POST because the mix is a structured body, as for a backtest: nothing is stored, so it
+    answers 200. The mix holds no user data, so there is no user_id; web builds it from the
+    holdings. An asset data-store can't serve is reported in `statuses`, not as an error."""
+    return risk_jobs.get_ex_ante_risk(
+        assets=[(asset.ticker, asset.weight) for asset in body.assets],
+        window=body.window,
+        benchmark=body.benchmark,
+        currency=body.currency,
+        exclude=body.exclude,
+        rolling_pair=(
+            None
+            if body.rolling_correlation is None
+            else (body.rolling_correlation.a, body.rolling_correlation.b)
+        ),
+        settings=settings,
+    )
+
+
+@router.post("/risk/what-if", response_model=WhatIfResponse)
+def get_what_if(body: WhatIfRequest, settings: Settings = Depends(get_settings)) -> dict:
+    """A candidate added to the mix, before and after (RK-19). A POST, no user_id and a 200 for
+    the same reasons as ex-ante: a candidate or holding data-store can't serve is reported in
+    the response, not as an error."""
+    return risk_jobs.get_what_if(
+        assets=[(asset.ticker, asset.weight) for asset in body.assets],
+        candidate=body.candidate.ticker,
+        weight=body.candidate.weight,
+        funding=PRO_RATA if body.replaced is None else Funding.replace(body.replaced),
+        window=body.window,
+        exclude=body.exclude,
+        settings=settings,
+    )
+
+
+@router.post("/risk/what-if/ranking", response_model=RankingResponse)
+def get_ranking(body: RankingRequest, settings: Settings = Depends(get_settings)) -> dict:
+    """Every tracked ticker outside the mix, scored as a what-if candidate at one weight
+    (RK-29). A POST, no user_id and a 200 for the same reasons as the what-if."""
+    return risk_jobs.get_ranking(
+        assets=[(asset.ticker, asset.weight) for asset in body.assets],
+        weight=body.weight,
+        window=body.window,
+        exclude=body.exclude,
+        rank_by=body.rank_by,
+        settings=settings,
+    )
+
+
+@delegated_read_router.post("/risk/look-through", response_model=LookThroughResponse)
+def get_look_through(body: LookThroughRequest, settings: Settings = Depends(get_settings)) -> dict:
+    """Concentration by look-through (RK-22). A POST for the same reason as ex-ante: the mix is a
+    structured body, nothing is stored, and web builds the mix from the holdings."""
+    return risk_jobs.get_look_through(
+        assets=[(asset.ticker, asset.weight) for asset in body.assets], settings=settings
+    )
 
 
 @router.post("/returns/rebuild", response_model=RebuildReturnsResponse)
@@ -513,14 +721,60 @@ def rebuild_returns(
 # --- labs ---
 
 
-@router.post("/labs/backtest", response_model=BacktestResponse)
+@delegated_read_router.post("/labs/backtest", response_model=BacktestResponse)
 def backtest(body: BacktestRequest, settings: Settings = Depends(get_settings)) -> dict:
     """A POST because the mix is a structured body, not because anything changes: nothing is
     stored, so it answers 200, never _write_status_code's 201. The mix holds no user data, so
-    there is no user_id; the internal secret is checked like every other route here. An asset
+    there is no user_id; either credential only authenticates the caller. An asset
     data-store can't serve is reported in `statuses`, not as an error status."""
     return jobs.get_backtest(
         assets=[(asset.ticker, asset.weight) for asset in body.assets],
         period=body.period,
+        benchmark=body.benchmark,
+        rebalance=body.rebalance,
         settings=settings,
     )
+
+
+# --- saved labs (LF-1) ---
+
+
+@router.get("/labs/saved", response_model=list[SavedLabResponse])
+def list_saved_labs(
+    user_id: UUID = Query(...), settings: Settings = Depends(get_settings)
+) -> list[dict]:
+    return saved_lab_jobs.run_list_saved_labs(user_id=user_id, settings=settings)["labs"]
+
+
+@router.post("/labs/saved", response_model=SavedLabSaveResponse)
+def save_lab(
+    body: SavedLabSaveRequest, response: Response, settings: Settings = Depends(get_settings)
+) -> dict:
+    """201 for a new lab, 200 for a replaced one. A taken name without `replace` is a 409, and
+    a lab that breaks a rule a 422, both via app.py's handler with a message for the user."""
+    result = saved_lab_jobs.run_save_lab(
+        user_id=body.user_id,
+        name=body.name,
+        assets=[(asset.ticker, asset.weight) for asset in body.assets],
+        replace=body.replace,
+        settings=settings,
+    )
+    created = bool(result["labs_created"])
+    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    return {
+        "status": result["status"],
+        "name": result["name"],
+        "created": created,
+        "assets_saved": result["rows_saved"],
+    }
+
+
+@router.delete("/labs/saved", response_model=SavedLabDeleteResponse)
+def delete_saved_lab(
+    user_id: UUID = Query(...),
+    name: str = Query(...),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """The name is a query parameter, like DELETE /accounts' label: it's the user's handle for
+    the lab. An unknown name, or another user's, is a 404 via app.py's handler."""
+    return saved_lab_jobs.run_delete_saved_lab(user_id=user_id, name=name, settings=settings)

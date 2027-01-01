@@ -7,17 +7,21 @@ below is still described conceptually rather than as DDL. This document covers t
 boundaries between modules, and the decisions that would otherwise look arbitrary — mirroring the
 shape of [`data-store`'s own architecture doc](../../data-store/docs/architecture.md).
 
-Three companions hold the rest, split out to keep each file under the repo's 64KB limit:
+Seven companions hold the rest, split out to keep each file under the repo's 64KB limit:
 [`flows.md`](flows.md) (every flow and its entry points, the HTTP API, and what portfolio reads
-from data-store), [`broker-import.md`](broker-import.md) (the broker-parser plugin surfaces) and
-[`deployment.md`](deployment.md) (containers and databases).
-A structural change may need any of the four updated.
+from data-store), [`risk-flows.md`](risk-flows.md) (the risk and Labs flows, in detail),
+[`modules.md`](modules.md) (each domain module's shape and why),
+[`broker-import.md`](broker-import.md) (the broker-parser plugin surfaces),
+[`deployment.md`](deployment.md) (containers and databases), [`testing.md`](testing.md)
+(what each test tier covers), and [`cross-cutting-decisions.md`](cross-cutting-decisions.md)
+(the service-wide rules and their rejected alternatives).
+A structural change may need any of the eight updated.
 
 ## What the service is responsible for
 
 Recording every transaction across brokerage accounts — for multiple users, each seeing only their
 own — and deriving positions and returns from that record at any point in time, not just "now."
-Two things go in:
+Three things go in:
 
 - **Transactions** — entered manually, or imported from a broker's export file via an installed
   broker-parser plugin. Every transaction's native-currency amount is stored exactly as the
@@ -26,8 +30,11 @@ Two things go in:
 - **Ticker mappings** — the mapping from a broker-reported instrument (an ISIN or a ticker symbol,
   depending on the broker) to the canonical ticker `data-store` prices (e.g. `0700.HK`). Global,
   stored in the `ticker_mappings` table and managed by an admin from `web`'s admin page (see the
-  cross-cutting decision below). Never inferred, never fuzzy-matched. Manual entry doesn't need
-  one: it records a `data-store` ticker directly (`TICKER`).
+  [cross-cutting decision](cross-cutting-decisions.md)). Never inferred, never fuzzy-matched.
+  Manual entry doesn't need one: it records a `data-store` ticker directly (`TICKER`).
+- **Saved labs** (LF-1) — a user's Labs mixes, saved under a name to come back to: tickers and
+  the weights typed, nothing derived. Backtesting one stays a read (`POST /labs/backtest`), which
+  takes the mix in the request; a saved lab is only where web keeps it between visits.
 
 Two things are derived, not entered — both **materialized**, not computed live:
 
@@ -41,10 +48,15 @@ yfinance (or any other) ingestion — `data-store` already owns getting external
 Postgres correctly; portfolio consumes it through a read API rather than duplicating that
 machinery. See [`flows.md`](flows.md)'s "Cross-service prerequisite".
 
+Portfolio relays `GET /instruments/currencies` to data-store's internal `GET /currencies`
+for the add and edit transaction forms. This follows the ticker picker's service path and
+keeps currency configuration in data-store.
+
 **Explicit non-goals:**
 
 - Not a source of truth for market prices or FX rates — that's `data-store`.
-- Not a tax-lot / FIFO engine — cost basis is average-cost, blended (see cross-cutting decisions).
+- Not a tax-lot / FIFO engine — cost basis is average-cost, blended (see
+  [`cross-cutting-decisions.md`](cross-cutting-decisions.md)).
 - Not a place that guesses a ticker mapping. An unmapped instrument blocks its own calculation,
   visibly, never a silent skip.
 - Not the owner of *authentication or user identity* — credentials, sessions, login, and the
@@ -61,14 +73,20 @@ Dependencies point one way, downward. Nothing in a lower layer imports from a hi
 flowchart TD
     subgraph entry["Entry points"]
         CLI["cli.py<br/><i>argparse, one handler per command</i>"]
-        API["api/<br/><i>FastAPI, built at task 9</i>"]
+        API["api/<br/><i>FastAPI, built at task 9;<br/>internal secret or delegated token (PD-10)</i>"]
     end
 
     subgraph orch["Orchestration"]
-        JOBS["jobs.py<br/><i>runnable units: config + connection + one flow</i>"]
+        JOBS["jobs.py · risk_jobs.py · saved_lab_jobs.py<br/><i>runnable units: config + connection + one flow</i>"]
         PIPE["pipeline.py<br/><i>the flows; broker-parser/cashflow-parser (entry-point discovered)<br/>and datastore-client registries</i>"]
         HFLOW["holdings/flows.py<br/><i>reads that span a user's accounts (PF-1, PF-5)</i>"]
-        LFLOW["labs/flows.py<br/><i>backtest fetches, concurrent (LB-4)</i>"]
+        CFLOW["contributions/flows.py<br/><i>contributions across accounts (CT-2)</i>"]
+        LFLOW["labs/flows.py<br/><i>backtest fetches, concurrent (LB-4);<br/>risk-free fetch (RK-8)</i>"]
+        TFLOW["twr/flows.py<br/><i>portfolio TWR: rows + data-store fetch (RK-10)</i>"]
+        RFLOW["risk/flows.py<br/><i>ex-post risk: TWR + risk-free fetch (RK-11);<br/>ex-ante risk of a mix (RK-17);<br/>rolling windows on both (RK-24);<br/>regime view on both (RK-28);<br/>candidate what-if (RK-19) and ranking (RK-29)</i>"]
+        BFLOW["benchmark/flows.py<br/><i>the request's benchmark: fetch + wording (RK-13)</i>"]
+        LTFLOW["look_through/flows.py<br/><i>classify holdings + fund snapshots (RK-22)</i>"]
+        SLFLOW["saved_labs/flows.py<br/><i>save, replace, delete a named mix,<br/>one transaction each (LF-1)</i>"]
     end
 
     subgraph domain["Domain modules"]
@@ -76,33 +94,73 @@ flowchart TD
         IMP["broker_import/<br/>base · discovery<br/><i>implementations installed as plugins</i>"]
         MAP["ticker_mapping/<br/>base · repository"]
         TXN["transactions/<br/>base · repository"]
+        CONTRIB["contributions/<br/>base · calculator<br/><i>read-time contribution totals (CT-1)</i>"]
         POS["positions/<br/>calculator · repository"]
         RET["returns/<br/>calculator · performance · repository"]
-        HOLD["holdings/<br/>aggregator"]
-        LABS["labs/<br/>calculator<br/><i>backtests (LB-3)</i>"]
-        EURR["eur_returns/<br/>calculator<br/><i>daily EUR returns, shared with risk (RK-5)</i>"]
-        RISK["risk/<br/>types · weekly · quality · history<br/>windows · risk_free · var_mask<br/>measures · drawdown · tail · single_series<br/><i>pure library (RK-6, RK-7), no caller yet</i>"]
+        HOLD["holdings/<br/>aggregator · mix"]
+        LABS["labs/<br/>calculator · risk<br/><i>backtests (LB-3); their risk table (RK-8)</i>"]
+        TWR["twr/<br/>calculator<br/><i>holdings-based daily TWR (RK-10)</i>"]
+        EURR["eur_returns/<br/>calculator · fetch · eligibility<br/><i>daily EUR returns, shared with risk (RK-5);<br/>data-store fan-out (RK-10);<br/>risk path's wording (RK-17)</i>"]
+        RISK["risk/<br/>types · weekly · quality · history<br/>windows · risk_free · var_mask<br/>measures · drawdown · tail · single_series<br/>covariance · listwise · ex_ante<br/>correlation · pairing · relative · ex_post<br/>ex_ante_report · rolling · what_if<br/>ranking · fx_decomposition · regimes<br/><i>pure library (RK-6, RK-7, RK-15, RK-16, RK-11, RK-13, RK-17, RK-24, RK-19, RK-26, RK-29, RK-28);<br/>first caller labs/risk (RK-8)</i>"]
+        BENCH["benchmark/<br/>base<br/><i>the benchmark's return series and status (RK-13)</i>"]
+        LT["look_through/<br/>calculator · issuer · instruments<br/><i>exposures and concentration of a mix (RK-22)</i>"]
+        SL["saved_labs/<br/>base · repository<br/><i>a user's saved, named mixes (LF-1)</i>"]
     end
 
     subgraph found["Foundation"]
         SET["settings.py"]
-        DB["db/schema.sql"]
+        DB["db/<br/>schema.sql · connection · roles<br/><i>row-level security and the two connection kinds (TA-6)</i>"]
         ERR["errors.py<br/><i>PortfolioError and subclasses</i>"]
-        DSC["datastore_client/<br/>base · http_client<br/><i>get_fx_rate built (task 14);<br/>price/FX-series/ticker methods built (task 8)</i>"]
+        DSC["datastore_client/<br/>base · http_client<br/><i>get_fx_rate built (task 14);<br/>price/FX-series/ticker methods built (task 8);<br/>risk-free series built (RK-4);<br/>ETF funds and holdings (RK-22);<br/>regimes (RK-28)</i>"]
     end
 
     SH[["shared<br/><i>workspace package: db.connection, logging_config</i>"]]
     PG[("app-postgres<br/><i>shared, separate from data-store's</i>")]
     DSAPI(["data-store read API<br/><i>built (task 3)</i>"])
+    AUJWKS(["auth JWKS<br/><i>delegated-token keys (PD-10)</i>"])
 
     CLI --> JOBS
     API --> JOBS
     JOBS --> PIPE
     JOBS --> HFLOW
+    JOBS --> CFLOW
+    CFLOW --> ACC
+    CFLOW --> TXN
+    CFLOW --> CONTRIB
     JOBS --> LFLOW
     LFLOW --> LABS
     LABS --> EURR
+    LABS --> RISK
     LFLOW --> DSC
+    JOBS --> TFLOW
+    TFLOW --> ACC
+    TFLOW --> POS
+    TFLOW --> RET
+    TFLOW --> EURR
+    TFLOW --> TWR
+    TWR --> RET
+    TWR --> EURR
+    JOBS --> RFLOW
+    JOBS --> SLFLOW
+    SLFLOW --> SL
+    SLFLOW --> SH
+    SL --> ERR
+    RFLOW --> TFLOW
+    RFLOW --> RISK
+    RFLOW --> DSC
+    RFLOW --> EURR
+    LFLOW --> BFLOW
+    RFLOW --> BFLOW
+    BFLOW --> BENCH
+    BFLOW --> EURR
+    BFLOW --> DSC
+    BENCH --> EURR
+    BENCH --> RISK
+    LABS --> BENCH
+    JOBS --> LTFLOW
+    LTFLOW --> LT
+    LTFLOW --> DSC
+    LT --> DSC
     HFLOW --> ACC
     HFLOW --> POS
     HFLOW --> RET
@@ -120,6 +178,7 @@ flowchart TD
     PIPE --> RET
     PIPE --> DSC
     PIPE --> ERR
+    CONTRIB --> TXN
     TXN --> ERR
     JOBS --> SH
     ACC --> SH
@@ -131,21 +190,39 @@ flowchart TD
     SH --> PG
     DB --> PG
     DSC -->|HTTP| DSAPI
+    API -->|"HTTP, cached (shared.delegated_token)"| AUJWKS
 ```
 
-**Portfolio owns no `db/connection.py`.** Opening a connection, wrapping a transaction, and
-applying a schema file are identical in every service here, so they live once in the
-[`shared`](../../shared/docs/architecture.md) workspace package — extracted during the auth build
-when its copy turned out near-identical to data-store's. Portfolio imports
-`shared.db.connection` and `shared.logging_config` rather than growing a third copy; `db/` here
-holds only `schema.sql`, which is genuinely portfolio's own. Repository modules import
-`transaction`; `jobs.py` imports `get_connection` and `apply_schema`.
+**Opening a connection, wrapping a transaction, and applying a schema file come from
+[`shared`](../../shared/docs/architecture.md)**, because they are identical in every service
+here. They were extracted during the auth build, when its copy turned out near-identical to
+data-store's. Repository modules import `transaction`, and `jobs.py` imports `apply_schema`.
+What `db/` adds on top is genuinely portfolio's own: `schema.sql`, plus `connection.py` and
+`roles.py`, which exist only because of row-level security (see "User isolation" below).
+`roles.py` holds the cross-user role's grants. Creating the role is
+`shared.db.roles.ensure_cross_user_role`, since `agent` needs the same steps.
+`db/connection.py` wraps `shared`'s `get_connection` rather than copying it.
 
 **`jobs.py` is the seam that matters**, for the same reason as data-store's: each `run_*`/`get_*`
 there is one complete operation — load settings, open a connection, run the flow, close the
 connection, return a result. `cli.py` is argument parsing plus a call into it, and nothing else.
 `api/routes.py` (built at task 9) is a call into it and nothing else, too. Anything that lived in
 only one of those two would be, by construction, untested by the other.
+
+**The risk read jobs are `risk_jobs.py`**: `get_ex_post_risk`, `get_ex_ante_risk`,
+`get_what_if` (RK-19), `get_ranking` (RK-29) and `get_look_through`, with the code that turns their results into
+builtins. They moved out of `jobs.py` when it crossed 64 KB, ahead of RK-24, with no change in behaviour. They are the
+same kind of unit and the same layer, called by `api/routes.py` the same way, and they reuse
+`jobs.py`'s data-store client check rather than keeping a copy. The split follows a subject
+(the risk endpoints) rather than a kind of job. Splitting reads from writes was rejected,
+because it would have cut through the rebuild-after-write helpers that the write jobs share.
+
+**The saved-lab jobs are `saved_lab_jobs.py` (LF-1)**, for the same reason: `jobs.py` was at
+60 KB. They call `saved_labs/flows.py`, not `pipeline.py`, because a lab touches none of the
+ledger's tables and nothing is rebuilt after it. Each write's transaction is in `flows.py`, beside
+the domain package, as `holdings/flows.py` keeps its orchestration. *Rejected: `labs/`*, which
+stores nothing and depends on data-store. A saved lab depends on neither, and putting the two
+together would give `labs/` a database dependency it doesn't need.
 
 That result is a plain dict of builtins, built by portfolio's own `run_result.py` — following the
 same two-key `{"status", "rows_saved"}` plus per-flow named-counts contract as
@@ -166,6 +243,24 @@ and every flow there is per account while these span all of a user's accounts. I
 `jobs.get_portfolio_returns` call it the way the other `get_*` jobs call `pipeline.py`. It
 doesn't call into `pipeline.py` at all, and nothing in `pipeline.py` imports `holdings/`.
 
+**Portfolio owns the default holdings mix (PD-30).** `GET /holdings/mix` uses the
+same user-scoped holdings read as `GET /holdings`. Labs, Risk, and Pedro can share
+one definition of the starting weights. The mix divides by the sum of the priced
+open holdings, preserving the original shares after exclusions and the 50-asset
+cap. It reports exclusions with their reasons and includes the retained assets'
+EUR values so Risk can calculate monetary figures from the same snapshot.
+
+**The portfolio TWR's orchestration lives in `twr/flows.py` (RK-10)**, not in
+`holdings/flows.py`, because it is the first read of user data that also calls data-store: it
+reads every account's `return_snapshots` (for the weights) and latest `position_snapshots` (for
+which pairs are closed), then fetches each held ticker's prices and FX through
+`eur_returns/fetch.py`. Keeping `holdings/flows.py` database-only keeps `GET /holdings` and
+`GET /returns/portfolio` working when data-store is down. User isolation is the same: accounts
+come from `accounts/repository.list_by_user`, and every row read is by one of their ids. One
+ticker's failed fetch excludes and names that ticker, never the whole series.
+`jobs.get_portfolio_twr` builds the data-store client and opens one connection, as
+`get_portfolio_returns` does.
+
 **Labs orchestration lives in `labs/flows.py` (LB-4)**, beside `labs/calculator.py`, for the
 same file-size reason as `holdings/flows.py`, and because a backtest opens no database
 connection at all: nothing is stored, and every input is data-store's. `jobs.get_backtest`
@@ -180,6 +275,72 @@ builds the data-store client and calls it, with no connection to open or close.
   per-pair catch, applied to a read. A failed call is a `failed` status in the response, not a
   502, so one bad ticker can't blank a whole lab. A failed FX fetch fails every asset in that
   currency.
+- **The fetch itself is `eur_returns/fetch.py`'s (RK-10)**, lifted out of this module unchanged
+  when the portfolio TWR needed the same fan-out. `labs/flows.py` keeps what is Labs' own: the
+  wording of each status, the log lines, and the mapping of the calculator's ineligible reasons
+  back to a status. The shared module neither words nor logs, because the TWR words "no FX
+  series for <CCY>" where Labs says "no FX rate". The risk path's wording and per-ticker log
+  lines are `eur_returns/eligibility.py` (RK-17), lifted out of `twr/flows.py` when ex-ante
+  risk needed the same thing; it logs on the caller's logger, so each line stays under its flow.
+- **The risk section adds one sequential call (RK-8).** `get_risk_free_series` runs after the
+  price fetch, not beside it, because its range is the span the backtest turned out to have
+  (from just before the assets' common start to their common end), which only the prices tell.
+  Fetching the whole series from 1999 alongside the prices was the alternative; it would save
+  one round trip at the cost of about 7,000 points a request. Like a ticker, the call fails
+  alone: no rates stored, or a raised call, greys downside deviation, Sharpe and Sortino with a
+  reason and is logged, and the backtest still answers 200.
+- **The risk table's arithmetic is `labs/risk.py`**, pure, beside the calculator, rather than in
+  `risk/`. `risk/` imports nothing from portfolio, so the code that turns Labs' series into the
+  library's `ReturnSeries` belongs with Labs. Its rules are in that module's docstring.
+
+**The benchmark has a package of its own, `benchmark/` (RK-13)**, because two flows need the
+same thing: Labs' backtest, ex-post risk and ex-ante risk (RK-17, for its correlation
+matrix) all measure against the benchmark a request names
+(`VWCE.DE` by default), and both must fetch it, word its failures and report its first date the
+same way.
+- **`benchmark/flows.py` fetches; `benchmark/base.py` is pure.** The flow goes through
+  `eur_returns/fetch.py` for the one ticker, over its whole history so the first date it reports
+  is the benchmark's own, and logs the outcome. `base.py` holds the types and turns what was
+  fetched into the daily and weekly EUR returns (spec stream 1). `labs/risk.py`, which is pure,
+  imports only `base.py`. *Rejected: putting it in `risk/flows.py`*, which Labs would then import
+  for a fetch, against the layering; and in `eur_returns/`, which neither words nor logs.
+- **`risk/` still imports nothing from portfolio.** The flows hand the library a
+  `relative.BenchmarkReturns` (first date and weekly returns), or the reason there is none.
+- **The benchmark is a fetch that fails alone, like the risk-free rate.** An unknown, empty or
+  unreachable benchmark greys the relative figures with its reason and is logged; the backtest
+  and the ex-post response still answer 200. It is fetched even when it is also in a Labs mix:
+  two more data-store calls, and one code path.
+- **It is never saved and never swapped.** It is a request parameter: saving a choice needs a
+  settings schema, deferred. A window it doesn't cover is greyed with its first day rather than
+  measured against another index (spec §5.6).
+
+**Regimes are a read from data-store, clipped in portfolio (RK-28).** `GET /regimes` serves
+every regime overlapping a range with its own, unclipped dates, and `risk/regimes.py` clips
+each one to the series it measures. Only the caller knows that series' first and last dates,
+so data-store doesn't clip. Like the benchmark, the fetch fails alone: a failure, or an empty
+table, is said in the response, and every other figure is still measured.
+`risk/flows.py`'s `_regimes` is the one caller, for both endpoints. *Rejected: regimes in a
+package of their own*, as the benchmark has. The benchmark has two consumers (Labs and the
+risk flows) and a fetch with rules of its own. Regimes have one consumer and a single call.
+
+**Look-through has a package of its own, `look_through/` (RK-22)**, rather than living in
+`risk/`. `risk/` is a float library of return statistics that imports nothing from portfolio;
+look-through is Decimal arithmetic on a mix's weights and data-store's holdings snapshots, with
+no returns at all. It keeps the three-file shape: `calculator.py` (pure), `flows.py` (the only
+module that calls data-store), and two small pure modules of its own rules, `issuer.py` and
+`instruments.py`.
+- **What data-store can't say is a table in code** (`instruments.py`): which tickers are ETCs,
+  with their commodity and its currency, and which share classes are currency-hedged.
+  `asset_type` is wrong for some ETCs, and no source records a hedge. *Rejected: a config file
+  for portfolio*, which has none and would gain a loader and a deploy step for three rows; *and
+  correcting data-store*, which needs a schema change. Changing a row is a reviewed code change
+  on purpose: a wrong row silently moves exposure between buckets.
+- **The calculator imports `datastore_client/base.py`'s `EtfHoldings`**, as `labs/` imports
+  `PricePoint`, rather than defining a look-alike the flow would copy into.
+- **The two list calls fail the request; the per-asset calls don't.** Without the fund list or
+  `asset_type`, an ETF would be read as a stock, a wrong answer rather than a partial one. A
+  failed ticker-info call leaves that asset out, and a failed snapshot shows that fund
+  unmapped. See [`risk-flows.md`](risk-flows.md)'s "Look-through exposures".
 
 **Built as of task 5** — `add_account`, `list_accounts`, `add_manual_transaction`. `pipeline.py`
 (not a per-flow `service.py`) is where the `with transaction(conn):` boundary lives, the role
@@ -188,6 +349,12 @@ builds the data-store client and calls it, with no connection to open or close.
 
 **Built as of task 6** — `import_transactions`, `list_unmapped_instruments`, and the real
 `BROKER_PARSERS` registry replacing task 5's placeholder `KNOWN_BROKERS` tuple.
+
+**TA-5: account attribution for unmapped instruments.** The per-user report includes the
+owning account's label, unique within that user, alongside the identifier and broker.
+This lets web filter the existing report for an account or combine it for the portfolio view
+in one read. Resolution still uses broker-scoped symbol mappings and global ISIN mappings.
+The admin report continues to expose only identifiers and mapping scope across users.
 
 **Revised after task 6** — `add_account` no longer reads `BROKER_PARSERS` at all. The original
 version gated account creation on `broker in tuple(BROKER_PARSERS)`, which meant an install with
@@ -288,49 +455,37 @@ already documented below for positions (an instrument split across a mapped and 
 identifier kind for one broker), not a new one, and it does not block the ticker's rebuild, since
 the ticker may still be fully computable from its `BUY`/`SELL` rows regardless.
 
+**TA-3: the read API filters and pages in SQL.** `GET /transactions` takes optional type,
+ticker, date-range, order and limit/offset parameters. They travel as one
+`transactions/base.py` `TransactionQuery` through `jobs.get_transactions` and
+`pipeline.list_transactions` to `transactions/repository.py`'s `list_page`, a read separate from
+`list_by_accounts`. The rebuilds keep `list_by_accounts`, which always wants every row, and
+`list_page` shares only its column list. The account is still resolved through
+`_resolve_account` first, so the isolation chokepoint is unchanged. The default
+`TransactionQuery()` is the whole log, oldest first, so no existing caller changed. Why paging
+has no total count, why `ticker` doesn't resolve through mappings, and the known cost of
+offset paging are in [`flows.md`](flows.md)'s HTTP API limitations.
+
+### Contributions on read
+
+CT-2 serves the calculator through `GET /contributions`. The job opens a user-scoped
+connection with row-level security, and `contributions/flows.py` resolves every owned account
+and reads its relevant transactions in one batch. Portfolio combines their complete histories
+so web and a future Pedro tool can receive the same totals. Account labels come from the owned
+accounts, and the calculation requires no data-store calls or persisted contribution figures.
+
+The contributions calculator uses the stored EUR amounts from canonical transactions. It
+chooses the source separately for each account so a ledger and the trades it funded cannot
+both count toward contributions. Trade-only accounts use net trades as an estimate, which
+can count reinvested dividends or reused sale proceeds as new money. Importing the cash
+ledger switches that account to ledger-based totals. See
+[Contributions across accounts](flows.md#contributions-across-accounts).
+
 ## The three-file shape of a domain module
 
-| Module | Shape | Deviation from the three-file default, and why |
-|---|---|---|
-| `accounts/` | `repository.py` only | No external source and no `base.py` — a broker and an account are user-declared reference data, created through a CLI command, not parsed or fetched. Every read here takes a `user_id`, and every other domain module's queries are reached only by first going through an account scoped to that user — this is the one place multi-user isolation is enforced, not repeated independently by each module. **Deliberately no unscoped `get_by_id(account_id)`** alongside `get_by_label` — that absence is the design, not an oversight: it removes the one shortcut that would let a caller reach an account without proving it owns it. |
-| `broker_import/` | `base.py` (the `BrokerParser` and `CashflowParser` Protocols) + `discovery.py` (entry-point lookup, populating `pipeline.py`'s two registries) | **No `repository.py`.** A parser hands back in-memory `CanonicalTransaction` records; persistence is owned entirely by `transactions/repository.py`, so a manually-entered transaction and an imported one are written through the exact same path. Splitting persistence into `broker_import/` would let the two paths drift. **No concrete implementation lives in this module at all** — every `BrokerParser`/`CashflowParser` is an entry-point plugin from a separately-installed package; `discovery.py` is the only file here `pipeline.py` imports directly, and it never imports a concrete parser either. |
-| `ticker_mapping/` | `base.py` (the `TickerMappings` lookup) + `repository.py` | `base.py` holds the in-memory lookup every rebuild resolves through, `resolve(kind, identifier, broker)`; `repository.py` persists the global `ticker_mappings` table and loads it into that lookup once per run (`load_all`), so a rebuild resolves every row against one consistent set rather than querying per row. No `*_source.py` — mappings are entered by an admin, not fetched. Until the admin page existed this was a YAML file and `loader.py`; see the cross-cutting decision on ticker-mapping storage. |
-| `transactions/` | `base.py` (the `CanonicalTransaction` record shape) + `repository.py` | `base.py` here holds a **data shape**, not a `Protocol` — the contract is "what a normalized transaction looks like," which multiple producers (`broker_import` parsers, manual CLI entry) must fill in, not a swappable behavior one class implements. |
-| `positions/` | `calculator.py` (pure) + `repository.py` | **Built at task 7.** Same shape as data-store's `returns/`: no `base.py`, no `*_source.py` — the input is this service's own `transactions` and `ticker_mapping` tables, not an external provider. One deliberate deviation from "repositories never commit": `positions/repository.py` still never commits, but `pipeline.rebuild_positions` opens the `with transaction(conn):` boundary once *per `(account, canonical_ticker)` pair* rather than once per flow, because `schema.md`'s delete-then-insert contract requires each pair's replacement to be atomic on its own, not the whole rebuild run. |
-| `returns/` | `calculator.py` (pure) + `performance.py` (pure) + `repository.py` | **Built at task 8.** Same shape again, plus one more thing to disclose: it also needs prices and FX rates from `datastore_client`. Those are fetched by `pipeline.py` and handed into `calculator.py` as plain data — the calculator itself stays pure and knows nothing about HTTP, keeping it as unit-testable as data-store's `returns/calculator.py`. A second thing to disclose, surfaced only once `return_snapshots`' original mark-to-market-only design turned out not to account for dividend income: `calculator.py` also takes a `DividendEvent` sequence per pair, needing no `datastore_client` call at all (`transactions.eur_amount` is already frozen in EUR) — but resolving which `DIVIDEND` transactions belong to which ticker is `pipeline.rebuild_returns`'s job, via the same `mappings.resolve` `rebuild_positions` already uses for `BUY`/`SELL`. `returns/` is therefore not quite as decoupled from `ticker_mapping/` as `position_snapshots` being pre-resolved might suggest. **`performance.py`**: one pure function, `compute_series`, that sums stored `return_snapshots` rows from every account a user holds into one series per priced day, keyed on (account, ticker) and forward-filled per pair. It writes nothing; see "The portfolio series is summed here, on read" below. It once also computed time-weighted growth since inception (`GET /returns/growth`, plus `growth_pct`/`by_ticker` on `GET /returns/portfolio`); that was removed, see "Growth since inception was removed" below. |
-| `holdings/` | `aggregator.py` (pure) + `flows.py` (orchestration) | **Built at PF-1, extended at PF-5.** No `repository.py` and no table of its own: it reads `positions/` and `returns/` latest rows through their repositories and sums them per ticker across a user's accounts, on read. PF-5's cross-account return series is orchestrated here too, with `returns/performance.py` as its pure part. `aggregator.py` is pure, like the calculators. `flows.py` is the orchestration around it, kept out of `pipeline.py` (see Layering). Rows stay keyed on (account, ticker) until the final merge, so the same ticker in two accounts can't collapse into one account's row, the bug UI-11 documented in web's `aggregate_portfolio_returns`. See "Holdings across accounts are summed here, on read" below. |
-| `labs/` | `calculator.py` (pure) + `flows.py` (orchestration) | **Built at LB-3, extended at LB-4.** Backtests a mix of assets for Labs: each asset's and the buy-and-hold mix's % return in EUR over 1M to 5Y and Max, plus the daily growth series for one period. No `repository.py`: nothing is stored (saving labs is deferred), and the inputs are data-store's, not this service's tables. No `base.py`: the input is `datastore_client`'s own `PricePoint`/`FxPoint`, so the calculator imports those shapes from `datastore_client/base.py` (the same one-way dependency `returns/calculator.py` has) rather than defining look-alikes the endpoint would have to copy into. The caller picks each asset's FX series, so this module never maps a currency code (`TickerInfo.fx_currency` already did). The rules, including how a NULL return is bridged and why, are in the module docstring. **RK-5**: the EUR conversion itself moved to `eur_returns/`; the calculator chains that module's `r_local` into its levels and prices them with its `FxSeries`. **LB-9**: the mix holds only the assets that cover each period, re-weighted, and names the rest in `left_out`; Max is each asset's whole history, with the mix rebalanced to its target weights as each asset joins. `flows.py` (LB-4) fetches the inputs and gives every requested asset a status: included, not tracked, no history yet, no FX rate, or failed (see Layering's "Labs orchestration"). `Period` is a `StrEnum`, so the API parses and writes `"1M"` to `"Max"` without a mapping of its own. |
-| `eur_returns/` | `calculator.py` (pure) only | **Built at RK-5** (tasks-risk-thread.md). An asset's daily EUR return series, `r_eur = (1 + r_local) × fx(t−1)/fx(t) − 1`, with `r_local` and `r_fx` beside it (risk spec §4.2). It exists so there is **one conversion**: Labs builds on it, and the risk path (RK-8 onward) takes its returns from it, so the two can't give different numbers (spec §4.2's CHECK). It was extracted from Labs' private `_Series` rather than written a second time beside it. Three choices to know about. **NULLs are kept**: a gap stays `None` in `r_local`/`r_eur`, because the risk path excludes gaps (spec R5), while Labs bridges them as flat days on its own side. **Decimal, not float**: the inputs are Decimal and Labs' figures are pinned to 8 places; the float risk library converts at its own boundary. **A reason code, not a message**: an ineligible asset is `NO_HISTORY` or `NO_FX_SERIES`, and the caller, which holds `TickerInfo.fx_currency`, words it ("no FX rate" in Labs, "no FX series for <CCY>" in risk); like `labs/`, the module never looks at a currency code. Labs keeps its levels-and-`FxSeries.on` form instead of chaining `r_eur`, because it prices every asset on the union calendar, where an FX move on a day the asset didn't trade has no `r_eur` of its own. On the asset's own dates the two forms agree, which a unit test pins. Same `datastore_client/base.py` input shapes and no `base.py`/`repository.py`, for `labs/`'s reasons. `returns/calculator.py`'s own on-or-before rate lookup converts market *values* for the cost-basis snapshots, not returns, and is left as it is. |
-| `risk/` | pure library modules, no `flows.py` yet | **Built at RK-6** (tasks-risk-thread.md); the rules are in [`docs/domain/risk.md`](../../../docs/domain/risk.md). The foundations the risk measures build on: the return-series, window and `RiskFigure` types; weekly W-FRI aggregation; gap and suspect-row accounting; the §4.5 minimums; ACT/360 risk-free compounding; the VaR day mask. **No I/O and no imports from other portfolio modules**, not even `datastore_client`: callers convert to EUR (RK-5) and pass plain floats, so every spec golden test runs against the library alone. **Floats and numpy, not `Decimal`**: risk figures are statistical estimates with sampling error far above float rounding, and the later measures need quantiles and matrix maths. Money stays `Decimal`. Three agreed rules worth knowing before reading the code, each argued in its module docstring: partial weeks at a series' edges are dropped, so every week is Friday to Friday and assets line up; `has_suspect_rows` is any return above 100%, because data-store nulls every other such row; and the VaR mask counts a day as traded when data-store has a row for it. **Known limitation of that last rule:** data-store keeps rows for some zero-volume holidays, so one can pass the mask. The fix is to expose `volume` on data-store's price endpoint (RK-31). **Built at RK-7**: the §5.1–5.5 measures on one series, in **two layers**. `measures.py`, `drawdown.py` and `tail.py` are the maths at any frequency, with q a parameter and no minimums or flags; `single_series.py` is the layer callers use, and it turns their numbers into `RiskFigure`s. The split exists because §4.3's frequency rule and §5.7's golden test pull opposite ways: the layer refuses a daily series for volatility, Sharpe and Sortino (and a weekly one for return, drawdown and VaR), so no caller can pick the wrong frequency, while the golden test pins daily data at q = 252 on 7 points, under every minimum, and can only run against the maths. Choices to know. **Weekly windows shrink to whole weeks** (`weekly.weekly_window`), because RK-6 drops partial weeks, so a daily window's end is usually after the weekly series' last Friday; the figure reports the shrunk window, and risk-free returns run Friday to Friday, the span each weekly return covers. **An undefined ratio** (no variation, no return below rf, no drawdown) is greyed with a reason, never inf or 0; "no variation" is tested as identical values, not a zero stdev, which floats can miss. **VaR uses numpy's `linear` quantile** (Hyndman–Fan type 7, as R and Excel's PERCENTILE.INC), and CVaR averages the returns at or below it. **`nonsync_daily` is the caller's to set**: the library doesn't know which markets a series mixes. **The Sharpe's standard error** rides on its `RiskFigure` (`standard_error`), so one object carries "0.86 ± 0.59". A greyed drawdown still returns its DD series, so a chart can cover a period too short for the figure. The orchestration (`risk/flows.py`, with logging) arrives with the first endpoint (RK-8, RK-11). |
-| `datastore_client/` | `base.py` (a `DataStoreClient` Protocol) + `http_client.py` | This is the `*_source.py` role, but the "provider" is another in-house service's read API rather than a third party. **`get_fx_rate` built at task 14**, pulled forward from its original task 8 slot because a cash-ledger import needed it. **`get_price_series`, `get_fx_rate_series`, and `get_ticker_info` built at task 8** — see [`flows.md`](flows.md)'s "Cross-service prerequisite". `get_fx_rate_series` is a range-returning sibling of `get_fx_rate`, not a replacement: `returns/calculator.py` needs a whole date range's rates per `(account, ticker)` pair, and repeating a single-date `get_fx_rate` call per priced day would cost one HTTP round trip per day instead of one per pair; `get_fx_rate` itself is untouched and still serves `import_cashflow`'s single-date lookup. **`lookup_ticker` and `add_`/`list_`/`update_tracked_ticker` built at TK-7** (ticker onboarding): pure pass-throughs that share one `_tracked_request`, mapping `data-store`'s meaningful refusals to `TickerRequestRefused` and anything else to `DataStoreApiError`. **LB-2** (labs): `PricePoint` also carries `simple_return` and `TickerInfo` carries `currency`/`fx_currency`, so a backtest can chain data-store's total returns and pick each asset's FX pair; no new method. `simple_return` keeps NULL as `None` (a gap, never 0), and a missing key is a `DataStoreApiError` rather than a silent gap; a missing currency is `None`, since it can only leave an asset without an FX pair, never yield a wrong figure. **LB-4**: `get_ticker_info` and `get_price_series` quote the ticker as one path segment, as the tracked-ticker methods already did, because Labs passes them tickers a user typed rather than ones read from stored positions. |
-
-**`errors.py` is not a domain module** — it's a single Foundation-layer file (`PortfolioError` plus
-`InvalidBroker`, `AccountNotFound`, `AccountLabelConflict`, `InvalidTransaction`, and, as of task 6,
-`BrokerFileError`, `TickerMappingError`, plus `BrokerParserNotFound` and `BrokerPluginError` from
-the broker-plugin extraction, `DataStoreApiError` from task 14, and `UnknownTicker`,
-`InvalidTickerMapping` and `TickerMappingNotFound` from manual ticker entry and the admin mapping
-page), not one per module, so every
-domain-level failure `pipeline.py` or a pure validator raises shares one parent. Repositories
-never raise these — they let the driver's own exceptions (e.g. `psycopg.errors.UniqueViolation`)
-propagate uncaught, same as `auth`. **`jobs.py` itself no longer catches `PortfolioError`** — see
-[`flows.md`](flows.md)'s "HTTP API" for why that changed at task 9 and what each entry point does with it instead.
-
-**Revised — `--broker` dropped from `import-transactions`/`import-cashflow`, and `BrokerMismatch`
-removed with it.** The original design took `--broker` as an explicit argument on both commands
-and raised `BrokerMismatch` if it disagreed with the resolved account's own `broker` column — but
-that column is *always* available once `--account` resolves (`AccountNotFound` fires first if it
-doesn't), which made `--broker` pure input to re-validate against data the system already had.
-Both flows now look the parser up from `account.broker` directly, which removes `BrokerMismatch`
-as an error class entirely (nothing is left that can disagree with itself) and one CLI flag users
-had to get right on every import.
-
-**One cross-domain dependency worth disclosing up front**, in the spirit of data-store's disclosed
-deviations: `broker_import/base.py`'s `BrokerParser.parse()` and `CashflowParser.parse()` both
-return `list[CanonicalTransaction]`, so `broker_import` imports the record shape from
-`transactions/base.py` — and so, transitively, does any installed plugin implementing either
-Protocol. That's the one place a domain module reaches into another domain's module rather than
-staying self-contained — accepted because the alternative (each parser inventing its own
-intermediate shape, reconciled later) is exactly the drift the extension point exists to prevent.
+Moved to [`modules.md`](modules.md): each domain module's shape, why it deviates from the
+three-file default, and the notes on `errors.py` and `broker_import`'s one cross-domain
+dependency.
 
 ## Extension points: the broker-import registries
 
@@ -347,7 +502,8 @@ identity — not column-level DDL, which needs its own sign-off pass.
   referencing the id `auth` issues at signup — the same non-owning reference shape used for
   `canonical_ticker` into `data-store`'s world, except there's no local row backing it at all.
   Nothing here enforces the UUID is real; it's trusted input, the same way a `canonical_ticker` is
-  trusted without a foreign key. Authentication — credentials, sessions, login — is out of scope for
+  trusted without a foreign key. Over HTTP it's trusted only from `web`'s internal secret; with a
+  delegated token it comes from the token (see "Inbound authentication"). Authentication — credentials, sessions, login — is out of scope for
   this document and belongs to `auth`.
 - **Broker** — identified by a short, free-text key an account's `--broker` names (not validated
   against a fixed list — see the "Extension points" section). A key with an installed parser is
@@ -358,17 +514,25 @@ identity — not column-level DDL, which needs its own sign-off pass.
   Any broker-side account identifier a plugin's export happens to carry is **not stored at all**
   — no known export format self-identifies its account, so matching is always by the
   caller-supplied `--account`, which leaves a stored broker-side id as display-only data with no
-  reader. See [`schema.md`](schema.md)'s `accounts` section. Every downstream entity (Transaction,
+  reader. See [`schema.md`](schema.md)'s `accounts` section. The label is the user's handle, not
+  the key: every downstream row references the account's surrogate id, which is what lets a rename
+  (TA-2) be one `UPDATE` with nothing rebuilt. Every downstream entity (Transaction,
   PositionSnapshot, ReturnSnapshot) is scoped by Account and therefore transitively by User — there
   is no cross-user query path. **Stated assumption, not confirmed**: one user per account, no
   shared/joint accounts.
+- **SavedLab** (LF-1) — identified by `(user, name)`; owns its assets (ticker, weight %, place).
+  The one entity scoped directly by User rather than through an Account, since a mix isn't held
+  anywhere. Its repository takes a `user_id` on every statement, as `accounts/` does, so the
+  "no cross-user query path" rule still holds, and row-level security backs it at the database
+  (see "User isolation"). See [`schema.md`](schema.md)'s `saved_labs`.
 - **TickerLink** (the mapping) — identified by `(instrument_identifier_kind,
   instrument_identifier)`, e.g. `(ISIN, IE00B4L5Y983)` or `(SYMBOL, IWDA)`; maps to a
   `canonical_ticker` string (a `data-store` `raw_market_data.ticker` spelling, e.g. `IWDA.AS`).
-  Stored in the global `ticker_mappings` table — see [`schema.md`](schema.md) and the cross-cutting
-  decision on ticker-mapping storage. `PositionSnapshot`/`ReturnSnapshot` reference the resolved
-  `canonical_ticker` string directly rather than a mapping id, so re-pointing or deleting a mapping
-  never cascades into derived rows; the next rebuild recomputes them instead.
+  Stored in the global `ticker_mappings` table — see [`schema.md`](schema.md) and the
+  [cross-cutting decision](cross-cutting-decisions.md) on ticker-mapping storage.
+  `PositionSnapshot`/`ReturnSnapshot` reference the resolved `canonical_ticker` string directly
+  rather than a mapping id, so re-pointing or deleting a mapping never cascades into derived rows;
+  the next rebuild recomputes them instead.
   - **Key scoping, carried over unchanged**: `ISIN` mappings are global (an ISIN is globally
     unique by design, so one mapping covers every ISIN-based broker); `SYMBOL` mappings are scoped
     per-broker (a raw ticker symbol is *not* globally unambiguous — two exchanges can reuse the
@@ -410,14 +574,112 @@ prerequisite on the data-store read API**: the flow table (command, endpoint, ca
 writes), the rebuild-after-write and ticker-mapping follow-on rules, manual entry, cash-ledger
 imports, the HTTP error-mapping contract, and what portfolio reads from data-store.
 
+## Inbound authentication
+
+**Two callers, two credentials** (`api/security.py`, PD-10):
+
+| Caller | Credential | Routes | Where `user_id` comes from |
+|---|---|---|---|
+| `web` | `X-Internal-Secret` (`PORTFOLIO_INTERNAL_SECRET`) | all | the request, as sent: `web` decides it from a validated session |
+| `agent` | `Authorization: Bearer <delegated token>` | delegated reads (`routes.delegated_read_router`) | the token's `sub`, only |
+
+`agent` must not hold the internal secret: it runs model output, and with the secret any path by
+which that output reached a `user_id` would read another user's data
+([agent's architecture doc](../../agent/docs/architecture.md#identity-and-authorization-the-delegated-token)).
+The token is minted per chat request by `auth` for one user, and portfolio checks it offline
+with `shared.delegated_token` against `auth`'s JWKS, with `audience="portfolio"`.
+
+**Nine routes accept delegated reads.** The user-scoped reads are `GET /holdings`,
+`GET /holdings/mix`, `GET /returns/portfolio`, `GET /returns/portfolio/twr`,
+`GET /contributions` (CT-2), and `GET /risk/ex-post`. Contributions accept delegated reads
+in preparation for a future Pedro tool, with the same user scope as the other portfolio reads.
+The simulation routes `POST /risk/ex-ante`, `POST /risk/look-through`, and `POST /labs/backtest`
+take a caller-supplied mix and use the token to authenticate the caller.
+Every other route, writes included, stays on the secret-only `router`, because agent has no write path
+into portfolio at any stage. The set is a router rather than a per-route flag so it's one list
+`test_delegated_tokens.py` pins: widening it shows up as a test change.
+
+Why these choices:
+- **`user_id` is optional with a token, and a different one is a 403.** The token already names
+  the user, so agent's client needn't send it. Ignoring a mismatched `user_id` would hide a caller
+  bug or an injected id, so the request is refused and logged at WARNING (both ids, never the
+  token). `web` still has to send `user_id` (422, as before).
+- **Both credentials at once is a 401.** Neither caller sends both. With no precedence rule
+  there's nothing to get wrong.
+- **401 for a bad token, 503 when the keys can't be checked.** `JwksUnavailable` (auth down) says
+  nothing about the token, and a 401 would tell agent a good token is bad. A 401 carries
+  `WWW-Authenticate: Bearer`.
+- **An unset `PORTFOLIO_AUTH_JWKS_URL` degrades instead of failing startup**, unlike
+  `PORTFOLIO_INTERNAL_SECRET`. `create_app()` logs a WARNING and every token gets 503, while `web`'s
+  path is untouched. A deployment that hasn't wired auth in yet keeps serving the pages. The keys
+  are fetched on the first token, not at startup, so portfolio doesn't need auth up to start.
+
+**Known sharp edge:** the secret path is still caller-agnostic, as `flows.md`'s "HTTP API"
+limitations say. Whether `web` also moves to delegated tokens is an open question in agent's
+architecture doc.
+
+## User isolation
+
+**Two fences keep one user's data from another's, and the second one is the database's.**
+1. Repositories scope every read by the caller's accounts (`accounts/repository.list_by_user`,
+   `pipeline._resolve_account`), with `user_id` taken from a validated session (`web`) or a
+   verified delegated token (`agent`).
+2. Postgres row-level security on `accounts`, `transactions`, `position_snapshots`,
+   `return_snapshots`, `saved_labs` and `saved_lab_assets` (TA-6, extended to the saved-labs
+   tables by LF-1; the policies are in [`schema.md`](schema.md)'s "Row-level security"). A query that forgets its user filter still returns only the connection's own
+   user's rows. Fence 1 alone would let that one mistake leak across users, and the risk grows
+   with an LLM-driven caller.
+
+**Every connection is one of two kinds** (`db/connection.py`):
+- `user_connection(settings, user_id)` is the `portfolio` role with the session setting
+  `app.user_id`. Every job that acts for one user opens this one, `saved_lab_jobs.py`'s
+  included.
+- `cross_user_connection(settings)` is a second role (`PORTFOLIO_CROSS_USER_DATABASE_URL`) with
+  `BYPASSRLS`, but `SELECT` on four tables only (`db/roles.py`), not the saved-labs tables,
+  which no cross-user command reads. It serves exactly four
+  enumeration reads, each of which hands the real work to per-user jobs:
+  - `list_user_ids` (`rebuild-returns --all`)
+  - `list_accounts_holding` (`refresh-ready-tickers`)
+  - `list_accounts_using_instrument` (ticker-mapping set/delete)
+  - `list_distinct_instruments_all` (the admin unmapped list)
+
+A plain `get_connection` is left for `db init`, `/health` and the global `ticker_mappings`
+writes and list. With no user set, the policies deny every row, so a job that forgets
+`user_connection` fails visibly rather than leaking.
+
+Why these choices:
+- **A separate role for cross-user reads, not a policy exemption.** An exemption (say
+  `app.cross_user = 'on'`) can be set by any connection of the main role, so it fences nothing
+  at the database. With the role, the main role can never see across users, and the
+  credential that can see across users can't write.
+- **The user is set once per connection, not per transaction.** Many reads run outside
+  `transaction()`, so a `SET LOCAL` at that boundary would miss them.
+- **No `SECURITY DEFINER` functions, no table ownership split from the runtime role.** Both
+  were rejected as more machinery for no safety the separate role doesn't already give.
+
+**Known sharp edges:**
+- **The session-wide setting relies on there being no connection pool.** Today every job opens
+  and closes its own connection (see `api/app.py`). Adding `psycopg_pool` means resetting
+  `app.user_id` on every checkout, or moving to transaction scope. Otherwise one user's setting
+  could reach the next request on that connection.
+- **The `portfolio` role owns its tables, so the policies rely on `FORCE ROW LEVEL SECURITY`.**
+  A table created later without `ENABLE`/`FORCE` and a policy has no RLS at all. The integration
+  test `test_db_init_twice_keeps_row_level_security_in_place` lists the tables that must have it,
+  so a new user-owned table belongs on that list too.
+- **Without `PORTFOLIO_CROSS_USER_DATABASE_URL`, `db init` warns and skips the role.** The four
+  cross-user commands then refuse to run, naming the variable. Ticker-mapping set/delete check
+  for it before writing, so a mapping is never saved with its rebuilds left undone.
+
 ## Configuration
+
+Only `portfolio db init` requires `APP_POSTGRES_ADMIN_DATABASE_URL`. Linked worktrees inject it into the one-shot initializer and serve the API with scoped database credentials. See the [contributor harnesses](../../../docs/contributor-harnesses.md).
 
 Much smaller than data-store's, since portfolio has no scraping/exchange-resolution reference data
 of its own:
 
 | File | Committed? | Why |
 |---|---|---|
-| `.env` (`PORTFOLIO_DATABASE_URL`, `APP_POSTGRES_ADMIN_DATABASE_URL`, `DATASTORE_API_URL`, `INTERNAL_API_SECRET`, `PORTFOLIO_INTERNAL_SECRET`, `PORTFOLIO_API_HOST`, `PORTFOLIO_API_PORT`) | no — gitignored | Credentials, per-environment. **Not** the bare `DATABASE_URL`: data-store already owns that name, and both suites can run in one pytest process where a shared name would collide — the same reasoning behind `AUTH_DATABASE_URL`. `PORTFOLIO_DATABASE_URL` names the *service*, not the instance, so a future service sharing `app-postgres` gets its own name and its own role. `APP_POSTGRES_ADMIN_DATABASE_URL` is the one exception — it names the *instance*, because the admin role it points at is the shared container's own bootstrap role, not any one service's; see the role/schema paragraph above. **`INTERNAL_API_SECRET` is likewise deliberately unprefixed** (built at task 14), matching data-store's own env var name exactly — it's the one shared credential both sides of an internal *outbound* call (to data-store) must agree on, not a portfolio-owned setting. **`PORTFOLIO_INTERNAL_SECRET` (built at task 9) is a separate, prefixed credential for the *inbound* direction** — what `web` sends as `X-Internal-Secret` when calling portfolio's own HTTP API, matching `AUTH_INTERNAL_SECRET`'s convention. Keeping the inbound and outbound secrets distinct means either can be rotated without touching the other; a deployment could otherwise be tempted to reuse one secret both ways, at the cost of one leak compromising both edges. `PORTFOLIO_API_HOST`/`PORTFOLIO_API_PORT` default to `0.0.0.0`/`8002` (web is 8000, auth 8001, data-store's read API 8082). All four API-related settings are optional at `load_settings()` — the CLI must keep working with no API ever run; `create_app()` checks `PORTFOLIO_INTERNAL_SECRET` itself at startup, data-store's own pattern, and `import-cashflow`/`rebuild-returns` check `DATASTORE_API_URL`/`INTERNAL_API_SECRET` themselves. |
+| `.env` (`PORTFOLIO_DATABASE_URL`, `PORTFOLIO_CROSS_USER_DATABASE_URL`, `APP_POSTGRES_ADMIN_DATABASE_URL`, `DATASTORE_API_URL`, `INTERNAL_API_SECRET`, `PORTFOLIO_INTERNAL_SECRET`, `PORTFOLIO_API_HOST`, `PORTFOLIO_API_PORT`, `PORTFOLIO_AUTH_JWKS_URL`) | no — gitignored | Credentials, per-environment. **Not** the bare `DATABASE_URL`: data-store already owns that name, and both suites can run in one pytest process where a shared name would collide — the same reasoning behind `AUTH_DATABASE_URL`. `PORTFOLIO_DATABASE_URL` names the *service*, not the instance, so a future service sharing `app-postgres` gets its own name and its own role. `PORTFOLIO_CROSS_USER_DATABASE_URL` (TA-6) points at the read-only role that bypasses row-level security. It is optional at `load_settings()`, and `db/connection.cross_user_connection` checks it itself, so per-user commands work without it (see "User isolation"). `APP_POSTGRES_ADMIN_DATABASE_URL` is the one exception — it names the *instance*, because the admin role it points at is the shared container's own bootstrap role, not any one service's; see the role/schema paragraph above. **`INTERNAL_API_SECRET` is likewise deliberately unprefixed** (built at task 14), matching data-store's own env var name exactly — it's the one shared credential both sides of an internal *outbound* call (to data-store) must agree on, not a portfolio-owned setting. **`PORTFOLIO_INTERNAL_SECRET` (built at task 9) is a separate, prefixed credential for the *inbound* direction** — what `web` sends as `X-Internal-Secret` when calling portfolio's own HTTP API, matching `AUTH_INTERNAL_SECRET`'s convention. Keeping the inbound and outbound secrets distinct means either can be rotated without touching the other; a deployment could otherwise be tempted to reuse one secret both ways, at the cost of one leak compromising both edges. `PORTFOLIO_API_HOST`/`PORTFOLIO_API_PORT` default to `0.0.0.0`/`8002` (web is 8000, auth 8001, data-store's read API 8082). All four API-related settings are optional at `load_settings()` — the CLI must keep working with no API ever run; `create_app()` checks `PORTFOLIO_INTERNAL_SECRET` itself at startup, data-store's own pattern, and `import-cashflow`/`rebuild-returns` check `DATASTORE_API_URL`/`INTERNAL_API_SECRET` themselves. `PORTFOLIO_AUTH_JWKS_URL` (PD-10) is `auth`'s JWKS endpoint for the delegated tokens `agent` sends. It's optional too, and unset it disables only the token path (see "Inbound authentication"). |
 | `.env.example` | yes | Template, matching data-store's convention |
 
 `PORTFOLIO_RETURNS_REFRESH_SECONDS` (default `21600`) isn't a `settings.py` setting: only the
@@ -431,8 +693,8 @@ reference table of *known-good* per-broker quirks to maintain outside code. Acco
 shared across environments, so they belong in the database the rest of the service already treats
 as the source of truth. Ticker mappings are database rows too, in `ticker_mappings`; they used to be
 a config file (`configs/ticker_mappings.yaml`, read via `PORTFOLIO_TICKER_MAPPINGS_PATH`), which is
-retired along with that setting — see the cross-cutting decision below. The file stays in
-`.gitignore` so a leftover local copy can't be committed.
+retired along with that setting — see [`cross-cutting-decisions.md`](cross-cutting-decisions.md).
+The file stays in `.gitignore` so a leftover local copy can't be committed.
 
 ## Deployment
 
@@ -441,146 +703,9 @@ the `portfolio` role's isolation on `app-postgres`, and how broker-parser plugin
 
 ## Cross-cutting decisions
 
-Each stated as a rule, with rationale and the rejected alternative, in data-store's
-documented-trade-off style.
-
-**Every transaction stores its native-currency amount exactly as the broker reported it, plus a
-EUR-equivalent frozen at transaction time; point-in-time valuation additionally needs a daily FX
-rate series, not one-off conversions.** The native amount is the immutable audit trail back to the
-broker's own statement — anything derived from it (EUR totals, returns) must be reconstructable
-and re-checkable against that source. *Rejected: storing only a EUR-normalized amount* — simpler,
-but loses the ability to reconcile against what the broker actually reported, and can't
-distinguish "the broker's number" from "our conversion of it" when the two are later found to
-disagree. *Rejected: converting on the fly from a single current rate* — wrong for
-realized-gain-at-transaction-time analysis, which needs the rate that applied when the trade
-happened, not today's.
-
-**Portfolio calls a `data-store` read API for tickers, prices and FX rates; it never reads
-`data-store`'s Postgres directly, and never runs its own price/FX ingestion.** Keeps the
-"each service owns its database" boundary intact and avoids two independently-drifting copies of
-yfinance ticker-resolution logic `data-store` has already built and hardened. *Rejected: portfolio
-reads `data-store`'s Postgres directly* — couples the two services' schemas and deployments, and
-breaks the separate-database boundary the moment either schema changes. *Rejected: portfolio runs
-its own FX/price ingestion* — duplicates real, non-trivial machinery (ticker resolution, exchange
-suffixes, split-adjustment) that already exists and is already correct in one place.
-
-**Cost basis is average cost (blended), not FIFO lot tracking.** Much simpler domain model — no
-lot ledger, no lot-matching logic on every sale — and sufficient for the stated goal of position
-value and return "at any point in time." *Rejected: FIFO lot tracking* — more precise for
-tax-lot-level realized-gain reporting, but requires tracking individual purchase lots and matching
-sales against them in order, a materially bigger domain model for a use case not currently
-required. Notable enough to flag as a plausible v2 if tax-lot-level precision becomes a real
-requirement later.
-
-**Positions and returns are materialized — rebuilt into stored tables from the transaction log,
-not computed live on every read.** Matches `data-store`'s own `returns/` shape (full rebuild per
-run), and means the HTTP API's `GET /positions`/`GET /returns` (task 9) serve reads from a table,
-not from replaying years of transactions on every request. *Rejected: compute on every read* —
-simpler to reason about freshness, but gets slower as transaction history grows, and would have
-forced the API to either replay history per request or build its own cache — reinventing
-materialization anyway, just less deliberately.
-
-**The portfolio series is summed here, on read (PF-5).** `GET /returns/portfolio` sums every
-account's `return_snapshots` rows per date. Nothing is stored: it is one linear pass over rows
-that are already materialized, with no history replay and no `datastore_client` call, so the cost
-the decision above guards against doesn't arise. Rows are keyed on (account, ticker): keyed on
-the ticker alone, as they were before PF-5, the same ticker in two accounts would collapse into
-one forward-filled series, the bug UI-11 documented in web. *Why the forward-fill is in Python,
-not SQL:* it needs a calendar join per (account, ticker) pair to express in SQL. *Known cost:*
-the read is every return row the user has, one query per account, with no range applied, since a
-pair last priced before `start` must still carry its value into the range. `start`/`end` crop
-only the response.
-
-**Growth since inception was removed.** Portfolio used to compute a time-weighted growth figure
-on read (`returns/performance.py`'s `compute_growth`/`compute_ticker_growth`, served by
-`GET /returns/growth` and as `growth_pct`/`by_ticker` on `GET /returns/portfolio`), shown by web
-as a tile, a column and a chart view. The user didn't want it in the portfolio views:
-performance analysis of that kind lives in `labs/` instead (the labs roadmap thread). With it
-went the only reason for these reads to touch `transactions` and `ticker_mappings`
-(`pipeline.list_trade_flows`), so the portfolio series now reads `return_snapshots` alone. The
-formula and its known limits are in git history (and `docs/roadmap-archive/portfolio-view.md`).
-`labs/` doesn't use it: a backtest holds a fixed mix with no cash flows in or out, so there is
-nothing to time-weight.
-
-**Holdings across accounts are summed here, on read (PF-1).** `GET /holdings` sums each user's
-latest position and return rows per ticker. Nothing is stored: it reads the same latest rows
-`GET /positions` and `GET /returns/latest` serve, one pair of queries per account, so there is no
-history to replay. *Rejected: summing in `web`* — web would make two calls per account, and
-PF-5's cross-account return series needs a server-side path anyway, since fetching every
-account's full history into web is what UI-11 avoided as too expensive. The rules:
-
-- **A row is a ticker with an open position (`quantity != 0`) in at least one account.** Only
-  those positions feed it. A negative quantity is kept, as web's `filter_open_positions` keeps
-  it: it is a replay anomaly to show, not hide.
-- **Units and cost come from positions, values from return rows**, as web's per-account page
-  joins them. Percentages are recomputed from summed euros, never averaged.
-- **No partial sums.** If any contributing account has no return row for the ticker yet, the
-  row's value figures are null and it reads `priced = false`; the per-account breakdown still
-  shows what is priced.
-- **Native figures only when the currencies agree.** Otherwise they are null and the row reads
-  `mixed_currency = true`. EUR figures are always summed.
-- **The totals follow the home page's rule**, not the rows'. web's `summarize_accounts` sums every
-  latest return row, closed tickers included, because a closed position's dividends are still
-  part of the return. Totals built from the open rows would leave them out and disagree with the
-  home page, so the response carries a separate `totals` object worked out that way.
-
-*Known limits:* holdings merge only when they resolve to the same `canonical_ticker`, so two
-listings of one fund (`IWDA.AS`, `SWDA.L`) stay separate rows. The read is 2N queries for N
-accounts; a single query joining through `accounts` is the fix if that ever matters, as long as
-it still starts from `accounts.user_id`.
-
-**CLI first; orchestration is plain callables so the HTTP API added a caller, not a rewrite.**
-Mirrors data-store's `jobs.py` seam — `cli.py`/`api/routes.py` are both argument parsing plus one
-call into `jobs.run_*`/`jobs.get_*`. *Rejected: build the domain against a web framework's
-handlers from day one* — would have coupled domain logic to HTTP concerns (request parsing,
-status codes) years before task 9 needed them, the same coupling `jobs.py` exists to prevent
-between data-store's CLI and Airflow. Confirmed rather than merely assumed at task 9: the API
-route bodies really did end up as one call into an existing `jobs.py` function each, with no
-domain logic duplicated.
-
-**Every account belongs to exactly one user, and `accounts/repository.py` is the single chokepoint
-every other domain module's queries pass through to get there.** Isolation is enforced in one
-place, not asserted independently by each module. *Rejected: scope every table's queries by
-`user_id` directly, module by module* — correct in principle, but repeats the same check
-everywhere instead of making a cross-user leak structurally hard to introduce by accident.
-
-**An unmapped ticker link blocks that instrument's calculation, loudly — never a silent skip.**
-Directly required by the domain: silently omitting an unmapped position would understate the
-portfolio without any visible sign of why. Structurally this is the same "nothing to do vs.
-something went wrong" distinction data-store's `run_result` already encodes (`partial`, not `ok`,
-when something is skipped) — portfolio's rebuild flows reuse that contract rather than inventing a
-new one.
-
-**Logging follows the same convention data-store settled on**: `logger.info`/`warning` to stderr
-via a `configure_logging()` call at every entry point, a command's actual result to stdout — since
-portfolio is a CLI service in the same shape, and the reasoning ("logs go to stderr, results go to
-stdout" so output stays pipeable and ordered) applies unchanged.
-
-**Ticker mappings live in the database (`ticker_mappings`), managed by an admin.** One global
-table, written from `web`'s admin page (or the `ticker-mapping` CLI, for when `web` is down), read
-once per rebuild into the same in-memory `TickerMappings` lookup the rest of the pipeline already
-used. Saving or deleting one rebuilds the affected accounts' positions (see "Positions follow every
-ticker-mapping change").
-
-*Why it moved:* for most of the project this was a hand-edited YAML file, chosen to defer a CRUD
-investment until a UI existed. The file was baked into the image at build time, so every mapping
-fix meant editing a file on the host and rebuilding a container, and a new user's imported
-instrument stayed blocked until the operator did that. Once `web` had an admin role, the file was
-the bottleneck.
-
-*Global, not per user,* as the YAML always was and `TickerLink` was always designed: an ISIN or a
-broker's symbol names the same instrument whoever holds it, so a per-user table would make every
-user map the same ETF separately. The cost is that changing a mapping needs a role above "user" —
-the admin role (`auth`'s `users.is_admin`). **The admin check lives only in `web`**
-(`require_admin`); portfolio's mapping endpoints trust their internal-secret caller like every
-other endpoint here, since a check in portfolio would rest on the same trust (a forwarded flag)
-and add nothing. `updated_by` records which admin last set a mapping.
-
-*Rejected: keep the YAML and add a mount* — fixes the rebuild-to-edit problem but not the
-operator-only one, and gives no way to see what's waiting to be mapped. *Rejected: a mappings
-table per user* — see above. *Rejected: importing the YAML file on first `db init`* — one-off code
-for a handful of entries in the only deployment; the admin page lists exactly what needs mapping
-instead.
+Moved to [`cross-cutting-decisions.md`](cross-cutting-decisions.md): the service-wide rules
+(native amounts plus a frozen EUR equivalent, materialized derived tables, average-cost basis,
+ticker-mapping storage and the rest), each with its rationale and rejected alternative.
 
 ## Testing
 
@@ -602,6 +727,7 @@ data-store.
    `returns/calculator.py` next, since it's the one with an external dependency
    (`datastore_client`) deliberately kept out of the pure function itself.
 5. `jobs.py` — how configuration, a connection and a flow become one runnable operation, called by
-   both the CLI and the HTTP API.
+   both the CLI and the HTTP API. `risk_jobs.py` holds the risk endpoints' jobs, in the same shape,
+   and `saved_lab_jobs.py` the saved labs' (LF-1).
 6. `api/routes.py` and `api/app.py` — the HTTP entry point; read after `jobs.py`, since a route is
    argument parsing plus one call into it and nothing else. See [`flows.md`](flows.md)'s "HTTP API".

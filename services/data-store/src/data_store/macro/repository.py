@@ -1,4 +1,7 @@
 import logging
+from contextlib import contextmanager
+from datetime import date
+from typing import NamedTuple
 
 import pandas as pd
 from shared.db.connection import transaction
@@ -23,8 +26,10 @@ _RAW_NUMERIC_BOUNDS = {"value": 10**14}
 
 _RATE_COLUMNS = [
     "source",
+    "indicator_code",
     "region",
     "indicator_type",
+    "measure",
     "observation_date",
     "frequency",
     "rate_value",
@@ -35,11 +40,26 @@ _RATE_COLUMNS = [
 _RATE_NUMERIC_BOUNDS = {"rate_value": 10**10}
 
 
-def save_raw_macro_indicators(conn, df: pd.DataFrame) -> int:
+class SavedRawIndicators(NamedTuple):
+    """Rows and distinct identities committed by a raw macro upsert."""
+
+    rows: int
+    series: set[tuple[str, str, str]]
+
+
+class SavedRates(NamedTuple):
+    """What save_macro_indicator_rates actually stored, after dropping out-of-range rows."""
+
+    rows: int
+    series: int  # distinct (source, indicator_code, region) with at least one stored row
+
+
+def save_raw_macro_indicators(conn, df: pd.DataFrame) -> SavedRawIndicators:
     """Upsert into raw_macro_indicators via a temp staging table -- same shape as
     market_data.repository.save_raw_market_data: COPY doesn't support ON CONFLICT directly, and
     FRED/Eurostat both restate recent figures (flash -> revised estimates), so overwriting on
     rerun is the normal case."""
+    series = set()
     with transaction(conn), conn.cursor() as cur:
         cur.execute("""
             CREATE TEMP TABLE tmp_raw_macro_indicators (
@@ -67,6 +87,7 @@ def save_raw_macro_indicators(conn, df: pd.DataFrame) -> int:
                     )
                     continue
                 copy.write_row([row[column] for column in _RAW_COLUMNS])
+                series.add((row["source"], row["indicator_code"], row["region"]))
 
         cur.execute("""
             INSERT INTO raw_macro_indicators (source, indicator_code, region, observation_date,
@@ -81,44 +102,55 @@ def save_raw_macro_indicators(conn, df: pd.DataFrame) -> int:
                 unit = EXCLUDED.unit
             """)
         written = cur.rowcount
-    return written
+    return SavedRawIndicators(rows=written, series=series)
+
+
+@contextmanager
+def serialized_rebuild(conn):
+    """Lock before reading so a waiting rebuild sees the previous writer's latest inputs.
+
+    The save commits the replacement. Also end the transaction on an empty read or error.
+    """
+    with transaction(conn):
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(hashtext('data_store.macro_indicator_rates'))"
+            )
+        yield
 
 
 def get_raw_indicators(conn) -> pd.DataFrame:
-    """Every row in raw_macro_indicators. calculate_macro_indicator_rates always rebuilds from
-    everything stored -- the same "no config, no fetch registry" pattern
-    returns/repository.py's get_sources/get_tickers uses -- and this table is a few hundred rows
-    at most, nowhere near raw_market_data's 8.95M, so no batching is needed."""
+    """Read the entire history across all frequencies for a single rebuild."""
     with conn.cursor() as cur:
         cur.execute(f"SELECT {', '.join(_RAW_COLUMNS)} FROM raw_macro_indicators")
         rows = cur.fetchall()
     return pd.DataFrame(rows, columns=_RAW_COLUMNS)
 
 
-def save_macro_indicator_rates(conn, df: pd.DataFrame) -> int:
-    """Upsert into macro_indicator_rates -- same COPY-then-upsert shape as
-    returns.repository.save_market_returns, since a full rebuild routinely restates rows it has
-    already written."""
+def save_macro_indicator_rates(conn, df: pd.DataFrame) -> SavedRates:
+    """Replace everything in macro_indicator_rates with df, in one transaction.
+
+    df is always a full rebuild, so the old rows are deleted rather than upserted over. An upsert
+    would keep rows the rebuild no longer produces: a series switched from source_reported to
+    yoy_pct_change has no rate for its first year, and those months would stay behind under the
+    old measure. A failure rolls the delete back, leaving the previous rates in place."""
+    rows = 0
+    series = set()
     with transaction(conn), conn.cursor() as cur:
-        cur.execute("""
-            CREATE TEMP TABLE tmp_macro_indicator_rates (
-                source VARCHAR(20), region VARCHAR(10), indicator_type VARCHAR(20),
-                observation_date DATE, frequency VARCHAR(10), rate_value NUMERIC(18,8),
-                calculation_method VARCHAR(30)
-            ) ON COMMIT DROP
-            """)
+        cur.execute("DELETE FROM macro_indicator_rates")
 
         with cur.copy(
-            f"COPY tmp_macro_indicator_rates ({', '.join(_RATE_COLUMNS)}) FROM STDIN"
+            f"COPY macro_indicator_rates ({', '.join(_RATE_COLUMNS)}) FROM STDIN"
         ) as copy:
             for _, row in df.iterrows():
                 out_of_range = _first_out_of_range(_RATE_NUMERIC_BOUNDS, row)
                 if out_of_range is not None:
                     column, value = out_of_range
                     logger.warning(
-                        "save_macro_indicator_rates: dropping %s %s %s -- %s=%s is out of range "
-                        "for its column, skipping this row.",
+                        "save_macro_indicator_rates: dropping %s %s %s %s -- %s=%s is out of "
+                        "range for its column, skipping this row.",
                         row["source"],
+                        row["indicator_code"],
                         row["region"],
                         row["observation_date"],
                         column,
@@ -126,21 +158,69 @@ def save_macro_indicator_rates(conn, df: pd.DataFrame) -> int:
                     )
                     continue
                 copy.write_row([row[column] for column in _RATE_COLUMNS])
+                rows += 1
+                series.add((row["source"], row["indicator_code"], row["region"]))
+    return SavedRates(rows=rows, series=len(series))
 
-        cur.execute("""
-            INSERT INTO macro_indicator_rates (source, region, indicator_type, observation_date,
-                                                frequency, rate_value, calculation_method)
-            SELECT source, region, indicator_type, observation_date, frequency, rate_value,
-                   calculation_method
-            FROM tmp_macro_indicator_rates
-            ON CONFLICT (source, region, indicator_type, observation_date) DO UPDATE SET
-                frequency = EXCLUDED.frequency,
-                rate_value = EXCLUDED.rate_value,
-                calculation_method = EXCLUDED.calculation_method,
-                calculated_at = now()
-            """)
-        written = cur.rowcount
-    return written
+
+# One row per series in macro_indicator_rates. The labels and the unit come from the newest
+# observation, so a label a source has since changed can't split a series in two. The unit is only
+# in the raw table. Raw rows are never deleted and both tables share a key, so the join drops
+# nothing.
+_RATE_SERIES_SELECT = """
+    SELECT s.source, s.indicator_code, s.region, r.indicator_type, r.measure, r.frequency,
+           raw.unit, s.first_date, s.last_date
+    FROM (
+        SELECT source, indicator_code, region,
+               MIN(observation_date) AS first_date, MAX(observation_date) AS last_date
+        FROM macro_indicator_rates
+        GROUP BY source, indicator_code, region
+    ) s
+    JOIN macro_indicator_rates r
+      ON (r.source, r.indicator_code, r.region, r.observation_date)
+       = (s.source, s.indicator_code, s.region, s.last_date)
+    JOIN raw_macro_indicators raw
+      ON (raw.source, raw.indicator_code, raw.region, raw.observation_date)
+       = (s.source, s.indicator_code, s.region, s.last_date)
+"""
+
+
+def list_rate_series(conn) -> list[tuple]:
+    """Every series with stored rates: source, indicator_code, region, indicator_type, measure,
+    frequency, the source's unit for the raw value, first and last observation dates."""
+    with conn.cursor() as cur:
+        cur.execute(f"{_RATE_SERIES_SELECT} ORDER BY s.source, s.indicator_code, s.region")
+        return cur.fetchall()
+
+
+def get_rate_series_info(conn, source: str, indicator_code: str, region: str) -> tuple | None:
+    """One series' row, in list_rate_series' column order, or None if it has no stored rates."""
+    with conn.cursor() as cur:
+        cur.execute(
+            f"{_RATE_SERIES_SELECT} "
+            "WHERE s.source = %s AND s.indicator_code = %s AND s.region = %s",
+            (source, indicator_code, region),
+        )
+        return cur.fetchone()
+
+
+def get_rate_observations(
+    conn, source: str, indicator_code: str, region: str, start: date, end: date
+) -> list[tuple]:
+    """(observation_date, rate_value) of one series in [start, end], both ends inclusive, oldest
+    first."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT observation_date, rate_value
+            FROM macro_indicator_rates
+            WHERE source = %s AND indicator_code = %s AND region = %s
+              AND observation_date BETWEEN %s AND %s
+            ORDER BY observation_date
+            """,
+            (source, indicator_code, region, start, end),
+        )
+        return cur.fetchall()
 
 
 # Deliberately not market_data/repository.py's _cast_value + parallel-lists shape: that helper

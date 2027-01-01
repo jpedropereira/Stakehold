@@ -39,12 +39,16 @@ def test_missing_database_url_raises(monkeypatch):
         load_settings()
 
 
-def test_missing_admin_database_url_raises(monkeypatch):
+def test_admin_database_url_is_only_required_for_db_init(monkeypatch):
     monkeypatch.setenv("PORTFOLIO_DATABASE_URL", "postgresql://user:pass@localhost/app")
     monkeypatch.delenv("APP_POSTGRES_ADMIN_DATABASE_URL", raising=False)
 
+    from portfolio.jobs import run_db_init
+
+    assert load_settings().admin_database_url is None
+
     with pytest.raises(SettingsError, match="APP_POSTGRES_ADMIN_DATABASE_URL"):
-        load_settings()
+        run_db_init()
 
 
 def test_data_stores_database_url_is_not_used(monkeypatch):
@@ -132,3 +136,39 @@ def test_api_host_and_port_load_from_env(monkeypatch):
 
     assert result.api_host == "127.0.0.1"
     assert result.api_port == 9001
+
+
+def test_cross_user_database_url_defaults_to_none(monkeypatch):
+    # Optional: only the cross-user jobs need it, and they check it themselves.
+    monkeypatch.setenv("PORTFOLIO_DATABASE_URL", "postgresql://user:pass@localhost/app")
+    monkeypatch.delenv("PORTFOLIO_CROSS_USER_DATABASE_URL", raising=False)
+
+    assert load_settings().cross_user_database_url is None
+
+
+def test_cross_user_database_url_loads_from_env(monkeypatch):
+    monkeypatch.setenv("PORTFOLIO_DATABASE_URL", "postgresql://user:pass@localhost/app")
+    monkeypatch.setenv(
+        "PORTFOLIO_CROSS_USER_DATABASE_URL", "postgresql://portfolio_cross_user:pass@localhost/app"
+    )
+
+    assert (
+        load_settings().cross_user_database_url
+        == "postgresql://portfolio_cross_user:pass@localhost/app"
+    )
+
+
+def test_auth_jwks_url_defaults_to_none(monkeypatch):
+    """Optional: without it portfolio still serves web over the internal secret, and refuses
+    delegated tokens (api/app.py)."""
+    monkeypatch.setenv("PORTFOLIO_DATABASE_URL", "postgresql://user:pass@localhost/app")
+    monkeypatch.delenv("PORTFOLIO_AUTH_JWKS_URL", raising=False)
+
+    assert load_settings().auth_jwks_url is None
+
+
+def test_auth_jwks_url_loads_from_env(monkeypatch):
+    monkeypatch.setenv("PORTFOLIO_DATABASE_URL", "postgresql://user:pass@localhost/app")
+    monkeypatch.setenv("PORTFOLIO_AUTH_JWKS_URL", "http://auth-api:8001/.well-known/jwks.json")
+
+    assert load_settings().auth_jwks_url == "http://auth-api:8001/.well-known/jwks.json"
