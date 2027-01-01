@@ -3,6 +3,7 @@
 import argparse
 import json
 import secrets
+import sys
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -114,7 +115,14 @@ def exercise(page, base):
     expect(model.get_by_text("Saved.", exact=True)).to_be_visible()
     expect(opus).to_be_checked()
     use_default.check()
-    submit(page, "/settings/pedro/model")
+    # "Saved." is still on screen from the first save, so wait for this save's own response;
+    # leaving the page sooner would cut the request off.
+    with page.expect_response(
+        lambda response: urlsplit(response.url).path == "/settings/pedro/model"
+        and response.request.method == "POST"
+    ) as saved:
+        submit(page, "/settings/pedro/model")
+    saved.value.finished()
     expect(model.get_by_text("Saved.", exact=True)).to_be_visible()
     expect(use_default).to_be_checked()
     expect(page.locator("#ai-processing input[value=off]")).to_be_checked()
@@ -195,6 +203,9 @@ def run(base, directory, command, path):
             report = output / "report.json"
             report.write_text(json.dumps({"url": base, "errors": errors}, indent=2) + "\n")
             print(report)
+            # CI keeps neither the report nor the directory, so the log has to say what failed.
+            for error in errors:
+                print(f"Browser error: {error}", file=sys.stderr)
     if errors:
         raise SystemExit("Browser verification reported errors. See report.json.")
 
