@@ -21,12 +21,14 @@ from data_store.holdings.repository import (
 )
 from data_store.holdings.vanguard_source import VanguardHoldingsSource
 from data_store.macro.calculator import compute_indicator_rates
+from data_store.macro.ecb_source import EcbMacroIndicatorSource
 from data_store.macro.eurostat_source import EurostatMacroIndicatorSource
 from data_store.macro.fred_source import FredMacroIndicatorSource
 from data_store.macro.repository import (
     get_raw_indicators,
     save_macro_indicator_rates,
     save_raw_macro_indicators,
+    serialized_rebuild,
 )
 from data_store.macro.series import MacroSeriesConfig, build_series_treatments
 from data_store.market_data.repository import (
@@ -85,6 +87,7 @@ FX_RATE_SOURCES = {
 }
 
 MACRO_INDICATOR_SOURCES = {
+    "ecb": EcbMacroIndicatorSource,
     "fred": FredMacroIndicatorSource,
     "eurostat": EurostatMacroIndicatorSource,
 }
@@ -1196,24 +1199,22 @@ def ingest_macro_indicators(
 def calculate_macro_indicator_rates(
     conn, *, series: list[MacroSeriesConfig]
 ) -> dict[str, int | str]:
-    """Rebuild macro_indicator_rates from whatever is currently in raw_macro_indicators.
+    """Rebuild every frequency together so revisions propagate across both schedules."""
+    with serialized_rebuild(conn):
+        raw = get_raw_indicators(conn)
+        if raw.empty:
+            logger.info(
+                "calculate-macro-indicator-rates: raw_macro_indicators is empty, nothing to do."
+            )
+            return build_run_result(units_total=0, rows_saved=0, failed=0)
 
-    Always a full rebuild, mirroring calculate_returns: a revised raw value should always
-    propagate to the derived rate, and this table is a few hundred rows at most (nowhere near
-    market_returns' 8.95M), so there is no volume reason to do anything incremental.
-    """
-    raw = get_raw_indicators(conn)
-    if raw.empty:
+        series_key = ["source", "indicator_code", "region"]
+        series_total = len(raw.drop_duplicates(series_key))
         logger.info(
-            "calculate-macro-indicator-rates: raw_macro_indicators is empty, nothing to do."
+            f"calculate-macro-indicator-rates: {series_total} series, {len(raw)} raw row(s)."
         )
-        return build_run_result(units_total=0, rows_saved=0, failed=0)
-
-    series_key = ["source", "indicator_code", "region"]
-    series_total = len(raw.drop_duplicates(series_key))
-    logger.info(f"calculate-macro-indicator-rates: {series_total} series, {len(raw)} raw row(s).")
-    rates = compute_indicator_rates(raw, build_series_treatments(series))
-    saved = save_macro_indicator_rates(conn, rates)
+        rates = compute_indicator_rates(raw, build_series_treatments(series))
+        saved = save_macro_indicator_rates(conn, rates)
     # Counted from what was stored, not what was computed, because the save can drop every row of
     # a series. A series ends up with no rates if it was skipped or its values were out of range
     # (both warned about already), or if it has no matching prior-year observations. In each

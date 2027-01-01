@@ -119,3 +119,21 @@ def test_a_missing_or_wrong_secret_is_401(monkeypatch, path, headers):
     monkeypatch.setenv("INTERNAL_API_SECRET", "s3cret")
 
     assert TestClient(create_app()).get(path, headers=headers).status_code == 401
+
+
+def test_daily_ecb_yields_use_the_existing_series_routes(monkeypatch, client):
+    info = dict(
+        INFO,
+        source="ecb",
+        code="AAA_2Y",
+        region="EA",
+        category="yield",
+        measure="level_pct",
+        frequency="daily",
+    )
+    points = [{"date": date(2024, 1, 2), "value": Decimal("-0.12500000")}]
+    monkeypatch.setattr(jobs, "get_macro_series_list", lambda: {"series": [info]})
+    monkeypatch.setattr(jobs, "get_macro_series", lambda **kw: {**info, "points": points})
+    assert client.get("/macro/series").json()["series"][0]["frequency"] == "daily"
+    response = client.get("/macro/series/ecb/AAA_2Y?region=EA&start=2024-01-01&end=2024-01-03")
+    assert response.json()["points"] == [{"date": "2024-01-02", "value": "-0.12500000"}]

@@ -5,7 +5,9 @@ from airflow.sdk import DAG, Param, task
 from common import (
     EXTERNAL_PYTHON_KWARGS,
     assert_interpreter_available,
+    calculate_macro_indicator_rates,
     check_run,
+    ingest_macro_indicators,
     requested_tickers,
 )
 
@@ -50,14 +52,14 @@ def calculate_returns(tickers: list[str]) -> dict:
 with DAG(
     dag_id="daily_pipeline",
     description=(
-        "Daily data refresh: ingests regimes, market data, FX rates and risk-free rates in "
+        "Daily data refresh: ingests regimes, market data, FX, risk-free and macro rates in "
         "parallel (unrelated sources, no dependency between them), then rebuilds market_returns "
         "once market data ingest succeeds."
     ),
     schedule="@daily",
     start_date=datetime(2024, 1, 1),
     catchup=False,
-    tags=["data-store", "prices", "dividends", "returns", "regimes", "fx", "risk-free"],
+    tags=["data-store", "prices", "dividends", "returns", "regimes", "fx", "risk-free", "macro"],
     default_args={"execution_timeout": timedelta(hours=2)},
     params={
         "tickers": Param(
@@ -68,7 +70,7 @@ with DAG(
                 "Restrict this run's market-data-ingest and returns-calculation tasks to these "
                 "final, post-suffix-resolution tickers (e.g. 'AAPL', '0700.HK') -- matches any "
                 "currently followed ticker, from fund holdings or tracked_tickers.yaml. Has no "
-                "effect on regimes, FX rate or risk-free rate ingest, none of which has a ticker "
+                "effect on regimes, FX, risk-free or macro ingest, none of which has a ticker "
                 "concept. Leave empty to run both over everything followed."
             ),
         ),
@@ -123,3 +125,11 @@ with DAG(
     checked_returns >> end
     checked_fx_rates >> end
     checked_risk_free >> end
+
+    # Independent of the price and risk-free branches. Rebuild only after a checked ingest.
+    macro_result = ingest_macro_indicators(["daily"])
+    start >> macro_result
+    checked_macro = check_run.override(task_id="check_ingest_run")(macro_result)
+    rates_result = calculate_macro_indicator_rates()
+    checked_macro >> rates_result
+    check_run.override(task_id="check_rates_run")(rates_result) >> end
