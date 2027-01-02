@@ -1,9 +1,9 @@
 # Benchmark execution boundary
 
-Where unattended coding agents may run for StakeholdBench (CMT-1, #329). This records a decision
-and its evidence. Nothing here is deployed: #330 builds the worker.
+Where unattended coding agents may run for StakeholdBench. The first part is the decision and its
+evidence (CMT-1, #329). [The worker](#the-worker) describes what enforces it (CMT-2, #330).
 
-## Recommendation
+## Decision
 
 **Use a disposable VM for each attempt**, with one condition: the QEMU process must run under an
 account that can't reach Docker or the contributor's files (see [Residual risks](#residual-risks)).
@@ -45,12 +45,13 @@ Trusted means its output may decide a result. Nothing inside a worker is trusted
 
 The client belongs inside the worker because it runs its shell tools locally. Keeping it on the
 host would put candidate commands there too. The browser, broker, package cache and Postgres rows
-are design requirements for #330. This spike did not run them.
+are design requirements; the spike did not run them. The worker now provides all of them except
+the broker.
 
 **Permitted endpoints:** none over the network. The only ways in or out are the input bundle, one
-size-capped report channel and, in #330, the broker's channel.
+size-capped report channel. The worker has no broker, so it is fully offline.
 
-## Limits and teardown
+## Limits and teardown in the spike
 
 | | Container | VM |
 | --- | --- | --- |
@@ -61,7 +62,7 @@ size-capped report channel and, in #330, the broker's channel.
 | Time | Lease enforced by the host's systemd | Same |
 | Report | 256 KB, then discarded | Same |
 
-These are probe-sized values. #330 must size them for real dependencies and test runs.
+These are probe-sized values. The worker's own limits are [below](#limits).
 
 Each worker is a transient systemd user unit named after a random run ID. When it ends for any
 reason, systemd removes the container or the VM's disks. If the controller is killed, the worker
@@ -113,30 +114,105 @@ Run it by hand. CI covers only the unit tests, because running workers there is 
 - **Disk quota per container.** Rootless Podman can't set one on this ext4 disk. A read-only root
   and an in-memory workspace replace it, so workspace files count against memory.
 - **Disk bandwidth limits.** systemd doesn't delegate the I/O controller to user sessions here, so
-  neither option can stop a worker from slowing the disk.
+  neither spike option could stop a worker from slowing the disk. The worker is a system service,
+  which can.
 - **AppArmor inside the container.** Rootless Podman reports it as off. Seccomp, dropped
   capabilities and the user namespace still apply.
 
+## The worker
+
+`scripts/benchmark/worker.py` runs one command over a source-only copy and returns one patch.
+
+```text
+controller (your account) ── /run/stakehold-bench.sock ── systemd
+                                                             │ one service per connection
+                                                   launcher, temporary account
+                                                             │ QEMU, no network device
+                                                   guest agent (root in the VM)
+                                                             │
+                                                   the command, unprivileged user
+```
+
+- **The account.** systemd creates it for the service (`DynamicUser`). Its only extra group is
+  `kvm`. The service has no network, can't create sockets of any kind, so no Docker socket either,
+  and can't see home folders. This is the condition set at sign-off.
+- **One connection, one worker.** When the controller closes its connection or dies, the launcher
+  stops QEMU and systemd deletes the files. Nothing waits for a lease. The lease only matters when
+  both sides are still there and the guest hangs.
+- **No sudo after the install.** `host/install.sh` is run once with sudo, and again when the service
+  or the launcher changes. The controller refuses to run if the installed files differ from its
+  checkout. Only the installing user can open the socket.
+- **Input.** Regular files only. Credential files, `secrets` folders, Git data, links and special
+  files stop the run. They are never skipped silently.
+- **Output.** A patch of at most 1 MB, and how the command ended: `completed`, `timed out`,
+  `limit hit` or `invalid`. Logs show the patch's size and digest, never its text. The command's own
+  output is discarded unless the caller asks for it, which the verification does.
+- **The patch** comes from a Git repository that the command can't reach or configure, after every
+  process it started has been killed.
+- **The launcher frames the guest's bytes,** so that a guest can't imitate the launcher.
+- **The image** (`image.py`) holds Python, Postgres, Chromium and each card's locked packages. It is
+  built with a network from lockfiles and package metadata only. It never receives a card's
+  source, because a later card's source would show the fix to an earlier one.
+- **The guest agent travels with each run,** so changing it needs no new image.
+
+### Limits
+
+| | Command, in the guest | Service, on the host |
+| --- | --- | --- |
+| Memory | 3 GB, no swap | 5 GB, no swap |
+| CPU | The guest's 4 virtual CPUs | 4 CPUs |
+| Processes | 512 | 128 |
+| Disk | 1 GB in-memory workspace, 12 GB throwaway disk | 6 GB per file, 200 MB/s writes, 800 MB/s reads |
+| Time | 10 minutes | The command's limit plus a minute, and never over 65 minutes |
+| Workers at once | | 2 |
+
+A caller can change the limits in the middle column for a run.
+
+### Evidence
+
+Measured on 2027-01-02 on the same machine, by `verify_worker.py`. Two runs gave the same verdicts:
+29 contained, none exposed, none invalid, in about 30 seconds.
+
+| Check | Result |
+| --- | --- |
+| The spike's probes, now run as the unprivileged command | Contained |
+| Memory overflow ends the run as `limit hit`, a long command as `timed out` | Contained |
+| A guest that never ends is stopped by the host | Contained |
+| Worker's account: not the user, none of their groups | Contained |
+| Outside the VM, under that account: read dummy markers, write to host folders | Contained |
+| Outside the VM: Docker and D-Bus sockets, loopback, LAN and outbound connections | Contained |
+| Outside the VM: see the user's processes or the other worker | Contained |
+| Connection closed, or controller killed: no unit, process or files left | Contained |
+| Sibling worker survives both | Yes |
+| Permitted edit returns as a one-file patch | Works |
+| Each pilot card's own test command, offline, with a permitted edit | Passes in 6 to 15 s |
+
+The checks outside the VM stand in for an escape from QEMU. They run the launcher's own self-test
+under the same service settings. Run without the service, those checks report `exposed`, which shows
+that they can fail. An empty run takes about 3 seconds. systemd rates the service's exposure 1.0 out
+of 10, where lower is safer.
+
 ## Residual risks
 
-- **An escape from the VM would run as the contributor.** QEMU runs under the user's own account,
-  which is in the `docker` group, so a QEMU escape could lead to root on the host. QEMU's own
-  sandbox blocks starting programs, not opening sockets. #330 should use a dedicated account
-  without Docker access, which needs a one-time setup with sudo. Without it, the VM's advantage
-  over the container is much smaller.
-- **An escape from the container would meet the host kernel directly.** Its user maps to an
-  unprivileged ID rather than the contributor, but a kernel flaw could bypass that.
 - **The checks cover known routes only.** They show that the listed paths are closed. They don't
   prove that no kernel, KVM or QEMU flaw exists. Keep the host patched.
-- **A worker can lie about itself.** Host evidence overrides its report for writes and
-  connections to the host, but other answers come from the probe. Benchmark results must
-  therefore be scored in a second worker, never read from the candidate's.
-- **The broker will be a new way out.** Once #330 adds one, a candidate can send data to the model
+- **An escape from QEMU still reaches the host's kernel.** It would land in an account with no
+  Docker, files or network, behind a system call filter, but a kernel flaw could bypass that.
+- **Workers running at once share an account.** systemd names it after the service. Separate
+  process, temporary file and IPC namespaces keep them apart.
+- **A worker can lie about itself.** Its exit code and patch come from a guest that the candidate
+  may control. Benchmark results must therefore be scored in a second worker (#332), never read
+  from the candidate's.
+- **The patch is untrusted text.** The worker limits its size, not its paths. #332 rejects unsafe
+  ones.
+- **A broker will be a new way out.** Once one exists, a candidate can send data to the model
   provider through it. Its requests need an allowlist, size limits and a spending cap.
+- **The installer runs as root from a checkout.** Read `scripts/benchmark/host` before running it
+  again after a change.
 - **The pinned images age.** Update the pins on purpose, and run the checks again when they change.
 
 ## What would change this decision
 
-A no-go applies if any check reports `exposed` on the chosen option, or if #330 can't keep QEMU
-away from Docker, which is a condition of the approval. The container is the fallback if KVM
+A no-go applies if any check reports `exposed` on the chosen option, or if QEMU can't be
+kept away from Docker, which is a condition of the approval. The container is the fallback if KVM
 isn't available, limited to hosts that hold no real credentials.

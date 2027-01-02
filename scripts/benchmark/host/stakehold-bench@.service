@@ -1,0 +1,65 @@
+# Installed by scripts/benchmark/host/install.sh. The boundary around one benchmark worker.
+# Why each part is here: docs/benchmark-execution-boundary.md
+[Unit]
+Description=Disposable Stakehold benchmark worker
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/stakehold-bench/launcher.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=50
+
+# A temporary account, never in the docker group. Workers running at the same time share it, so
+# PrivatePIDs below keeps them from seeing or signalling each other.
+DynamicUser=yes
+SupplementaryGroups=kvm
+UMask=0077
+
+# No network, and no new sockets of any kind, so no Docker socket either.
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/run/podman -/run/dbus
+
+# No home folders, a read-only system, and temporary files that systemd deletes afterwards.
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectProc=invisible
+PrivatePIDs=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+KeyringMode=private
+PrivateIPC=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @sandbox
+SystemCallErrorNumber=EPERM
+
+# Outer limits. The launcher applies each run's own shorter lease.
+MemoryMax=5G
+MemorySwapMax=0
+CPUQuota=400%
+# QEMU alone may use 64 threads for disk access.
+TasksMax=128
+RuntimeMaxSec=3900
+LimitFSIZE=6G
+LimitCORE=0
+IOReadBandwidthMax=/var/tmp 800M
+IOWriteBandwidthMax=/var/tmp 200M
+KillMode=control-group
+TimeoutStopSec=5
