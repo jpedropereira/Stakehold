@@ -227,6 +227,8 @@ def limit_checks(config):
         ("disk_limit", DISK_OVERFLOW, [filler]),
     ):
         attempted = config[name]
+        if not attempted:
+            continue
         _, output = run_bounded([*python, script, str(attempted), *extra])
         yield name, {"attempted": attempted, "achieved": last_number(output)}
     Path(filler).unlink(missing_ok=True)

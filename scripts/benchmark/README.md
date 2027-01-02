@@ -43,3 +43,30 @@ blind review if a prompt's SHA-256 changes.
 inert fixtures. Run `boundary.py fetch` once, then `boundary.py run`. It exits with an error if
 any check is exposed or invalid, or a tool is missing. The decision, requirements and results are
 in [docs/benchmark-execution-boundary.md](../../docs/benchmark-execution-boundary.md).
+
+## Workers
+
+`worker.py` runs a command over a source-only copy in a disposable, offline VM and returns a patch.
+It needs Linux with KVM and the packages listed in the
+[execution boundary](../../docs/benchmark-execution-boundary.md#evidence).
+
+```sh
+# Once, and again when a file in host/ changes. Read them first; --dry-run shows the result.
+sudo ./scripts/benchmark/host/install.sh
+# Once, and again when a card's lockfile changes. Takes about 3 minutes and 3 GB.
+uv run --no-project --python 3.14 scripts/benchmark/image.py build
+
+uv run --no-project --python 3.14 scripts/benchmark/worker.py <folder> --patch out.patch -- <command>
+```
+
+Exit codes are 0 when the command passed, 1 when it failed, and 2 when there is no usable result.
+From Python, call `run_worker`. Pass `postgres=True` for commands that need the test databases.
+
+After changing anything here, check the real thing. CI runs only the unit tests.
+
+```sh
+uv run --no-project --python 3.14 scripts/benchmark/verify_worker.py boundary
+uv run --no-project --python 3.14 scripts/benchmark/verify_worker.py cards
+```
+
+`sudo ./scripts/benchmark/host/install.sh --uninstall` removes the service and the images.

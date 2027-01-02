@@ -1,0 +1,13 @@
+# Installed by scripts/benchmark/host/install.sh. Each connection starts one benchmark worker.
+[Unit]
+Description=Start disposable Stakehold benchmark workers
+
+[Socket]
+ListenStream=/run/stakehold-bench.sock
+SocketUser=@USER@
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target
